@@ -1,6 +1,7 @@
 
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
+import type { TipTapDocument } from "@/lib/learning";
 
 export type Locale = "en" | "fr";
 
@@ -347,34 +348,38 @@ function isAllowedImageUrl(value: unknown): string | null {
 
   try {
     const imageUrl = new URL(raw);
-
-    // API images must use the configured media origin.
-    const mediaBase = process.env.MEDIA_BASE_URL;
-
-    if (!mediaBase) return null;
-
-    const allowedBase = new URL(mediaBase);
-
-    const basePath = allowedBase.pathname.replace(/\/+$/, "");
-
-    const validOrigin = imageUrl.origin === allowedBase.origin;
-
-    const validPath =
-      !basePath ||
-      imageUrl.pathname.startsWith(`${basePath}/`) ||
-      imageUrl.pathname === basePath;
-
-    if (!validOrigin || !validPath) return null;
-
-    if (
-      imageUrl.protocol !== "https:" &&
-      !(process.env.NODE_ENV === "development" &&
-        imageUrl.protocol === "http:")
-    ) {
+    if ((imageUrl.protocol !== "http:" && imageUrl.protocol !== "https:") || imageUrl.username || imageUrl.password) {
       return null;
     }
 
-    return imageUrl.toString();
+    const isDevelopment = process.env.NODE_ENV === "development";
+    if (imageUrl.protocol !== "https:" && !isDevelopment) return null;
+
+    const localHosts = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+    const isLocalDevelopmentUrl = isDevelopment && localHosts.has(imageUrl.hostname.toLowerCase());
+    if (imageUrl.protocol === "http:" && !isLocalDevelopmentUrl) return null;
+
+    const mediaBase = process.env.MEDIA_BASE_URL?.trim();
+    if (mediaBase) {
+      const allowedBase = new URL(mediaBase);
+      const basePath = allowedBase.pathname.replace(/\/+$/, "");
+      const validOrigin = imageUrl.origin === allowedBase.origin;
+      const validPath = !basePath || imageUrl.pathname.startsWith(`${basePath}/`) || imageUrl.pathname === basePath;
+      if (validOrigin && validPath) return imageUrl.toString();
+    }
+
+    // Course covers uploaded to Laravel's public disk are served below /storage.
+    const apiUrl = process.env.LARAVEL_API_URL?.trim();
+    if (!apiUrl || !imageUrl.pathname.startsWith("/storage/")) return null;
+    const apiOrigin = new URL(apiUrl);
+    const sameOrigin = imageUrl.origin === apiOrigin.origin;
+    const localAlias = isDevelopment
+      && localHosts.has(apiOrigin.hostname.toLowerCase())
+      && localHosts.has(imageUrl.hostname.toLowerCase())
+      && apiOrigin.port === imageUrl.port
+      && apiOrigin.protocol === imageUrl.protocol;
+
+    return sameOrigin || localAlias ? imageUrl.toString() : null;
   } catch {
     return null;
   }
@@ -730,6 +735,7 @@ export interface CourseDetails {
   title: string;
   shortDescription: string | null;
   description: string | null;
+  descriptionContentJson: TipTapDocument | null;
   prerequisites: string | null;
   targetAudience: string | null;
 
@@ -1071,6 +1077,12 @@ function normalizeCourseDetails(
       value.short_description
     ),
     description: getNullableString(value.description),
+    descriptionContentJson:
+      isRecord(value.description_content_json) &&
+      value.description_content_json.type === "doc" &&
+      Array.isArray(value.description_content_json.content)
+        ? value.description_content_json as unknown as TipTapDocument
+        : null,
     prerequisites: getNullableString(value.prerequisites),
     targetAudience: getNullableString(value.target_audience),
 

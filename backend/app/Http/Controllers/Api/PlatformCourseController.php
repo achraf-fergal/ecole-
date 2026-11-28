@@ -7,9 +7,14 @@ use App\Models\Center;
 use App\Models\Course;
 use App\Models\CourseModule;
 use App\Models\Lesson;
+use App\Services\CourseCoverImageService;
+use App\Services\CourseDescriptionDocumentValidator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Throwable;
 
 class PlatformCourseController extends Controller
 {
@@ -134,9 +139,13 @@ class PlatformCourseController extends Controller
     public function update(
         Request $request,
         Center $center,
-        string $courseSlug
+        string $courseSlug,
+        CourseCoverImageService $coverImages,
+        CourseDescriptionDocumentValidator $descriptionValidator
     ): JsonResponse {
         $course = $this->courseForCenter($center, $courseSlug);
+
+        $descriptionValidator->decodeRequestFields($request, ['description_content_json']);
 
         $validated = $request->validate([
             'title' => ['sometimes', 'required', 'string', 'max:255'],
@@ -151,6 +160,7 @@ class PlatformCourseController extends Controller
             ],
             'short_description' => ['sometimes', 'nullable', 'string', 'max:500'],
             'description' => ['sometimes', 'nullable', 'string', 'max:50000'],
+            'description_content_json' => ['sometimes', 'nullable', 'array'],
             'language_id' => [
                 'sometimes',
                 'required',
@@ -168,8 +178,29 @@ class PlatformCourseController extends Controller
             'duration_hours' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:65535'],
             'cover_image_url' => ['sometimes', 'nullable', 'string', 'max:2048', 'url:http,https'],
             'cover_image_alt' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'cover_image_file' => [
+                'sometimes', 'nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192',
+                'dimensions:min_width=640,min_height=360,max_width=8000,max_height=8000',
+            ],
             'status' => ['sometimes', 'required', Rule::in(['draft', 'published', 'archived'])],
         ]);
+
+        if (array_key_exists('description_content_json', $validated)) {
+            $validated['description_content_json'] = $descriptionValidator->validate(
+                $validated['description_content_json']
+            );
+        }
+
+        $storedCover = null;
+        if (($validated['cover_image_file'] ?? null) instanceof UploadedFile) {
+            $storedCover = $coverImages->store(
+                $validated['cover_image_file'],
+                (int) $center->id,
+                (int) $course->id
+            );
+            $validated['cover_image_url'] = $storedCover['url'];
+        }
+        unset($validated['cover_image_file']);
 
         if (array_key_exists('status', $validated)) {
             if ($validated['status'] === 'published') {
@@ -181,7 +212,17 @@ class PlatformCourseController extends Controller
             }
         }
 
-        $course->fill($validated)->save();
+        try {
+            DB::transaction(function () use ($course, $validated): void {
+                $course->fill($validated)->save();
+            });
+        } catch (Throwable $exception) {
+            if ($storedCover !== null) {
+                $coverImages->delete($storedCover['path']);
+            }
+
+            throw $exception;
+        }
 
         return response()->json([
             'data' => $this->coursePayload(
@@ -208,6 +249,7 @@ class PlatformCourseController extends Controller
             'slug' => $course->slug,
             'short_description' => $course->short_description,
             'description' => $course->description,
+            'description_content_json' => $course->description_content_json,
             'source_locale' => $course->source_locale,
             'study_format' => $course->study_format,
             'duration_hours' => $course->duration_hours,

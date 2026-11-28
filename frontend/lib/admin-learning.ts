@@ -850,6 +850,7 @@ export interface CurriculumCourseSummary {
   slug: string;
   short_description: string | null;
   description: string | null;
+  description_content_json?: TipTapDocument | null;
   prerequisites: string | null;
   target_audience: string | null;
   cover_image_url: string | null;
@@ -1138,11 +1139,12 @@ export async function getAdminCoursePreview(
 export async function updateAdminCourseSettings(
   centerSlug: string,
   courseSlug: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown> | FormData
 ): Promise<CurriculumCourseSummary> {
+  const isMultipart = payload instanceof FormData;
   const response = await authFetch(`${curriculumBase(centerSlug, courseSlug)}/settings`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
+    method: isMultipart ? "POST" : "PATCH",
+    body: isMultipart ? payload : JSON.stringify(payload),
   });
   return handleResponse<CurriculumCourseSummary>(response, "Failed to update course settings.");
 }

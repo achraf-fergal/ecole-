@@ -1229,6 +1229,7 @@ class LessonRevisionService
             'hardBreak',
             'codeBlock',
             'horizontalRule',
+            'image',
         ];
 
         $type = $node['type'] ?? null;
@@ -1357,6 +1358,7 @@ class LessonRevisionService
                 'code',
                 'highlight',
                 'link',
+                'textStyle',
             ];
             $markTypes = [];
 
@@ -1453,6 +1455,7 @@ class LessonRevisionService
             'orderedList',
             'codeBlock',
             'horizontalRule',
+            'image',
         ];
 
         return match ($parentType) {
@@ -1486,9 +1489,11 @@ class LessonRevisionService
         }
 
         $allowedAttributes = match ($type) {
-            'heading' => ['level'],
+            'paragraph' => ['textAlign'],
+            'heading' => ['level', 'textAlign'],
             'orderedList' => ['start', 'type'],
             'codeBlock' => ['language'],
+            'image' => ['src', 'alt', 'title', 'assetId', 'width', 'height', 'alignment', 'widthPercent', 'caption'],
             default => [],
         };
 
@@ -1512,6 +1517,15 @@ class LessonRevisionService
                     'Heading levels must be integers from 1 to 6.'
                 );
             }
+        }
+
+        if (
+            in_array($type, ['paragraph', 'heading'], true)
+            && array_key_exists('textAlign', $attributes)
+            && $attributes['textAlign'] !== null
+            && ! in_array($attributes['textAlign'], ['left', 'center', 'right', 'justify'], true)
+        ) {
+            $this->fail('content_json', 'Text alignment must use a supported value.');
         }
 
         if (
@@ -1558,6 +1572,38 @@ class LessonRevisionService
                 'Code block languages must be strings or null.'
             );
         }
+
+        if ($type === 'image') {
+            $src = $attributes['src'] ?? null;
+            $sourceUrl = is_string($src) ? parse_url($src) : false;
+            if (! is_string($src) || ! is_array($sourceUrl) || ! is_string($sourceUrl['host'] ?? null) || isset($sourceUrl['user']) || isset($sourceUrl['pass']) || ! in_array(strtolower((string) ($sourceUrl['scheme'] ?? '')), ['http', 'https'], true) || strlen($src) > 4096) {
+                $this->fail('content_json', 'Images must use an HTTP or HTTPS URL.');
+            }
+
+            foreach (['alt', 'title', 'caption'] as $textAttribute) {
+                if (array_key_exists($textAttribute, $attributes) && $attributes[$textAttribute] !== null && (! is_string($attributes[$textAttribute]) || mb_strlen($attributes[$textAttribute]) > 2000)) {
+                    $this->fail('content_json', 'Image text attributes must be plain text.');
+                }
+            }
+
+            if (array_key_exists('assetId', $attributes) && $attributes['assetId'] !== null && (! $this->isIntegerAttribute($attributes['assetId']) || $attributes['assetId'] < 1)) {
+                $this->fail('content_json', 'Image asset references must be positive integers.');
+            }
+
+            if (array_key_exists('alignment', $attributes) && $attributes['alignment'] !== null && ! in_array($attributes['alignment'], ['left', 'center', 'right', 'full'], true)) {
+                $this->fail('content_json', 'Image alignment must use a supported value.');
+            }
+
+            if (array_key_exists('widthPercent', $attributes) && $attributes['widthPercent'] !== null && (! $this->isIntegerAttribute($attributes['widthPercent']) || $attributes['widthPercent'] < 20 || $attributes['widthPercent'] > 100)) {
+                $this->fail('content_json', 'Image width must be between 20 and 100 percent.');
+            }
+
+            foreach (['width', 'height'] as $dimension) {
+                if (array_key_exists($dimension, $attributes) && $attributes[$dimension] !== null && (! $this->isIntegerAttribute($attributes[$dimension]) || $attributes[$dimension] < 50 || $attributes[$dimension] > 3000)) {
+                    $this->fail('content_json', 'Image dimensions must be from 50 to 3000 pixels.');
+                }
+            }
+        }
     }
 
     /**
@@ -1583,6 +1629,7 @@ class LessonRevisionService
         $allowedAttributes = match ($type) {
             'highlight' => ['color'],
             'link' => ['href', 'target', 'rel', 'class', 'title'],
+            'textStyle' => ['fontSize'],
             default => [],
         };
 
@@ -1620,6 +1667,24 @@ class LessonRevisionService
                     'Mark attributes must be strings or null.'
                 );
             }
+        }
+
+        if (
+            $type === 'textStyle'
+            && array_key_exists('fontSize', $attributes)
+            && $attributes['fontSize'] !== null
+            && ! in_array($attributes['fontSize'], ['14px', '16px', '18px', '20px', '24px', '28px'], true)
+        ) {
+            $this->fail('content_json', 'Font size must use a supported value.');
+        }
+
+        if (
+            $type === 'highlight'
+            && array_key_exists('color', $attributes)
+            && $attributes['color'] !== null
+            && (! is_string($attributes['color']) || preg_match('/^#[\da-f]{3,8}$/i', $attributes['color']) !== 1)
+        ) {
+            $this->fail('content_json', 'Highlight colors must use a hexadecimal value.');
         }
 
         if ($type === 'link') {

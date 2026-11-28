@@ -22,6 +22,8 @@ use App\Models\StudentProfile;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use PHPOpenSourceSaver\JWTAuth\JWTGuard;
 use Tests\TestCase;
 
@@ -387,6 +389,107 @@ class CurriculumManagementTest extends TestCase
 
         $this->assertSame(0, CourseOutcome::query()->where('course_id', $course->id)->where('locale', 'en')->count());
         $this->assertSame(2, CourseOutcome::query()->where('course_id', $course->id)->where('locale', 'fr')->count());
+    }
+
+    public function test_course_settings_save_a_validated_structured_description(): void
+    {
+        [$center, $admin, $course] = $this->createCenterAdminCourse();
+        $token = $this->tokenFor($admin);
+        $base = "/api/centers/{$center->slug}/admin/courses/{$course->slug}";
+        $document = [
+            'type' => 'doc',
+            'content' => [
+                [
+                    'type' => 'heading',
+                    'attrs' => ['level' => 2, 'textAlign' => 'center'],
+                    'content' => [['type' => 'text', 'text' => 'Course overview']],
+                ],
+                [
+                    'type' => 'paragraph',
+                    'content' => [[
+                        'type' => 'text',
+                        'text' => 'A formatted introduction.',
+                        'marks' => [['type' => 'textStyle', 'attrs' => ['fontSize' => '20px']]],
+                    ]],
+                ],
+                [
+                    'type' => 'bulletList',
+                    'content' => [[
+                        'type' => 'listItem',
+                        'content' => [[
+                            'type' => 'paragraph',
+                            'content' => [['type' => 'text', 'text' => 'First outcome']],
+                        ]],
+                    ]],
+                ],
+            ],
+        ];
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->patchJson("{$base}/settings", [
+                'description' => 'A formatted introduction.',
+                'description_content_json' => $document,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.description', 'A formatted introduction.')
+            ->assertJsonPath('data.description_content_json.content.0.attrs.textAlign', 'center')
+            ->assertJsonPath('data.description_content_json.content.1.content.0.marks.0.attrs.fontSize', '20px');
+
+        $this->assertSame($document, $course->fresh()->description_content_json);
+
+        $document['content'][0]['content'][0]['text'] = 'Unsupported image below';
+        $document['content'][] = [
+            'type' => 'image',
+            'attrs' => ['src' => 'javascript:alert(1)'],
+        ];
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->patchJson("{$base}/settings", ['description_content_json' => $document])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('description_content_json');
+    }
+
+    public function test_course_cover_upload_saves_public_image_and_rejects_invalid_mime_without_replacing_it(): void
+    {
+        Storage::fake('public');
+        [$center, $admin, $course] = $this->createCenterAdminCourse();
+        $token = $this->tokenFor($admin);
+        $base = "/api/centers/{$center->slug}/admin/courses/{$course->slug}";
+
+        $saved = $this->withHeader('Authorization', "Bearer {$token}")
+            ->post("{$base}/settings", [
+                '_method' => 'PATCH',
+                'cover_image_file' => UploadedFile::fake()->createWithContent(
+                    'course-cover.png',
+                    file_get_contents(base_path('tests/Fixtures/course-cover.png'))
+                ),
+                'cover_image_alt' => 'Students in a classroom',
+            ])
+            ->assertOk();
+
+        $coverUrl = $saved->json('data.cover_image_url');
+        $this->assertIsString($coverUrl);
+        $this->assertStringContainsString('/storage/courses/'.$center->id.'/'.$course->id.'/', $coverUrl);
+        $this->assertDatabaseHas('courses', [
+            'id' => $course->id,
+            'cover_image_url' => $coverUrl,
+            'cover_image_alt' => 'Students in a classroom',
+        ]);
+        $this->assertCount(1, Storage::disk('public')->allFiles("courses/{$center->id}/{$course->id}"));
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->post("{$base}/settings", [
+                '_method' => 'PATCH',
+                'cover_image_file' => UploadedFile::fake()->create('cover.svg', 128, 'image/svg+xml'),
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('cover_image_file');
+
+        $this->assertDatabaseHas('courses', [
+            'id' => $course->id,
+            'cover_image_url' => $coverUrl,
+        ]);
+        $this->assertCount(1, Storage::disk('public')->allFiles("courses/{$center->id}/{$course->id}"));
     }
 
     public function test_module_restore_does_not_restore_independently_archived_lesson(): void

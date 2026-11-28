@@ -22,6 +22,7 @@ import {
   type CurriculumResponse,
 } from "@/lib/admin-learning";
 import CurriculumBuilder from "./curriculum-builder";
+import CourseDescriptionEditor from "./course-description-editor";
 import {
   apiGetMe,
   type AuthUser,
@@ -43,6 +44,7 @@ interface CourseForm {
   slug: string;
   short_description: string;
   description: string;
+  description_content_json: TipTapDocument;
   prerequisites: string;
   target_audience: string;
   language_id: string;
@@ -61,7 +63,7 @@ interface CourseForm {
   outcomes: CurriculumCourseOutcome[];
 }
 
-type SettingsTab = "general" | "audience" | "pricing" | "seo";
+type SettingsTab = "general" | "content" | "audience" | "pricing" | "seo";
 type OutcomesLocale = "en" | "fr";
 type AdminUiLocale = "en" | "fr";
 
@@ -131,6 +133,17 @@ const COURSE_DETAILS_FR: Record<string, string> = {
   "Duration (hours)": "Durée (heures)",
   "Short description": "Description courte",
   "Course description": "Description du cours",
+  "Description & Cover": "Description et couverture",
+  "Choose cover image": "Choisir une image de couverture",
+  "Replace cover image": "Remplacer l'image de couverture",
+  "Remove cover image": "Supprimer l'image de couverture",
+  "Upload JPG, PNG or WebP (max 8 MB). The cover is uploaded when you save.": "Importez un fichier JPG, PNG ou WebP (8 Mo maximum). La couverture est importée à l'enregistrement.",
+  "Use an external image URL": "Utiliser une URL d'image externe",
+  "Select a JPG, PNG or WebP image no larger than 8 MB.": "Choisissez une image JPG, PNG ou WebP de 8 Mo maximum.",
+  "The selected image could not be previewed.": "Impossible d'afficher l'aperçu de l'image sélectionnée.",
+  "Image upload failed. Your saved cover image was kept.": "L'import de l'image a échoué. La couverture enregistrée a été conservée.",
+  "Course cover image": "Image de couverture du cours",
+  "Course description formatting": "Mise en forme de la description du cours",
   "Cover image URL": "URL de l'image de couverture",
   "Clear the field to remove the image.": "Videz le champ pour supprimer l'image.",
   "Cover image alt text": "Texte alternatif de l'image",
@@ -262,14 +275,19 @@ function toCourseForm(course: Partial<CurriculumCourseSummary> & {
   cover_image_alt: string | null;
   short_description: string | null;
   description: string | null;
+  description_content_json?: TipTapDocument | null;
   language: { id: number } | null;
   level: { id: number } | null;
 }): CourseForm {
+  const legacyDescription = course.description ?? "";
   return {
     title: course.title,
     slug: course.slug,
     short_description: course.short_description ?? "",
-    description: course.description ?? "",
+    description: legacyDescription,
+    description_content_json: course.description_content_json?.type === "doc"
+      ? course.description_content_json
+      : plainTextToDocument(legacyDescription),
     prerequisites: course.prerequisites ?? "",
     target_audience: course.target_audience ?? "",
     language_id: course.language ? String(course.language.id) : "",
@@ -295,12 +313,66 @@ function toCourseForm(course: Partial<CurriculumCourseSummary> & {
   };
 }
 
+function plainTextToDocument(value: string): TipTapDocument {
+  const paragraphs = value
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean)
+    .map((paragraph) => ({
+      type: "paragraph",
+      content: paragraph.split("\n").flatMap((line, index) => [
+        ...(index > 0 ? [{ type: "hardBreak" }] : []),
+        ...(line ? [{ type: "text", text: line }] : []),
+      ]),
+    }));
+
+  return {
+    type: "doc",
+    content: paragraphs.length > 0 ? paragraphs : [{ type: "paragraph" }],
+  };
+}
+
+function appendFormValue(formData: FormData, key: string, value: unknown): void {
+  if (value === null || value === undefined) {
+    formData.append(key, "");
+    return;
+  }
+  if (key === "description_content_json" && typeof value === "object") {
+    formData.append(key, JSON.stringify(value));
+    return;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      formData.append(key, "[]");
+      return;
+    }
+    value.forEach((item, index) => appendFormValue(formData, `${key}[${index}]`, item));
+    return;
+  }
+  if (typeof value === "object") {
+    Object.entries(value).forEach(([childKey, childValue]) => {
+      appendFormValue(formData, `${key}[${childKey}]`, childValue);
+    });
+    return;
+  }
+  formData.append(key, typeof value === "boolean" ? (value ? "1" : "0") : String(value));
+}
+
+function courseSettingsFormData(payload: Record<string, unknown>, cover: File): FormData {
+  const data = new FormData();
+  data.append("_method", "PATCH");
+  Object.entries(payload).forEach(([key, value]) => appendFormValue(data, key, value));
+  data.set("cover_image_file", cover);
+  return data;
+}
+
 function safePublicImageUrl(value: string | null | undefined): string | null {
   if (!value?.trim()) return null;
 
   try {
     const url = new URL(value.trim());
-    if (url.protocol !== "https:" || url.username || url.password) return null;
+    const isLocalHttp = url.protocol === "http:" && ["localhost", "127.0.0.1", "::1"].includes(url.hostname);
+    if ((url.protocol !== "https:" && !isLocalHttp) || url.username || url.password) return null;
     return url.toString();
   } catch {
     return null;
@@ -309,31 +381,34 @@ function safePublicImageUrl(value: string | null | undefined): string | null {
 
 function CourseCover({
   src,
+  localPreviewSrc,
   alt,
   title,
   locale,
 }: {
   src: string | null | undefined;
+  localPreviewSrc?: string | null;
   alt: string;
   title: string;
   locale: AdminUiLocale;
 }) {
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const safeSrc = safePublicImageUrl(src);
-  const showImage = safeSrc !== null && failedSource !== safeSrc;
+  const imageSrc = localPreviewSrc ?? safeSrc;
+  const showImage = imageSrc !== null && imageSrc !== undefined && failedSource !== imageSrc;
 
   return (
-    <div className="relative aspect-[16/10] overflow-hidden rounded-2xl border border-slate-200 bg-gradient-to-br from-[#e7f2f4] to-[#e7edf3] sm:aspect-[4/3]">
+    <div className="relative aspect-video overflow-hidden rounded-2xl border border-slate-200 bg-gradient-to-br from-[#e7f2f4] to-[#e7edf3]">
       {showImage ? (
         // Course covers are public URLs; lesson asset previews use the protected asset viewer below.
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={safeSrc}
+          src={imageSrc}
           alt={alt || title}
           loading="eager"
           fetchPriority="high"
-          onError={() => setFailedSource(safeSrc)}
-          className="h-full w-full object-cover"
+          onError={() => setFailedSource(imageSrc)}
+          className="h-full w-full object-cover object-center"
         />
       ) : (
         <div className="flex h-full flex-col items-center justify-center gap-2 px-5 text-center text-[#0e8988]">
@@ -474,6 +549,9 @@ export default function CourseDetailsClient({
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [outcomesLocale, setOutcomesLocale] = useState<OutcomesLocale>("en");
   const [form, setForm] = useState<CourseForm | null>(null);
+  const [coverImageFile, setCoverImageFile] = useState<File | null>(null);
+  const [coverImagePreviewUrl, setCoverImagePreviewUrl] = useState<string | null>(null);
+  const [coverImageError, setCoverImageError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [isChangingStatus, setIsChangingStatus] = useState(false);
@@ -507,7 +585,18 @@ export default function CourseDetailsClient({
     () => (activeCourse ? toCourseForm(activeCourse) : null),
     [activeCourse]
   );
-  const isDirty = Boolean(form && savedForm && JSON.stringify(form) !== JSON.stringify(savedForm));
+  const isDirty = Boolean(coverImageFile) || Boolean(form && savedForm && JSON.stringify(form) !== JSON.stringify(savedForm));
+
+  useEffect(() => {
+    if (!coverImageFile) {
+      setCoverImagePreviewUrl(null);
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(coverImageFile);
+    setCoverImagePreviewUrl(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [coverImageFile]);
 
   useEffect(() => {
     let active = true;
@@ -544,6 +633,8 @@ export default function CourseDetailsClient({
     setOpenPreviews({});
     setIsEditing(false);
     setFieldErrors({});
+    setCoverImageFile(null);
+    setCoverImageError("");
     setForm(null);
 
     const loadPlatformDetails = user.is_platform_admin
@@ -626,12 +717,32 @@ export default function CourseDetailsClient({
     setSaveMessage("");
   }
 
+  function handleCoverFileChange(file: File | null) {
+    setCoverImageError("");
+    setFieldErrors((current) => ({ ...current, cover_image_file: [] }));
+    if (!file) {
+      setCoverImageFile(null);
+      return;
+    }
+
+    if (!(["image/jpeg", "image/png", "image/webp"].includes(file.type)) || file.size > 8 * 1024 * 1024) {
+      setCoverImageFile(null);
+      setCoverImageError("Select a JPG, PNG or WebP image no larger than 8 MB.");
+      return;
+    }
+
+    setCoverImageFile(file);
+    setSaveMessage("");
+    setPageError("");
+  }
+
   function formPayload(nextForm: CourseForm, selectedOutcomesLocale: OutcomesLocale): Record<string, unknown> {
     return {
       title: nextForm.title.trim(),
       slug: nextForm.slug.trim(),
       short_description: nextForm.short_description.trim() || null,
       description: nextForm.description.trim() || null,
+      description_content_json: nextForm.description_content_json,
       prerequisites: nextForm.prerequisites.trim() || null,
       target_audience: nextForm.target_audience.trim() || null,
       language_id: Number(nextForm.language_id),
@@ -696,16 +807,42 @@ export default function CourseDetailsClient({
     setFieldErrors({});
     setSaveMessage("");
 
+    let updated: CurriculumCourseSummary;
     try {
-      const updated = await updateAdminCourseSettings(
+      const payload = formPayload(form, outcomesLocale);
+      const requestBody = coverImageFile
+        ? courseSettingsFormData(payload, coverImageFile)
+        : payload;
+      updated = await updateAdminCourseSettings(
         centerSlug,
         activeCourse.slug,
-        formPayload(form, outcomesLocale)
+        requestBody
       );
-      setCurriculum((current) => current ? { ...current, course: updated } : current);
-      setForm(toCourseForm(updated));
-      setIsEditing(false);
-      setSaveMessage("Course settings saved.");
+    } catch (error: unknown) {
+      if (error instanceof AdminLearningApiError) {
+        setPageError(courseDetailsText(error.message, uiLocale));
+        setFieldErrors(error.errors ?? {});
+        if (error.errors?.cover_image_file?.length) {
+          setCoverImageError(error.errors.cover_image_file[0]);
+        }
+      } else {
+        setPageError(error instanceof Error
+          ? courseDetailsText(error.message, uiLocale)
+          : t("Unable to save course changes."));
+      }
+      setIsSaving(false);
+      return;
+    }
+
+    setCurriculum((current) => current ? { ...current, course: updated } : current);
+    setForm(toCourseForm(updated));
+    setCoverImageFile(null);
+    setCoverImageError("");
+    setIsEditing(false);
+    setSaveMessage("Course settings saved.");
+    setIsSaving(false);
+
+    try {
       const revalidation = await triggerCourseRevalidation(centerSlug, updated.slug, {
         oldSlug: activeCourse.slug === updated.slug ? undefined : activeCourse.slug,
         invalidateListing:
@@ -714,18 +851,12 @@ export default function CourseDetailsClient({
           courseAffectsCatalog(activeCourse, updated),
       });
       setRevalidationWarning(revalidation.ok ? "" : revalidation.message);
-      if (updated.slug !== courseSlug) {
-        router.replace(`/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(updated.slug)}`);
-      }
     } catch (error: unknown) {
-      if (error instanceof AdminLearningApiError) {
-        setPageError(courseDetailsText(error.message, uiLocale));
-        setFieldErrors(error.errors ?? {});
-      } else {
-        setPageError(error instanceof Error ? error.message : t("Unable to save course changes."));
-      }
-    } finally {
-      setIsSaving(false);
+      setRevalidationWarning(error instanceof Error ? error.message : t("Unable to refresh the public course cache."));
+    }
+
+    if (updated.slug !== courseSlug) {
+      router.replace(`/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(updated.slug)}`);
     }
   }
 
@@ -885,6 +1016,7 @@ export default function CourseDetailsClient({
             <section className="grid gap-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6 lg:grid-cols-[minmax(230px,0.72fr)_minmax(0,1.6fr)] lg:items-center">
               <CourseCover
                 src={isEditing && form ? form.cover_image_url : course.cover_image_url}
+                localPreviewSrc={isEditing && form ? coverImagePreviewUrl : null}
                 alt={isEditing && form ? form.cover_image_alt : course.cover_image_alt ?? course.title}
                 title={course.title}
                 locale={uiLocale}
@@ -909,7 +1041,7 @@ export default function CourseDetailsClient({
                 </div>
                 <div className="mt-5 flex flex-wrap gap-2">
                   {!isEditing ? (
-                    <button type="button" onClick={() => { setForm(toCourseForm(course)); setIsEditing(true); setPageError(""); }} className="inline-flex min-h-10 items-center rounded-xl bg-[#092443] px-4 text-xs font-extrabold text-white hover:bg-[#123b64]">{t("Edit Course")}</button>
+                    <button type="button" onClick={() => { setForm(toCourseForm(course)); setCoverImageFile(null); setCoverImageError(""); setIsEditing(true); setPageError(""); }} className="inline-flex min-h-10 items-center rounded-xl bg-[#092443] px-4 text-xs font-extrabold text-white hover:bg-[#123b64]">{t("Edit Course")}</button>
                   ) : (
                     <a href="#course-edit" className="inline-flex min-h-10 items-center rounded-xl bg-[#092443] px-4 text-xs font-extrabold text-white">{t("Editing Course")}</a>
                   )}
@@ -953,6 +1085,7 @@ export default function CourseDetailsClient({
                   {(
                     [
                       ["general", t("General Info")],
+                      ["content", t("Description & Cover")],
                       ["audience", t("Objectives & Audience")],
                       ["pricing", t("Pricing & Visibility")],
                       ["seo", t("SEO Metadata")],
@@ -1025,23 +1158,109 @@ export default function CourseDetailsClient({
                       <textarea id="course-short-description" value={form.short_description} onChange={(event) => updateField("short_description", event.target.value)} rows={2} maxLength={500} aria-invalid={Boolean(fieldErrors.short_description?.length)} aria-describedby={fieldErrors.short_description?.length ? "course-short-description-error" : undefined} className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-teal-500 aria-[invalid=true]:border-red-400" />
                       <FieldError id="course-short-description-error" message={fieldErrors.short_description?.[0]} locale={uiLocale} />
                     </div>
-                    <div className="md:col-span-2">
-                      <label htmlFor="course-description" className="text-xs font-bold text-slate-700">{t("Course description")}</label>
-                      <textarea id="course-description" value={form.description} onChange={(event) => updateField("description", event.target.value)} rows={5} maxLength={50000} aria-invalid={Boolean(fieldErrors.description?.length)} aria-describedby={fieldErrors.description?.length ? "course-description-error" : undefined} className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm leading-6 outline-none focus:border-teal-500 aria-[invalid=true]:border-red-400" />
-                      <FieldError id="course-description-error" message={fieldErrors.description?.[0]} locale={uiLocale} />
-                    </div>
-                    <div>
-                      <label htmlFor="course-cover-url" className="text-xs font-bold text-slate-700">{t("Cover image URL")}</label>
-                      <input id="course-cover-url" type="url" value={form.cover_image_url} onChange={(event) => updateField("cover_image_url", event.target.value)} placeholder="https://…" aria-invalid={Boolean(fieldErrors.cover_image_url?.length)} aria-describedby={fieldErrors.cover_image_url?.length ? "course-cover-url-error" : "course-cover-url-help"} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-teal-500 aria-[invalid=true]:border-red-400" />
-                      <p id="course-cover-url-help" className="mt-1 text-[10px] text-slate-500">{t("Clear the field to remove the image.")}</p>
-                      <FieldError id="course-cover-url-error" message={fieldErrors.cover_image_url?.[0]} locale={uiLocale} />
-                    </div>
-                    <div>
-                      <label htmlFor="course-cover-alt" className="text-xs font-bold text-slate-700">{t("Cover image alt text")}</label>
-                      <input id="course-cover-alt" value={form.cover_image_alt} onChange={(event) => updateField("cover_image_alt", event.target.value)} maxLength={255} aria-invalid={Boolean(fieldErrors.cover_image_alt?.length)} aria-describedby={fieldErrors.cover_image_alt?.length ? "course-cover-alt-error" : undefined} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-teal-500 aria-[invalid=true]:border-red-400" />
-                      <FieldError id="course-cover-alt-error" message={fieldErrors.cover_image_alt?.[0]} locale={uiLocale} />
-                    </div>
                   </div>
+                  )}
+
+                  {settingsTab === "content" && (
+                    <div className="space-y-6">
+                      <section aria-labelledby="course-description-label" className="space-y-2">
+                        <div>
+                          <h3 id="course-description-label" className="text-sm font-bold text-slate-800">{t("Course description")}</h3>
+                          <p className="mt-1 text-xs leading-5 text-slate-500">{t("Course description formatting")}</p>
+                        </div>
+                        <CourseDescriptionEditor
+                          document={form.description_content_json}
+                          locale={uiLocale}
+                          disabled={isSaving}
+                          onChange={(document, plainTextValue) => {
+                            setForm((current) => current ? {
+                              ...current,
+                              description_content_json: document,
+                              description: plainTextValue,
+                            } : current);
+                            setFieldErrors((current) => ({
+                              ...current,
+                              description: [],
+                              description_content_json: [],
+                            }));
+                            setPageError("");
+                            setSaveMessage("");
+                          }}
+                        />
+                        <FieldError id="course-description-error" message={fieldErrors.description_content_json?.[0] ?? fieldErrors.description?.[0]} locale={uiLocale} />
+                      </section>
+
+                      <section aria-labelledby="course-cover-heading" className="grid gap-5 border-t border-slate-100 pt-5 lg:grid-cols-[minmax(260px,0.85fr)_minmax(0,1.15fr)]">
+                        <div>
+                          <h3 id="course-cover-heading" className="text-sm font-bold text-slate-800">{t("Course cover image")}</h3>
+                          <div className="mt-3">
+                            <CourseCover
+                              src={form.cover_image_url}
+                              localPreviewSrc={coverImagePreviewUrl}
+                              alt={form.cover_image_alt}
+                              title={form.title}
+                              locale={uiLocale}
+                            />
+                          </div>
+                          <p className="mt-2 text-xs leading-5 text-slate-500">{t("Upload JPG, PNG or WebP (max 8 MB). The cover is uploaded when you save.")}</p>
+                          <label htmlFor="course-cover-file" className="mt-3 inline-flex min-h-10 cursor-pointer items-center justify-center rounded-xl bg-[#092443] px-4 text-xs font-bold text-white hover:bg-[#123b64]">
+                            {form.cover_image_url || coverImageFile ? t("Replace cover image") : t("Choose cover image")}
+                          </label>
+                          <input
+                            id="course-cover-file"
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            disabled={isSaving}
+                            onChange={(event) => handleCoverFileChange(event.target.files?.[0] ?? null)}
+                            className="sr-only"
+                          />
+                          {(form.cover_image_url || coverImageFile) && (
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={() => {
+                                setCoverImageFile(null);
+                                setCoverImageError("");
+                                updateField("cover_image_url", "");
+                              }}
+                              className="ms-2 min-h-10 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                            >
+                              {t("Remove cover image")}
+                            </button>
+                          )}
+                          <FieldError id="course-cover-file-error" message={coverImageError || fieldErrors.cover_image_file?.[0]} locale={uiLocale} />
+                        </div>
+
+                        <div className="space-y-4">
+                          <div>
+                            <label htmlFor="course-cover-alt" className="text-xs font-bold text-slate-700">{t("Cover image alt text")}</label>
+                            <input id="course-cover-alt" value={form.cover_image_alt} onChange={(event) => updateField("cover_image_alt", event.target.value)} maxLength={255} aria-invalid={Boolean(fieldErrors.cover_image_alt?.length)} aria-describedby={fieldErrors.cover_image_alt?.length ? "course-cover-alt-error" : undefined} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-teal-500 aria-[invalid=true]:border-red-400" />
+                            <FieldError id="course-cover-alt-error" message={fieldErrors.cover_image_alt?.[0]} locale={uiLocale} />
+                          </div>
+                          <details className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                            <summary className="cursor-pointer text-xs font-semibold text-slate-700">{t("Use an external image URL")}</summary>
+                            <div className="mt-3">
+                              <label htmlFor="course-cover-url" className="text-xs font-bold text-slate-700">{t("Cover image URL")}</label>
+                              <input
+                                id="course-cover-url"
+                                type="url"
+                                value={form.cover_image_url}
+                                onChange={(event) => {
+                                  setCoverImageFile(null);
+                                  updateField("cover_image_url", event.target.value);
+                                }}
+                                placeholder="https://…"
+                                aria-invalid={Boolean(fieldErrors.cover_image_url?.length)}
+                                aria-describedby={fieldErrors.cover_image_url?.length ? "course-cover-url-error" : "course-cover-url-help"}
+                                className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500 aria-[invalid=true]:border-red-400"
+                              />
+                              <p id="course-cover-url-help" className="mt-1 text-[10px] text-slate-500">{t("Clear the field to remove the image.")}</p>
+                              <FieldError id="course-cover-url-error" message={fieldErrors.cover_image_url?.[0]} locale={uiLocale} />
+                            </div>
+                          </details>
+                        </div>
+                      </section>
+                    </div>
                   )}
 
                   {settingsTab === "audience" && (
@@ -1179,7 +1398,7 @@ export default function CourseDetailsClient({
                   )}
 
                   <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
-                    <button type="button" disabled={isSaving} onClick={() => { setForm(toCourseForm(course)); setIsEditing(false); setFieldErrors({}); setPageError(""); }} className="min-h-10 rounded-xl border border-slate-200 px-4 text-xs font-bold text-slate-700 disabled:opacity-50">{t("Cancel")}</button>
+                    <button type="button" disabled={isSaving} onClick={() => { setForm(toCourseForm(course)); setCoverImageFile(null); setCoverImageError(""); setIsEditing(false); setFieldErrors({}); setPageError(""); }} className="min-h-10 rounded-xl border border-slate-200 px-4 text-xs font-bold text-slate-700 disabled:opacity-50">{t("Cancel")}</button>
                     <button type="submit" disabled={isSaving || !isDirty} className="min-h-10 rounded-xl bg-[#0e8988] px-5 text-xs font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50">{isSaving ? t("Saving…") : t("Save Changes")}</button>
                   </div>
                 </form>

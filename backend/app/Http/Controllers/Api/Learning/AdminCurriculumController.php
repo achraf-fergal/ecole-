@@ -11,12 +11,16 @@ use App\Models\Lesson;
 use App\Models\LessonAsset;
 use App\Models\LessonBlock;
 use App\Models\User;
+use App\Services\CourseCoverImageService;
+use App\Services\CourseDescriptionDocumentValidator;
 use App\Services\Learning\AdminCurriculumService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class AdminCurriculumController extends Controller
 {
@@ -137,6 +141,7 @@ class AdminCurriculumController extends Controller
                     'slug' => $course->slug,
                     'short_description' => $course->short_description,
                     'description' => $course->description,
+                    'description_content_json' => $course->description_content_json,
                     'prerequisites' => $course->prerequisites,
                     'target_audience' => $course->target_audience,
                     'cover_image_url' => $course->cover_image_url,
@@ -630,11 +635,19 @@ class AdminCurriculumController extends Controller
         ])->header('Cache-Control', 'no-store, private');
     }
 
-    public function updateCourseSettings(Request $request): JsonResponse
-    {
+    public function updateCourseSettings(
+        Request $request,
+        CourseCoverImageService $coverImages,
+        CourseDescriptionDocumentValidator $descriptionValidator
+    ): JsonResponse {
         [$center, $course] = $this->resolveCourseContext($request);
 
         $supportedLocales = ['en', 'fr'];
+
+        $descriptionValidator->decodeRequestFields(
+            $request,
+            ['description_content_json', 'outcomes']
+        );
 
         $validated = $request->validate([
             'title' => ['sometimes', 'required', 'string', 'max:255'],
@@ -649,6 +662,7 @@ class AdminCurriculumController extends Controller
             ],
             'short_description' => ['sometimes', 'nullable', 'string', 'max:500'],
             'description' => ['sometimes', 'nullable', 'string', 'max:50000'],
+            'description_content_json' => ['sometimes', 'nullable', 'array'],
             'prerequisites' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'target_audience' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'language_id' => [
@@ -668,6 +682,10 @@ class AdminCurriculumController extends Controller
             'duration_hours' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:65535'],
             'cover_image_url' => ['sometimes', 'nullable', 'string', 'max:2048', 'url:http,https'],
             'cover_image_alt' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'cover_image_file' => [
+                'sometimes', 'nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'max:8192',
+                'dimensions:min_width=640,min_height=360,max_width=8000,max_height=8000',
+            ],
             'pricing_mode' => ['sometimes', 'required', Rule::in([
                 Course::PRICING_FIXED,
                 Course::PRICING_FROM,
@@ -686,6 +704,12 @@ class AdminCurriculumController extends Controller
             'outcomes.*.content' => ['required_with:outcomes', 'string', 'max:500'],
             'outcomes.*.is_highlight' => ['sometimes', 'boolean'],
         ]);
+
+        if (array_key_exists('description_content_json', $validated)) {
+            $validated['description_content_json'] = $descriptionValidator->validate(
+                $validated['description_content_json']
+            );
+        }
 
         $validated = $this->applyPricingRules($course, $validated);
 
@@ -711,66 +735,85 @@ class AdminCurriculumController extends Controller
             }
         }
 
-        DB::transaction(function () use ($center, $course, $validated): void {
-            $courseData = $validated;
-            unset($courseData['outcomes'], $courseData['outcomes_locale']);
+        $storedCover = null;
+        if (($validated['cover_image_file'] ?? null) instanceof UploadedFile) {
+            $storedCover = $coverImages->store(
+                $validated['cover_image_file'],
+                (int) $center->id,
+                (int) $course->id
+            );
+            $validated['cover_image_url'] = $storedCover['url'];
+        }
+        unset($validated['cover_image_file']);
 
-            $course->fill($courseData)->save();
+        try {
+            DB::transaction(function () use ($center, $course, $validated): void {
+                $courseData = $validated;
+                unset($courseData['outcomes'], $courseData['outcomes_locale']);
 
-            if (array_key_exists('outcomes', $validated)) {
-                $targetLocale = (string) $validated['outcomes_locale'];
-                $existingForLocale = CourseOutcome::query()
-                    ->where('center_id', $center->id)
-                    ->where('course_id', $course->id)
-                    ->where('locale', $targetLocale)
-                    ->lockForUpdate()
-                    ->get()
-                    ->keyBy('id');
+                $course->fill($courseData)->save();
 
-                $keptIds = [];
-                $sortOrder = 0;
+                if (array_key_exists('outcomes', $validated)) {
+                    $targetLocale = (string) $validated['outcomes_locale'];
+                    $existingForLocale = CourseOutcome::query()
+                        ->where('center_id', $center->id)
+                        ->where('course_id', $course->id)
+                        ->where('locale', $targetLocale)
+                        ->lockForUpdate()
+                        ->get()
+                        ->keyBy('id');
 
-                foreach ($validated['outcomes'] as $item) {
-                    $text = trim((string) ($item['content'] ?? ''));
-                    if ($text === '') {
-                        continue;
+                    $keptIds = [];
+                    $sortOrder = 0;
+
+                    foreach ($validated['outcomes'] as $item) {
+                        $text = trim((string) ($item['content'] ?? ''));
+                        if ($text === '') {
+                            continue;
+                        }
+                        $isHighlight = (bool) ($item['is_highlight'] ?? false);
+                        $outcomeId = isset($item['id']) ? (int) $item['id'] : null;
+
+                        if ($outcomeId !== null && $existingForLocale->has($outcomeId)) {
+                            $existing = $existingForLocale->get($outcomeId);
+                            $existing->update([
+                                'content' => $text,
+                                'is_highlight' => $isHighlight,
+                                'sort_order' => $sortOrder,
+                            ]);
+                            $keptIds[] = $outcomeId;
+                        } else {
+                            $created = CourseOutcome::query()->create([
+                                'center_id' => $center->id,
+                                'course_id' => $course->id,
+                                'locale' => $targetLocale,
+                                'content' => $text,
+                                'is_highlight' => $isHighlight,
+                                'sort_order' => $sortOrder,
+                                'status' => 'published',
+                                'published_at' => now(),
+                            ]);
+                            $keptIds[] = $created->id;
+                        }
+                        $sortOrder++;
                     }
-                    $isHighlight = (bool) ($item['is_highlight'] ?? false);
-                    $outcomeId = isset($item['id']) ? (int) $item['id'] : null;
 
-                    if ($outcomeId !== null && $existingForLocale->has($outcomeId)) {
-                        $existing = $existingForLocale->get($outcomeId);
-                        $existing->update([
-                            'content' => $text,
-                            'is_highlight' => $isHighlight,
-                            'sort_order' => $sortOrder,
-                        ]);
-                        $keptIds[] = $outcomeId;
-                    } else {
-                        $created = CourseOutcome::query()->create([
-                            'center_id' => $center->id,
-                            'course_id' => $course->id,
-                            'locale' => $targetLocale,
-                            'content' => $text,
-                            'is_highlight' => $isHighlight,
-                            'sort_order' => $sortOrder,
-                            'status' => 'published',
-                            'published_at' => now(),
-                        ]);
-                        $keptIds[] = $created->id;
-                    }
-                    $sortOrder++;
+                    // Delete only outcomes removed by the user in this exact locale
+                    CourseOutcome::query()
+                        ->where('center_id', $center->id)
+                        ->where('course_id', $course->id)
+                        ->where('locale', $targetLocale)
+                        ->whereNotIn('id', $keptIds)
+                        ->delete();
                 }
-
-                // Delete only outcomes removed by the user in this exact locale
-                CourseOutcome::query()
-                    ->where('center_id', $center->id)
-                    ->where('course_id', $course->id)
-                    ->where('locale', $targetLocale)
-                    ->whereNotIn('id', $keptIds)
-                    ->delete();
+            });
+        } catch (Throwable $exception) {
+            if ($storedCover !== null) {
+                $coverImages->delete($storedCover['path']);
             }
-        });
+
+            throw $exception;
+        }
 
         return response()->json([
             'data' => $this->courseSettingsPayload($center, $course),
@@ -910,6 +953,7 @@ class AdminCurriculumController extends Controller
             'slug' => $fresh->slug,
             'short_description' => $fresh->short_description,
             'description' => $fresh->description,
+            'description_content_json' => $fresh->description_content_json,
             'prerequisites' => $fresh->prerequisites,
             'target_audience' => $fresh->target_audience,
             'cover_image_url' => $fresh->cover_image_url,

@@ -32,6 +32,7 @@ class Course extends Model
 
         'short_description',
         'description',
+        'description_content_json',
         'prerequisites',
         'target_audience',
 
@@ -60,6 +61,7 @@ class Course extends Model
     {
         return [
             'price' => 'decimal:2',
+            'description_content_json' => 'array',
             'duration_hours' => 'integer',
             'sort_order' => 'integer',
             'is_curriculum_public' => 'boolean',

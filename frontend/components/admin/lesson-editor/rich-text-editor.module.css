@@ -67,6 +67,22 @@
   list-style: decimal;
 }
 
+.surface .proseMirror ul ul {
+  list-style: circle;
+}
+
+.surface .proseMirror ul ul ul {
+  list-style: square;
+}
+
+.surface .proseMirror ol ol {
+  list-style: lower-alpha;
+}
+
+.surface .proseMirror ol ol ol {
+  list-style: lower-roman;
+}
+
 .surface .proseMirror li > p {
   margin: 0.2rem 0;
 }
@@ -127,6 +143,44 @@
 .surface .proseMirror img.ProseMirror-selectednode {
   outline: 2px solid #0e8988;
   outline-offset: 2px;
+}
+
+.surface .proseMirror :global(.rt-image-node) {
+  position: relative;
+  max-width: 100%;
+}
+
+.surface .proseMirror :global(.rt-image-node img) {
+  width: 100%;
+  margin: 0;
+}
+
+.surface .proseMirror :global(.rt-image-node img.rt-image-selected) {
+  outline: 2px solid #0e8988;
+  outline-offset: 2px;
+}
+
+.surface .proseMirror :global(.rt-image-caption) {
+  margin-block-start: 0.5rem;
+  color: #64748b;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.surface .proseMirror :global(.rt-image-resize-handle) {
+  position: absolute;
+  inset-inline-end: -0.4rem;
+  inset-block-end: -0.4rem;
+  z-index: 1;
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid white;
+  border-radius: 9999px;
+  background: #0e8988;
+  box-shadow: 0 0 0 1px #0e8988;
+  cursor: nwse-resize;
+  touch-action: none;
 }
 
 .surface .proseMirror p.is-editor-empty:first-child::before {

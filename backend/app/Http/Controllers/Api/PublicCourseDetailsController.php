@@ -180,6 +180,10 @@ class PublicCourseDetailsController extends Controller
 
                 'description' => $content->description,
 
+                'description_content_json' => $translation === null
+                    ? $course->description_content_json
+                    : null,
+
                 'prerequisites' => $content->prerequisites,
 
                 'target_audience' => $content->target_audience,

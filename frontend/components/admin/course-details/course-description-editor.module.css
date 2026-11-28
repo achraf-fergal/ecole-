@@ -1,0 +1,160 @@
+.editorSurface,
+.previewSurface {
+  color: #334155;
+  font-size: 1rem;
+  line-height: 2;
+  overflow-wrap: anywhere;
+}
+
+.editorSurface :global(.ProseMirror) {
+  min-height: 14rem;
+  outline: none;
+}
+
+.editorSurface :global(.ProseMirror > * + *) {
+  margin-block-start: 0.9rem;
+}
+
+.editorSurface :global(.ProseMirror h2),
+.editorSurface :global(.ProseMirror h3),
+.editorSurface :global(.ProseMirror h4) {
+  color: #102b4c;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.editorSurface :global(.ProseMirror h2) {
+  font-size: 1.55rem;
+}
+
+.editorSurface :global(.ProseMirror h3) {
+  font-size: 1.3rem;
+}
+
+.editorSurface :global(.ProseMirror h4) {
+  font-size: 1.1rem;
+}
+
+.editorSurface :global(.ProseMirror ul),
+.editorSurface :global(.ProseMirror ol),
+.previewSurface :global(ul),
+.previewSurface :global(ol) {
+  padding-inline-start: 1.5rem;
+}
+
+.editorSurface :global(.ProseMirror ul),
+.previewSurface :global(ul) {
+  list-style: disc;
+}
+
+.editorSurface :global(.ProseMirror ol),
+.previewSurface :global(ol) {
+  list-style: decimal;
+}
+
+.editorSurface :global(.ProseMirror ul ul),
+.previewSurface :global(ul ul) {
+  list-style: circle;
+}
+
+.editorSurface :global(.ProseMirror ul ul ul),
+.previewSurface :global(ul ul ul) {
+  list-style: square;
+}
+
+.editorSurface :global(.ProseMirror ol ol),
+.previewSurface :global(ol ol) {
+  list-style: lower-alpha;
+}
+
+.editorSurface :global(.ProseMirror ol ol ol),
+.previewSurface :global(ol ol ol) {
+  list-style: lower-roman;
+}
+
+.editorSurface :global(.ProseMirror li > p) {
+  margin-block: 0.2rem;
+}
+
+.editorSurface :global(.ProseMirror blockquote) {
+  border-inline-start: 3px solid #0e8988;
+  padding-inline-start: 1rem;
+  color: #475569;
+}
+
+.editorSurface :global(.ProseMirror a),
+.previewSurface :global(a) {
+  color: #087b83;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.editorSurface :global(.ProseMirror mark) {
+  border-radius: 0.15rem;
+  padding-inline: 0.08rem;
+}
+
+.editorSurface :global(.ProseMirror hr) {
+  border: 0;
+  border-block-start: 1px solid #cbd5e1;
+}
+
+.editorSurface :global(.ProseMirror .rt-image-node) {
+  position: relative;
+  max-width: 100%;
+}
+
+.editorSurface :global(.ProseMirror .rt-image-node img) {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: 35rem;
+  height: auto;
+  margin: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.75rem;
+  object-fit: contain;
+}
+
+.editorSurface :global(.rt-image-caption),
+.previewSurface :global(figure figcaption) {
+  margin-block-start: 0.5rem;
+  color: #64748b;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.editorSurface :global(.rt-image-resize-handle) {
+  position: absolute;
+  inset-inline-end: -0.4rem;
+  inset-block-end: -0.4rem;
+  z-index: 1;
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid white;
+  border-radius: 9999px;
+  background: #0e8988;
+  box-shadow: 0 0 0 1px #0e8988;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.editorSurface :global(.ProseMirror p.is-editor-empty:first-child::before) {
+  float: inline-start;
+  height: 0;
+  color: #94a3b8;
+  content: "Write the course description…";
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .editorSurface,
+  .previewSurface {
+    font-size: 1rem;
+  }
+
+  .editorSurface :global(.ProseMirror) {
+    min-height: 12rem;
+  }
+}

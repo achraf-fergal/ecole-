@@ -329,6 +329,7 @@ export interface PlatformCourseMetadata {
   slug: string;
   short_description: string | null;
   description: string | null;
+  description_content_json?: import("@/lib/learning").TipTapDocument | null;
   source_locale: string;
   study_format: "online" | "in_person" | "hybrid";
   duration_hours: number | null;
@@ -377,6 +378,7 @@ export interface PlatformCourseUpdatePayload {
   slug?: string;
   short_description?: string | null;
   description?: string | null;
+  description_content_json?: import("@/lib/learning").TipTapDocument | null;
   language_id?: number;
   level_id?: number;
   source_locale?: string;

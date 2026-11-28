@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import CourseRegistrationForm from "@/components/courses/details/course-registration-form";
 import CourseCurriculum from "@/components/courses/details/course-curriculum";
+import { RichTextContent } from "@/components/learning/lesson-text-block";
 
 import type {
   CourseDetails,
@@ -1219,7 +1220,7 @@ export default function CourseDetailsView({
           {/* Main Course Content */}
           <div className="order-2 min-w-0 space-y-12 lg:order-1">
 
-            {course.description && (
+            {(course.descriptionContentJson || course.description) && (
               <section aria-labelledby="about-course-heading">
                 <SectionHeading
                   id="about-course-heading"
@@ -1228,9 +1229,19 @@ export default function CourseDetailsView({
                 />
 
                 <div className="max-w-3xl">
-                  <p className="whitespace-pre-line text-sm leading-8 text-slate-600 sm:text-base">
-                    {course.description}
-                  </p>
+                  {course.descriptionContentJson ? (
+                    <RichTextContent
+                      content={course.descriptionContentJson}
+                      locale={locale}
+                      baseFontSize="base"
+                      baseFontSize="base"
+                      className="course-public-rich-description"
+                    />
+                  ) : (
+                    <p className="whitespace-pre-line text-sm leading-8 text-slate-600 sm:text-base">
+                      {course.description}
+                    </p>
+                  )}
                 </div>
               </section>
             )}

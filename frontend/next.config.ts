@@ -45,6 +45,30 @@ function getLaravelApiOrigin(): string {
 }
 
 const laravelApiOrigin = getLaravelApiOrigin();
+const laravelApiUrl = new URL(laravelApiOrigin);
+
+// Course cover uploads use Laravel's public storage disk.
+remotePatterns.push({
+  protocol: laravelApiUrl.protocol.slice(0, -1) as "http" | "https",
+  hostname: laravelApiUrl.hostname,
+  port: laravelApiUrl.port,
+  pathname: "/storage/**",
+});
+
+if (
+  process.env.NODE_ENV === "development" &&
+  ["localhost", "127.0.0.1"].includes(laravelApiUrl.hostname.toLowerCase())
+) {
+  for (const hostname of ["localhost", "127.0.0.1"]) {
+    if (hostname === laravelApiUrl.hostname) continue;
+    remotePatterns.push({
+      protocol: "http",
+      hostname,
+      port: laravelApiUrl.port,
+      pathname: "/storage/**",
+    });
+  }
+}
 
 // Optional: allow images from the configured Laravel media host.
 if (process.env.MEDIA_BASE_URL) {

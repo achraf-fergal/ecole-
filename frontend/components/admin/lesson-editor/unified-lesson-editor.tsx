@@ -1381,6 +1381,7 @@ export default function UnifiedLessonEditor({
               onCancel={handleCancelTextEditor}
               onDirtyChange={setIsTextDirty}
               onSave={(document) => handleAddText(document)}
+              locale={(metaLocale || metadataSource?.content_locale || "en").toLowerCase().startsWith("fr") ? "fr" : "en"}
               routeParams={routeParams}
               imageAssets={assets}
               onImageAssetUploaded={(uploaded) =>
@@ -1803,6 +1804,7 @@ export default function UnifiedLessonEditor({
                         onCancel={handleCancelTextEditor}
                         onDirtyChange={setIsTextDirty}
                         onSave={(document) => handleUpdateTextBlock(block.id, document)}
+                        locale={(metaLocale || metadataSource?.content_locale || "en").toLowerCase().startsWith("fr") ? "fr" : "en"}
                         routeParams={routeParams}
                         imageAssets={assets}
                         onImageAssetUploaded={(uploaded) =>
