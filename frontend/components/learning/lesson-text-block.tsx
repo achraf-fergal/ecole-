@@ -288,7 +288,6 @@ function renderNode(
           key={key}
           dir="auto"
           style={safeTextAlignment(node.attrs?.textAlign)}
-          className={`mt-4 ${baseFontSize === "base" ? "text-base" : "text-sm"} leading-8 text-slate-700 first:mt-0`}
         >
           {node.content?.map((child, i) => renderNode(child, i, params, locale, baseFontSize)) ?? null}
         </p>
@@ -301,65 +300,18 @@ function renderNode(
         : 1;
       const children = node.content?.map((child, i) => renderNode(child, i, params, locale, baseFontSize));
       const headingStyle = safeTextAlignment(node.attrs?.textAlign);
-
-      if (level === 1) {
-        return (
-            <h3 key={key} style={headingStyle} className="mt-8 text-2xl font-black text-[#102b4c] first:mt-0">
-            {children}
-          </h3>
-        );
-      }
-
-      if (level === 2) {
-        return (
-            <h4 key={key} style={headingStyle} className="mt-6 text-xl font-extrabold text-[#102b4c] first:mt-0">
-            {children}
-          </h4>
-        );
-      }
-
-      if (level === 3) {
-        return (
-            <h5 key={key} style={headingStyle} className="mt-5 text-lg font-bold text-[#102b4c] first:mt-0">
-            {children}
-          </h5>
-        );
-      }
-
-      if (level === 4) {
-        return <h6 key={key} style={headingStyle} className="mt-4 text-base font-bold text-[#102b4c] first:mt-0">{children}</h6>;
-      }
-
-      if (level === 5) {
-        return (
-          <div
-            key={key}
-            role="heading"
-            aria-level={6}
-            style={headingStyle}
-            className="mt-3 text-sm font-bold text-[#102b4c] first:mt-0"
-          >
-            {children}
-          </div>
-        );
-      }
+      const HeadingTag = `h${level}` as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
 
       return (
-        <div
-          key={key}
-          role="heading"
-          aria-level={6}
-          style={headingStyle}
-          className="mt-3 text-xs font-bold uppercase tracking-wider text-[#102b4c] first:mt-0"
-        >
+        <HeadingTag key={key} dir="auto" style={headingStyle}>
           {children}
-        </div>
+        </HeadingTag>
       );
     }
 
     case "bulletList":
       return (
-        <ul key={key} dir="auto" className={`mt-4 list-outside list-disc space-y-1 ps-6 ${baseFontSize === "base" ? "text-base" : "text-sm"} leading-7 text-slate-700 [&_ul]:mt-1 [&_ul]:list-[circle] [&_ul_ul]:list-[square] [&_ol]:mt-1`}>
+        <ul key={key} dir="auto">
           {node.content?.map((child, i) => renderNode(child, i, params, locale, baseFontSize))}
         </ul>
       );
@@ -371,7 +323,6 @@ function renderNode(
           key={key}
           start={start}
           dir="auto"
-          className={`mt-4 list-outside list-decimal space-y-1 ps-6 ${baseFontSize === "base" ? "text-base" : "text-sm"} leading-7 text-slate-700 [&_ol]:mt-1 [&_ol]:list-[lower-alpha] [&_ol_ol]:list-[lower-roman] [&_ul]:mt-1`}
         >
           {node.content?.map((child, i) => renderNode(child, i, params, locale, baseFontSize))}
         </ol>
@@ -380,35 +331,29 @@ function renderNode(
 
     case "listItem":
       return (
-        <li key={key} className="leading-7">
+        <li key={key}>
           {node.content?.map((child, i) => renderNode(child, i, params, locale, baseFontSize))}
         </li>
       );
 
     case "blockquote":
       return (
-        <blockquote
-          key={key}
-          className="mt-5 border-s-4 border-[#0e8988] bg-slate-50/70 py-2 ps-4 pe-3 italic text-slate-700 rounded-e-xl"
-        >
+        <blockquote key={key} dir="auto">
           {node.content?.map((child, i) => renderNode(child, i, params, locale, baseFontSize))}
         </blockquote>
       );
 
     case "codeBlock":
       return (
-        <pre
-          key={key}
-          className="mt-5 overflow-x-auto rounded-xl bg-slate-900 p-4 font-mono text-xs text-slate-100"
-        >
+        <pre key={key}>
           <code>
-          {node.content?.map((child) => child.text ?? "").join("")}
+            {node.content?.map((child) => child.text ?? "").join("")}
           </code>
         </pre>
       );
 
     case "horizontalRule":
-      return <hr key={key} className="my-6 border-slate-200" />;
+      return <hr key={key} />;
 
     case "hardBreak":
       return <br key={key} />;
@@ -475,7 +420,7 @@ export function RichTextContent({ content, params, locale = "en", baseFontSize =
   }
 
   return (
-    <div dir="auto" className={`prose prose-slate max-w-none text-slate-700 rich-text-content ${className ?? ""}`}>
+    <div dir="auto" className={`lesson-prose rich-text-content max-w-none ${className ?? ""}`}>
       {content.content.map((node, i) => renderNode(node, i, params, locale, baseFontSize))}
     </div>
   );

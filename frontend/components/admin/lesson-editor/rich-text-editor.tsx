@@ -17,6 +17,8 @@ import {
   type TipTapDocument,
 } from "@/lib/learning";
 import { uploadAdminLessonAsset } from "@/lib/admin-learning";
+import { RichTextContent } from "@/components/learning/lesson-text-block";
+import BlockStyleSelector from "./block-style-selector";
 import { createRichImageExtension } from "./rich-text-extensions";
 import styles from "./rich-text-editor.module.css";
 
@@ -27,6 +29,7 @@ interface RichTextEditorProps {
   onCancel: () => boolean | void;
   onDirtyChange: (dirty: boolean) => void;
   onSave: (document: TipTapDocument) => Promise<void> | void;
+  onDocumentChange?: (document: TipTapDocument) => void;
   locale?: "en" | "fr";
   routeParams?: LearningRouteParams;
   imageAssets?: LearningLessonAsset[];
@@ -41,9 +44,10 @@ const EMPTY_DOCUMENT: TipTapDocument = {
 function editorLabels(locale: "en" | "fr") {
   return locale === "fr"
     ? {
-        fontSize: "Taille du texte",
-        mixedSizes: "Tailles mixtes",
-        defaultSize: "Taille par défaut",
+        writeTab: "Écrire",
+        previewTab: "Aperçu",
+        previewEmpty: "Commencez à écrire pour voir l’aperçu apprenant en direct.",
+        toolbarLabel: "Mise en forme du texte",
         alignLeft: "Aligner à gauche",
         alignCenter: "Centrer",
         alignRight: "Aligner à droite",
@@ -94,9 +98,10 @@ function editorLabels(locale: "en" | "fr") {
         saving: "Enregistrement…",
       }
     : {
-        fontSize: "Text size",
-        mixedSizes: "Mixed sizes",
-        defaultSize: "Default size",
+        writeTab: "Write",
+        previewTab: "Preview",
+        previewEmpty: "Start writing to see the live learner preview.",
+        toolbarLabel: "Text formatting",
         alignLeft: "Align left",
         alignCenter: "Align center",
         alignRight: "Align right",
@@ -544,10 +549,10 @@ function validateDocumentShape(
 
 function toolbarButtonClass(active: boolean, disabled = false): string {
   return [
-    "min-h-9 rounded-lg border px-2.5 text-xs font-semibold transition",
+    "inline-flex h-8 min-w-8 items-center justify-center rounded-md border px-2 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0e8988]",
     active
-      ? "border-teal-200 bg-teal-50 text-teal-800"
-      : "border-transparent text-slate-600 hover:border-slate-200 hover:bg-slate-50",
+      ? "border-teal-300 bg-teal-50 text-teal-900"
+      : "border-transparent text-slate-600 hover:border-slate-200 hover:bg-white hover:text-[#102b4c]",
     disabled ? "cursor-not-allowed opacity-40" : "",
   ].join(" ");
 }
@@ -573,31 +578,6 @@ function safeExternalLinkUrl(value: string): string | null {
   } catch {
     return null;
   }
-}
-
-const FONT_SIZE_OPTIONS = ["14px", "16px", "18px", "20px", "24px", "28px"] as const;
-
-function selectedFontSize(editor: Editor): string {
-  const { from, to, empty } = editor.state.selection;
-  if (empty) {
-    const value = editor.getAttributes("textStyle").fontSize;
-    return typeof value === "string" && FONT_SIZE_OPTIONS.includes(value as (typeof FONT_SIZE_OPTIONS)[number])
-      ? value
-      : "";
-  }
-
-  const values = new Set<string>();
-  editor.state.doc.nodesBetween(from, to, (node) => {
-    if (!node.isText) return;
-    const mark = node.marks.find((item) => item.type.name === "textStyle");
-    values.add(typeof mark?.attrs.fontSize === "string" ? mark.attrs.fontSize : "");
-  });
-
-  if (values.size > 1) return "mixed";
-  const value = values.values().next().value;
-  return typeof value === "string" && FONT_SIZE_OPTIONS.includes(value as (typeof FONT_SIZE_OPTIONS)[number])
-    ? value
-    : "";
 }
 
 function hasImageNode(doc: TipTapDocument): boolean {
@@ -670,14 +650,20 @@ export default function RichTextEditor({
   onCancel,
   onDirtyChange,
   onSave,
+  onDocumentChange,
   locale = "en",
   routeParams,
   imageAssets = [],
   onImageAssetUploaded,
 }: RichTextEditorProps) {
   const t = editorLabels(locale);
+  const compatibilityError = validateDocumentShape(initialDocument);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isSavePending, setIsSavePending] = useState(false);
+  const [editorMode, setEditorMode] = useState<"write" | "preview">("write");
+  const [liveDocument, setLiveDocument] = useState<TipTapDocument>(() =>
+    compatibilityError ? EMPTY_DOCUMENT : initialDocument
+  );
   const [isImagePanelOpen, setIsImagePanelOpen] = useState(false);
   const [isLinkPanelOpen, setIsLinkPanelOpen] = useState(false);
   const [linkUrlInput, setLinkUrlInput] = useState("");
@@ -700,7 +686,6 @@ export default function RichTextEditor({
     transferContextRef.current = { routeParams, isEditorSaving, isInsertingImage, locale, onImageAssetUploaded };
   }, [isEditorSaving, isInsertingImage, locale, onImageAssetUploaded, routeParams]);
 
-  const compatibilityError = validateDocumentShape(initialDocument);
   const activeImageAssets = imageAssets.filter(
     (asset) => asset.asset_type === "image" && asset.status === "active"
   );
@@ -807,11 +792,14 @@ export default function RichTextEditor({
     onTransaction: () => setSelectionVersion((version) => version + 1),
     editorProps: {
       attributes: {
-        class: styles.proseMirror,
+        class: `lesson-prose ${styles.proseMirror}`,
       },
     },
-    onUpdate: () => {
+    onUpdate: ({ editor: currentEditor }) => {
       if (isHydratingImagesRef.current) return;
+      const nextDoc = currentEditor.getJSON() as TipTapDocument;
+      setLiveDocument(nextDoc);
+      onDocumentChange?.(nextDoc);
       setValidationError(null);
       if (!dirtyRef.current) {
         dirtyRef.current = true;
@@ -1043,7 +1031,6 @@ export default function RichTextEditor({
     t.uploadFailed,
   ]);
 
-  const activeFontSize = editor ? selectedFontSize(editor) : "";
   const imageAttributes = editor?.getAttributes("image") ?? {};
   const imageSelected = Boolean(editor?.isActive("image"));
 
@@ -1072,7 +1059,7 @@ export default function RichTextEditor({
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+    <div className="rounded-xl border border-slate-200 bg-white transition focus-within:border-[#0e8988] focus-within:ring-2 focus-within:ring-[#0e8988]/15">
       {compatibilityError ? (
         <div role="alert" className="p-4 text-sm text-amber-800">
           {compatibilityError}
@@ -1080,219 +1067,324 @@ export default function RichTextEditor({
       ) : (
         <>
           <div
-            aria-label="Text formatting"
-            className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-slate-50 p-2"
+            aria-label={t.toolbarLabel}
+            className="flex flex-wrap items-center gap-1.5 rounded-t-xl border-b border-slate-200 bg-slate-50/90 px-2.5 py-2"
             role="toolbar"
             data-selection-version={selectionVersion}
           >
-            {[1, 2, 3, 4, 5, 6].map((level) => (
+            {/* Group A: Block Style */}
+            <div className="flex items-center">
+              <BlockStyleSelector
+                editor={editor}
+                disabled={isEditorSaving || editorMode === "preview"}
+                locale={locale}
+              />
+            </div>
+
+            <span aria-hidden="true" className="mx-0.5 h-5 border-l border-slate-200" />
+
+            {/* Group B: Inline Formatting */}
+            <div className="flex flex-wrap items-center gap-0.5">
               <button
-                key={level}
                 type="button"
-                aria-label={`Heading ${level}`}
-                aria-pressed={editor.isActive("heading", { level })}
-                disabled={isEditorSaving}
-                className={toolbarButtonClass(editor.isActive("heading", { level }), isEditorSaving)}
-                onClick={() => editor.chain().focus().toggleHeading({ level: level as 1 | 2 | 3 | 4 | 5 | 6 }).run()}
+                title="Bold"
+                aria-label="Bold"
+                aria-pressed={editor.isActive("bold")}
+                disabled={isEditorSaving || editorMode === "preview"}
+                className={toolbarButtonClass(editor.isActive("bold"), isEditorSaving || editorMode === "preview")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editor.chain().focus().toggleBold().run()}
               >
-                H{level}
+                <strong>B</strong>
               </button>
-            ))}
-            <label className="sr-only" htmlFor="lesson-font-size">{t.fontSize}</label>
-            <select
-              id="lesson-font-size"
-              aria-label={t.fontSize}
-              value={activeFontSize}
-              disabled={isEditorSaving}
-              onMouseDown={(event) => event.stopPropagation()}
-              onChange={(event) => {
-                if (event.target.value === "") editor.chain().focus().unsetFontSize().run();
-                else if (event.target.value !== "mixed") editor.chain().focus().setFontSize(event.target.value).run();
-              }}
-              className="min-h-9 max-w-40 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700 disabled:opacity-40"
+              <button
+                type="button"
+                title="Italic"
+                aria-label="Italic"
+                aria-pressed={editor.isActive("italic")}
+                disabled={isEditorSaving || editorMode === "preview"}
+                className={toolbarButtonClass(editor.isActive("italic"), isEditorSaving || editorMode === "preview")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editor.chain().focus().toggleItalic().run()}
+              >
+                <em>I</em>
+              </button>
+              <button
+                type="button"
+                title="Underline"
+                aria-label="Underline"
+                aria-pressed={editor.isActive("underline")}
+                disabled={isEditorSaving || editorMode === "preview"}
+                className={toolbarButtonClass(editor.isActive("underline"), isEditorSaving || editorMode === "preview")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editor.chain().focus().toggleUnderline().run()}
+              >
+                <u>U</u>
+              </button>
+              <button
+                type="button"
+                title="Highlight"
+                aria-label="Highlight"
+                aria-pressed={editor.isActive("highlight")}
+                disabled={isEditorSaving || editorMode === "preview"}
+                className={toolbarButtonClass(editor.isActive("highlight"), isEditorSaving || editorMode === "preview")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editor.chain().focus().toggleHighlight().run()}
+              >
+                <span className="rounded bg-yellow-200 px-1 text-[#102b4c]">Mark</span>
+              </button>
+              <button
+                type="button"
+                title={t.link}
+                aria-label={t.link}
+                aria-pressed={isLinkPanelOpen || editor.isActive("link")}
+                disabled={isEditorSaving || editorMode === "preview"}
+                className={toolbarButtonClass(isLinkPanelOpen || editor.isActive("link"), isEditorSaving || editorMode === "preview")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  setLinkUrlInput(String(editor.getAttributes("link").href ?? ""));
+                  setLinkPanelError(null);
+                  setIsLinkPanelOpen((open) => !open);
+                  setIsImagePanelOpen(false);
+                }}
+              >
+                {t.link}
+              </button>
+            </div>
+
+            <span aria-hidden="true" className="mx-0.5 h-5 border-l border-slate-200" />
+
+            {/* Group C: Alignment */}
+            <div
+              role="group"
+              aria-label={locale === "fr" ? "Alignement du texte" : "Text alignment"}
+              className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5"
             >
-              {activeFontSize === "mixed" && <option value="mixed">{t.mixedSizes}</option>}
-              <option value="">{t.defaultSize}</option>
-              {FONT_SIZE_OPTIONS.map((size) => <option key={size} value={size}>{size}</option>)}
-            </select>
-            <span aria-hidden="true" className="mx-1 h-5 border-l border-slate-200" />
-            {([
-              ["left", t.alignLeft],
-              ["center", t.alignCenter],
-              ["right", t.alignRight],
-              ["justify", t.justify],
-            ] as const).map(([alignment, label]) => {
-              const active = editor.isActive("paragraph", { textAlign: alignment })
-                || editor.isActive("heading", { textAlign: alignment });
-              return (
-                <button
-                  key={alignment}
-                  type="button"
-                  aria-label={label}
-                  aria-pressed={active}
-                  disabled={isEditorSaving}
-                  className={toolbarButtonClass(active, isEditorSaving)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => editor.chain().focus().setTextAlign(alignment).run()}
-                >
-                  {alignment === "left" ? "⇤" : alignment === "center" ? "↔" : alignment === "right" ? "⇥" : "≋"}
-                </button>
-              );
-            })}
-            <span aria-hidden="true" className="mx-1 h-5 border-l border-slate-200" />
-            <button
-              type="button"
-              aria-label="Bold"
-              aria-pressed={editor.isActive("bold")}
-              disabled={isEditorSaving}
-              className={toolbarButtonClass(editor.isActive("bold"), isEditorSaving)}
-              onClick={() => editor.chain().focus().toggleBold().run()}
-            >
-              <strong>B</strong>
-            </button>
-            <button
-              type="button"
-              aria-label="Italic"
-              aria-pressed={editor.isActive("italic")}
-              disabled={isEditorSaving}
-              className={toolbarButtonClass(editor.isActive("italic"), isEditorSaving)}
-              onClick={() => editor.chain().focus().toggleItalic().run()}
-            >
-              <em>I</em>
-            </button>
-            <button
-              type="button"
-              aria-label="Underline"
-              aria-pressed={editor.isActive("underline")}
-              disabled={isEditorSaving}
-              className={toolbarButtonClass(editor.isActive("underline"), isEditorSaving)}
-              onClick={() => editor.chain().focus().toggleUnderline().run()}
-            >
-              <u>U</u>
-            </button>
-            <button
-              type="button"
-              aria-label="Highlight"
-              aria-pressed={editor.isActive("highlight")}
-              disabled={isEditorSaving}
-              className={toolbarButtonClass(editor.isActive("highlight"), isEditorSaving)}
-              onClick={() => editor.chain().focus().toggleHighlight().run()}
-            >
-              <span className="bg-yellow-200 px-0.5">Mark</span>
-            </button>
-            <button
-              type="button"
-              aria-label={t.link}
-              aria-pressed={isLinkPanelOpen || editor.isActive("link")}
-              disabled={isEditorSaving}
-              className={toolbarButtonClass(isLinkPanelOpen || editor.isActive("link"), isEditorSaving)}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                setLinkUrlInput(String(editor.getAttributes("link").href ?? ""));
-                setLinkPanelError(null);
-                setIsLinkPanelOpen((open) => !open);
-                setIsImagePanelOpen(false);
-              }}
-            >
-              Link
-            </button>
-            <button
-              type="button"
-              aria-label="Insert image"
-              aria-pressed={isImagePanelOpen || editor.isActive("image")}
-              disabled={isEditorSaving}
-              className={toolbarButtonClass(isImagePanelOpen || editor.isActive("image"), isEditorSaving)}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                setImagePanelError(null);
-                setIsLinkPanelOpen(false);
-                replacementImagePositionRef.current = activeImagePositionRef.current;
-                setImageAltInput(String(imageAttributes.alt ?? ""));
-                setIsImagePanelOpen((prev) => !prev);
-              }}
-            >
-              Image
-            </button>
-            <span aria-hidden="true" className="mx-1 h-5 border-l border-slate-200" />
-            <button
-              type="button"
-              aria-label="Bulleted list"
-              aria-pressed={editor.isActive("bulletList")}
-              disabled={isEditorSaving}
-              className={toolbarButtonClass(editor.isActive("bulletList"), isEditorSaving)}
-              onClick={() => editor.chain().focus().toggleBulletList().run()}
-            >
-              • List
-            </button>
-            <button
-              type="button"
-              aria-label="Numbered list"
-              aria-pressed={editor.isActive("orderedList")}
-              disabled={isEditorSaving}
-              className={toolbarButtonClass(editor.isActive("orderedList"), isEditorSaving)}
-              onClick={() => editor.chain().focus().toggleOrderedList().run()}
-            >
-              1. List
-            </button>
-            <button
-              type="button"
-              aria-label={t.indent}
-              disabled={isEditorSaving || !editor.can().sinkListItem("listItem")}
-              className={toolbarButtonClass(false, isEditorSaving || !editor.can().sinkListItem("listItem"))}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => editor.chain().focus().sinkListItem("listItem").run()}
-            >
-              {t.indent}
-            </button>
-            <button
-              type="button"
-              aria-label={t.outdent}
-              disabled={isEditorSaving || !editor.can().liftListItem("listItem")}
-              className={toolbarButtonClass(false, isEditorSaving || !editor.can().liftListItem("listItem"))}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => editor.chain().focus().liftListItem("listItem").run()}
-            >
-              {t.outdent}
-            </button>
-            <button
-              type="button"
-              aria-label="Block quote"
-              aria-pressed={editor.isActive("blockquote")}
-              disabled={isEditorSaving}
-              className={toolbarButtonClass(editor.isActive("blockquote"), isEditorSaving)}
-              onClick={() => editor.chain().focus().toggleBlockquote().run()}
-            >
-              Quote
-            </button>
-            <button
-              type="button"
-              aria-label="Code block"
-              aria-pressed={editor.isActive("codeBlock")}
-              disabled={isEditorSaving}
-              className={toolbarButtonClass(editor.isActive("codeBlock"), isEditorSaving)}
-              onClick={() => editor.chain().focus().toggleCodeBlock().run()}
-            >
-              Code
-            </button>
-            <span aria-hidden="true" className="mx-1 h-5 border-l border-slate-200" />
-            <button
-              type="button"
-              aria-label="Undo"
-              disabled={isEditorSaving || !editor.can().undo()}
-              className={toolbarButtonClass(false, isEditorSaving || !editor.can().undo())}
-              onClick={() => editor.chain().focus().undo().run()}
-            >
-              Undo
-            </button>
-            <button
-              type="button"
-              aria-label="Redo"
-              disabled={isEditorSaving || !editor.can().redo()}
-              className={toolbarButtonClass(false, isEditorSaving || !editor.can().redo())}
-              onClick={() => editor.chain().focus().redo().run()}
-            >
-              Redo
-            </button>
+              {([
+                ["left", t.alignLeft],
+                ["center", t.alignCenter],
+                ["right", t.alignRight],
+                ["justify", t.justify],
+              ] as const).map(([alignment, label]) => {
+                const active = editor.isActive({ textAlign: alignment });
+                const disabled = isEditorSaving || editorMode === "preview";
+                return (
+                  <button
+                    key={alignment}
+                    type="button"
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={active}
+                    disabled={disabled}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => editor.chain().focus().setTextAlign(alignment).run()}
+                    className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0e8988] ${
+                      active
+                        ? "bg-teal-50 text-teal-800 ring-1 ring-teal-300"
+                        : "text-slate-600 hover:bg-slate-100 hover:text-[#102b4c]"
+                    } ${disabled ? "cursor-not-allowed opacity-40" : ""}`}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 16 16"
+                      className="h-3.5 w-3.5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                    >
+                      {alignment === "left" && (
+                        <>
+                          <path d="M2 3.5h12" />
+                          <path d="M2 6.5h8" />
+                          <path d="M2 9.5h12" />
+                          <path d="M2 12.5h9" />
+                        </>
+                      )}
+                      {alignment === "center" && (
+                        <>
+                          <path d="M2 3.5h12" />
+                          <path d="M4 6.5h8" />
+                          <path d="M2 9.5h12" />
+                          <path d="M3.5 12.5h9" />
+                        </>
+                      )}
+                      {alignment === "right" && (
+                        <>
+                          <path d="M2 3.5h12" />
+                          <path d="M6 6.5h8" />
+                          <path d="M2 9.5h12" />
+                          <path d="M5 12.5h9" />
+                        </>
+                      )}
+                      {alignment === "justify" && (
+                        <>
+                          <path d="M2 3.5h12" />
+                          <path d="M2 6.5h12" />
+                          <path d="M2 9.5h12" />
+                          <path d="M2 12.5h12" />
+                        </>
+                      )}
+                    </svg>
+                  </button>
+                );
+              })}
+            </div>
+
+            <span aria-hidden="true" className="mx-0.5 h-5 border-l border-slate-200" />
+
+            {/* Group D: Lists and Structure */}
+            <div className="flex flex-wrap items-center gap-0.5">
+              <button
+                type="button"
+                title="Bulleted list"
+                aria-label="Bulleted list"
+                aria-pressed={editor.isActive("bulletList")}
+                disabled={isEditorSaving || editorMode === "preview"}
+                className={toolbarButtonClass(editor.isActive("bulletList"), isEditorSaving || editorMode === "preview")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editor.chain().focus().toggleBulletList().run()}
+              >
+                • List
+              </button>
+              <button
+                type="button"
+                title="Numbered list"
+                aria-label="Numbered list"
+                aria-pressed={editor.isActive("orderedList")}
+                disabled={isEditorSaving || editorMode === "preview"}
+                className={toolbarButtonClass(editor.isActive("orderedList"), isEditorSaving || editorMode === "preview")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editor.chain().focus().toggleOrderedList().run()}
+              >
+                1. List
+              </button>
+              <button
+                type="button"
+                title={t.indent}
+                aria-label={t.indent}
+                disabled={isEditorSaving || editorMode === "preview" || !editor.can().sinkListItem("listItem")}
+                className={toolbarButtonClass(false, isEditorSaving || editorMode === "preview" || !editor.can().sinkListItem("listItem"))}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editor.chain().focus().sinkListItem("listItem").run()}
+              >
+                →
+              </button>
+              <button
+                type="button"
+                title={t.outdent}
+                aria-label={t.outdent}
+                disabled={isEditorSaving || editorMode === "preview" || !editor.can().liftListItem("listItem")}
+                className={toolbarButtonClass(false, isEditorSaving || editorMode === "preview" || !editor.can().liftListItem("listItem"))}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editor.chain().focus().liftListItem("listItem").run()}
+              >
+                ←
+              </button>
+              <button
+                type="button"
+                title="Block quote"
+                aria-label="Block quote"
+                aria-pressed={editor.isActive("blockquote")}
+                disabled={isEditorSaving || editorMode === "preview"}
+                className={toolbarButtonClass(editor.isActive("blockquote"), isEditorSaving || editorMode === "preview")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editor.chain().focus().toggleBlockquote().run()}
+              >
+                Quote
+              </button>
+              <button
+                type="button"
+                title="Code block"
+                aria-label="Code block"
+                aria-pressed={editor.isActive("codeBlock")}
+                disabled={isEditorSaving || editorMode === "preview"}
+                className={toolbarButtonClass(editor.isActive("codeBlock"), isEditorSaving || editorMode === "preview")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editor.chain().focus().toggleCodeBlock().run()}
+              >
+                Code
+              </button>
+              <button
+                type="button"
+                title="Insert image"
+                aria-label="Insert image"
+                aria-pressed={isImagePanelOpen || editor.isActive("image")}
+                disabled={isEditorSaving || editorMode === "preview"}
+                className={toolbarButtonClass(isImagePanelOpen || editor.isActive("image"), isEditorSaving || editorMode === "preview")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  setImagePanelError(null);
+                  setIsLinkPanelOpen(false);
+                  replacementImagePositionRef.current = activeImagePositionRef.current;
+                  setImageAltInput(String(imageAttributes.alt ?? ""));
+                  setIsImagePanelOpen((prev) => !prev);
+                }}
+              >
+                Image
+              </button>
+            </div>
+
+            <span aria-hidden="true" className="mx-0.5 h-5 border-l border-slate-200" />
+
+            {/* Group E: History */}
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                title="Undo"
+                aria-label="Undo"
+                disabled={isEditorSaving || editorMode === "preview" || !editor.can().undo()}
+                className={toolbarButtonClass(false, isEditorSaving || editorMode === "preview" || !editor.can().undo())}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editor.chain().focus().undo().run()}
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                title="Redo"
+                aria-label="Redo"
+                disabled={isEditorSaving || editorMode === "preview" || !editor.can().redo()}
+                className={toolbarButtonClass(false, isEditorSaving || editorMode === "preview" || !editor.can().redo())}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editor.chain().focus().redo().run()}
+              >
+                Redo
+              </button>
+            </div>
+
+            {/* Mode Switch: Write / Live Preview */}
+            <div className="ms-auto inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+              <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => setEditorMode("write")}
+                aria-pressed={editorMode === "write"}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                  editorMode === "write"
+                    ? "bg-[#102b4c] text-white"
+                    : "text-slate-600 hover:text-[#102b4c]"
+                }`}
+              >
+                {t.writeTab}
+              </button>
+              <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  setLiveDocument(editor.getJSON() as TipTapDocument);
+                  setEditorMode("preview");
+                }}
+                aria-pressed={editorMode === "preview"}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                  editorMode === "preview"
+                    ? "bg-[#0e8988] text-white"
+                    : "text-slate-600 hover:text-[#102b4c]"
+                }`}
+              >
+                {t.previewTab}
+              </button>
+            </div>
           </div>
 
           {isLinkPanelOpen && (
@@ -1469,9 +1561,23 @@ export default function RichTextEditor({
             </div>
           )}
 
-          <div className={styles.surface}>
+          <div className={editorMode === "preview" ? "hidden" : styles.surface}>
             <EditorContent editor={editor} />
           </div>
+
+          {editorMode === "preview" && (
+            <div className="min-h-72 max-h-[36rem] overflow-y-auto bg-white p-6 sm:p-7">
+              {editor.isEmpty && !hasImageNode(liveDocument) ? (
+                <p className="text-sm text-slate-400">{t.previewEmpty}</p>
+              ) : (
+                <RichTextContent
+                  content={liveDocument}
+                  params={routeParams}
+                  locale={locale}
+                />
+              )}
+            </div>
+          )}
 
           {isImagePanelOpen && (
             <div className="border-t border-slate-200 bg-slate-50/90 p-3 space-y-3">
