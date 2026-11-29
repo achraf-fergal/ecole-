@@ -1493,7 +1493,18 @@ class LessonRevisionService
             'heading' => ['level', 'textAlign'],
             'orderedList' => ['start', 'type'],
             'codeBlock' => ['language'],
-            'image' => ['src', 'alt', 'title', 'assetId', 'width', 'height', 'alignment', 'widthPercent', 'caption'],
+            'image' => [
+                'src',
+                'alt',
+                'title',
+                'assetId',
+                'width',
+                'height',
+                'alignment',
+                'widthPercent',
+                'caption',
+                'textWrap',
+            ],
             default => [],
         };
 
@@ -1592,6 +1603,17 @@ class LessonRevisionService
 
             if (array_key_exists('alignment', $attributes) && $attributes['alignment'] !== null && ! in_array($attributes['alignment'], ['left', 'center', 'right', 'full'], true)) {
                 $this->fail('content_json', 'Image alignment must use a supported value.');
+            }
+
+            if (
+                array_key_exists('textWrap', $attributes) &&
+                $attributes['textWrap'] !== null &&
+                ! in_array($attributes['textWrap'], ['none', 'start', 'end'], true)
+            ) {
+                $this->fail(
+                    'content_json',
+                    'Image text wrapping must use a supported value.'
+                );
             }
 
             if (array_key_exists('widthPercent', $attributes) && $attributes['widthPercent'] !== null && (! $this->isIntegerAttribute($attributes['widthPercent']) || $attributes['widthPercent'] < 20 || $attributes['widthPercent'] > 100)) {

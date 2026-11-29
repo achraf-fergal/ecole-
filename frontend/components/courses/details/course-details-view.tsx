@@ -1234,7 +1234,6 @@ export default function CourseDetailsView({
                       content={course.descriptionContentJson}
                       locale={locale}
                       baseFontSize="base"
-                      baseFontSize="base"
                       className="course-public-rich-description"
                     />
                   ) : (

@@ -1,11 +1,23 @@
 "use client";
 
-import { useRef, useState, type PointerEvent } from "react";
+import {
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from "react";
 import Image from "@tiptap/extension-image";
 import { mergeAttributes } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 
 type ImageAlignment = "left" | "center" | "right" | "full";
+type ImageTextWrap = "none" | "start" | "end";
+
+function safeTextWrap(value: unknown): ImageTextWrap {
+  return value === "start" || value === "end"
+    ? value
+    : "none";
+}
 
 function safeAlignment(value: unknown): ImageAlignment {
   return value === "left" || value === "right" || value === "full"
@@ -19,57 +31,140 @@ function safeWidthPercent(value: unknown): number {
     : 100;
 }
 
-function ResizableImageNodeView({ node, updateAttributes, selected, editor }: NodeViewProps) {
-  const [dragWidthPercent, setDragWidthPercent] = useState<number | null>(null);
-  const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+function ResizableImageNodeView({
+  node,
+  updateAttributes,
+  selected,
+  editor,
+}: NodeViewProps) {
+  const [dragWidthPercent, setDragWidthPercent] =
+    useState<number | null>(null);
+
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+  } | null>(null);
+
   const alignment = safeAlignment(node.attrs.alignment);
-  const widthPercent = safeWidthPercent(node.attrs.widthPercent);
-  const fixedWidth = typeof node.attrs.width === "number" && node.attrs.width >= 50
-    ? node.attrs.width
-    : null;
-  const currentWidthPercent = dragWidthPercent ?? widthPercent;
+  const textWrap = safeTextWrap(node.attrs.textWrap);
+
+  const isWrapped = textWrap !== "none";
+
   const direction = getComputedStyle(editor.view.dom).direction;
   const isRtl = direction === "rtl";
-  const leftAligned = alignment === "left";
-  const rightAligned = alignment === "right";
-  const marginInlineStart = alignment === "center"
-    ? "auto"
-    : (leftAligned && !isRtl) || (rightAligned && isRtl) ? "0" : "auto";
-  const marginInlineEnd = alignment === "center"
-    ? "auto"
-    : (rightAligned && !isRtl) || (leftAligned && isRtl) ? "0" : "auto";
 
-  function resizedWidth(event: PointerEvent<HTMLButtonElement>, drag: NonNullable<typeof dragRef.current>) {
-    const availableWidth = editor.view.dom.getBoundingClientRect().width;
-    if (availableWidth <= 0) return drag.startWidth;
-    const delta = isRtl ? drag.startX - event.clientX : event.clientX - drag.startX;
-    return Math.round(Math.max(20, Math.min(100, drag.startWidth + (delta / availableWidth) * 100)));
+  const storedWidth = safeWidthPercent(node.attrs.widthPercent);
+
+  // Wrapped images must not occupy the entire text column.
+  const maxWidthPercent = isWrapped ? 45 : 100;
+
+  const currentWidthPercent = Math.min(
+    dragWidthPercent ?? storedWidth,
+    maxWidthPercent
+  );
+
+  const fixedWidth =
+    !isWrapped &&
+    typeof node.attrs.width === "number" &&
+    node.attrs.width >= 50
+      ? node.attrs.width
+      : null;
+
+  const floatValue: CSSProperties["float"] =
+    textWrap === "start"
+      ? isRtl ? "right" : "left"
+      : textWrap === "end"
+        ? isRtl ? "left" : "right"
+        : "none";
+
+  const marginInlineStart = isWrapped
+    ? textWrap === "end" ? "1rem" : "0"
+    : alignment === "center"
+      ? "auto"
+      : (alignment === "left" && !isRtl) ||
+          (alignment === "right" && isRtl)
+        ? "0"
+        : "auto";
+
+  const marginInlineEnd = isWrapped
+    ? textWrap === "start" ? "1rem" : "0"
+    : alignment === "center"
+      ? "auto"
+      : (alignment === "right" && !isRtl) ||
+          (alignment === "left" && isRtl)
+        ? "0"
+        : "auto";
+
+  function resizedWidth(
+    event: PointerEvent<HTMLButtonElement>,
+    drag: NonNullable<typeof dragRef.current>
+  ) {
+    const availableWidth =
+      editor.view.dom.getBoundingClientRect().width;
+
+    if (availableWidth <= 0) {
+      return drag.startWidth;
+    }
+
+    const delta = isRtl
+      ? drag.startX - event.clientX
+      : event.clientX - drag.startX;
+
+    return Math.round(
+      Math.max(
+        20,
+        Math.min(
+          maxWidthPercent,
+          drag.startWidth + (delta / availableWidth) * 100
+        )
+      )
+    );
   }
 
   function startResize(event: PointerEvent<HTMLButtonElement>) {
     event.preventDefault();
     event.stopPropagation();
+
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
       startWidth: currentWidthPercent,
     };
+
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
   function moveResize(event: PointerEvent<HTMLButtonElement>) {
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
+
+    if (!drag || drag.pointerId !== event.pointerId) {
+      return;
+    }
 
     setDragWidthPercent(resizedWidth(event, drag));
   }
 
   function finishResize(event: PointerEvent<HTMLButtonElement>) {
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
+
+    if (!drag || drag.pointerId !== event.pointerId) {
+      return;
+    }
 
     const nextWidthPercent = resizedWidth(event, drag);
-    updateAttributes({ widthPercent: nextWidthPercent, width: null, height: null });
+
+    updateAttributes({
+      widthPercent: nextWidthPercent,
+      width: null,
+      height: null,
+    });
+
+    dragRef.current = null;
+    setDragWidthPercent(null);
+  }
+
+  function cancelResize() {
     dragRef.current = null;
     setDragWidthPercent(null);
   }
@@ -78,28 +173,60 @@ function ResizableImageNodeView({ node, updateAttributes, selected, editor }: No
     <NodeViewWrapper
       as="figure"
       data-course-image="true"
-      className={`rt-image-node rt-image-${alignment}`}
+      data-image-text-wrap={textWrap}
+      className={[
+        "rt-image-node",
+        `rt-image-${alignment}`,
+        `rt-image-wrap-${textWrap}`,
+      ].join(" ")}
       contentEditable={false}
       style={{
-        width: alignment === "full" ? "100%" : fixedWidth ? `${fixedWidth}px` : `${currentWidthPercent}%`,
+        float: floatValue,
+        width: isWrapped
+          ? `${currentWidthPercent}%`
+          : alignment === "full"
+            ? "100%"
+            : fixedWidth
+              ? `${fixedWidth}px`
+              : `${currentWidthPercent}%`,
         maxWidth: "100%",
-        marginInlineStart: alignment === "full" ? "0" : marginInlineStart,
-        marginInlineEnd: alignment === "full" ? "0" : marginInlineEnd,
-        marginBlock: "0.75rem",
+        marginInlineStart: alignment === "full" && !isWrapped
+          ? "0"
+          : marginInlineStart,
+        marginInlineEnd: alignment === "full" && !isWrapped
+          ? "0"
+          : marginInlineEnd,
+        marginBlock: "0.75rem 1rem",
       }}
     >
-      {/* The image URL is validated on insertion and again by the API before saving. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src={typeof node.attrs.src === "string" ? node.attrs.src : ""}
-        alt={typeof node.attrs.alt === "string" ? node.attrs.alt : ""}
-        title={typeof node.attrs.title === "string" ? node.attrs.title : undefined}
+        src={
+          typeof node.attrs.src === "string"
+            ? node.attrs.src
+            : ""
+        }
+        alt={
+          typeof node.attrs.alt === "string"
+            ? node.attrs.alt
+            : ""
+        }
+        title={
+          typeof node.attrs.title === "string"
+            ? node.attrs.title
+            : undefined
+        }
         draggable={false}
         className={selected ? "rt-image-selected" : undefined}
       />
-      {typeof node.attrs.caption === "string" && node.attrs.caption.trim() !== "" && (
-        <figcaption className="rt-image-caption">{node.attrs.caption}</figcaption>
-      )}
+
+      {typeof node.attrs.caption === "string" &&
+        node.attrs.caption.trim() !== "" && (
+          <figcaption className="rt-image-caption">
+            {node.attrs.caption}
+          </figcaption>
+        )}
+
       {selected && (
         <button
           type="button"
@@ -109,7 +236,8 @@ function ResizableImageNodeView({ node, updateAttributes, selected, editor }: No
           onPointerDown={startResize}
           onPointerMove={moveResize}
           onPointerUp={finishResize}
-          onPointerCancel={finishResize}
+          onPointerCancel={cancelResize}
+          onLostPointerCapture={cancelResize}
         />
       )}
     </NodeViewWrapper>
@@ -160,6 +288,14 @@ export function createRichImageExtension(includeLessonAssetId: boolean) {
               : {};
           },
         },
+        textWrap: {
+          default: "none",
+          parseHTML: (element: HTMLElement) =>
+            safeTextWrap(element.getAttribute("data-image-text-wrap")),
+          // The custom renderHTML below places this attribute
+          // on the figure, not on the nested img element.
+          renderHTML: () => ({}),
+        },
       };
     },
     parseHTML() {
@@ -178,6 +314,7 @@ export function createRichImageExtension(includeLessonAssetId: boolean) {
               height: Number(image.getAttribute("height")) || null,
               alignment: element.getAttribute("data-image-alignment") ?? "center",
               widthPercent: Number(element.getAttribute("data-image-width")) || 100,
+              textWrap: safeTextWrap(element.getAttribute("data-image-text-wrap")),
               caption: element.querySelector("figcaption")?.textContent ?? null,
               ...(includeLessonAssetId ? { assetId: Number(image.getAttribute("data-asset-id")) || null } : {}),
             };
@@ -187,12 +324,24 @@ export function createRichImageExtension(includeLessonAssetId: boolean) {
       ];
     },
     renderHTML({ HTMLAttributes }) {
-      const { caption, alignment, widthPercent, ...imageAttributes } = HTMLAttributes;
-      const image = ["img", mergeAttributes(this.options.HTMLAttributes, imageAttributes)];
+      const {
+        caption,
+        alignment,
+        widthPercent,
+        textWrap,
+        ...imageAttributes
+      } = HTMLAttributes;
+
+      const image = [
+        "img",
+        mergeAttributes(this.options.HTMLAttributes, imageAttributes),
+      ];
+
       const figureAttributes = {
         "data-course-image": "true",
         "data-image-alignment": safeAlignment(alignment),
         "data-image-width": String(safeWidthPercent(widthPercent)),
+        "data-image-text-wrap": safeTextWrap(textWrap),
       };
 
       return caption

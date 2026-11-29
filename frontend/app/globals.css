@@ -51,3 +51,51 @@ summary:focus-visible {
   background: #bce9e5;
   color: #092443;
 }
+
+/* Rich text image wrapping */
+
+.rich-text-content {
+  display: flow-root;
+}
+
+.rich-text-content figure[data-image-text-wrap="start"] {
+  float: inline-start;
+  margin-inline: 0 1rem;
+}
+
+.rich-text-content figure[data-image-text-wrap="end"] {
+  float: inline-end;
+  margin-inline: 1rem 0;
+}
+
+/* Prevent floats from escaping the content container. */
+.rich-text-content::after {
+  content: "";
+  display: block;
+  clear: both;
+}
+
+/* Better list spacing in rendered educational content. */
+.rich-text-content ul,
+.rich-text-content ol {
+  padding-inline-start: 1.5rem;
+}
+
+.rich-text-content li + li {
+  margin-block-start: 0.25rem;
+}
+
+.rich-text-content li > p {
+  margin-block: 0.2rem !important;
+}
+
+/* Mobile: wrapped images become full-width blocks. */
+@media (max-width: 640px) {
+  .rich-text-content figure[data-image-text-wrap="start"],
+  .rich-text-content figure[data-image-text-wrap="end"] {
+    float: none !important;
+    width: 100% !important;
+    max-width: 100%;
+    margin: 1rem 0 !important;
+  }
+}

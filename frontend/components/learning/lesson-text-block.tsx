@@ -49,6 +49,14 @@ function sanitizeImageSrc(src: unknown): string | null {
   }
 }
 
+type ImageTextWrap = "none" | "start" | "end";
+
+function safeImageTextWrap(value: unknown): ImageTextWrap {
+  return value === "start" || value === "end"
+    ? value
+    : "none";
+}
+
 function InlineLessonImage({
   assetId,
   fallbackSrc,
@@ -58,6 +66,7 @@ function InlineLessonImage({
   widthPercent,
   width,
   caption,
+  textWrap,
   params,
   locale,
 }: {
@@ -69,6 +78,7 @@ function InlineLessonImage({
   widthPercent?: unknown;
   width?: unknown;
   caption?: unknown;
+  textWrap?: unknown;
   params?: LearningRouteParams;
   locale: "en" | "fr";
 }) {
@@ -117,11 +127,28 @@ function InlineLessonImage({
   const safeWidth = typeof width === "number" && Number.isInteger(width) && width >= 50 && width <= 3000
     ? width
     : null;
+  const safeTextWrap = safeImageTextWrap(textWrap);
+  const isWrapped = safeTextWrap !== "none";
+
   const figureStyle: React.CSSProperties = {
-    width: safeAlignment === "full" ? "100%" : safeWidth ? `${safeWidth}px` : `${safePercent}%`,
+    width: isWrapped
+      ? `${Math.min(safePercent, 45)}%`
+      : safeAlignment === "full"
+        ? "100%"
+        : safeWidth
+          ? `${safeWidth}px`
+          : `${safePercent}%`,
     maxWidth: "100%",
-    marginLeft: safeAlignment === "right" || safeAlignment === "center" ? "auto" : "0",
-    marginRight: safeAlignment === "left" || safeAlignment === "center" ? "auto" : "0",
+    marginInlineStart: isWrapped
+      ? safeTextWrap === "end" ? "1rem" : "0"
+      : safeAlignment === "right" || safeAlignment === "center"
+        ? "auto"
+        : "0",
+    marginInlineEnd: isWrapped
+      ? safeTextWrap === "start" ? "1rem" : "0"
+      : safeAlignment === "left" || safeAlignment === "center"
+        ? "auto"
+        : "0",
   };
 
   if (failed) {
@@ -139,7 +166,11 @@ function InlineLessonImage({
   }
 
   return (
-    <figure className="my-5" style={figureStyle}>
+    <figure
+      className="lesson-inline-image my-5"
+      data-image-text-wrap={safeTextWrap}
+      style={figureStyle}
+    >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={resolvedSrc}
@@ -397,6 +428,7 @@ function renderNode(
       const widthPercent = node.attrs?.widthPercent;
       const width = node.attrs?.width;
       const caption = node.attrs?.caption;
+      const textWrap = node.attrs?.textWrap;
 
       return (
         <InlineLessonImage
@@ -409,6 +441,7 @@ function renderNode(
           widthPercent={widthPercent}
           width={width}
           caption={caption}
+          textWrap={textWrap}
           params={params}
           locale={locale}
         />
@@ -442,7 +475,7 @@ export function RichTextContent({ content, params, locale = "en", baseFontSize =
   }
 
   return (
-    <div dir="auto" className={`prose prose-slate max-w-none text-slate-700 ${className ?? ""}`}>
+    <div dir="auto" className={`prose prose-slate max-w-none text-slate-700 rich-text-content ${className ?? ""}`}>
       {content.content.map((node, i) => renderNode(node, i, params, locale, baseFontSize))}
     </div>
   );

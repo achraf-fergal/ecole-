@@ -190,3 +190,33 @@
   content: "Write lesson content…";
   pointer-events: none;
 }
+
+.surface .proseMirror::after {
+  content: "";
+  display: block;
+  clear: both;
+}
+
+.surface .proseMirror .rt-image-node[data-image-text-wrap="start"],
+.surface .proseMirror .rt-image-node[data-image-text-wrap="end"] {
+  max-width: 45%;
+}
+
+.surface .proseMirror li > p {
+  margin-block: 0.2rem !important;
+}
+
+.surface .proseMirror li + li {
+  margin-block-start: 0.25rem;
+}
+
+@media (max-width: 640px) {
+  .surface .proseMirror .rt-image-node[data-image-text-wrap="start"],
+  .surface .proseMirror .rt-image-node[data-image-text-wrap="end"] {
+    float: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin-inline: 0 !important;
+    clear: both;
+  }
+}

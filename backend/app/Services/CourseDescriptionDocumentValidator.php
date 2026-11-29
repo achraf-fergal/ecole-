@@ -154,7 +154,17 @@ class CourseDescriptionDocumentValidator
             'heading' => ['level', 'textAlign'],
             'orderedList' => ['start', 'type'],
             'codeBlock' => ['language'],
-            'image' => ['src', 'alt', 'title', 'width', 'height', 'alignment', 'widthPercent', 'caption'],
+            'image' => [
+                'src',
+                'alt',
+                'title',
+                'width',
+                'height',
+                'alignment',
+                'widthPercent',
+                'caption',
+                'textWrap',
+            ],
             default => [],
         };
 
@@ -187,6 +197,12 @@ class CourseDescriptionDocumentValidator
             }
             if (isset($attributes['alignment']) && ! in_array($attributes['alignment'], ['left', 'center', 'right', 'full'], true)) {
                 $this->fail('Image alignment must use a supported value.');
+            }
+            if (
+                isset($attributes['textWrap']) &&
+                ! in_array($attributes['textWrap'], ['none', 'start', 'end'], true)
+            ) {
+                $this->fail('Image text wrapping must use a supported value.');
             }
             if (isset($attributes['widthPercent']) && (! is_int($attributes['widthPercent']) || $attributes['widthPercent'] < 20 || $attributes['widthPercent'] > 100)) {
                 $this->fail('Image width must be between 20 and 100 percent.');

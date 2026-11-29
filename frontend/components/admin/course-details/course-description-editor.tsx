@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Editor } from "@tiptap/core";
+import { TextSelection } from "@tiptap/pm/state";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
@@ -68,6 +69,10 @@ function labels(locale: Locale) {
         width: "Largeur",
         replace: "Remplacer l’image",
         remove: "Supprimer l’image",
+        wrapText: "Habillage du texte",
+        wrapNone: "Sans habillage",
+        wrapStart: "Image à gauche, texte autour",
+        wrapEnd: "Image à droite, texte autour",
         undo: "Annuler",
         redo: "Rétablir",
         hint: "Sélectionnez du texte, puis choisissez une mise en forme. Les listes et images restent adaptées aux écrans mobiles.",
@@ -102,6 +107,10 @@ function labels(locale: Locale) {
         width: "Width",
         replace: "Replace image",
         remove: "Remove image",
+        wrapText: "Text wrapping",
+        wrapNone: "No wrapping",
+        wrapStart: "Image left, text around",
+        wrapEnd: "Image right, text around",
         undo: "Undo",
         redo: "Redo",
         hint: "Select text, then choose a format. Lists and images stay responsive on small screens.",
@@ -167,6 +176,10 @@ export default function CourseDescriptionEditor({ document, locale, disabled, on
   const replacePositionRef = useRef<number | null>(null);
   const onChangeRef = useRef(onChange);
   const lastEditorDocumentRef = useRef(JSON.stringify(document));
+  const savedTextSelectionRef = useRef<{
+    from: number;
+    to: number;
+  } | null>(null);
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -196,13 +209,67 @@ export default function CourseDescriptionEditor({ document, locale, disabled, on
     ],
     content: document ?? EMPTY_DOCUMENT,
     immediatelyRender: false,
-    onSelectionUpdate: () => setSelectionVersion((version) => version + 1),
+    onSelectionUpdate: ({ editor: currentEditor }) => {
+      setSelectionVersion((version) => version + 1);
+
+      replacePositionRef.current = currentEditor.isActive("image")
+        ? currentEditor.state.selection.from
+        : null;
+    },
+    onTransaction: () => {
+      setSelectionVersion((version) => version + 1);
+    },
     onUpdate: ({ editor: currentEditor }) => {
       const next = currentEditor.getJSON() as TipTapDocument;
       lastEditorDocumentRef.current = JSON.stringify(next);
       onChangeRef.current(next, plainText(next));
     },
   });
+
+  const rememberTextSelection = useCallback(() => {
+    if (!editor) return;
+
+    const selection = editor.state.selection;
+
+    savedTextSelectionRef.current =
+      selection instanceof TextSelection
+        ? {
+            from: selection.from,
+            to: selection.to,
+          }
+        : null;
+  }, [editor]);
+
+  const restoreTextSelection = useCallback(() => {
+    if (!editor) return;
+
+    const saved = savedTextSelectionRef.current;
+
+    if (!saved) {
+      editor.commands.focus();
+      return;
+    }
+
+    const maxPosition = editor.state.doc.content.size;
+
+    const from = Math.max(
+      1,
+      Math.min(saved.from, maxPosition)
+    );
+
+    const to = Math.max(
+      from,
+      Math.min(saved.to, maxPosition)
+    );
+
+    editor
+      .chain()
+      .focus()
+      .setTextSelection({ from, to })
+      .run();
+
+    savedTextSelectionRef.current = null;
+  }, [editor]);
 
   useEffect(() => {
     if (!editor) return;
@@ -240,6 +307,33 @@ export default function CourseDescriptionEditor({ document, locale, disabled, on
       return;
     }
     editor.chain().focus().updateAttributes("image", attributes).run();
+  }, [editor]);
+
+  const removeSelectedImage = useCallback(() => {
+    if (!editor) return;
+
+    const position = replacePositionRef.current;
+
+    if (position === null) {
+      editor.chain().focus().deleteSelection().run();
+      return;
+    }
+
+    editor.commands.command(({ tr, state, dispatch }) => {
+      const node = state.doc.nodeAt(position);
+
+      if (!node || node.type.name !== "image") {
+        return false;
+      }
+
+      tr.delete(position, position + node.nodeSize);
+
+      dispatch?.(tr);
+
+      return true;
+    });
+
+    replacePositionRef.current = null;
   }, [editor]);
 
   const applyLink = useCallback(() => {
@@ -306,17 +400,31 @@ export default function CourseDescriptionEditor({ document, locale, disabled, on
 
   return (
     <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 p-2">
-        <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label={t.text}>
+      <div className={`${styles.editorToolbar} justify-between`}>
+        <div className={styles.editorToolbarControls} role="toolbar" aria-label={t.text}>
           <select
             aria-label={t.headings}
             value={editor.isActive("heading") ? String(editor.getAttributes("heading").level) : "paragraph"}
             disabled={disabled || isPreview}
+            onFocus={rememberTextSelection}
+            onPointerDown={rememberTextSelection}
             onChange={(event) => {
-              if (event.target.value === "paragraph") editor.chain().focus().setParagraph().run();
-              else editor.chain().focus().toggleHeading({ level: Number(event.target.value) as 2 | 3 | 4 | 5 | 6 }).run();
+              const value = event.currentTarget.value;
+
+              restoreTextSelection();
+
+              if (value === "paragraph") {
+                editor.chain().focus().setParagraph().run();
+              } else {
+                editor
+                  .chain()
+                  .focus()
+                  .toggleHeading({
+                    level: Number(value) as 2 | 3 | 4 | 5 | 6,
+                  })
+                  .run();
+              }
             }}
-            onMouseDown={(event) => event.stopPropagation()}
             className="min-h-9 max-w-36 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700"
           >
             <option value="paragraph">{t.paragraph}</option>
@@ -327,9 +435,18 @@ export default function CourseDescriptionEditor({ document, locale, disabled, on
             aria-label={t.size}
             value={activeFontSize}
             disabled={disabled || isPreview}
+            onFocus={rememberTextSelection}
+            onPointerDown={rememberTextSelection}
             onChange={(event) => {
-              if (event.target.value === "clear") editor.chain().focus().unsetFontSize().run();
-              else editor.chain().focus().setFontSize(event.target.value).run();
+              const value = event.currentTarget.value;
+
+              restoreTextSelection();
+
+              if (value === "clear") {
+                editor.chain().focus().unsetFontSize().run();
+              } else if (value !== "mixed") {
+                editor.chain().focus().setFontSize(value).run();
+              }
             }}
             className="min-h-9 max-w-40 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700"
           >
@@ -346,8 +463,8 @@ export default function CourseDescriptionEditor({ document, locale, disabled, on
           <ToolbarButton label={t.center} active={editor.isActive({ textAlign: "center" })} disabled={disabled || isPreview} onClick={() => editor.chain().focus().setTextAlign("center").run()} onMouseDown={preserveSelection}>↔</ToolbarButton>
           <ToolbarButton label={t.right} active={editor.isActive({ textAlign: "right" })} disabled={disabled || isPreview} onClick={() => editor.chain().focus().setTextAlign("right").run()} onMouseDown={preserveSelection}>↦</ToolbarButton>
           <ToolbarButton label={t.justify} active={editor.isActive({ textAlign: "justify" })} disabled={disabled || isPreview} onClick={() => editor.chain().focus().setTextAlign("justify").run()} onMouseDown={preserveSelection}>≋</ToolbarButton>
-          <ToolbarButton label={t.bullet} active={editor.isActive("bulletList")} disabled={disabled || isPreview} onClick={() => editor.chain().focus().toggleBulletList().run()} onMouseDown={preserveSelection}>• List</ToolbarButton>
-          <ToolbarButton label={t.ordered} active={editor.isActive("orderedList")} disabled={disabled || isPreview} onClick={() => editor.chain().focus().toggleOrderedList().run()} onMouseDown={preserveSelection}>1. List</ToolbarButton>
+          <ToolbarButton label={t.bullet} active={editor.isActive("bulletList")} disabled={disabled || isPreview || !editor.can().toggleBulletList()} onClick={() => editor.chain().focus().toggleBulletList().run()} onMouseDown={preserveSelection}>• List</ToolbarButton>
+          <ToolbarButton label={t.ordered} active={editor.isActive("orderedList")} disabled={disabled || isPreview || !editor.can().toggleOrderedList()} onClick={() => editor.chain().focus().toggleOrderedList().run()} onMouseDown={preserveSelection}>1. List</ToolbarButton>
           <ToolbarButton label={t.indent} disabled={disabled || isPreview || !editor.can().sinkListItem("listItem")} onClick={() => editor.chain().focus().sinkListItem("listItem").run()} onMouseDown={preserveSelection}>→</ToolbarButton>
           <ToolbarButton label={t.outdent} disabled={disabled || isPreview || !editor.can().liftListItem("listItem")} onClick={() => editor.chain().focus().liftListItem("listItem").run()} onMouseDown={preserveSelection}>←</ToolbarButton>
           <ToolbarButton label={t.link} active={editor.isActive("link") || isLinkPanelOpen} disabled={disabled || isPreview} onClick={() => {
@@ -400,6 +517,49 @@ export default function CourseDescriptionEditor({ document, locale, disabled, on
               {alignment === "left" ? t.left : alignment === "center" ? t.center : alignment === "right" ? t.right : "100%"}
             </button>
           ))}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs font-semibold text-slate-600">
+              {t.wrapText}
+            </span>
+
+            {(["none", "start", "end"] as const).map((wrap) => {
+              const active = (imageAttributes.textWrap ?? "none") === wrap;
+
+              return (
+                <button
+                  key={wrap}
+                  type="button"
+                  aria-pressed={active}
+                  onMouseDown={preserveSelection}
+                  onClick={() => {
+                    const currentWidth = Number(imageAttributes.widthPercent ?? 100);
+
+                    updateImage({
+                      textWrap: wrap,
+                      ...(wrap !== "none" && currentWidth > 45
+                        ? {
+                            widthPercent: 40,
+                            width: null,
+                            height: null,
+                          }
+                        : {}),
+                    });
+                  }}
+                  className={`min-h-8 rounded-md border px-2.5 text-xs font-semibold transition ${
+                    active
+                      ? "border-teal-700 bg-teal-50 text-teal-900"
+                      : "border-slate-200 bg-white text-slate-700 hover:border-teal-500"
+                  }`}
+                >
+                  {wrap === "none"
+                    ? t.wrapNone
+                    : wrap === "start"
+                      ? t.wrapStart
+                      : t.wrapEnd}
+                </button>
+              );
+            })}
+          </div>
           <label className="min-w-36 flex-1 text-[11px] text-slate-600">
             {t.alt}
             <input value={String(imageAttributes.alt ?? "")} onChange={(event) => updateImage({ alt: event.target.value })} className="mt-1 min-h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs" />
@@ -414,7 +574,7 @@ export default function CourseDescriptionEditor({ document, locale, disabled, on
             setAltInput(String(imageAttributes.alt ?? ""));
             setIsImagePanelOpen(true);
           }} className="min-h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700">{t.replace}</button>
-          <button type="button" onMouseDown={preserveSelection} onClick={() => editor.chain().focus().deleteSelection().run()} className="min-h-8 rounded-md border border-rose-200 bg-white px-2.5 text-xs font-semibold text-rose-700">{t.remove}</button>
+          <button type="button" onMouseDown={preserveSelection} onClick={removeSelectedImage} className="min-h-8 rounded-md border border-rose-200 bg-white px-2.5 text-xs font-semibold text-rose-700">{t.remove}</button>
         </div>
       )}
 

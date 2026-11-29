@@ -60,6 +60,10 @@ function editorLabels(locale: "en" | "fr") {
         caption: "Légende",
         replaceImage: "Remplacer l’image",
         removeImage: "Supprimer l’image",
+        wrapText: "Habillage du texte",
+        wrapNone: "Sans habillage",
+        wrapStart: "Image à gauche, texte autour",
+        wrapEnd: "Image à droite, texte autour",
         insertImageInline: "Insérer une image dans le texte",
         close: "Fermer",
         optionalAlt: "Texte alternatif (facultatif)",
@@ -109,6 +113,10 @@ function editorLabels(locale: "en" | "fr") {
         caption: "Caption",
         replaceImage: "Replace image",
         removeImage: "Remove image",
+        wrapText: "Text wrapping",
+        wrapNone: "No wrapping",
+        wrapStart: "Image left, text around",
+        wrapEnd: "Image right, text around",
         insertImageInline: "Insert Image Inline",
         close: "Close",
         optionalAlt: "Alt text (optional)",
@@ -152,7 +160,18 @@ const NODE_ATTRIBUTES: Record<string, string[]> = {
   hardBreak: [],
   codeBlock: ["language"],
   horizontalRule: [],
-  image: ["src", "alt", "title", "assetId", "width", "height", "alignment", "widthPercent", "caption"],
+  image: [
+    "src",
+    "alt",
+    "title",
+    "assetId",
+    "width",
+    "height",
+    "alignment",
+    "widthPercent",
+    "caption",
+    "textWrap",
+  ],
 };
 
 const MARK_ATTRIBUTES: Record<string, string[]> = {
@@ -345,6 +364,13 @@ function validateDocumentShape(
       }
       if (attrs.alignment !== undefined && attrs.alignment !== null && !["left", "center", "right", "full"].includes(String(attrs.alignment))) {
         return "This text block contains an unsupported image alignment.";
+      }
+      if (
+        attrs.textWrap !== undefined &&
+        attrs.textWrap !== null &&
+        !["none", "start", "end"].includes(String(attrs.textWrap))
+      ) {
+        return "This text block contains an unsupported image text wrapping mode.";
       }
       if (attrs.widthPercent !== undefined && attrs.widthPercent !== null && (!Number.isInteger(attrs.widthPercent) || Number(attrs.widthPercent) < 20 || Number(attrs.widthPercent) > 100)) {
         return "This text block contains an unsupported image width.";
@@ -1348,6 +1374,50 @@ export default function RichTextEditor({
                   </button>
                 );
               })}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[12px] font-semibold text-slate-600">
+                  {t.wrapText}
+                </span>
+
+                {(["none", "start", "end"] as const).map((wrap) => {
+                  const active = (imageAttributes.textWrap ?? "none") === wrap;
+
+                  return (
+                    <button
+                      key={wrap}
+                      type="button"
+                      aria-pressed={active}
+                      disabled={isEditorSaving}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        const currentWidth = Number(imageAttributes.widthPercent ?? 100);
+
+                        updateSelectedImage({
+                          textWrap: wrap,
+                          ...(wrap !== "none" && currentWidth > 45
+                            ? {
+                                widthPercent: 40,
+                                width: null,
+                                height: null,
+                              }
+                            : {}),
+                        });
+                      }}
+                      className={`min-h-8 rounded-md border px-2.5 text-xs font-semibold ${
+                        active
+                          ? "border-teal-700 bg-white text-teal-900"
+                          : "border-slate-200 bg-white text-slate-700 hover:border-teal-500"
+                      } disabled:opacity-50`}
+                    >
+                      {wrap === "none"
+                        ? t.wrapNone
+                        : wrap === "start"
+                          ? t.wrapStart
+                          : t.wrapEnd}
+                    </button>
+                  );
+                })}
+              </div>
               <label className="min-w-36 flex-1 text-[11px] text-slate-600">
                 {t.alt}
                 <input
