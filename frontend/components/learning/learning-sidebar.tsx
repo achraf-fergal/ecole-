@@ -4,6 +4,7 @@ import Link from "next/link";
 import type {
   LearningOverview,
   LearningContentStatus,
+  LessonStepStatus,
   LessonProgressStatus,
 } from "@/lib/learning";
 
@@ -11,6 +12,8 @@ interface LearningSidebarProps {
   overview: LearningOverview;
   lessonHrefPrefix: string;
   lessonHrefSuffix?: string;
+  assessmentHrefPrefix: string;
+  centerSlug: string;
   courseOverviewHref: string;
   currentLessonId: number;
   isMobileOpen: boolean;
@@ -20,7 +23,7 @@ interface LearningSidebarProps {
 function StatusIcon({
   status,
 }: {
-  status: LessonProgressStatus;
+  status: LessonProgressStatus | LessonStepStatus;
 }) {
   if (status === "completed") {
     return (
@@ -88,6 +91,8 @@ export default function LearningSidebar({
   overview,
   lessonHrefPrefix,
   lessonHrefSuffix = "",
+  assessmentHrefPrefix,
+  centerSlug,
   courseOverviewHref,
   currentLessonId,
   isMobileOpen,
@@ -217,7 +222,7 @@ export default function LearningSidebar({
             <div className="space-y-5">
               {overview.modules.map((module, moduleIndex) => {
                 const completedCount = module.lessons.filter(
-                  (lesson) => lesson.progress.status === "completed"
+                  (lesson) => (overview.course.progression_mode === "sequential" ? lesson.progression.status : lesson.progress.status) === "completed"
                 ).length;
 
                 return (
@@ -257,25 +262,31 @@ export default function LearningSidebar({
                           lesson.id === currentLessonId;
 
                         const href = `${lessonHrefPrefix}/${lesson.id}${lessonHrefSuffix}`;
+                        const isLocked = !isAdminPreview && overview.course.progression_mode === "sequential" && lesson.progression.status === "locked";
 
                         return (
-                          <Link
+                          isLocked ? (
+                          <div
+                            key={lesson.id}
+                            aria-disabled="true"
+                            className="group flex items-start gap-3 rounded-xl p-3 opacity-55"
+                          >
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center text-slate-400" aria-label="Locked lesson">
+                              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-4 w-4" aria-hidden="true"><rect x="4" y="8" width="12" height="9" rx="2" /><path d="M6.5 8V6a3.5 3.5 0 0 1 7 0v2" /></svg>
+                            </span>
+                            <div className="min-w-0 flex-1"><p className="text-xs font-bold leading-5 text-slate-500">{lessonIndex + 1}. {lesson.title}</p><p className="mt-1 text-[10px] text-slate-400">Complete earlier lessons to unlock</p></div>
+                          </div>
+                          ) : <Link
                             key={lesson.id}
                             href={href}
                             onClick={onClose}
                             aria-current={isActive ? "page" : undefined}
-                            className={`group flex items-start gap-3 rounded-xl p-3 transition ${
-                              isActive
-                                ? "bg-[#e8f5f3] ring-1 ring-[#bce5df]"
-                                : "hover:bg-slate-50"
-                            }`}
+                            className={`group flex items-start gap-3 rounded-xl p-3 transition ${isActive ? "bg-[#e8f5f3] ring-1 ring-[#bce5df]" : "hover:bg-slate-50"}`}
                           >
                             {isAdminPreview ? (
                               <span className="w-5 shrink-0" aria-hidden="true" />
                             ) : (
-                              <StatusIcon
-                                status={lesson.progress.status}
-                              />
+                              <StatusIcon status={overview.course.progression_mode === "sequential" ? lesson.progression.status : lesson.progress.status} />
                             )}
 
                             <div className="min-w-0 flex-1">
@@ -322,6 +333,21 @@ export default function LearningSidebar({
                           </Link>
                         );
                       })}
+                      {module.assessment && !isAdminPreview && (() => {
+                        const locked = module.assessment.status === "locked";
+                        const label = module.assessment.status === "passed" ? "Final assessment · Passed" : module.assessment.status === "failed" ? "Final assessment · Attempts exhausted" : module.assessment.status === "in_progress" ? "Final assessment · In progress" : module.assessment.status === "locked" ? "Final assessment · Locked" : "Final assessment";
+                        return locked ? (
+                          <div key={`assessment-${module.id}`} aria-disabled="true" className="flex items-start gap-3 rounded-xl p-3 opacity-55">
+                            <span className="flex h-5 w-5 items-center justify-center text-slate-400" aria-label="Locked assessment"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-4 w-4" aria-hidden="true"><rect x="4" y="8" width="12" height="9" rx="2"/><path d="M6.5 8V6a3.5 3.5 0 0 1 7 0v2"/></svg></span>
+                            <div className="min-w-0"><p className="text-xs font-bold text-slate-500">Final assessment</p><p className="mt-1 text-[10px] text-slate-400">Complete the module lessons to unlock</p></div>
+                          </div>
+                        ) : (
+                          <Link key={`assessment-${module.id}`} href={`${assessmentHrefPrefix}/${module.id}/assessment?center=${encodeURIComponent(centerSlug)}`} onClick={onClose} className="flex items-start gap-3 rounded-xl p-3 transition hover:bg-slate-50">
+                            <StatusIcon status={module.assessment.status === "passed" ? "completed" : module.assessment.status === "in_progress" ? "in_progress" : "not_started"} />
+                            <div className="min-w-0 flex-1"><p className="text-xs font-bold text-slate-700">{label}</p><p className="mt-1 text-[10px] text-slate-500">{module.assessment.title}{module.assessment.attempts_remaining !== null ? ` · ${module.assessment.attempts_remaining} attempts left` : ""}</p></div>
+                          </Link>
+                        );
+                      })()}
                     </div>
                   </section>
                 );

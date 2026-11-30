@@ -12,6 +12,7 @@ use App\Models\StudentProfile;
 use App\Models\User;
 use App\Services\Learning\ExerciseAttemptService;
 use App\Services\Learning\LearningAccessService;
+use App\Services\Learning\LearningProgressionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -21,7 +22,8 @@ class ExerciseAttemptController extends Controller
 {
     public function __construct(
         protected ExerciseAttemptService $attemptService,
-        protected LearningAccessService $learningAccess
+        protected LearningAccessService $learningAccess,
+        protected LearningProgressionService $progression
     ) {}
 
     /**
@@ -182,6 +184,7 @@ class ExerciseAttemptController extends Controller
             $validated['answers'] ?? [],
             array_key_exists('answers', $validated)
         );
+        $this->progression->completeExerciseStep($course, $lesson, $exercise->id, $studentProfile, $graded);
 
         return response()->json([
             'message' => 'Attempt submitted and graded successfully.',
@@ -213,6 +216,7 @@ class ExerciseAttemptController extends Controller
             $validated['answers'] ?? [],
             array_key_exists('answers', $validated)
         );
+        $this->progression->completeExerciseStep($course, $lesson, $exercise->id, $studentProfile, $graded);
 
         return response()->json([
             'message' => 'Attempt submitted and graded successfully.',
@@ -324,6 +328,7 @@ class ExerciseAttemptController extends Controller
             $lesson,
             (int) $exerciseParam
         );
+        $this->progression->assertExerciseUnlocked($course, $lesson, $exercise->id, $studentProfile);
 
         return [$center, $course, $lesson, $exercise, $studentProfile];
     }

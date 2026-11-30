@@ -8,8 +8,10 @@ use App\Models\Center;
 use App\Models\Course;
 use App\Models\CourseModule;
 use App\Models\LessonProgress;
+use App\Models\ModuleAssessment;
 use App\Models\StudentProfile;
 use App\Services\Learning\LearningAccessService;
+use App\Services\Learning\LearningProgressionService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -17,7 +19,8 @@ use Illuminate\Support\Facades\Gate;
 class LearningOverviewController extends Controller
 {
     public function __construct(
-        protected LearningAccessService $learningAccess
+        protected LearningAccessService $learningAccess,
+        protected LearningProgressionService $progression
     ) {}
 
     public function __invoke(Request $request): LearningOverviewResource
@@ -109,10 +112,38 @@ class LearningOverviewController extends Controller
             ? round(($completedLessons / $totalLessons) * 100, 1)
             : 0;
 
+        $stepStates = ! $isAdminPreview && $studentProfile && $this->progression->isSequential($course)
+            ? $this->progression->lessonStates($course, $studentProfile)
+            : [];
+        if ($this->progression->isSequential($course) && ! $isAdminPreview) {
+            $completedLessons = collect($stepStates)->where('status', 'completed')->count();
+            $inProgressLessons = collect($stepStates)->where('status', 'in_progress')->count();
+            $totalLessons = count($stepStates);
+            $completionPercentage = $totalLessons > 0 ? round(($completedLessons / $totalLessons) * 100, 1) : 0;
+        }
+
+        $assessmentsByModule = [];
+        foreach ($modules as $module) {
+            $assessment = ModuleAssessment::query()->where('center_id', $center->id)->where('course_id', $course->id)
+                ->where('course_module_id', $module->id)->where('status', 'published')->with('publishedRevision')->first();
+            if (! $assessment?->publishedRevision) continue;
+            if ($isAdminPreview || ! $studentProfile) {
+                $assessmentsByModule[$module->id] = [
+                    'status' => 'available', 'title' => $assessment->publishedRevision->title,
+                    'revision_id' => $assessment->publishedRevision->id, 'attempts_remaining' => null,
+                ];
+            } else {
+                $assessmentsByModule[$module->id] = $this->progression->moduleAssessmentState($course, $module, $studentProfile);
+            }
+        }
+
         return new LearningOverviewResource([
             'course' => $course,
             'modules' => $modules,
             'progress_by_lesson' => $progressByLesson,
+            'progression_mode' => $course->progression_mode ?? 'free',
+            'step_states_by_lesson' => $stepStates,
+            'assessments_by_module' => $assessmentsByModule,
             'access_mode' => $isAdminPreview
                 ? 'admin_preview'
                 : 'student',

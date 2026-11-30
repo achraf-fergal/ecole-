@@ -10,6 +10,8 @@ use App\Http\Controllers\Api\Learning\CloudflareStreamWebhookController;
 use App\Http\Controllers\Api\Learning\ExerciseAttemptController;
 use App\Http\Controllers\Api\Learning\LearningLessonController;
 use App\Http\Controllers\Api\Learning\LearningOverviewController;
+use App\Http\Controllers\Api\Learning\ModuleAssessmentManagementController;
+use App\Http\Controllers\Api\Learning\ModuleAssessmentAttemptController;
 use App\Http\Controllers\Api\Learning\LessonAssetAccessController;
 use App\Http\Controllers\Api\Learning\LessonAssetManagementController;
 use App\Http\Controllers\Api\Learning\LessonContentController;
@@ -243,6 +245,18 @@ Route::prefix('centers/{center}')
                         Route::post('/modules/{module}/restore', [AdminCurriculumController::class, 'restoreModule'])
                             ->middleware('csrf.api')
                             ->name('api.centers.admin.learning.modules.restore');
+
+                        Route::get('/modules/{module}/assessment', [ModuleAssessmentManagementController::class, 'show'])
+                            ->name('api.centers.admin.learning.module-assessment.show');
+                        Route::put('/modules/{module}/assessment', [ModuleAssessmentManagementController::class, 'save'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.module-assessment.save');
+                        Route::post('/modules/{module}/assessment/publish', [ModuleAssessmentManagementController::class, 'publish'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.module-assessment.publish');
+                        Route::patch('/modules/{module}/assessment/archive', [ModuleAssessmentManagementController::class, 'archive'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.module-assessment.archive');
 
                         Route::post('/modules/{module}/lessons', [AdminCurriculumController::class, 'storeLesson'])
                             ->middleware('csrf.api')
@@ -509,6 +523,15 @@ Route::prefix('centers/{center}')
                         'message' => 'Teacher access granted.',
                     ]);
                 })->name('api.centers.teacher.cohorts');
+
+                Route::get('/courses/{course}/modules/{module}/assessment', [ModuleAssessmentManagementController::class, 'show'])
+                    ->name('api.centers.teacher.module-assessment.show');
+                Route::put('/courses/{course}/modules/{module}/assessment', [ModuleAssessmentManagementController::class, 'save'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.teacher.module-assessment.save');
+                Route::post('/courses/{course}/modules/{module}/assessment/publish', [ModuleAssessmentManagementController::class, 'publish'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.teacher.module-assessment.publish');
             });
 
         /*
@@ -552,6 +575,22 @@ Route::prefix('centers/{center}')
                 Route::get('/', LearningOverviewController::class)
                     ->name('api.centers.courses.learn.overview');
 
+                Route::get('/modules/{module}/assessment', [ModuleAssessmentAttemptController::class, 'show'])
+                    ->name('api.centers.courses.learn.module-assessment.show');
+                Route::get('/modules/{module}/assessment/attempts/current', [ModuleAssessmentAttemptController::class, 'current'])
+                    ->name('api.centers.courses.learn.module-assessment.attempts.current');
+                Route::post('/modules/{module}/assessment/attempts', [ModuleAssessmentAttemptController::class, 'start'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.courses.learn.module-assessment.attempts.start');
+                Route::patch('/modules/{module}/assessment/attempts/current', [ModuleAssessmentAttemptController::class, 'save'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.courses.learn.module-assessment.attempts.save');
+                Route::post('/modules/{module}/assessment/attempts/current/submit', [ModuleAssessmentAttemptController::class, 'submit'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.courses.learn.module-assessment.attempts.submit');
+                Route::get('/modules/{module}/assessment/attempts/history', [ModuleAssessmentAttemptController::class, 'history'])
+                    ->name('api.centers.courses.learn.module-assessment.attempts.history');
+
                 // Retrieve one authorized lesson.
                 Route::get('/lessons/{lesson}', [
                     LearningLessonController::class,
@@ -586,6 +625,14 @@ Route::prefix('centers/{center}')
                     'csrf.api',
                 ])
                 ->name('api.centers.courses.learn.lessons.progress.update');
+
+            Route::post('/lessons/{lesson}/steps/{step}/complete', [
+                LearningLessonController::class,
+                'completeStep',
+            ])
+                ->middleware(['role:student', 'enrollment', 'csrf.api'])
+                ->whereNumber('step')
+                ->name('api.centers.courses.learn.lessons.steps.complete');
 
             // Student exercise assessment lifecycle.
             Route::prefix('lessons/{lesson}/exercises/{exercise}/attempts')

@@ -27,6 +27,7 @@ class LearningOverviewResource extends JsonResource
                 'cover_image_url' => $course->cover_image_url,
                 'status' => $course->status,
                 'published_at' => $course->published_at?->toIso8601String(),
+                'progression_mode' => $course->progression_mode ?? 'free',
             ],
 
             'progress_summary' => $this->resource['progress_summary'],
@@ -40,6 +41,7 @@ class LearningOverviewResource extends JsonResource
                         'sort_order' => $module->sort_order,
                         'status' => $module->status,
                         'published_at' => $module->published_at?->toIso8601String(),
+                        'assessment' => $this->resource['assessments_by_module'][$module->id] ?? null,
 
                         'lessons' => $module->lessons->map(
                             function (Lesson $lesson) use ($progressByLesson) {
@@ -61,6 +63,11 @@ class LearningOverviewResource extends JsonResource
                                         'started_at' => $progress?->started_at?->toIso8601String(),
                                         'completed_at' => $progress?->completed_at?->toIso8601String(),
                                         'last_accessed_at' => $progress?->last_accessed_at?->toIso8601String(),
+                                    ],
+                                    'progression' => $this->resource['step_states_by_lesson'][$lesson->id] ?? [
+                                        'status' => $progress?->status ?? 'not_started',
+                                        'completed_steps' => 0,
+                                        'total_steps' => 0,
                                     ],
                                 ];
                             }

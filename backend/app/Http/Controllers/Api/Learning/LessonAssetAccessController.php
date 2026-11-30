@@ -8,7 +8,9 @@ use App\Models\Course;
 use App\Models\Lesson;
 use App\Models\LessonAsset;
 use App\Models\LessonBlock;
+use App\Models\StudentProfile;
 use App\Services\Learning\LearningAccessService;
+use App\Services\Learning\LearningProgressionService;
 use App\Services\Learning\LessonAssetAccessService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -20,7 +22,8 @@ class LessonAssetAccessController extends Controller
 {
     public function __construct(
         protected LessonAssetAccessService $assetAccess,
-        protected LearningAccessService $learningAccess
+        protected LearningAccessService $learningAccess,
+        protected LearningProgressionService $progression
     ) {}
 
     /**
@@ -165,6 +168,19 @@ class LessonAssetAccessController extends Controller
             );
         }
 
-        return $assetQuery->firstOrFail();
+        $asset = $assetQuery->firstOrFail();
+        if (! $isAdminPreview && $this->progression->isSequential($course)) {
+            $student = $this->learningAccess->findActiveStudentProfile($request->user(), $center);
+            abort_unless($student instanceof StudentProfile, 403, 'Active student profile required.');
+            $block = LessonBlock::query()
+                ->where('center_id', $center->id)
+                ->where('lesson_id', $lesson->id)
+                ->where('lesson_revision_id', $lesson->published_revision_id)
+                ->where('block_type', LessonBlock::TYPE_MEDIA)
+                ->where('lesson_asset_id', $asset->id)
+                ->firstOrFail();
+            $this->progression->assertBlockUnlocked($course, $lesson, $block, $student);
+        }
+        return $asset;
     }
 }

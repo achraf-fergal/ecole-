@@ -42,6 +42,7 @@ class LearningLessonResource extends JsonResource
                 'slug' => $course->slug,
                 'status' => $course->status,
                 'published_at' => $course->published_at?->toIso8601String(),
+                'progression_mode' => $course->progression_mode ?? 'free',
             ],
 
             'module' => [
@@ -94,6 +95,12 @@ class LearningLessonResource extends JsonResource
                 'last_accessed_at' => $progress?->last_accessed_at?->toIso8601String(),
             ],
 
+            'progression' => $this->resource['progression'] ?? [
+                'mode' => $course->progression_mode ?? 'free',
+                'lesson_status' => $progress?->status ?? 'not_started',
+                'steps' => [],
+            ],
+
             // Deprecated compatibility fields for the current frontend.
             'assets' => $this->resource['assets']->map(
                 fn (LessonAsset $asset): array => $this->assetPayload($asset)
@@ -118,6 +125,10 @@ class LearningLessonResource extends JsonResource
         LessonBlock $block,
         bool $isAdminPreview
     ): array {
+        $stepStates = collect($this->resource['progression']['steps'] ?? [])
+            ->where('lesson_block_id', $block->id)
+            ->values();
+
         return [
             'id' => $block->id,
             'block_type' => $block->block_type,
@@ -137,6 +148,7 @@ class LearningLessonResource extends JsonResource
                     $isAdminPreview
                 )
                 : null,
+            'steps' => $stepStates,
         ];
     }
 

@@ -35,12 +35,14 @@ interface LessonExerciseBlockProps {
   block: LessonBlock;
   isAdminPreview?: boolean;
   params?: LearningRouteParams;
+  onProgressChanged?: () => void;
 }
 
 export default function LessonExerciseBlock({
   block,
   isAdminPreview = false,
   params,
+  onProgressChanged,
 }: LessonExerciseBlockProps) {
   const exercise = block.exercise;
 
@@ -428,6 +430,7 @@ export default function LessonExerciseBlock({
       // Reload attempt state to display graded result and updated attempt counts
       const state = await getExerciseCurrentAttempt(params, exerciseId);
       setAttemptState(state);
+      onProgressChanged?.();
     } catch (err: unknown) {
       if (err instanceof LearningApiError) {
         setActionError(err.message);

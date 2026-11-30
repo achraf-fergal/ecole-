@@ -23,6 +23,7 @@ import {
   getLearningLesson,
   getLearningOverview,
   updateLessonProgress,
+  completeLearningStep,
   LearningApiError,
   type LearningLessonData,
   type LearningOverview,
@@ -128,7 +129,7 @@ function calculateProgress(
     (total, module) =>
       total +
       module.lessons.filter(
-        (lesson) => lesson.progress.status === "completed"
+        (lesson) => (overview.course.progression_mode === "sequential" ? lesson.progression.status : lesson.progress.status) === "completed"
       ).length,
     0
   );
@@ -137,7 +138,7 @@ function calculateProgress(
     (total, module) =>
       total +
       module.lessons.filter(
-        (lesson) => lesson.progress.status === "in_progress"
+        (lesson) => (overview.course.progression_mode === "sequential" ? lesson.progression.status : lesson.progress.status) === "in_progress"
       ).length,
     0
   );
@@ -195,6 +196,8 @@ export default function LearningPageClient({
     ? ({
         "Student Preview Simulation": "Simulation de l'aperçu élève",
         "Draft Version": "Version brouillon",
+        "Mark this step complete": "Terminer cette étape",
+        "Mark this media step complete": "Terminer cette étape média",
         "Published Version": "Version publiée",
         "Legacy Lesson": "Leçon héritée",
       }[text] ?? text)
@@ -453,16 +456,22 @@ export default function LearningPageClient({
 
   const isLegacyAdminFallback = isAdminPreview && !lessonData.revision;
 
-  const isCompleted =
-    !isAdminPreview && progress.status === "completed";
+  const isCompleted = !isAdminPreview && (
+    lessonData.progression.mode === "sequential"
+      ? lessonData.progression.lesson_status === "completed"
+      : progress.status === "completed"
+  );
 
   const previousHref = navigation.previous_lesson
     ? lessonHref(navigation.previous_lesson.id)
     : null;
 
-  const nextHref = navigation.next_lesson
-    ? lessonHref(navigation.next_lesson.id)
+  const nextLessonState = navigation.next_lesson
+    ? overview.modules.flatMap((item) => item.lessons).find((item) => item.id === navigation.next_lesson?.id)
     : null;
+  const nextHref = navigation.next_lesson && (
+    overview.course.progression_mode !== "sequential" || nextLessonState?.progression.status !== "locked"
+  ) ? lessonHref(navigation.next_lesson.id) : null;
 
   return (
     <div className="min-h-screen bg-[#f8fafc]">
@@ -525,6 +534,8 @@ export default function LearningPageClient({
           overview={overview}
           lessonHrefPrefix={lessonHrefPrefix}
           lessonHrefSuffix={lessonHrefSuffix}
+          assessmentHrefPrefix={`/courses/${encodeURIComponent(courseSlug)}/learn/modules`}
+          centerSlug={centerSlug}
           courseOverviewHref={courseReturnHref}
           currentLessonId={lesson.id}
           isMobileOpen={isSidebarOpen}
@@ -638,7 +649,7 @@ export default function LearningPageClient({
             <section className="space-y-6">
               {lessonData.blocks && lessonData.blocks.length > 0 ? (
                 lessonData.blocks.map((block) => {
-                  switch (block.block_type) {
+                  const blockContent = (() => { switch (block.block_type) {
                     case "text":
                       return (
                         <LessonTextBlock
@@ -663,11 +674,36 @@ export default function LearningPageClient({
                           block={block}
                           isAdminPreview={isAdminPreview}
                           params={routeParams}
+                          onProgressChanged={() => void loadLearningPage()}
                         />
                       );
                     default:
                       return null;
-                  }
+                  } })();
+                  const currentStep = block.steps?.find((step) => step.status !== "completed");
+                  return (
+                    <div key={`block-${block.id}`} className="space-y-3">
+                      {blockContent}
+                      {!isAdminPreview && currentStep && currentStep.status !== "locked" && currentStep.step_type !== "exercise" && (
+                        <button
+                          type="button"
+                          disabled={isSavingProgress}
+                          onClick={async () => {
+                            setProgressError("");
+                            try {
+                              await completeLearningStep(routeParams, currentStep.id);
+                              await loadLearningPage();
+                            } catch (error) {
+                              setProgressError(error instanceof Error ? error.message : "Unable to complete this step.");
+                            }
+                          }}
+                          className="min-h-10 rounded-xl bg-[#0e8988] px-4 text-xs font-bold text-white disabled:opacity-50"
+                        >
+                          {t(currentStep.step_type === "text" ? "Mark this step complete" : "Mark this media step complete")}
+                        </button>
+                      )}
+                    </div>
+                  );
                 })
               ) : isLegacyAdminFallback ? (
                 /* Legacy Fallback Content - Only for Administrative Preview when revision is null */

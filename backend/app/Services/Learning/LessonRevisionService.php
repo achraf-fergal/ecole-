@@ -744,6 +744,29 @@ class LessonRevisionService
                 $lockedAssets
             );
 
+            $module = $lockedLesson->courseModule()->firstOrFail();
+            $stepOrder = 0;
+            foreach ($blocks as $block) {
+                $nodeCount = 1;
+                if ($block->isText()) {
+                    $nodes = $block->content_json['content'] ?? [];
+                    $nodeCount = max(1, is_array($nodes) ? count($nodes) : 0);
+                }
+                for ($nodeIndex = 0; $nodeIndex < $nodeCount; $nodeIndex++) {
+                    \App\Models\LessonRevisionStep::query()->create([
+                        'center_id' => $lockedLesson->center_id,
+                        'course_id' => $module->course_id,
+                        'lesson_id' => $lockedLesson->id,
+                        'lesson_revision_id' => $draft->id,
+                        'lesson_block_id' => $block->id,
+                        'step_type' => $block->block_type,
+                        'node_index' => $block->isText() ? $nodeIndex : null,
+                        'sort_order' => $stepOrder++,
+                        'is_required' => true,
+                    ]);
+                }
+            }
+
             // Lock and resolve the previous published revision.
             $previous = null;
 

@@ -619,6 +619,93 @@ export interface CreateExercisePayload {
   questions?: CreateQuestionPayload[];
 }
 
+export type ModuleAssessmentQuestionType = "single_choice" | "true_false" | "multiple_select" | "short_answer" | "fill_in_the_blanks";
+
+export interface AdminModuleAssessmentQuestion {
+  id?: number;
+  question_type: ModuleAssessmentQuestionType;
+  prompt: string;
+  explanation: string | null;
+  answer_config: Record<string, unknown> | null;
+  points: number;
+  sort_order: number;
+  options: { id?: number; option_text: string; is_correct: boolean; sort_order: number }[];
+}
+
+export interface AdminModuleAssessmentRevision {
+  id: number;
+  version_number: number;
+  status: "draft" | "published" | "superseded";
+  title: string;
+  instructions: string | null;
+  total_points: number;
+  passing_score: number;
+  max_attempts: number | null;
+  published_at: string | null;
+  questions: AdminModuleAssessmentQuestion[];
+}
+
+export interface AdminModuleAssessment {
+  id: number;
+  status: "draft" | "published" | "archived";
+  draft_revision: AdminModuleAssessmentRevision | null;
+  published_revision: AdminModuleAssessmentRevision | null;
+}
+
+export interface SaveModuleAssessmentPayload {
+  title: string;
+  instructions: string | null;
+  passing_score: number;
+  max_attempts: number | null;
+  questions: Array<{
+    question_type: ModuleAssessmentQuestionType;
+    prompt: string;
+    explanation: string | null;
+    answer_config: Record<string, unknown> | null;
+    points: number;
+    options: Array<{ option_text: string; is_correct: boolean }>;
+  }>;
+}
+
+export async function getAdminModuleAssessment(centerSlug: string, courseSlug: string, moduleId: number): Promise<AdminModuleAssessment | null> {
+  const response = await authFetch(`${curriculumBase(centerSlug, courseSlug)}/modules/${moduleId}/assessment`);
+  return handleResponse<AdminModuleAssessment | null>(response, "Failed to load module assessment.");
+}
+
+export async function saveAdminModuleAssessment(centerSlug: string, courseSlug: string, moduleId: number, payload: SaveModuleAssessmentPayload): Promise<AdminModuleAssessment> {
+  const response = await authFetch(`${curriculumBase(centerSlug, courseSlug)}/modules/${moduleId}/assessment`, { method: "PUT", body: JSON.stringify(payload) });
+  return handleResponse<AdminModuleAssessment>(response, "Failed to save module assessment.");
+}
+
+export async function publishAdminModuleAssessment(centerSlug: string, courseSlug: string, moduleId: number): Promise<AdminModuleAssessment> {
+  const response = await authFetch(`${curriculumBase(centerSlug, courseSlug)}/modules/${moduleId}/assessment/publish`, { method: "POST" });
+  return handleResponse<AdminModuleAssessment>(response, "Failed to publish module assessment.");
+}
+
+export async function archiveAdminModuleAssessment(centerSlug: string, courseSlug: string, moduleId: number): Promise<void> {
+  const response = await authFetch(`${curriculumBase(centerSlug, courseSlug)}/modules/${moduleId}/assessment/archive`, { method: "PATCH" });
+  await handleResponse<{ status: string }>(response, "Failed to archive module assessment.");
+}
+
+function teacherAssessmentPath(centerSlug: string, courseSlug: string, moduleId: number): string {
+  return `/api/centers/${encodeURIComponent(centerSlug)}/teacher/courses/${encodeURIComponent(courseSlug)}/modules/${moduleId}/assessment`;
+}
+
+export async function getTeacherModuleAssessment(centerSlug: string, courseSlug: string, moduleId: number): Promise<AdminModuleAssessment | null> {
+  const response = await authFetch(teacherAssessmentPath(centerSlug, courseSlug, moduleId));
+  return handleResponse<AdminModuleAssessment | null>(response, "Failed to load module assessment.");
+}
+
+export async function saveTeacherModuleAssessment(centerSlug: string, courseSlug: string, moduleId: number, payload: SaveModuleAssessmentPayload): Promise<AdminModuleAssessment> {
+  const response = await authFetch(teacherAssessmentPath(centerSlug, courseSlug, moduleId), { method: "PUT", body: JSON.stringify(payload) });
+  return handleResponse<AdminModuleAssessment>(response, "Failed to save module assessment.");
+}
+
+export async function publishTeacherModuleAssessment(centerSlug: string, courseSlug: string, moduleId: number): Promise<AdminModuleAssessment> {
+  const response = await authFetch(`${teacherAssessmentPath(centerSlug, courseSlug, moduleId)}/publish`, { method: "POST" });
+  return handleResponse<AdminModuleAssessment>(response, "Failed to publish module assessment.");
+}
+
 export interface AdminFullExercise {
   id: number;
   title: string;
@@ -862,6 +949,7 @@ export interface CurriculumCourseSummary {
   currency: string | null;
   pricing_mode: "fixed" | "from" | "upon_request" | "free";
   is_curriculum_public: boolean;
+  progression_mode: "free" | "sequential";
   meta_title: string | null;
   meta_description: string | null;
   status: "draft" | "published" | "archived";

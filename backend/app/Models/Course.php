@@ -20,6 +20,10 @@ class Course extends Model
 
     public const PRICING_FREE = 'free';
 
+    public const PROGRESSION_FREE = 'free';
+
+    public const PROGRESSION_SEQUENTIAL = 'sequential';
+
     protected $fillable = [
         'center_id',
         'language_id',
@@ -47,6 +51,7 @@ class Course extends Model
         'pricing_mode',
 
         'is_curriculum_public',
+        'progression_mode',
 
         'meta_title',
         'meta_description',

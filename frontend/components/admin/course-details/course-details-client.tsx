@@ -58,12 +58,13 @@ interface CourseForm {
   price: string;
   currency: string;
   is_curriculum_public: boolean;
+  progression_mode: "free" | "sequential";
   meta_title: string;
   meta_description: string;
   outcomes: CurriculumCourseOutcome[];
 }
 
-type SettingsTab = "general" | "content" | "audience" | "pricing" | "seo";
+type SettingsTab = "general" | "content" | "audience" | "pricing" | "learning" | "seo";
 type OutcomesLocale = "en" | "fr";
 type AdminUiLocale = "en" | "fr";
 
@@ -125,6 +126,12 @@ const COURSE_DETAILS_FR: Record<string, string> = {
   "General Info": "Informations générales",
   "Objectives & Audience": "Objectifs et public",
   "Pricing & Visibility": "Tarif et visibilité",
+  "Learning Path": "Parcours d'apprentissage",
+  "Free navigation": "Navigation libre",
+  "Sequential learning": "Apprentissage séquentiel",
+  "Students can navigate published lessons without restrictions.": "Les élèves peuvent parcourir les leçons publiées sans restriction.",
+  "Students must complete each required step before continuing. Existing lesson completion records will not satisfy new step requirements automatically.": "Les élèves doivent terminer chaque étape requise avant de continuer. Les anciennes validations de leçon ne remplissent pas automatiquement les nouvelles exigences.",
+  "Changing this setting does not delete historical progress.": "Ce réglage ne supprime pas l'historique de progression.",
   "SEO Metadata": "Métadonnées SEO",
   "Course title": "Titre du cours",
   "URL slug": "Identifiant URL",
@@ -304,6 +311,7 @@ function toCourseForm(course: Partial<CurriculumCourseSummary> & {
     price: course.price ?? "",
     currency: course.currency ?? "MAD",
     is_curriculum_public: course.is_curriculum_public ?? true,
+    progression_mode: course.progression_mode ?? "free",
     meta_title: course.meta_title ?? "",
     meta_description: course.meta_description ?? "",
     outcomes: (course.outcomes ?? []).map((o) => ({
@@ -595,8 +603,8 @@ export default function CourseDetailsClient({
       .filter((module) => module.status !== "archived")
       .sort((a, b) => a.sort_order - b.sort_order);
 
-    for (const module of modules) {
-      const lessons = [...module.lessons]
+    for (const moduleItem of modules) {
+      const lessons = [...moduleItem.lessons]
         .filter((lesson) => lesson.status !== "archived")
         .sort((a, b) => a.sort_order - b.sort_order);
 
@@ -793,6 +801,7 @@ export default function CourseDetailsClient({
         : null,
       currency: nextForm.currency.trim() || "MAD",
       is_curriculum_public: nextForm.is_curriculum_public,
+      progression_mode: nextForm.progression_mode,
       meta_title: nextForm.meta_title.trim() || null,
       meta_description: nextForm.meta_description.trim() || null,
       outcomes_locale: selectedOutcomesLocale,
@@ -1152,6 +1161,7 @@ export default function CourseDetailsClient({
                       ["content", t("Description & Cover")],
                       ["audience", t("Objectives & Audience")],
                       ["pricing", t("Pricing & Visibility")],
+                      ["learning", t("Learning Path")],
                       ["seo", t("SEO Metadata")],
                     ] as [SettingsTab, string][]
                   ).map(([tabKey, tabLabel]) => (
@@ -1446,6 +1456,33 @@ export default function CourseDetailsClient({
                       </p>
                     </div>
                   </div>
+                  )}
+
+                  {settingsTab === "learning" && (
+                    <div className="max-w-3xl space-y-4">
+                      <div>
+                        <label htmlFor="course-progression-mode" className="text-xs font-bold text-slate-700">{t("Learning Path")}</label>
+                        <select
+                          id="course-progression-mode"
+                          value={form.progression_mode}
+                          onChange={(event) => updateField("progression_mode", event.target.value as CourseForm["progression_mode"])}
+                          className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500"
+                        >
+                          <option value="free">{t("Free navigation")}</option>
+                          <option value="sequential">{t("Sequential learning")}</option>
+                        </select>
+                        <p className="mt-2 text-xs leading-5 text-slate-600">
+                          {form.progression_mode === "sequential"
+                            ? t("Students must complete each required step before continuing. Existing lesson completion records will not satisfy new step requirements automatically.")
+                            : t("Students can navigate published lessons without restrictions.")}
+                        </p>
+                      </div>
+                      {form.progression_mode === "sequential" && (
+                        <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+                          {t("Changing this setting does not delete historical progress.")}
+                        </p>
+                      )}
+                    </div>
                   )}
 
                   {settingsTab === "seo" && (
