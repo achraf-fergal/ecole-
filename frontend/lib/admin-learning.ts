@@ -1080,62 +1080,6 @@ export async function restoreAdminLesson(
   return handleResponse<CurriculumLesson>(response, "Failed to restore lesson.");
 }
 
-export interface AdminCoursePreviewData {
-  preview_version: "draft" | "published";
-  is_never_published: boolean;
-  has_draft_changes: boolean;
-  course: {
-    id: number;
-    title: string;
-    slug: string;
-    short_description: string | null;
-    description: string | null;
-    prerequisites: string | null;
-    target_audience: string | null;
-    study_format: "in_person" | "online" | "hybrid";
-    duration_hours: number | null;
-    cover_image_url: string | null;
-    cover_image_alt: string | null;
-    price: string | null;
-    currency: string | null;
-    pricing_mode: "fixed" | "from" | "upon_request" | "free";
-    is_curriculum_public: boolean;
-    status: "draft" | "published" | "archived";
-    language: { id: number; code: string; name: string; native_name: string | null } | null;
-    level: { id: number; code: string; name: string } | null;
-    outcomes: CurriculumCourseOutcome[];
-  };
-  modules: {
-    id: number;
-    title: string;
-    description: string | null;
-    status: string;
-    lessons: {
-      id: number;
-      title: string;
-      description: string | null;
-      content_type: string;
-      effective_kind: EffectiveLessonKind;
-      duration_minutes: number | null;
-      status: string;
-      has_draft: boolean;
-      revision: { id: number; version_number: number; status: string } | null;
-      blocks: import("@/lib/learning").LessonBlock[];
-    }[];
-  }[];
-}
-
-export async function getAdminCoursePreview(
-  centerSlug: string,
-  courseSlug: string,
-  version: "draft" | "published" = "draft"
-): Promise<AdminCoursePreviewData> {
-  const response = await authFetch(
-    `${curriculumBase(centerSlug, courseSlug)}/preview?version=${encodeURIComponent(version)}`
-  );
-  return handleResponse<AdminCoursePreviewData>(response, "Failed to load course preview.");
-}
-
 export async function updateAdminCourseSettings(
   centerSlug: string,
   courseSlug: string,

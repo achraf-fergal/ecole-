@@ -1536,6 +1536,13 @@ export default function UnifiedLessonEditor({
                 </div>
               )}
 
+            {selectedAsset?.asset_type === "image" && selectedAsset.status === "active" && (
+              <div className="rounded-xl border border-slate-200 bg-white p-3">
+                <p className="mb-2 text-xs font-bold text-slate-700">Preview selected image</p>
+                <LessonAssetViewer asset={selectedAsset} params={routeParams} />
+              </div>
+            )}
+
             {/* Upload New Asset */}
             <div className="border-t border-slate-200/60 pt-4">
               <h5 className="text-[11px] font-bold uppercase tracking-wider text-slate-600">

@@ -302,13 +302,6 @@ class CurriculumManagementTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$tokenB}")
             ->postJson("/api/centers/{$centerA->slug}/admin/courses/{$courseA->slug}/modules", ['title' => 'Hack'])
             ->assertStatus(403);
-
-        $this->withHeader('Authorization', "Bearer {$tokenB}")
-            ->getJson("/api/centers/{$centerA->slug}/admin/courses/{$courseA->slug}/preview?version=draft")
-            ->assertStatus(403);
-
-        $this->getJson("/api/centers/{$centerA->slug}/admin/courses/{$courseA->slug}/preview?version=draft")
-            ->assertForbidden();
     }
 
     public function test_locale_aware_outcomes_preserve_other_language_and_existing_ids(): void
@@ -529,15 +522,14 @@ class CurriculumManagementTest extends TestCase
         $this->assertSame(Lesson::STATUS_DRAFT, Lesson::find($lessonB)->status);
     }
 
-    public function test_preview_has_draft_changes_and_type_guard_and_pricing_validation(): void
+    public function test_type_guard_and_pricing_validation(): void
     {
         [$center, $admin, $course] = $this->createCenterAdminCourse();
         $token = $this->tokenFor($admin);
         $base = "/api/centers/{$center->slug}/admin/courses/{$course->slug}";
 
-        // Published module + published lesson + new draft module
+        // Type guard rejects changing a reading lesson into an exercise.
         $pubMod = CourseModule::factory()->forCourse($course)->published()->create();
-        $draftMod = CourseModule::factory()->forCourse($course)->create(['status' => CourseModule::STATUS_DRAFT]);
 
         $readingLesson = $this->withHeader('Authorization', "Bearer {$token}")
             ->postJson("{$base}/modules/{$pubMod->id}/lessons", ['title' => 'Reading 1', 'content_type' => 'reading'])
@@ -558,14 +550,6 @@ class CurriculumManagementTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$token}")
             ->patchJson("{$base}/lessons/{$readingId}", ['content_type' => 'exercise'])
             ->assertStatus(422);
-
-        // Published preview still detects pending draft changes from draftMod / draft lesson
-        $this->withHeader('Authorization', "Bearer {$token}")
-            ->getJson("{$base}/preview?version=published")
-            ->assertOk()
-            ->assertHeader('Cache-Control', 'no-store, private')
-            ->assertJsonPath('data.has_draft_changes', true)
-            ->assertJsonCount(0, 'data.modules.0.lessons');
 
         // Fixed pricing with 0 price rejected
         $this->withHeader('Authorization', "Bearer {$token}")
@@ -751,90 +735,4 @@ class CurriculumManagementTest extends TestCase
         $this->assertDatabaseHas('lesson_blocks', ['id' => $block->id, 'lesson_asset_id' => $asset->id]);
     }
 
-    public function test_never_published_course_preview_is_distinguished(): void
-    {
-        $center = Center::factory()->create();
-        $admin = User::factory()->create(['email_verified_at' => now()]);
-        $membership = CenterUser::query()->create([
-            'center_id' => $center->id,
-            'user_id' => $admin->id,
-            'status' => 'active',
-        ]);
-        $membership->roles()->attach(Role::query()->where('key', 'center_admin')->firstOrFail()->id);
-        $course = Course::factory()->forCenter($center)->create();
-
-        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
-            ->getJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/preview?version=published")
-            ->assertOk()
-            ->assertJsonPath('data.is_never_published', true)
-            ->assertJsonPath('data.has_draft_changes', false);
-    }
-
-    public function test_preview_selects_revision_by_version_and_excludes_archived_content(): void
-    {
-        [$center, $admin, $course] = $this->createCenterAdminCourse();
-        $token = $this->tokenFor($admin);
-        $base = "/api/centers/{$center->slug}/admin/courses/{$course->slug}";
-        $module = CourseModule::factory()->forCourse($course)->published()->create();
-        CourseModule::factory()->forCourse($course)->create(['status' => CourseModule::STATUS_ARCHIVED]);
-
-        $lessonId = $this->withHeader('Authorization', "Bearer {$token}")
-            ->postJson("{$base}/modules/{$module->id}/lessons", ['title' => 'Revision selector', 'content_type' => 'reading'])
-            ->assertStatus(201)
-            ->json('data.id');
-        $lesson = Lesson::findOrFail($lessonId);
-        $draftRevisionId = $lesson->draft_revision_id;
-        LessonBlock::query()->create([
-            'center_id' => $center->id,
-            'lesson_id' => $lessonId,
-            'lesson_revision_id' => $draftRevisionId,
-            'block_type' => LessonBlock::TYPE_TEXT,
-            'sort_order' => 0,
-            'content_json' => ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'Draft revision content']]]]],
-        ]);
-
-        $publishedRevision = LessonRevision::query()->create([
-            'center_id' => $center->id,
-            'lesson_id' => $lessonId,
-            'version_number' => 2,
-            'status' => LessonRevision::STATUS_PUBLISHED,
-            'title' => 'Revision selector',
-            'content_locale' => 'en',
-            'published_at' => now(),
-        ]);
-        LessonBlock::query()->create([
-            'center_id' => $center->id,
-            'lesson_id' => $lessonId,
-            'lesson_revision_id' => $publishedRevision->id,
-            'block_type' => LessonBlock::TYPE_TEXT,
-            'sort_order' => 0,
-            'content_json' => ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'Published revision content']]]]],
-        ]);
-        Lesson::query()->whereKey($lessonId)->update([
-            'published_revision_id' => $publishedRevision->id,
-            'status' => Lesson::STATUS_PUBLISHED,
-            'published_at' => now(),
-        ]);
-
-        $archivedLessonId = $this->withHeader('Authorization', "Bearer {$token}")
-            ->postJson("{$base}/modules/{$module->id}/lessons", ['title' => 'Archived content', 'content_type' => 'reading'])
-            ->assertStatus(201)
-            ->json('data.id');
-        Lesson::query()->whereKey($archivedLessonId)->update(['status' => Lesson::STATUS_ARCHIVED]);
-
-        $this->withHeader('Authorization', "Bearer {$token}")
-            ->getJson("{$base}/preview?version=published")
-            ->assertOk()
-            ->assertJsonPath('data.has_draft_changes', true)
-            ->assertJsonCount(1, 'data.modules')
-            ->assertJsonCount(1, 'data.modules.0.lessons')
-            ->assertJsonPath('data.modules.0.lessons.0.blocks.0.content_json.content.0.content.0.text', 'Published revision content');
-
-        $this->withHeader('Authorization', "Bearer {$token}")
-            ->getJson("{$base}/preview?version=draft")
-            ->assertOk()
-            ->assertJsonCount(1, 'data.modules')
-            ->assertJsonCount(1, 'data.modules.0.lessons')
-            ->assertJsonPath('data.modules.0.lessons.0.blocks.0.content_json.content.0.content.0.text', 'Draft revision content');
-    }
 }

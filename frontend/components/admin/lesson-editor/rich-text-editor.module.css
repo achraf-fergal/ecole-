@@ -1,54 +1,19 @@
 .surface {
-  min-height: 18rem;
-  height: 22rem;
-  resize: vertical;
+  min-height: 11rem;
+  max-height: min(70vh, 40rem);
   overflow-y: auto;
   background: #ffffff;
-  padding: 1.5rem 1.75rem;
+  padding: 1.25rem 1.5rem;
 }
 
 .surface .proseMirror {
-  min-height: 15rem;
+  min-height: 8rem;
   outline: none;
 }
 
-.surface .proseMirror img {
-  display: block;
-  max-width: 100%;
-  max-height: 24rem;
-  height: auto;
-  margin: 0.75rem auto;
-  border-radius: 0.75rem;
-  border: 1px solid #e2e8f0;
-  object-fit: contain;
-}
-
-.surface .proseMirror img.ProseMirror-selectednode {
-  outline: 2px solid #0e8988;
+.surface .proseMirror :global(img.rt-image-selected) {
+  outline: 3px solid #0e8988;
   outline-offset: 2px;
-}
-
-.surface .proseMirror :global(.rt-image-node) {
-  position: relative;
-  max-width: 100%;
-}
-
-.surface .proseMirror :global(.rt-image-node img) {
-  width: 100%;
-  margin: 0;
-}
-
-.surface .proseMirror :global(.rt-image-node img.rt-image-selected) {
-  outline: 2px solid #0e8988;
-  outline-offset: 2px;
-}
-
-.surface .proseMirror :global(.rt-image-caption) {
-  margin-block-start: 0.5rem;
-  color: #64748b;
-  font-size: 0.75rem;
-  line-height: 1.4;
-  text-align: center;
 }
 
 .surface .proseMirror :global(.rt-image-resize-handle) {
@@ -72,34 +37,4 @@
   color: #94a3b8;
   content: "Write lesson content…";
   pointer-events: none;
-}
-
-.surface .proseMirror::after {
-  content: "";
-  display: block;
-  clear: both;
-}
-
-.surface .proseMirror .rt-image-node[data-image-text-wrap="start"],
-.surface .proseMirror .rt-image-node[data-image-text-wrap="end"] {
-  max-width: 45%;
-}
-
-.surface .proseMirror li > p {
-  margin-block: 0.2rem !important;
-}
-
-.surface .proseMirror li + li {
-  margin-block-start: 0.25rem;
-}
-
-@media (max-width: 640px) {
-  .surface .proseMirror .rt-image-node[data-image-text-wrap="start"],
-  .surface .proseMirror .rt-image-node[data-image-text-wrap="end"] {
-    float: none !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    margin-inline: 0 !important;
-    clear: both;
-  }
 }

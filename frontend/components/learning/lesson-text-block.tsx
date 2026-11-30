@@ -9,6 +9,13 @@ import {
   type TipTapMark,
   type TipTapNode,
 } from "@/lib/learning";
+import {
+  imageWidthCss,
+  safeImageAlignment,
+  safeImageFrame,
+  safeImageTextWrap,
+  safeTextColor,
+} from "@/lib/rich-text-style-options";
 
 interface LessonTextBlockProps {
   block: LessonBlock;
@@ -49,14 +56,6 @@ function sanitizeImageSrc(src: unknown): string | null {
   }
 }
 
-type ImageTextWrap = "none" | "start" | "end";
-
-function safeImageTextWrap(value: unknown): ImageTextWrap {
-  return value === "start" || value === "end"
-    ? value
-    : "none";
-}
-
 function InlineLessonImage({
   assetId,
   fallbackSrc,
@@ -67,6 +66,7 @@ function InlineLessonImage({
   width,
   caption,
   textWrap,
+  frame,
   params,
   locale,
 }: {
@@ -79,6 +79,7 @@ function InlineLessonImage({
   width?: unknown;
   caption?: unknown;
   textWrap?: unknown;
+  frame?: unknown;
   params?: LearningRouteParams;
   locale: "en" | "fr";
 }) {
@@ -118,38 +119,6 @@ function InlineLessonImage({
   }, [assetId, fallbackSrc, params]);
 
   const resolvedSrc = assetId && params ? fetchedSrc : fallbackSrc;
-  const safeAlignment = alignment === "left" || alignment === "right" || alignment === "full"
-    ? alignment
-    : "center";
-  const safePercent = typeof widthPercent === "number" && Number.isInteger(widthPercent)
-    ? Math.max(20, Math.min(100, widthPercent))
-    : 100;
-  const safeWidth = typeof width === "number" && Number.isInteger(width) && width >= 50 && width <= 3000
-    ? width
-    : null;
-  const safeTextWrap = safeImageTextWrap(textWrap);
-  const isWrapped = safeTextWrap !== "none";
-
-  const figureStyle: React.CSSProperties = {
-    width: isWrapped
-      ? `${Math.min(safePercent, 45)}%`
-      : safeAlignment === "full"
-        ? "100%"
-        : safeWidth
-          ? `${safeWidth}px`
-          : `${safePercent}%`,
-    maxWidth: "100%",
-    marginInlineStart: isWrapped
-      ? safeTextWrap === "end" ? "1rem" : "0"
-      : safeAlignment === "right" || safeAlignment === "center"
-        ? "auto"
-        : "0",
-    marginInlineEnd: isWrapped
-      ? safeTextWrap === "start" ? "1rem" : "0"
-      : safeAlignment === "left" || safeAlignment === "center"
-        ? "auto"
-        : "0",
-  };
 
   if (failed) {
     return (
@@ -160,28 +129,34 @@ function InlineLessonImage({
   }
 
   if (!resolvedSrc) {
-    return (
-      <div className="my-4 h-48 w-full animate-pulse rounded-xl bg-slate-100" />
-    );
+    return <div className="my-4 h-48 w-full animate-pulse rounded-xl bg-slate-100" />;
   }
+
+  const safeAlignment = safeImageAlignment(alignment);
+  const safeWrap = safeImageTextWrap(textWrap);
 
   return (
     <figure
-      className="lesson-inline-image my-5"
-      data-image-text-wrap={safeTextWrap}
-      style={figureStyle}
+      className="lesson-inline-image"
+      data-course-image="true"
+      data-image-text-wrap={safeWrap}
+      data-image-alignment={safeAlignment}
+      data-image-frame={safeImageFrame(frame)}
+      style={
+        {
+          "--lesson-img-width": imageWidthCss({
+            widthPercent,
+            width,
+            alignment: safeAlignment,
+            textWrap: safeWrap,
+          }),
+        } as React.CSSProperties
+      }
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={resolvedSrc}
-        alt={alt}
-        title={title}
-        className="block max-h-[560px] w-full max-w-full rounded-xl border border-slate-100 object-contain"
-        style={{ height: "auto" }}
-        loading="lazy"
-      />
+      <img src={resolvedSrc} alt={alt} title={title} loading="lazy" decoding="async" />
       {typeof caption === "string" && caption.trim() !== "" && (
-        <figcaption className="mt-2 text-center text-xs leading-5 text-slate-500">{caption}</figcaption>
+        <figcaption>{caption}</figcaption>
       )}
     </figure>
   );
@@ -201,7 +176,8 @@ function renderTextWithMarks(
 
     switch (mark.type) {
       case "bold":
-        return <strong key={markKey} className="font-bold text-[#102b4c]">{acc}</strong>;
+        // No forced color: bold text must inherit the color chosen by the author.
+        return <strong key={markKey} className="font-bold">{acc}</strong>;
 
       case "italic":
         return <em key={markKey} className="italic">{acc}</em>;
@@ -260,10 +236,17 @@ function renderTextWithMarks(
       case "textStyle": {
         const fontSize = mark.attrs?.fontSize;
         const allowedSizes = ["14px", "16px", "18px", "20px", "24px", "28px"];
-        const safeFontSize = typeof fontSize === "string" && allowedSizes.includes(fontSize)
-          ? fontSize
-          : undefined;
-        return <span key={markKey} style={safeFontSize ? { fontSize: safeFontSize } : undefined}>{acc}</span>;
+        const style: React.CSSProperties = {};
+        if (typeof fontSize === "string" && allowedSizes.includes(fontSize)) {
+          style.fontSize = fontSize;
+        }
+        const color = safeTextColor(mark.attrs?.color);
+        if (color) style.color = color;
+        return (
+          <span key={markKey} style={Object.keys(style).length > 0 ? style : undefined}>
+            {acc}
+          </span>
+        );
       }
 
       default:
@@ -284,11 +267,7 @@ function renderNode(
   switch (node.type) {
     case "paragraph":
       return (
-        <p
-          key={key}
-          dir="auto"
-          style={safeTextAlignment(node.attrs?.textAlign)}
-        >
+        <p key={key} dir="auto" style={safeTextAlignment(node.attrs?.textAlign)}>
           {node.content?.map((child, i) => renderNode(child, i, params, locale, baseFontSize)) ?? null}
         </p>
       );
@@ -319,11 +298,7 @@ function renderNode(
     case "orderedList": {
       const start = Number(node.attrs?.order ?? node.attrs?.start) || 1;
       return (
-        <ol
-          key={key}
-          start={start}
-          dir="auto"
-        >
+        <ol key={key} start={start} dir="auto">
           {node.content?.map((child, i) => renderNode(child, i, params, locale, baseFontSize))}
         </ol>
       );
@@ -346,9 +321,7 @@ function renderNode(
     case "codeBlock":
       return (
         <pre key={key}>
-          <code>
-            {node.content?.map((child) => child.text ?? "").join("")}
-          </code>
+          <code>{node.content?.map((child) => child.text ?? "").join("")}</code>
         </pre>
       );
 
@@ -369,11 +342,6 @@ function renderNode(
 
       const alt = typeof node.attrs?.alt === "string" ? node.attrs.alt : "";
       const title = typeof node.attrs?.title === "string" ? node.attrs.title : undefined;
-      const alignment = node.attrs?.alignment;
-      const widthPercent = node.attrs?.widthPercent;
-      const width = node.attrs?.width;
-      const caption = node.attrs?.caption;
-      const textWrap = node.attrs?.textWrap;
 
       return (
         <InlineLessonImage
@@ -382,11 +350,12 @@ function renderNode(
           fallbackSrc={fallbackSrc}
           alt={alt}
           title={title}
-          alignment={alignment}
-          widthPercent={widthPercent}
-          width={width}
-          caption={caption}
-          textWrap={textWrap}
+          alignment={node.attrs?.alignment}
+          widthPercent={node.attrs?.widthPercent}
+          width={node.attrs?.width}
+          caption={node.attrs?.caption}
+          textWrap={node.attrs?.textWrap}
+          frame={node.attrs?.frame}
           params={params}
           locale={locale}
         />
@@ -414,7 +383,13 @@ function safeTextAlignment(value: unknown): React.CSSProperties | undefined {
     : undefined;
 }
 
-export function RichTextContent({ content, params, locale = "en", baseFontSize = "sm", className }: RichTextContentProps) {
+export function RichTextContent({
+  content,
+  params,
+  locale = "en",
+  baseFontSize = "sm",
+  className,
+}: RichTextContentProps) {
   if (!content || !Array.isArray(content.content) || content.content.length === 0) {
     return null;
   }

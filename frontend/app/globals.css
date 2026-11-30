@@ -52,54 +52,6 @@ summary:focus-visible {
   color: #092443;
 }
 
-/* Rich text image wrapping */
-
-.rich-text-content {
-  display: flow-root;
-}
-
-.rich-text-content figure[data-image-text-wrap="start"] {
-  float: inline-start;
-  margin-inline: 0 1rem;
-}
-
-.rich-text-content figure[data-image-text-wrap="end"] {
-  float: inline-end;
-  margin-inline: 1rem 0;
-}
-
-/* Prevent floats from escaping the content container. */
-.rich-text-content::after {
-  content: "";
-  display: block;
-  clear: both;
-}
-
-/* Better list spacing in rendered educational content. */
-.rich-text-content ul,
-.rich-text-content ol {
-  padding-inline-start: 1.5rem;
-}
-
-.rich-text-content li + li {
-  margin-block-start: 0.25rem;
-}
-
-.rich-text-content li > p {
-  margin-block: 0.2rem !important;
-}
-
-  /* Mobile: wrapped images become full-width blocks. */
-@media (max-width: 640px) {
-  .rich-text-content figure[data-image-text-wrap="start"],
-  .rich-text-content figure[data-image-text-wrap="end"] {
-    float: none !important;
-    width: 100% !important;
-    max-width: 100%;
-    margin: 1rem 0 !important;
-  }
-}
-
 /* Shared responsive lesson typography system (editor, preview, learner view) */
 
 .lesson-prose {
@@ -308,4 +260,114 @@ summary:focus-visible {
   border: 0;
   border-top: 1px solid #e2e8f0;
   margin-block: 1.5rem;
+}
+
+/* ───────── Lesson images: same rules in editor, preview and learner view ───────── */
+.lesson-prose {
+  display: flow-root; /* floats never escape the card */
+}
+
+.lesson-prose figure[data-course-image] {
+  position: relative;
+  width: var(--lesson-img-width, 100%);
+  max-width: 100%;
+  margin: 1.25rem auto;
+}
+
+.lesson-prose figure[data-course-image] img {
+  display: block;
+  width: 100%;
+  height: auto; /* natural ratio: no letterboxed empty area */
+  max-width: 100%;
+  max-height: none;
+  margin: 0;
+  object-fit: fill;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.75rem;
+}
+
+.lesson-prose figure[data-course-image] figcaption {
+  margin-block-start: 0.5rem;
+  color: #475569;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  text-align: center;
+}
+
+/* Frames */
+.lesson-prose figure[data-image-frame="none"] img {
+  border: 0;
+  border-radius: 0;
+}
+.lesson-prose figure[data-image-frame="border"] img {
+  border: 2px solid #64748b;
+  border-radius: 0.25rem;
+}
+.lesson-prose figure[data-image-frame="shadow"] img {
+  border: 0;
+  box-shadow: 0 12px 28px -14px rgb(15 23 42 / 0.45), 0 2px 6px rgb(15 23 42 / 0.08);
+}
+.lesson-prose figure[data-image-frame="card"] {
+  padding: 0.625rem;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 1rem;
+  box-shadow: 0 8px 24px -14px rgb(15 23 42 / 0.45);
+}
+.lesson-prose figure[data-image-frame="card"] img {
+  border: 0;
+  border-radius: 0.5rem;
+}
+
+/* Position without wrapping */
+.lesson-prose figure[data-course-image][data-image-text-wrap="none"][data-image-alignment="left"] {
+  margin-left: 0;
+  margin-right: auto;
+}
+.lesson-prose figure[data-course-image][data-image-text-wrap="none"][data-image-alignment="right"] {
+  margin-left: auto;
+  margin-right: 0;
+}
+.lesson-prose figure[data-course-image][data-image-text-wrap="none"][data-image-alignment="full"] {
+  width: 100%;
+}
+
+/* Text wraps around the image */
+.lesson-prose figure[data-course-image][data-image-text-wrap="start"] {
+  float: inline-start;
+  margin: 0.25rem 1.25rem 1rem 0;
+}
+.lesson-prose figure[data-course-image][data-image-text-wrap="end"] {
+  float: inline-end;
+  margin: 0.25rem 0 1rem 1.25rem;
+}
+[dir="rtl"] .lesson-prose figure[data-course-image][data-image-text-wrap="start"] {
+  margin: 0.25rem 0 1rem 1.25rem;
+}
+[dir="rtl"] .lesson-prose figure[data-course-image][data-image-text-wrap="end"] {
+  margin: 0.25rem 1.25rem 1rem 0;
+}
+
+/* Elements that must not slide under / fight with a floated image */
+.lesson-prose h1,
+.lesson-prose h2,
+.lesson-prose h3,
+.lesson-prose hr,
+.lesson-prose pre {
+  clear: both;
+}
+.lesson-prose ul,
+.lesson-prose ol,
+.lesson-prose blockquote {
+  display: flow-root;
+}
+
+/* Small screens: stack instead of squeezing the text */
+@media (max-width: 640px) {
+  .lesson-prose figure[data-course-image][data-image-text-wrap="start"],
+  .lesson-prose figure[data-course-image][data-image-text-wrap="end"] {
+    float: none;
+    width: 100%;
+    margin: 1rem 0;
+  }
 }

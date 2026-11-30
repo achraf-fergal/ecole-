@@ -19,7 +19,17 @@ import {
 import { uploadAdminLessonAsset } from "@/lib/admin-learning";
 import { RichTextContent } from "@/components/learning/lesson-text-block";
 import BlockStyleSelector from "./block-style-selector";
-import { createRichImageExtension } from "./rich-text-extensions";
+import { PaletteColor, createRichImageExtension } from "./rich-text-extensions";
+import TextColorPicker from "./text-color-picker";
+import {
+  IMAGE_FRAMES,
+  IMAGE_LAYOUTS,
+  WRAPPED_MAX_WIDTH_PERCENT,
+  imageAttrsFromLayout,
+  imageLayoutFromAttrs,
+  safeTextColor,
+  type ImageLayout,
+} from "@/lib/rich-text-style-options";
 import styles from "./rich-text-editor.module.css";
 
 interface RichTextEditorProps {
@@ -68,6 +78,22 @@ function editorLabels(locale: "en" | "fr") {
         wrapNone: "Sans habillage",
         wrapStart: "Image à gauche, texte autour",
         wrapEnd: "Image à droite, texte autour",
+        layout: "Position",
+        layoutLeft: "Gauche",
+        layoutCenter: "Centre",
+        layoutRight: "Droite",
+        layoutFull: "Pleine largeur",
+        layoutWrapStart: "Habillage · image à gauche",
+        layoutWrapEnd: "Habillage · image à droite",
+        frame: "Cadre",
+        frameRounded: "Arrondi",
+        frameNone: "Aucun",
+        frameBorder: "Bordure",
+        frameShadow: "Ombre",
+        frameCard: "Carte",
+        moveUp: "Monter",
+        moveDown: "Descendre",
+        wrapHint: "Le texte épouse l’image à partir du paragraphe qui la suit.",
         insertImageInline: "Insérer une image dans le texte",
         close: "Fermer",
         optionalAlt: "Texte alternatif (facultatif)",
@@ -122,6 +148,22 @@ function editorLabels(locale: "en" | "fr") {
         wrapNone: "No wrapping",
         wrapStart: "Image left, text around",
         wrapEnd: "Image right, text around",
+        layout: "Position",
+        layoutLeft: "Left",
+        layoutCenter: "Center",
+        layoutRight: "Right",
+        layoutFull: "Full width",
+        layoutWrapStart: "Wrap · image left",
+        layoutWrapEnd: "Wrap · image right",
+        frame: "Frame",
+        frameRounded: "Rounded",
+        frameNone: "None",
+        frameBorder: "Border",
+        frameShadow: "Shadow",
+        frameCard: "Card",
+        moveUp: "Move up",
+        moveDown: "Move down",
+        wrapHint: "Text wraps around the image starting from the paragraph that follows it.",
         insertImageInline: "Insert Image Inline",
         close: "Close",
         optionalAlt: "Alt text (optional)",
@@ -176,6 +218,7 @@ const NODE_ATTRIBUTES: Record<string, string[]> = {
     "widthPercent",
     "caption",
     "textWrap",
+    "frame",
   ],
 };
 
@@ -187,7 +230,7 @@ const MARK_ATTRIBUTES: Record<string, string[]> = {
   code: [],
   highlight: ["color"],
   link: ["href", "target", "rel", "class", "title"],
-  textStyle: ["fontSize"],
+  textStyle: ["fontSize", "color"],
 };
 
 const BLOCK_NODE_TYPES = new Set([
@@ -377,6 +420,13 @@ function validateDocumentShape(
       ) {
         return "This text block contains an unsupported image text wrapping mode.";
       }
+      if (
+        attrs.frame !== undefined &&
+        attrs.frame !== null &&
+        !["rounded", "none", "border", "shadow", "card"].includes(String(attrs.frame))
+      ) {
+        return "This text block contains an unsupported image frame.";
+      }
       if (attrs.widthPercent !== undefined && attrs.widthPercent !== null && (!Number.isInteger(attrs.widthPercent) || Number(attrs.widthPercent) < 20 || Number(attrs.widthPercent) > 100)) {
         return "This text block contains an unsupported image width.";
       }
@@ -525,6 +575,15 @@ function validateDocumentShape(
         }
 
         if (
+          markType === "textStyle"
+          && attrs.color !== undefined
+          && attrs.color !== null
+          && !safeTextColor(attrs.color)
+        ) {
+          return "This text block contains an unsupported text color.";
+        }
+
+        if (
           Object.values(attrs).some((attribute) =>
             attribute !== null && typeof attribute !== "string"
           )
@@ -643,6 +702,23 @@ async function uploadLessonImage(
   };
 }
 
+/** Moves a top-level block (the image) one position up or down inside the document. */
+function moveTopLevelNode(editor: Editor, pos: number, direction: -1 | 1): number | null {
+  const { state, view } = editor;
+  const node = state.doc.nodeAt(pos);
+  if (!node) return null;
+  const $pos = state.doc.resolve(pos);
+  if ($pos.depth !== 0) return null;
+  const sibling = state.doc.maybeChild($pos.index() + direction);
+  if (!sibling) return null;
+  const tr = state.tr.delete(pos, pos + node.nodeSize);
+  const insertAt = direction === -1 ? pos - sibling.nodeSize : pos + sibling.nodeSize;
+  tr.insert(insertAt, node);
+  tr.setSelection(NodeSelection.create(tr.doc, insertAt)).scrollIntoView();
+  view.dispatch(tr);
+  return insertAt;
+}
+
 export default function RichTextEditor({
   initialDocument,
   isSubmitting,
@@ -747,6 +823,7 @@ export default function RichTextEditor({
       }),
       TextStyle,
       FontSize.configure({ types: ["textStyle"] }),
+      PaletteColor,
       TextAlign.configure({
         types: ["paragraph", "heading"],
         alignments: ["left", "center", "right", "justify"],
@@ -1033,6 +1110,24 @@ export default function RichTextEditor({
 
   const imageAttributes = editor?.getAttributes("image") ?? {};
   const imageSelected = Boolean(editor?.isActive("image"));
+  const imageLayout = imageLayoutFromAttrs(imageAttributes);
+  const isWrapped = imageLayout === "wrap-start" || imageLayout === "wrap-end";
+  const sizeOptions = isWrapped ? [25, 35, WRAPPED_MAX_WIDTH_PERCENT] : [25, 50, 75, 100];
+  const layoutLabel: Record<ImageLayout, string> = {
+    left: t.layoutLeft,
+    center: t.layoutCenter,
+    right: t.layoutRight,
+    full: t.layoutFull,
+    "wrap-start": t.layoutWrapStart,
+    "wrap-end": t.layoutWrapEnd,
+  };
+  const frameLabel = {
+    rounded: t.frameRounded,
+    none: t.frameNone,
+    border: t.frameBorder,
+    shadow: t.frameShadow,
+    card: t.frameCard,
+  } as const;
 
   const updateSelectedImage = useCallback((attributes: Record<string, unknown>) => {
     if (!editor) return;
@@ -1048,6 +1143,14 @@ export default function RichTextEditor({
       return;
     }
     editor.chain().focus().updateAttributes("image", attributes).run();
+  }, [editor]);
+
+  const moveSelectedImage = useCallback((direction: -1 | 1) => {
+    if (!editor) return;
+    const position = activeImagePositionRef.current;
+    if (position === null) return;
+    const next = moveTopLevelNode(editor, position, direction);
+    if (next !== null) activeImagePositionRef.current = next;
   }, [editor]);
 
   if (!editor) {
@@ -1133,6 +1236,11 @@ export default function RichTextEditor({
               >
                 <span className="rounded bg-yellow-200 px-1 text-[#102b4c]">Mark</span>
               </button>
+              <TextColorPicker
+                editor={editor}
+                locale={locale}
+                disabled={isEditorSaving || editorMode === "preview"}
+              />
               <button
                 type="button"
                 title={t.link}
@@ -1435,129 +1543,153 @@ export default function RichTextEditor({
           )}
 
           {imageSelected && (
-            <div className="flex flex-wrap items-end gap-2 border-b border-slate-200 bg-teal-50/70 p-3">
-              <span className="self-center text-xs font-bold text-teal-950">{t.selectedImage}</span>
-              <label className="text-[11px] text-slate-600">
-                {t.width}
-                <select
-                  value={String(imageAttributes.widthPercent ?? 100)}
-                  onChange={(event) => updateSelectedImage({ widthPercent: Number(event.target.value), width: null, height: null })}
-                  className="ms-1 min-h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
-                  aria-label="Image width"
-                >
-                  {!([25, 50, 75, 100] as number[]).includes(Number(imageAttributes.widthPercent ?? 100)) && (
-                    <option value={Number(imageAttributes.widthPercent)}>{Number(imageAttributes.widthPercent)}%</option>
-                  )}
-                  {[25, 50, 75, 100].map((value) => <option key={value} value={value}>{value}%</option>)}
-                </select>
-              </label>
-              {(["left", "center", "right", "full"] as const).map((alignment) => {
-                const active = imageAttributes.alignment === alignment;
-                return (
-                  <button
-                    key={alignment}
-                    type="button"
-                    aria-pressed={active}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => updateSelectedImage({ alignment })}
-                    className={`min-h-8 rounded-md border px-2 text-xs font-semibold ${active ? "border-teal-700 bg-white text-teal-900" : "border-slate-200 bg-white text-slate-700"}`}
-                  >
-                    {alignment === "full" ? t.full : alignment === "left" ? t.left : alignment === "right" ? t.right : t.center}
-                  </button>
-                );
-              })}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[12px] font-semibold text-slate-600">
-                  {t.wrapText}
-                </span>
-
-                {(["none", "start", "end"] as const).map((wrap) => {
-                  const active = (imageAttributes.textWrap ?? "none") === wrap;
-
-                  return (
+            <div
+              role="group"
+              aria-label={t.selectedImage}
+              className="space-y-2.5 border-b border-slate-200 bg-teal-50/70 p-3"
+            >
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                <div role="group" aria-label={t.layout} className="flex flex-wrap items-center gap-1">
+                  <span className="me-1 text-xs font-semibold text-slate-700">{t.layout}</span>
+                  {IMAGE_LAYOUTS.map((layout) => (
                     <button
-                      key={wrap}
+                      key={layout}
                       type="button"
-                      aria-pressed={active}
-                      disabled={isEditorSaving}
+                      aria-pressed={imageLayout === layout}
                       onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => {
-                        const currentWidth = Number(imageAttributes.widthPercent ?? 100);
-
-                        updateSelectedImage({
-                          textWrap: wrap,
-                          ...(wrap !== "none" && currentWidth > 45
-                            ? {
-                                widthPercent: 40,
-                                width: null,
-                                height: null,
-                              }
-                            : {}),
-                        });
-                      }}
-                      className={`min-h-8 rounded-md border px-2.5 text-xs font-semibold ${
-                        active
+                      onClick={() =>
+                        updateSelectedImage(
+                          imageAttrsFromLayout(layout, Number(imageAttributes.widthPercent ?? 100))
+                        )
+                      }
+                      className={`min-h-8 rounded-md border px-2 text-xs font-semibold ${
+                        imageLayout === layout
                           ? "border-teal-700 bg-white text-teal-900"
                           : "border-slate-200 bg-white text-slate-700 hover:border-teal-500"
-                      } disabled:opacity-50`}
+                      }`}
                     >
-                      {wrap === "none"
-                        ? t.wrapNone
-                        : wrap === "start"
-                          ? t.wrapStart
-                          : t.wrapEnd}
+                      {layoutLabel[layout]}
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
+
+                <label className="text-xs font-semibold text-slate-700">
+                  {t.width}
+                  <select
+                    aria-label={t.width}
+                    value={String(
+                      Math.min(
+                        Number(imageAttributes.widthPercent ?? 100),
+                        isWrapped ? WRAPPED_MAX_WIDTH_PERCENT : 100
+                      )
+                    )}
+                    onChange={(event) =>
+                      updateSelectedImage({
+                        widthPercent: Number(event.target.value),
+                        width: null,
+                        height: null,
+                      })
+                    }
+                    className="ms-1 min-h-8 rounded-md border border-slate-200 bg-white px-2 text-xs"
+                  >
+                    {sizeOptions.map((value) => (
+                      <option key={value} value={value}>{value}%</option>
+                    ))}
+                  </select>
+                </label>
+
+                <div role="group" aria-label={t.frame} className="flex flex-wrap items-center gap-1">
+                  <span className="me-1 text-xs font-semibold text-slate-700">{t.frame}</span>
+                  {IMAGE_FRAMES.map((frame) => {
+                    const active = (imageAttributes.frame ?? "rounded") === frame;
+                    return (
+                      <button
+                        key={frame}
+                        type="button"
+                        aria-pressed={active}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => updateSelectedImage({ frame })}
+                        className={`min-h-8 rounded-md border px-2 text-xs font-semibold ${
+                          active
+                            ? "border-teal-700 bg-white text-teal-900"
+                            : "border-slate-200 bg-white text-slate-700 hover:border-teal-500"
+                        }`}
+                      >
+                        {frameLabel[frame]}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <label className="min-w-36 flex-1 text-[11px] text-slate-600">
-                {t.alt}
-                <input
-                  value={String(imageAttributes.alt ?? "")}
-                  onChange={(event) => updateSelectedImage({ alt: event.target.value })}
-                  className="mt-1 min-h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs"
-                />
-              </label>
-              <label className="min-w-36 flex-1 text-[11px] text-slate-600">
-                {t.caption}
-                <input
-                  value={String(imageAttributes.caption ?? "")}
-                  onChange={(event) => updateSelectedImage({ caption: event.target.value })}
-                  className="mt-1 min-h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs"
-                />
-              </label>
-              <button
-                type="button"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  replacementImagePositionRef.current = activeImagePositionRef.current;
-                  setImageAltInput(String(imageAttributes.alt ?? ""));
-                  setImagePanelError(null);
-                  setIsImagePanelOpen(true);
-                }}
-                className="min-h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700"
-              >
-                {t.replaceImage}
-              </button>
-              <button
-                type="button"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  const position = activeImagePositionRef.current;
-                  if (position === null) return;
-                  editor.commands.command(({ tr, state, dispatch }) => {
-                    const node = state.doc.nodeAt(position);
-                    if (!node || node.type.name !== "image") return false;
-                    tr.delete(position, position + node.nodeSize);
-                    dispatch?.(tr);
-                    return true;
-                  });
-                  activeImagePositionRef.current = null;
-                }}
-                className="min-h-8 rounded-md border border-rose-200 bg-white px-2.5 text-xs font-semibold text-rose-700"
-              >
-                {t.removeImage}
-              </button>
+
+              {isWrapped && <p className="text-xs text-slate-600">{t.wrapHint}</p>}
+
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="min-w-40 flex-1 text-xs text-slate-700">
+                  {t.alt}
+                  <input
+                    value={String(imageAttributes.alt ?? "")}
+                    onChange={(event) => updateSelectedImage({ alt: event.target.value })}
+                    className="mt-1 min-h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs"
+                  />
+                </label>
+                <label className="min-w-40 flex-1 text-xs text-slate-700">
+                  {t.caption}
+                  <input
+                    value={String(imageAttributes.caption ?? "")}
+                    onChange={(event) => updateSelectedImage({ caption: event.target.value })}
+                    className="mt-1 min-h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => moveSelectedImage(-1)}
+                  className="min-h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700"
+                >
+                  ↑ {t.moveUp}
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => moveSelectedImage(1)}
+                  className="min-h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700"
+                >
+                  ↓ {t.moveDown}
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    replacementImagePositionRef.current = activeImagePositionRef.current;
+                    setImageAltInput(String(imageAttributes.alt ?? ""));
+                    setImagePanelError(null);
+                    setIsImagePanelOpen(true);
+                  }}
+                  className="min-h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700"
+                >
+                  {t.replaceImage}
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    const position = activeImagePositionRef.current;
+                    if (position === null) return;
+                    editor.commands.command(({ tr, state, dispatch }) => {
+                      const node = state.doc.nodeAt(position);
+                      if (!node || node.type.name !== "image") return false;
+                      tr.delete(position, position + node.nodeSize);
+                      dispatch?.(tr);
+                      return true;
+                    });
+                    activeImagePositionRef.current = null;
+                  }}
+                  className="min-h-8 rounded-md border border-rose-200 bg-white px-2.5 text-xs font-semibold text-rose-700"
+                >
+                  {t.removeImage}
+                </button>
+              </div>
             </div>
           )}
 
@@ -1566,7 +1698,7 @@ export default function RichTextEditor({
           </div>
 
           {editorMode === "preview" && (
-            <div className="min-h-72 max-h-[36rem] overflow-y-auto bg-white p-6 sm:p-7">
+            <div className="min-h-48 max-h-[min(70vh,40rem)] overflow-y-auto bg-white p-6 sm:p-7">
               {editor.isEmpty && !hasImageNode(liveDocument) ? (
                 <p className="text-sm text-slate-400">{t.previewEmpty}</p>
               ) : (

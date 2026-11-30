@@ -102,7 +102,10 @@ const COURSE_DETAILS_FR: Record<string, string> = {
   "Edit Course": "Modifier le cours",
   "Editing Course": "Modification du cours",
   "Manage Content": "Gérer le contenu",
-  "Draft Preview": "Aperçu du brouillon",
+  "Preview as Student": "Aperçu en tant qu'élève",
+  "Save or cancel the course edits before previewing.": "Enregistrez ou annulez les modifications du cours avant l'aperçu.",
+  "Curriculum is not ready for preview.": "Le programme n'est pas prêt pour l'aperçu.",
+  "Add a lesson to this course before student preview.": "Ajoutez une leçon avant d'ouvrir l'aperçu élève.",
   "Public Page": "Page publique",
   "Publish the course to open its public page.": "Publiez le cours pour ouvrir sa page publique.",
   "Public page unavailable": "Page publique indisponible",
@@ -587,6 +590,38 @@ export default function CourseDetailsClient({
   );
   const isDirty = Boolean(coverImageFile) || Boolean(form && savedForm && JSON.stringify(form) !== JSON.stringify(savedForm));
 
+  const firstPreviewLesson = useMemo(() => {
+    const modules = [...(curriculum?.modules ?? [])]
+      .filter((module) => module.status !== "archived")
+      .sort((a, b) => a.sort_order - b.sort_order);
+
+    for (const module of modules) {
+      const lessons = [...module.lessons]
+        .filter((lesson) => lesson.status !== "archived")
+        .sort((a, b) => a.sort_order - b.sort_order);
+
+      if (lessons.length > 0) {
+        return lessons[0];
+      }
+    }
+
+    return null;
+  }, [curriculum]);
+
+  const studentPreviewHref = firstPreviewLesson
+    ? `/admin/learning/centers/${encodeURIComponent(centerSlug)}` +
+      `/courses/${encodeURIComponent(activeCourse?.slug ?? courseSlug)}` +
+      `/lessons/${firstPreviewLesson.id}/preview` +
+      `?locale=${encodeURIComponent(uiLocale)}`
+    : null;
+
+  const canOpenStudentPreview =
+    Boolean(studentPreviewHref) &&
+    curriculumStatus === "loaded" &&
+    !isDirty &&
+    !isSaving &&
+    !isChangingStatus;
+
   useEffect(() => {
     if (!coverImageFile) {
       setCoverImagePreviewUrl(null);
@@ -1046,12 +1081,41 @@ export default function CourseDetailsClient({
                     <a href="#course-edit" className="inline-flex min-h-10 items-center rounded-xl bg-[#092443] px-4 text-xs font-extrabold text-white">{t("Editing Course")}</a>
                   )}
                   <a href="#course-content" className="inline-flex min-h-10 items-center rounded-xl border border-slate-200 px-4 text-xs font-extrabold text-[#102b4c] hover:border-teal-300 hover:text-teal-800">{t("Manage Content")}</a>
-                  <Link
-                    href={`/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(course.slug)}/preview`}
-                    className="inline-flex min-h-10 items-center rounded-xl border border-indigo-200 bg-indigo-50 px-4 text-xs font-extrabold text-indigo-800 hover:bg-indigo-100"
-                  >
-                    {t("Draft Preview")}
-                  </Link>
+                  {canOpenStudentPreview && studentPreviewHref ? (
+                    <Link
+                      href={studentPreviewHref}
+                      aria-label={`${t("Preview as Student")}: ${firstPreviewLesson?.title}`}
+                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 text-xs font-extrabold text-indigo-800 transition hover:border-indigo-300 hover:bg-indigo-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        className="h-4 w-4"
+                        aria-hidden="true"
+                      >
+                        <path d="M2.5 12s3.2-6 9.5-6 9.5 6 9.5 6-3.2 6-9.5 6-9.5-6-9.5-6Z" />
+                        <circle cx="12" cy="12" r="2.5" />
+                      </svg>
+                      {t("Preview as Student")}
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      title={
+                        isDirty
+                          ? t("Save or cancel the course edits before previewing.")
+                          : curriculumStatus !== "loaded"
+                            ? t("Curriculum is not ready for preview.")
+                            : t("Add a lesson to this course before student preview.")
+                      }
+                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 text-xs font-bold text-slate-400 disabled:cursor-not-allowed"
+                    >
+                      {t("Preview as Student")}
+                    </button>
+                  )}
                   {course.status === "published" ? (
                     <Link href={`/courses/${encodeURIComponent(course.slug)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center rounded-xl border border-slate-200 px-4 text-xs font-extrabold text-[#102b4c] hover:border-teal-300 hover:text-teal-800">{t("Public Page")}</Link>
                   ) : (

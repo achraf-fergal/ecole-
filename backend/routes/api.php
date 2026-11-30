@@ -220,9 +220,6 @@ Route::prefix('centers/{center}')
                             ->middleware('csrf.api')
                             ->name('api.centers.admin.learning.course.restore');
 
-                        Route::get('/preview', [AdminCurriculumController::class, 'previewCourse'])
-                            ->name('api.centers.admin.learning.course.preview');
-
                         Route::post('/modules', [AdminCurriculumController::class, 'storeModule'])
                             ->middleware('csrf.api')
                             ->name('api.centers.admin.learning.modules.store');

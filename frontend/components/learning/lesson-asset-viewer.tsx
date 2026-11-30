@@ -266,6 +266,74 @@ export default function LessonAssetViewer({
     setError("");
   }
 
+  const compactImage = isImage && autoPreviewImages && !isArchived;
+
+  if (compactImage) {
+    const figureCaption = access && isStoredAsset(access) ? access.caption : null;
+
+    return (
+      <figure className="mx-auto w-full max-w-3xl">
+        {error ? (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+            {error}
+            <button
+              type="button"
+              className="ms-2 font-bold underline"
+              onClick={() => {
+                setError("");
+                setAccess(null);
+              }}
+            >
+              {t("Retry")}
+            </button>
+          </div>
+        ) : !access ? (
+          <div aria-busy="true" className="aspect-video w-full animate-pulse rounded-xl bg-slate-100" />
+        ) : isStoredAsset(access) && !imageLoadFailed ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={access.url}
+            alt={access.alt_text || title}
+            loading="lazy"
+            decoding="async"
+            onError={() => setImageLoadFailed(true)}
+            className="block h-auto w-full rounded-xl border border-slate-200"
+          />
+        ) : (
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-6 text-center">
+            <p role="alert" className="text-sm font-semibold text-slate-600">
+              {t("The image could not be loaded.")}
+            </p>
+            <button
+              type="button"
+              onClick={retryImage}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:border-[#0e8988] hover:text-[#0e8988]"
+            >
+              {t("Retry image")}
+            </button>
+          </div>
+        )}
+
+        {figureCaption && (
+          <figcaption className="mt-2 text-center text-sm text-slate-600">{figureCaption}</figcaption>
+        )}
+
+        {asset.is_downloadable && (
+          <div className="mt-2 text-center">
+            <button
+              type="button"
+              onClick={handleDownload}
+              disabled={isDownloading}
+              className="text-xs font-bold text-[#0b6f6e] underline disabled:opacity-50"
+            >
+              {isDownloading ? t("Downloading...") : t("Download")}
+            </button>
+          </div>
+        )}
+      </figure>
+    );
+  }
+
   return (
     <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
       <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
