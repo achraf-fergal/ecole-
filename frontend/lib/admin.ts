@@ -43,6 +43,59 @@ export interface PaginatedResponse<T> {
   total: number;
 }
 
+export interface TrainingAssignmentCohort {
+  id: number;
+  name: string;
+  status: "open" | "in_progress";
+  capacity: number;
+  active_enrollment_count: number;
+  teacher: { id: number; name: string; email: string } | null;
+}
+
+export interface TrainingAssignmentCourse {
+  id: number;
+  title: string;
+  slug: string;
+  cohorts: TrainingAssignmentCohort[];
+}
+
+export interface TrainingAssignmentMember {
+  id: number;
+  name: string;
+  email: string;
+  roles: string[];
+}
+
+export interface TrainingAssignmentData {
+  courses: TrainingAssignmentCourse[];
+  members: TrainingAssignmentMember[];
+}
+
+export async function apiGetTrainingAssignments(centerSlug: string): Promise<TrainingAssignmentData> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/training-assignments`);
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Failed to load training assignments.");
+  return data as TrainingAssignmentData;
+}
+
+export async function apiEnrollStudentInCohort(centerSlug: string, cohortId: number, userId: number): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/cohorts/${cohortId}/students`, {
+    method: "POST", body: JSON.stringify({ user_id: userId }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.errors?.user_id?.[0] || data?.errors?.cohort_id?.[0] || data?.message || "Could not link student to the training group.");
+  return data as { message: string };
+}
+
+export async function apiAssignTeacherToCohort(centerSlug: string, cohortId: number, teacherUserId: number): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/cohorts/${cohortId}/teacher`, {
+    method: "PUT", body: JSON.stringify({ teacher_user_id: teacherUserId }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.errors?.teacher_user_id?.[0] || data?.message || "Could not assign teacher to the training group.");
+  return data as { message: string };
+}
+
 /**
  * Fetch all users belonging to a center.
  */

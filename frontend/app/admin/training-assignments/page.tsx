@@ -1,0 +1,41 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import DashboardLayout from "@/components/dashboard/dashboard-layout";
+import TrainingAssignmentForm from "@/components/admin/training-assignment-form";
+import { apiGetMe, type AuthUser } from "@/lib/auth";
+
+export default function TrainingAssignmentsPage() {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [centerSlug, setCenterSlug] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void apiGetMe().then((currentUser) => {
+        if (!active) return;
+        setUser(currentUser);
+        const adminCenter = currentUser?.centers.find((center) => center.roles.some((role) => role.key === "center_admin"));
+        setCenterSlug(adminCenter?.slug ?? currentUser?.centers[0]?.slug ?? process.env.CENTER_SLUG ?? "demo-center");
+      }).finally(() => { if (active) setLoading(false); });
+    }, 0);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, []);
+
+  const authorized = Boolean(user?.is_platform_admin || user?.centers.some((center) => center.roles.some((role) => role.key === "center_admin")));
+
+  if (loading) return <div className="flex min-h-screen items-center justify-center text-sm font-semibold text-slate-500">Loading training assignments…</div>;
+  if (!user || !authorized) return <div className="flex min-h-screen items-center justify-center p-6"><div className="max-w-md rounded-2xl border border-amber-200 bg-white p-8 text-center"><h1 className="text-lg font-black text-slate-900">Access restricted</h1><p className="mt-2 text-sm text-slate-600">Center Admin or Platform Admin permissions are required to assign students and teachers.</p></div></div>;
+
+  return <DashboardLayout user={user} activeCenterSlug={centerSlug} onCenterChange={setCenterSlug}>
+    <div className="mx-auto max-w-6xl space-y-5">
+      <header>
+        <p className="text-xs font-bold uppercase tracking-wider text-teal-700">Learning management</p>
+        <h1 className="mt-1 text-2xl font-black text-[#092443]">Training Assignments</h1>
+        <p className="mt-1 text-sm text-slate-600">Enroll students in a training group and assign teachers to teach it.</p>
+      </header>
+      {centerSlug ? <TrainingAssignmentForm centerSlug={centerSlug} /> : <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">No center is available for assignment management.</p>}
+    </div>
+  </DashboardLayout>;
+}

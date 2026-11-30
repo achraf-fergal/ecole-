@@ -115,6 +115,26 @@ class JwtLifecycleTest extends TestCase
         $newTokenResponse->assertOk();
     }
 
+    public function test_refresh_endpoint_rotates_an_expired_token_inside_the_refresh_window(): void
+    {
+        $user = User::factory()->create();
+        Carbon::setTestNow(now()->subMinutes(20));
+        $token = auth('api')->claims(['ver' => $user->token_version])->login($user);
+        Carbon::setTestNow();
+
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson(route('api.auth.refresh'));
+
+        $response->assertOk()->assertJsonPath('message', 'Token refreshed successfully.');
+        $cookieName = app(AuthCookieService::class)->getAuthCookieName();
+        $authCookie = collect($response->headers->getCookies())->first(fn ($cookie) => $cookie->getName() === $cookieName);
+        $this->assertNotNull($authCookie);
+        $this->assertGreaterThan(
+            now()->addMinutes((int) config('jwt.ttl'))->timestamp,
+            $authCookie->getExpiresTime()
+        );
+    }
+
     public function test_logout_all_devices_revokes_all_previously_issued_tokens(): void
     {
         $user = User::factory()->create();

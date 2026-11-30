@@ -17,11 +17,7 @@ import {
   updateAdminLesson,
   updateAdminModule,
   getAdminModuleAssessment,
-  saveAdminModuleAssessment,
-  publishAdminModuleAssessment,
-  archiveAdminModuleAssessment,
   type AdminModuleAssessment,
-  type ModuleAssessmentQuestionType,
   type CanonicalLessonKind,
   type CurriculumLesson,
   type CurriculumModule,
@@ -88,25 +84,6 @@ const STATUS_BADGES: Record<string, string> = {
   published: "border-emerald-200 bg-emerald-50 text-emerald-800",
   archived: "border-slate-200 bg-slate-100 text-slate-600",
 };
-
-interface AssessmentQuestionForm {
-  question_type: ModuleAssessmentQuestionType;
-  prompt: string;
-  explanation: string;
-  points: number;
-  answer_config_json: string;
-  options: { option_text: string; is_correct: boolean }[];
-}
-
-interface AssessmentForm {
-  title: string;
-  instructions: string;
-  passing_score: number;
-  max_attempts: string;
-  questions: AssessmentQuestionForm[];
-}
-
-const emptyAssessmentForm = (): AssessmentForm => ({ title: "", instructions: "", passing_score: 70, max_attempts: "", questions: [] });
 
 const BUILDER_FR: Record<string, string> = {
   "Module Final Assessment": "Évaluation finale du module", "Add final assessment": "Ajouter une évaluation finale",
@@ -381,11 +358,7 @@ export default function CurriculumBuilder({
   const [moveTargetModuleId, setMoveTargetModuleId] = useState<string>("");
   const [movePlacement, setMovePlacement] = useState<"first" | "last" | "before" | "after">("last");
   const [moveAnchorLessonId, setMoveAnchorLessonId] = useState<string>("");
-  const [assessmentModuleId, setAssessmentModuleId] = useState<number | null>(null);
   const [assessmentByModule, setAssessmentByModule] = useState<Record<number, AdminModuleAssessment | null>>({});
-  const [assessmentForm, setAssessmentForm] = useState<AssessmentForm>(emptyAssessmentForm);
-  const [assessmentLoading, setAssessmentLoading] = useState(false);
-  const [assessmentPreview, setAssessmentPreview] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -500,59 +473,6 @@ export default function CurriculumBuilder({
         description: editModuleDescription.trim() || null,
       });
       setEditingModuleId(null);
-    });
-  };
-
-  const openAssessmentEditor = async (moduleId: number) => {
-    setAssessmentLoading(true);
-    setAssessmentModuleId(moduleId);
-    setAssessmentPreview(false);
-    setErrorMessage(null);
-    try {
-      const assessment = await getAdminModuleAssessment(centerSlug, courseSlug, moduleId);
-      setAssessmentByModule((previous) => ({ ...previous, [moduleId]: assessment }));
-      const revision = assessment?.draft_revision ?? assessment?.published_revision;
-      setAssessmentForm(revision ? {
-        title: revision.title,
-        instructions: revision.instructions ?? "",
-        passing_score: revision.passing_score,
-        max_attempts: revision.max_attempts === null ? "" : String(revision.max_attempts),
-        questions: revision.questions.map((question) => ({
-          question_type: question.question_type,
-          prompt: question.prompt,
-          explanation: question.explanation ?? "",
-          points: question.points,
-          answer_config_json: question.answer_config ? JSON.stringify(question.answer_config, null, 2) : "",
-          options: question.options.map((option) => ({ option_text: option.option_text, is_correct: option.is_correct })),
-        })),
-      } : emptyAssessmentForm());
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : t("Operation failed. Please try again."));
-      setAssessmentModuleId(null);
-    } finally {
-      setAssessmentLoading(false);
-    }
-  };
-
-  const saveAssessmentDraft = async () => {
-    if (assessmentModuleId === null) return;
-    await runAction(`save-assessment-${assessmentModuleId}`, async () => {
-      const questions = assessmentForm.questions.map((question) => ({
-        question_type: question.question_type,
-        prompt: question.prompt,
-        explanation: question.explanation.trim() || null,
-        points: Number(question.points),
-        answer_config: question.answer_config_json.trim() ? JSON.parse(question.answer_config_json) as Record<string, unknown> : null,
-        options: question.options.map((option) => ({ ...option })),
-      }));
-      const result = await saveAdminModuleAssessment(centerSlug, courseSlug, assessmentModuleId, {
-        title: assessmentForm.title.trim(),
-        instructions: assessmentForm.instructions.trim() || null,
-        passing_score: Number(assessmentForm.passing_score),
-        max_attempts: assessmentForm.max_attempts.trim() ? Number(assessmentForm.max_attempts) : null,
-        questions,
-      });
-      setAssessmentByModule((previous) => ({ ...previous, [assessmentModuleId]: result }));
     });
   };
 
@@ -1109,18 +1029,17 @@ export default function CurriculumBuilder({
                       ) : <span className="text-slate-400">{t("No questions yet.")}</span>}
                       {(assessmentByModule[mod.id]?.draft_revision ?? assessmentByModule[mod.id]?.published_revision) && (
                         <span className="text-[10px] text-slate-500">
-                          {assessmentByModule[mod.id]?.published_revision?.questions.length} {t("Question count")} · {t("Passing score")}: {assessmentByModule[mod.id]?.published_revision?.passing_score}%
+                          {(assessmentByModule[mod.id]?.draft_revision ?? assessmentByModule[mod.id]?.published_revision)?.questions.length} {t("Question count")} · {t("Passing score")}: {(assessmentByModule[mod.id]?.draft_revision ?? assessmentByModule[mod.id]?.published_revision)?.passing_score}%
                         </span>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      disabled={assessmentLoading || isModuleArchived}
-                      onClick={() => void openAssessmentEditor(mod.id)}
-                      className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-800 disabled:opacity-50"
+                    <Link
+                      href={`/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/modules/${mod.id}/assessment?locale=${locale}`}
+                      aria-disabled={isModuleArchived}
+                      className={`rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-800 ${isModuleArchived ? "pointer-events-none opacity-50" : ""}`}
                     >
                       {assessmentByModule[mod.id] ? t("Edit assessment") : t("Add final assessment")}
-                    </button>
+                    </Link>
                   </div>
 
                   {!isCollapsed && (
@@ -1643,94 +1562,6 @@ export default function CurriculumBuilder({
         </div>
       )}
 
-      {assessmentModuleId !== null && (
-        <div className="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-slate-950/50 p-4 sm:p-8" role="presentation">
-          <section role="dialog" aria-modal="true" aria-labelledby="module-assessment-dialog-title" className="my-auto w-full max-w-4xl rounded-2xl bg-white shadow-2xl">
-            <header className="flex items-start justify-between gap-4 border-b border-slate-100 p-5">
-              <div>
-                <h2 id="module-assessment-dialog-title" className="text-lg font-black text-[#102b4c]">{t("Module Final Assessment")}</h2>
-                <p className="mt-1 text-xs text-slate-500">{modules.find((module) => module.id === assessmentModuleId)?.title}</p>
-              </div>
-              <button type="button" onClick={() => setAssessmentModuleId(null)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-600">{t("Cancel")}</button>
-            </header>
-            <div className="space-y-5 p-5">
-              {assessmentLoading ? <p className="text-sm text-slate-500">{t("Loading...")}</p> : assessmentPreview ? (
-                <div className="space-y-4">
-                  <h3 className="text-base font-black text-[#102b4c]">{t("Assessment preview")}: {assessmentForm.title}</h3>
-                  {assessmentForm.instructions && <p className="text-sm text-slate-600">{assessmentForm.instructions}</p>}
-                  {assessmentForm.questions.map((question, index) => (
-                    <article key={index} className="rounded-xl border border-slate-200 p-4">
-                      <p className="text-xs font-bold text-slate-500">{index + 1}. {question.points} {t("Points")}</p>
-                      <p className="mt-1 text-sm font-semibold text-[#102b4c]">{question.prompt}</p>
-                      {question.options.map((option, optionIndex) => <p key={optionIndex} className="mt-2 rounded-lg bg-slate-50 p-2 text-xs">{option.option_text}</p>)}
-                    </article>
-                  ))}
-                </div>
-              ) : (
-                <>
-                  <div className="grid gap-3 md:grid-cols-2">
-                    <label className="text-xs font-semibold text-slate-700">{t("Assessment title")}
-                      <input value={assessmentForm.title} onChange={(event) => setAssessmentForm((form) => ({ ...form, title: event.target.value }))} maxLength={255} className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-3" />
-                    </label>
-                    <label className="text-xs font-semibold text-slate-700">{t("Passing score (%)")}
-                      <input type="number" min={0} max={100} value={assessmentForm.passing_score} onChange={(event) => setAssessmentForm((form) => ({ ...form, passing_score: Number(event.target.value) }))} className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-3" />
-                    </label>
-                    <label className="text-xs font-semibold text-slate-700">{t("Max attempts (blank = unlimited)")}
-                      <input type="number" min={1} value={assessmentForm.max_attempts} onChange={(event) => setAssessmentForm((form) => ({ ...form, max_attempts: event.target.value }))} className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-3" />
-                    </label>
-                    <label className="text-xs font-semibold text-slate-700">{t("Instructions")}
-                      <textarea value={assessmentForm.instructions} onChange={(event) => setAssessmentForm((form) => ({ ...form, instructions: event.target.value }))} rows={2} maxLength={10000} className="mt-1 w-full rounded-lg border border-slate-200 p-3" />
-                    </label>
-                  </div>
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <h3 className="text-sm font-black text-[#102b4c]">{assessmentForm.questions.length} {t("Question count")}</h3>
-                      <button type="button" onClick={() => setAssessmentForm((form) => ({ ...form, questions: [...form.questions, { question_type: "single_choice", prompt: "", explanation: "", points: 1, answer_config_json: "", options: [{ option_text: "", is_correct: true }, { option_text: "", is_correct: false }] }] }))} className="rounded-lg bg-[#092443] px-3 py-2 text-xs font-bold text-white">+ {t("Add question")}</button>
-                    </div>
-                    {assessmentForm.questions.length === 0 && <p className="rounded-lg bg-slate-50 p-4 text-xs text-slate-500">{t("No questions yet.")}</p>}
-                    {assessmentForm.questions.map((question, index) => (
-                      <article key={index} className="space-y-3 rounded-xl border border-slate-200 p-4">
-                        <div className="grid gap-3 md:grid-cols-[1fr_180px_100px_auto]">
-                          <label className="text-[11px] font-semibold text-slate-600">{t("Question prompt")}
-                            <input value={question.prompt} onChange={(event) => setAssessmentForm((form) => ({ ...form, questions: form.questions.map((item, i) => i === index ? { ...item, prompt: event.target.value } : item) }))} className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-3 text-xs" />
-                          </label>
-                          <label className="text-[11px] font-semibold text-slate-600">{t("Question type")}
-                            <select value={question.question_type} onChange={(event) => setAssessmentForm((form) => ({ ...form, questions: form.questions.map((item, i) => i === index ? { ...item, question_type: event.target.value as ModuleAssessmentQuestionType } : item) }))} className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs">
-                              <option value="single_choice">Single choice</option><option value="true_false">True / false</option><option value="multiple_select">Multiple select</option><option value="short_answer">Short answer</option><option value="fill_in_the_blanks">Fill in the blanks</option>
-                            </select>
-                          </label>
-                          <label className="text-[11px] font-semibold text-slate-600">{t("Points")}
-                            <input type="number" min={0.01} step={0.01} value={question.points} onChange={(event) => setAssessmentForm((form) => ({ ...form, questions: form.questions.map((item, i) => i === index ? { ...item, points: Number(event.target.value) } : item) }))} className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-3 text-xs" />
-                          </label>
-                          <button type="button" onClick={() => setAssessmentForm((form) => ({ ...form, questions: form.questions.filter((_, i) => i !== index) }))} className="self-end rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700">{t("Remove question")}</button>
-                        </div>
-                        {["single_choice", "true_false", "multiple_select"].includes(question.question_type) ? (
-                          <div className="space-y-2">
-                            {question.options.map((option, optionIndex) => <div key={optionIndex} className="flex items-center gap-2"><input type="checkbox" aria-label="Correct answer" checked={option.is_correct} onChange={(event) => setAssessmentForm((form) => ({ ...form, questions: form.questions.map((item, i) => i === index ? { ...item, options: item.options.map((entry, j) => j === optionIndex ? { ...entry, is_correct: event.target.checked } : entry) } : item) }))} /><input value={option.option_text} onChange={(event) => setAssessmentForm((form) => ({ ...form, questions: form.questions.map((item, i) => i === index ? { ...item, options: item.options.map((entry, j) => j === optionIndex ? { ...entry, option_text: event.target.value } : entry) } : item) }))} placeholder={`Option ${optionIndex + 1}`} className="min-h-9 flex-1 rounded-lg border border-slate-200 px-3 text-xs" /><button type="button" onClick={() => setAssessmentForm((form) => ({ ...form, questions: form.questions.map((item, i) => i === index ? { ...item, options: item.options.filter((_, j) => j !== optionIndex) } : item) }))} className="px-2 text-xs text-rose-700">×</button></div>)}
-                            <button type="button" onClick={() => setAssessmentForm((form) => ({ ...form, questions: form.questions.map((item, i) => i === index ? { ...item, options: [...item.options, { option_text: "", is_correct: false }] } : item) }))} className="text-xs font-bold text-[#0e8988]">+ {t("Add option")}</button>
-                          </div>
-                        ) : (
-                          <label className="block text-[11px] font-semibold text-slate-600">{t("Answer key JSON (for text questions)")}
-                            <textarea value={question.answer_config_json} onChange={(event) => setAssessmentForm((form) => ({ ...form, questions: form.questions.map((item, i) => i === index ? { ...item, answer_config_json: event.target.value } : item) }))} rows={3} placeholder={'{"accepted_answers":["answer"]}'} className="mt-1 w-full rounded-lg border border-slate-200 p-3 font-mono text-xs" />
-                          </label>
-                        )}
-                      </article>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-            <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 p-5">
-              <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => setAssessmentPreview((value) => !value)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700">{t("Preview assessment")}</button>
-                {assessmentByModule[assessmentModuleId]?.draft_revision && !assessmentPreview && <button type="button" disabled={Boolean(busyKey)} onClick={() => void runAction(`publish-assessment-${assessmentModuleId}`, async () => { const result = await publishAdminModuleAssessment(centerSlug, courseSlug, assessmentModuleId); setAssessmentByModule((previous) => ({ ...previous, [assessmentModuleId]: result })); })} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">{t("Publish assessment")}</button>}
-                {assessmentByModule[assessmentModuleId]?.status !== "archived" && assessmentByModule[assessmentModuleId] && <button type="button" disabled={Boolean(busyKey)} onClick={() => void runAction(`archive-assessment-${assessmentModuleId}`, async () => { await archiveAdminModuleAssessment(centerSlug, courseSlug, assessmentModuleId); const result = await getAdminModuleAssessment(centerSlug, courseSlug, assessmentModuleId); setAssessmentByModule((previous) => ({ ...previous, [assessmentModuleId]: result })); })} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700">{t("Archive assessment")}</button>}
-              </div>
-              {!assessmentPreview && <button type="button" disabled={Boolean(busyKey) || !assessmentForm.title.trim() || assessmentForm.questions.length === 0} onClick={() => void saveAssessmentDraft()} className="rounded-lg bg-[#0e8988] px-4 py-2 text-xs font-extrabold text-white disabled:opacity-50">{t("Save assessment draft")}</button>}
-            </footer>
-          </section>
-        </div>
-      )}
     </section>
   );
 }

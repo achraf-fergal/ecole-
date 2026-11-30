@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 
 import { apiLogout, type AuthUser } from "@/lib/auth";
@@ -21,6 +21,7 @@ export default function DashboardLayout({
   children,
 }: DashboardLayoutProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -59,6 +60,25 @@ export default function DashboardLayout({
         </svg>
       ),
       active: true,
+    },
+    {
+      label: "Training Assignments",
+      href: "/admin/training-assignments",
+      icon: (
+        <svg
+          className="h-5 w-5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z" />
+          <path d="M8 8h8M8 12h4" />
+          <circle cx="17" cy="16" r="3" />
+          <path d="M17 14.5v3M15.5 16h3" />
+        </svg>
+      ),
+      active: false,
     },
     {
       label: "Courses",
@@ -157,7 +177,7 @@ export default function DashboardLayout({
               key={item.label}
               href={item.href}
               className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-bold transition ${
-                item.active
+                (pathname === item.href || pathname.startsWith(`${item.href}/`))
                   ? "bg-[#092443] text-white shadow-xs"
                   : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
               }`}

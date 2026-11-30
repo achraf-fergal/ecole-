@@ -22,6 +22,7 @@ use App\Http\Controllers\Api\PublicCourseController;
 use App\Http\Controllers\Api\PublicCourseDetailsController;
 use App\Http\Controllers\Api\PublicLeadController;
 use App\Http\Controllers\Api\TenantUserController;
+use App\Http\Controllers\Api\TenantLearningAssignmentController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -190,6 +191,15 @@ Route::prefix('centers/{center}')
                 ])
                     ->middleware('csrf.api')
                     ->name('api.tenant.users.destroy');
+
+                Route::get('/training-assignments', [TenantLearningAssignmentController::class, 'index'])
+                    ->name('api.tenant.training-assignments.index');
+                Route::post('/cohorts/{cohort}/students', [TenantLearningAssignmentController::class, 'enrollStudent'])
+                    ->middleware('csrf.api')
+                    ->name('api.tenant.cohorts.students.store');
+                Route::put('/cohorts/{cohort}/teacher', [TenantLearningAssignmentController::class, 'assignTeacher'])
+                    ->middleware('csrf.api')
+                    ->name('api.tenant.cohorts.teacher.update');
 
                 /*
                 |--------------------------------------------------------------------------

@@ -38,13 +38,7 @@ import {
   type ExerciseDraft,
 } from "./exercise-builder-types";
 import ExercisePreview from "./exercise-preview";
-import {
-  FillInTheBlanksEditor,
-  MultipleSelectEditor,
-  ShortAnswerEditor,
-  SingleChoiceEditor,
-  TrueFalseEditor,
-} from "./exercise-question-editors";
+import { ExerciseQuestionAuthoring } from "../module-assessment/exercise-question-authoring";
 
 interface ExerciseDraftBuilderProps {
   centerSlug: string;
@@ -574,14 +568,6 @@ export default function ExerciseDraftBuilder({
       }),
     }));
 
-  const updateQuestion = (index: number, patch: Partial<DraftQuestion>) =>
-    updateDraft((current) => ({
-      ...current,
-      questions: current.questions.map((question, questionIndex) =>
-        questionIndex === index ? { ...question, ...patch } : question
-      ),
-    }));
-
   const moveQuestion = (index: number, direction: -1 | 1) =>
     updateDraft((current) => {
       const destination = index + direction;
@@ -698,17 +684,6 @@ export default function ExerciseDraftBuilder({
 
   const readError = (path: string) => fieldErrors[path];
   const editable = draft?.status === "draft";
-
-  const selectedQuestionIndex = draft
-    ? Math.max(
-        0,
-        draft.questions.findIndex((q) => q.clientId === selectedQuestionClientId)
-      )
-    : -1;
-  const selectedQuestion =
-    draft && selectedQuestionIndex >= 0 && selectedQuestionIndex < draft.questions.length
-      ? draft.questions[selectedQuestionIndex]
-      : null;
 
   return (
     <section
@@ -1275,323 +1250,23 @@ export default function ExerciseDraftBuilder({
                 );
               })()}
 
-              {/* C. Question Management */}
-              <div className="flex items-center justify-between border-t border-slate-100 pt-3">
-                <h4 className="text-xs font-black text-[#102b4c]">
-                  Questions ({draft.questions.length})
-                </h4>
-                <button
-                  type="button"
-                  onClick={addQuestion}
-                  className="rounded-lg border border-teal-300 px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-50"
-                >
-                  + Add question
-                </button>
-              </div>
-
-              {draft.questions.length > 0 && (() => {
-                const totalPoints = draft.questions.reduce((acc, q) => {
-                  const pts = q.question_type === "fill_in_the_blanks"
-                    ? sumBlankPoints((q.answer_config as BlankAnswerConfigPayload | null)?.blanks ?? [])
-                    : Number(q.points ?? 1);
-                  return acc + (Number.isFinite(pts) ? pts : 0);
-                }, 0);
-                const estMinutes = Math.max(1, Math.ceil(draft.questions.length * 1.5));
-                const typeCounts = QUESTION_TYPE_OPTIONS
-                  .map((t) => ({
-                    label: t.shortLabel,
-                    count: draft.questions.filter((q) => q.question_type === t.value).length,
-                  }))
-                  .filter((item) => item.count > 0);
-                return (
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700">
-                    <div className="flex flex-wrap items-center gap-3 font-semibold">
-                      <span>{draft.questions.length} {draft.questions.length === 1 ? "question" : "questions"}</span>
-                      <span>·</span>
-                      <span>{totalPoints.toFixed(totalPoints % 1 === 0 ? 0 : 2)} total pts</span>
-                      <span>·</span>
-                      <span>~{estMinutes} min est.</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {typeCounts.map((item) => (
-                        <span key={item.label} className="rounded-md bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 ring-1 ring-slate-200">
-                          {item.label}: {item.count}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {draft.questions.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">
-                  No questions yet. Click &quot;+ Add question&quot; to create your first question.
-                </div>
-              ) : (
-                <div className="grid gap-4 xl:grid-cols-[230px_minmax(0,1fr)]">
-                  {/* Question List */}
-                  <nav aria-label="Question list" className="space-y-2">
-                    {draft.questions.map((question, qIndex) => {
-                      const isSelected = question.clientId === selectedQuestion?.clientId;
-                      const typeMeta = QUESTION_TYPE_OPTIONS.find((t) => t.value === question.question_type);
-                      const hasErr = Boolean(liveValidation?.questionErrors[qIndex]);
-                      return (
-                        <button
-                          key={question.clientId}
-                          type="button"
-                          aria-current={isSelected ? "step" : undefined}
-                          onClick={() => setSelectedQuestionClientId(question.clientId)}
-                          className={`w-full rounded-xl border p-2.5 text-left transition ${
-                            isSelected
-                              ? "border-[#0e8988] bg-teal-50/70"
-                              : "border-slate-200 bg-white hover:bg-slate-50"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-slate-800">
-                              Q{qIndex + 1} · {typeMeta?.shortLabel ?? question.question_type}
-                            </span>
-                            <span className="text-[10px] font-semibold text-slate-500">
-                              {question.points ?? 1} pts
-                            </span>
-                          </div>
-                          <p className="mt-1 truncate text-[11px] text-slate-600">
-                            {question.prompt || "Empty prompt"}
-                          </p>
-                          <div className="mt-1.5 flex items-center justify-between">
-                            <span
-                              className={`text-[10px] font-semibold ${
-                                hasErr ? "text-amber-700" : "text-emerald-700"
-                              }`}
-                            >
-                              {hasErr ? "Needs attention" : "Ready"}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </nav>
-
-                  {/* D. Active Question Editor */}
-                  {selectedQuestion && (
-                    <fieldset
-                      key={selectedQuestion.clientId}
-                      className="rounded-xl border border-slate-200 p-3 sm:p-4"
-                    >
-                      <legend className="px-1 text-xs font-bold text-slate-700">
-                        Question {selectedQuestionIndex + 1}
-                      </legend>
-
-                      <div className="space-y-3">
-                        <div>
-                          <span className="text-xs font-semibold text-slate-700">Question type</span>
-                          <div
-                            role="radiogroup"
-                            aria-label="Question type"
-                            className="mt-1.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3"
-                          >
-                            {QUESTION_TYPE_OPTIONS.map((type) => {
-                              const isActive = selectedQuestion.question_type === type.value;
-                              return (
-                                <button
-                                  key={type.value}
-                                  type="button"
-                                  role="radio"
-                                  aria-checked={isActive}
-                                  onClick={() =>
-                                    changeQuestionType(selectedQuestionIndex, type.value as QuestionType)
-                                  }
-                                  className={`rounded-xl border p-2.5 text-left transition ${
-                                    isActive
-                                      ? "border-[#0e8988] bg-teal-50/70 ring-1 ring-[#0e8988]"
-                                      : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
-                                  }`}
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-xs font-bold text-slate-900">{type.label}</span>
-                                    <code className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] text-slate-600">
-                                      {type.example}
-                                    </code>
-                                  </div>
-                                  <p className="mt-1 text-[11px] text-slate-600">{type.description}</p>
-                                  <p className="mt-0.5 text-[10px] text-slate-400">Best for: {type.useCase}</p>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <label className="block max-w-[200px] text-xs font-semibold text-slate-700">
-                          {selectedQuestion.question_type === "fill_in_the_blanks"
-                            ? "Total points (from blanks)"
-                            : "Points"}
-                          <input
-                            type="number"
-                            min={0}
-                            step={0.01}
-                            readOnly={selectedQuestion.question_type === "fill_in_the_blanks"}
-                            aria-readonly={
-                              selectedQuestion.question_type === "fill_in_the_blanks" ? "true" : undefined
-                            }
-                            aria-invalid={Boolean(readError(`questions.${selectedQuestionIndex}.points`))}
-                            aria-describedby={readError(`questions.${selectedQuestionIndex}.points`) ? `field-error-question-${selectedQuestionIndex}-points` : undefined}
-                            data-field-path={`questions.${selectedQuestionIndex}.points`}
-                            value={
-                              selectedQuestion.question_type === "fill_in_the_blanks"
-                                ? sumBlankPoints(
-                                    (selectedQuestion.answer_config as BlankAnswerConfigPayload | null)
-                                      ?.blanks ?? []
-                                  )
-                                : (selectedQuestion.points ?? 1)
-                            }
-                            onChange={(event) => {
-                              if (selectedQuestion.question_type !== "fill_in_the_blanks") {
-                                updateQuestion(selectedQuestionIndex, {
-                                  points: Number(event.target.value),
-                                });
-                              }
-                            }}
-                            className={`mt-1 w-full rounded-lg border p-2 ${
-                              readError(`questions.${selectedQuestionIndex}.points`)
-                                ? "border-rose-400"
-                                : "border-slate-300"
-                            } ${
-                              selectedQuestion.question_type === "fill_in_the_blanks"
-                                ? "cursor-not-allowed bg-slate-100 text-slate-600"
-                                : "bg-white"
-                            }`}
-                          />
-                          {readError(`questions.${selectedQuestionIndex}.points`) && (
-                            <span id={`field-error-question-${selectedQuestionIndex}-points`} role="alert" className="mt-1 block text-rose-700">
-                              {readError(`questions.${selectedQuestionIndex}.points`)}
-                            </span>
-                          )}
-                        </label>
-
-                        {selectedQuestion.question_type !== "fill_in_the_blanks" && (
-                          <label className="text-xs font-semibold text-slate-700 sm:col-span-2">
-                            Prompt
-                            <textarea
-                              value={selectedQuestion.prompt}
-                              onChange={(event) =>
-                                updateQuestion(selectedQuestionIndex, { prompt: event.target.value })
-                              }
-                              rows={2}
-                              aria-invalid={Boolean(readError(`questions.${selectedQuestionIndex}.prompt`))}
-                              aria-describedby={readError(`questions.${selectedQuestionIndex}.prompt`) ? `field-error-question-${selectedQuestionIndex}-prompt` : undefined}
-                              data-field-path={`questions.${selectedQuestionIndex}.prompt`}
-                              className={`mt-1 w-full rounded-lg border bg-white p-2 ${
-                                readError(`questions.${selectedQuestionIndex}.prompt`)
-                                  ? "border-rose-400"
-                                  : "border-slate-300"
-                              }`}
-                            />
-                            {readError(`questions.${selectedQuestionIndex}.prompt`) && (
-                              <span id={`field-error-question-${selectedQuestionIndex}-prompt`} role="alert" className="mt-1 block text-rose-700">
-                                {readError(`questions.${selectedQuestionIndex}.prompt`)}
-                              </span>
-                            )}
-                          </label>
-                        )}
-                      </div>
-
-                      {selectedQuestion.question_type === "single_choice" && (
-                        <SingleChoiceEditor
-                          question={selectedQuestion}
-                          questionIndex={selectedQuestionIndex}
-                          readError={readError}
-                          onUpdateQuestion={(patch) => updateQuestion(selectedQuestionIndex, patch)}
-                        />
-                      )}
-                      {selectedQuestion.question_type === "true_false" && (
-                        <TrueFalseEditor
-                          question={selectedQuestion}
-                          questionIndex={selectedQuestionIndex}
-                          readError={readError}
-                          onUpdateQuestion={(patch) => updateQuestion(selectedQuestionIndex, patch)}
-                        />
-                      )}
-                      {selectedQuestion.question_type === "multiple_select" && (
-                        <MultipleSelectEditor
-                          question={selectedQuestion}
-                          questionIndex={selectedQuestionIndex}
-                          readError={readError}
-                          onUpdateQuestion={(patch) => updateQuestion(selectedQuestionIndex, patch)}
-                        />
-                      )}
-                      {selectedQuestion.question_type === "short_answer" && (
-                        <ShortAnswerEditor
-                          question={selectedQuestion}
-                          questionIndex={selectedQuestionIndex}
-                          readError={readError}
-                          onUpdateQuestion={(patch) => updateQuestion(selectedQuestionIndex, patch)}
-                        />
-                      )}
-                      {selectedQuestion.question_type === "fill_in_the_blanks" && (
-                        <FillInTheBlanksEditor
-                          question={selectedQuestion}
-                          questionIndex={selectedQuestionIndex}
-                          readError={readError}
-                          onUpdateQuestion={(patch) => updateQuestion(selectedQuestionIndex, patch)}
-                        />
-                      )}
-
-                      <label className="mt-3 block text-xs font-semibold text-slate-700">
-                        Explanation (shown only when answer review is allowed)
-                        <textarea
-                          value={selectedQuestion.explanation ?? ""}
-                          onChange={(event) =>
-                            updateQuestion(selectedQuestionIndex, { explanation: event.target.value })
-                          }
-                          rows={2}
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2"
-                        />
-                      </label>
-
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                        <span className="text-[10px] text-slate-500">
-                          {selectedQuestion.question_type.replaceAll("_", " ")} · {selectedQuestion.points} points ·{" "}
-                          {selectedQuestion.id ? `ID ${selectedQuestion.id}` : "new"}
-                        </span>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            disabled={selectedQuestionIndex === 0}
-                            onClick={() => moveQuestion(selectedQuestionIndex, -1)}
-                            className="rounded border px-2 py-1 text-xs disabled:opacity-40"
-                          >
-                            Move up
-                          </button>
-                          <button
-                            type="button"
-                            disabled={selectedQuestionIndex === draft.questions.length - 1}
-                            onClick={() => moveQuestion(selectedQuestionIndex, 1)}
-                            className="rounded border px-2 py-1 text-xs disabled:opacity-40"
-                          >
-                            Move down
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => duplicateQuestion(selectedQuestionIndex)}
-                            className="rounded border px-2 py-1 text-xs"
-                          >
-                            Duplicate
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteQuestion(selectedQuestionIndex)}
-                            className="rounded border border-rose-200 px-2 py-1 text-xs text-rose-700"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    </fieldset>
-                  )}
-                </div>
-              )}
+              <ExerciseQuestionAuthoring
+                questions={draft.questions}
+                onChange={(questions) => updateDraft((current) => ({ ...current, questions }))}
+                disabled={!editable || isBusy}
+                previewTitle={draft.title}
+                previewInstructions={draft.instructions ?? ""}
+                passingScore={draft.passing_score}
+                showPreview={false}
+                selectedQuestionId={selectedQuestionClientId}
+                onSelectQuestion={setSelectedQuestionClientId}
+                onAddQuestion={addQuestion}
+                onMoveQuestion={moveQuestion}
+                onDuplicateQuestion={duplicateQuestion}
+                onDeleteQuestion={deleteQuestion}
+                onChangeQuestionType={changeQuestionType}
+              />
             </fieldset>
-
             {/* Footer Action Bar */}
             <div className="flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-3">
               <div className="flex flex-wrap gap-2">
