@@ -32,15 +32,25 @@ class LearningOverviewController extends Controller
             $request->route('course')
         );
 
-        Gate::authorize('viewLearning', [$course, $center]);
+        $isTeacher = $request->routeIs('api.centers.teacher.learning.*');
 
-        $isAdminPreview = $this->learningAccess
+        if ($isTeacher) {
+            abort_unless(
+                $this->learningAccess->canTeachCourse($request->user(), $course, $center),
+                403,
+                'Teacher assignment required.'
+            );
+        } else {
+            Gate::authorize('viewLearning', [$course, $center]);
+        }
+
+        $isAdminPreview = ! $isTeacher && $this->learningAccess
             ->isAdministrativeViewer(
                 $request->user(),
                 $center
             );
 
-        $studentProfile = $isAdminPreview
+        $studentProfile = $isAdminPreview || $isTeacher
             ? null
             : $this->resolveStudentProfile($request, $center);
 
@@ -126,7 +136,9 @@ class LearningOverviewController extends Controller
         foreach ($modules as $module) {
             $assessment = ModuleAssessment::query()->where('center_id', $center->id)->where('course_id', $course->id)
                 ->where('course_module_id', $module->id)->where('status', 'published')->with('publishedRevision')->first();
-            if (! $assessment?->publishedRevision) continue;
+            if (! $assessment?->publishedRevision) {
+                continue;
+            }
             if ($isAdminPreview || ! $studentProfile) {
                 $assessmentsByModule[$module->id] = [
                     'status' => 'available', 'title' => $assessment->publishedRevision->title,
@@ -144,9 +156,7 @@ class LearningOverviewController extends Controller
             'progression_mode' => $course->progression_mode ?? 'free',
             'step_states_by_lesson' => $stepStates,
             'assessments_by_module' => $assessmentsByModule,
-            'access_mode' => $isAdminPreview
-                ? 'admin_preview'
-                : 'student',
+            'access_mode' => $isAdminPreview ? 'admin_preview' : ($isTeacher ? 'teacher' : 'student'),
             'progress_summary' => [
                 'total_lessons' => $totalLessons,
                 'completed_lessons' => $completedLessons,

@@ -39,6 +39,7 @@ export interface LearningStepState {
 
 export type LearningAccessMode =
   | "student"
+  | "teacher"
   | "admin_preview";
 
 export type LearningContentStatus =
@@ -182,6 +183,76 @@ export interface LearningOverview {
   course: LearningCourseSummary;
   progress_summary: LearningProgressSummary;
   modules: LearningOverviewModule[];
+}
+
+export interface MyLearningCourse {
+  center: { id: number; name: string; slug: string };
+  course: {
+    id: number;
+    title: string;
+    slug: string;
+    short_description: string | null;
+    cover_image_url: string | null;
+    language: string | null;
+    level: string | null;
+    study_format: string;
+    progression_mode: ProgressionMode;
+  };
+  progress: {
+    percentage: number;
+    completed_lessons: number;
+    total_lessons: number;
+    last_accessed_at: string | null;
+  };
+}
+
+export interface TeacherCourse {
+  id: number;
+  title: string;
+  slug: string;
+  short_description: string | null;
+  cover_image_url: string | null;
+  study_format: string;
+  enrollment_mode: string;
+  status: string;
+  language: string | null;
+  level: string | null;
+  assigned_cohort_count: number;
+}
+
+export async function getMyLearning(): Promise<MyLearningCourse[]> {
+  return requestLearningData<MyLearningCourse[]>('/api/my-learning', { method: 'GET' });
+}
+
+export async function getTeacherCourses(centerSlug: string): Promise<TeacherCourse[]> {
+  const center = encodeRouteSegment(centerSlug, 'center slug');
+  return requestLearningData<TeacherCourse[]>(`/api/centers/${center}/teacher/courses`, { method: 'GET' });
+}
+
+export interface TeacherCourseWorkspace {
+  course: TeacherCourse & { description: string | null; progression_mode: ProgressionMode };
+}
+
+export interface TeacherCohort {
+  id: number;
+  name: string;
+  code: string | null;
+  status: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  active_student_count: number;
+  course: { id: number; title: string; slug: string };
+}
+
+export async function getTeacherCourseWorkspace(centerSlug: string, courseSlug: string): Promise<TeacherCourseWorkspace> {
+  const center = encodeRouteSegment(centerSlug, 'center slug');
+  const course = encodeRouteSegment(courseSlug, 'course slug');
+  return requestLearningData<TeacherCourseWorkspace>(`/api/centers/${center}/teacher/courses/${course}`, { method: 'GET' });
+}
+
+export async function getTeacherCohorts(centerSlug: string): Promise<TeacherCohort[]> {
+  const center = encodeRouteSegment(centerSlug, 'center slug');
+  return requestLearningData<TeacherCohort[]>(`/api/centers/${center}/teacher/cohorts`, { method: 'GET' });
 }
 
 export interface ModuleAssessmentQuestion {
@@ -587,7 +658,8 @@ function encodeRouteSegment(
 
 function buildLearningBasePath(
   centerSlug: string,
-  courseSlug: string
+  courseSlug: string,
+  accessMode: LearningAccessMode = "student"
 ): string {
   const center = encodeRouteSegment(
     centerSlug,
@@ -599,15 +671,19 @@ function buildLearningBasePath(
     "course slug"
   );
 
-  return `/api/centers/${center}/courses/${course}/learn`;
+  return accessMode === "teacher"
+    ? `/api/centers/${center}/teacher/courses/${course}`
+    : `/api/centers/${center}/courses/${course}/learn`;
 }
 
 function buildLessonPath(
-  params: LearningRouteParams
+  params: LearningRouteParams,
+  accessMode: LearningAccessMode = "student"
 ): string {
   const basePath = buildLearningBasePath(
     params.centerSlug,
-    params.courseSlug
+    params.courseSlug,
+    accessMode
   );
 
   const lessonId = String(params.lessonId);
@@ -744,15 +820,19 @@ async function requestLearningPaginatedData<T>(
 export async function getLearningOverview(
   centerSlug: string,
   courseSlug: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  accessMode: LearningAccessMode = "student"
 ): Promise<LearningOverview> {
   const endpoint = buildLearningBasePath(
     centerSlug,
-    courseSlug
+    courseSlug,
+    accessMode
   );
 
+  const overviewEndpoint = accessMode === "teacher" ? `${endpoint}/overview` : endpoint;
+
   return requestLearningData<LearningOverview>(
-    endpoint,
+    overviewEndpoint,
     {
       method: "GET",
       signal,
@@ -771,9 +851,10 @@ export async function getLearningOverview(
  */
 export async function getLearningLesson(
   params: LearningRouteParams,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  accessMode: LearningAccessMode = "student"
 ): Promise<LearningLessonData> {
-  const endpoint = buildLessonPath(params);
+  const endpoint = buildLessonPath(params, accessMode);
 
   return requestLearningData<LearningLessonData>(
     endpoint,
@@ -854,14 +935,15 @@ export async function completeLearningStep(
  */
 export async function getLessonAssetAccess(
   params: LearningRouteParams,
-  assetId: number
+  assetId: number,
+  accessMode: LearningAccessMode = "student"
 ): Promise<LessonAssetAccess> {
   if (!Number.isSafeInteger(assetId) || assetId <= 0) {
     throw new Error("Invalid asset ID.");
   }
 
   const endpoint =
-    `${buildLessonPath(params)}/assets/${assetId}/access`;
+    `${buildLessonPath(params, accessMode)}/assets/${assetId}/access`;
 
   return requestLearningData<LessonAssetAccess>(
     endpoint,
@@ -878,7 +960,8 @@ export async function getLessonAssetAccess(
  */
 export async function downloadLessonAsset(
   params: LearningRouteParams,
-  assetId: number
+  assetId: number,
+  accessMode: LearningAccessMode = "student"
 ): Promise<{
   blob: Blob;
   filename: string;
@@ -888,7 +971,7 @@ export async function downloadLessonAsset(
   }
 
   const endpoint =
-    `${buildLessonPath(params)}/assets/${assetId}/download`;
+    `${buildLessonPath(params, accessMode)}/assets/${assetId}/download`;
 
   let response: Response;
 

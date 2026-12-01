@@ -27,6 +27,8 @@ export default function DashboardLayout({
 
   const activeCenter =
     user.centers.find((c) => c.slug === activeCenterSlug) || user.centers[0];
+  const teacherCenter = user.centers.find((center) => center.slug === activeCenter?.slug && center.roles.some((role) => role.key === "teacher"))
+    ?? user.centers.find((center) => center.roles.some((role) => role.key === "teacher"));
 
   async function handleLogout() {
     setIsLoggingOut(true);
@@ -42,6 +44,12 @@ export default function DashboardLayout({
   }
 
   const navItems = [
+    ...(user.centers.some((center) => center.roles.some((role) => role.key === "student"))
+      ? [{ label: "My Learning", href: "/my-learning", icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: false }]
+      : []),
+    ...(user.centers.some((center) => center.roles.some((role) => role.key === "teacher"))
+      ? [{ label: "Teaching Courses", href: `/teacher/centers/${encodeURIComponent(teacherCenter?.slug ?? "")}/courses`, icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: false }]
+      : []),
     {
       label: "Users & Roles",
       href: "/admin/users",

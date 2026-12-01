@@ -3,6 +3,7 @@
 namespace App\Services\Learning;
 
 use App\Models\Center;
+use App\Models\Cohort;
 use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\Lesson;
@@ -93,6 +94,10 @@ class LearningAccessService
             return false;
         }
 
+        if ($this->canTeachCourse($user, $course, $center)) {
+            return false;
+        }
+
         $studentProfile = $this->findActiveStudentProfile(
             $user,
             $center
@@ -108,6 +113,34 @@ class LearningAccessService
             ->forCourseAccess($course, $center->id)
             ->activeAt()
             ->exists();
+    }
+
+    /** Determine whether a teacher is assigned to this published course. */
+    public function canTeachCourse(User $user, Course $course, Center $center): bool
+    {
+        if (
+            ! $user->isActive()
+            || ! $center->isActive()
+            || ! $course->isPublished()
+            || (int) $course->center_id !== (int) $center->id
+            || ! $user->hasRoleInCenter($center, 'teacher')
+        ) {
+            return false;
+        }
+
+        return $course->teachers()
+            ->where('users.id', $user->id)
+            ->wherePivot('center_id', $center->id)
+            ->exists()
+            || $course->cohorts()
+                ->where('teacher_user_id', $user->id)
+                ->where('center_id', $center->id)
+                ->whereIn('status', [
+                    Cohort::STATUS_OPEN,
+                    Cohort::STATUS_IN_PROGRESS,
+                    Cohort::STATUS_COMPLETED,
+                ])
+                ->exists();
     }
 
     /**
@@ -141,10 +174,11 @@ class LearningAccessService
         }
 
         // Students can only access published learning content.
-        if (
-            ! $this->canAccessCourse($user, $course, $center)
-            || ! $lesson->isPublished()
-        ) {
+        if (! $lesson->isPublished()) {
+            return false;
+        }
+
+        if (! $this->canAccessCourse($user, $course, $center)) {
             return false;
         }
 

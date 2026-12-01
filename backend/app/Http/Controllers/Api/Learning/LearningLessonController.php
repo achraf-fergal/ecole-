@@ -32,7 +32,7 @@ class LearningLessonController extends Controller
     ) {}
 
     /**
-     * Retrieve a lesson for a student or an administrative preview.
+     * Retrieve a lesson for a student, assigned teacher, or administrative preview.
      */
     public function show(Request $request): LearningLessonResource
     {
@@ -208,6 +208,7 @@ class LearningLessonController extends Controller
                     $document['content'] = array_values(array_intersect_key($nodes, array_flip($allowedIndexes)));
                     $block->setAttribute('content_json', $document);
                 }
+
                 return $block;
             })->values();
             $this->progression->touchAvailableSteps($course, $lesson, $studentProfile);
@@ -280,7 +281,7 @@ class LearningLessonController extends Controller
             'next_lesson' => $nextLesson,
             'access_mode' => $isAdminPreview
                 ? 'admin_preview'
-                : 'student',
+                : ($request->routeIs('api.centers.teacher.learning.*') ? 'teacher' : 'student'),
             'progression' => [
                 'mode' => $course->progression_mode ?? 'free',
                 'lesson_status' => $studentProfile
@@ -422,6 +423,7 @@ class LearningLessonController extends Controller
             ->whereKey((int) $stepParam)
             ->firstOrFail();
         $this->progression->completeManualStep($course, $lesson, $step, $studentProfile);
+
         return response()->json(['data' => ['step_id' => $step->id, 'status' => 'completed']]);
     }
 
@@ -459,9 +461,16 @@ class LearningLessonController extends Controller
 
         $course = $courseQuery->firstOrFail();
 
-        Gate::authorize('viewLearning', [$course, $center]);
+        $isTeacher = $request->routeIs('api.centers.teacher.learning.*');
+        if ($isTeacher) {
+            abort_unless($this->learningAccess->canTeachCourse($request->user(), $course, $center), 403, 'Teacher assignment required.');
+        }
 
-        $isAdminPreview = $this->learningAccess
+        if (! $isTeacher) {
+            Gate::authorize('viewLearning', [$course, $center]);
+        }
+
+        $isAdminPreview = ! $isTeacher && $this->learningAccess
             ->isAdministrativeViewer(
                 $request->user(),
                 $center
@@ -515,25 +524,20 @@ class LearningLessonController extends Controller
             ])
             ->firstOrFail();
 
-        Gate::authorize(
-            'viewLearning',
-            [$lesson, $course, $center]
-        );
+        if (! $isTeacher) {
+            Gate::authorize('viewLearning', [$lesson, $course, $center]);
+        }
 
         $studentProfile = null;
 
-        if (! $isAdminPreview) {
+        if (! $isAdminPreview && ! $isTeacher) {
             $studentProfile = $this->learningAccess
                 ->findActiveStudentProfile(
                     $request->user(),
                     $center
                 );
 
-            abort_unless(
-                $studentProfile instanceof StudentProfile,
-                403,
-                'Active student profile required.'
-            );
+            abort_unless($studentProfile instanceof StudentProfile, 403, 'Active student profile required.');
         }
 
         return [

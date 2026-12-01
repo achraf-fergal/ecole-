@@ -11,7 +11,7 @@ export default async function ModuleAssessmentPage({ params, searchParams }: {
   searchParams: Promise<{ center?: string }>;
 }) {
   const [{ slug, moduleId }, query] = await Promise.all([params, searchParams]);
-  const centerSlug = query.center?.trim() || process.env.CENTER_SLUG?.trim() || "";
+  const centerSlug = query.center?.trim() || "";
   if (!slug || slug.length > 150 || slug.includes("/") || slug.includes("..") || !/^[1-9]\d*$/.test(moduleId) || !Number.isSafeInteger(Number(moduleId)) || !/^[\w-]{1,150}$/.test(centerSlug)) notFound();
   return <ModuleAssessmentPageClient centerSlug={centerSlug} courseSlug={slug} moduleId={Number(moduleId)} />;
 }

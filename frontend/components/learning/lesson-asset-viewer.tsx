@@ -12,6 +12,7 @@ import {
   type ExternalVideoAccess,
   type LearningLessonAsset,
   type LearningRouteParams,
+  type LearningAccessMode,
   type LessonAssetAccess,
   type StoredAssetAccess,
 } from "@/lib/learning";
@@ -36,6 +37,7 @@ function isExternalVideo(access: LessonAssetAccess): access is ExternalVideoAcce
 interface LessonAssetViewerProps {
   asset: LearningLessonAsset;
   params: LearningRouteParams;
+  accessMode?: LearningAccessMode;
   autoPreviewImages?: boolean;
   autoPreviewVideos?: boolean;
   locale?: "en" | "fr";
@@ -95,6 +97,7 @@ function AssetIcon({ type }: { type: string }) {
 export default function LessonAssetViewer({
   asset,
   params,
+  accessMode = "student",
   autoPreviewImages = true,
   autoPreviewVideos = true,
   locale = "en",
@@ -145,13 +148,13 @@ export default function LessonAssetViewer({
 
     observer.observe(element);
     return () => observer.disconnect();
-  }, [access, autoPreviewVideos, isArchived, isVideo, isVideoNearViewport]);
+  }, [access, accessMode, autoPreviewVideos, isArchived, isVideo, isVideoNearViewport]);
 
   useEffect(() => {
     if (!shouldAutoPreview || isArchived || access || error) return;
 
     let cancelled = false;
-    getLessonAssetAccess({ centerSlug, courseSlug, lessonId }, asset.id)
+    getLessonAssetAccess({ centerSlug, courseSlug, lessonId }, asset.id, accessMode)
       .then((result) => {
         if (!cancelled) {
           setImageLoadFailed(false);
@@ -174,7 +177,7 @@ export default function LessonAssetViewer({
     return () => {
       cancelled = true;
     };
-  }, [access, asset.id, centerSlug, courseSlug, error, isArchived, lessonId, locale, shouldAutoPreview]);
+  }, [access, accessMode, asset.id, centerSlug, courseSlug, error, isArchived, lessonId, locale, shouldAutoPreview]);
 
   async function handleOpen() {
     if (isArchived || isLoading || access) return;
@@ -185,7 +188,8 @@ export default function LessonAssetViewer({
     try {
       const result = await getLessonAssetAccess(
         params,
-        asset.id
+        asset.id,
+        accessMode
       );
 
       setImageLoadFailed(false);
@@ -217,7 +221,8 @@ export default function LessonAssetViewer({
     try {
       const result = await downloadLessonAsset(
         params,
-        asset.id
+        asset.id,
+        accessMode
       );
 
       const objectUrl = URL.createObjectURL(result.blob);

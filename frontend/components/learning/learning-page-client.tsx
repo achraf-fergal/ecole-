@@ -28,10 +28,12 @@ import {
   type LearningLessonData,
   type LearningOverview,
   type LearningRouteParams,
+  type LearningAccessMode,
   type UpdateLessonProgressPayload,
 } from "@/lib/learning";
 
 interface LearningPageClientProps {
+  accessMode: LearningAccessMode;
   centerSlug: string;
   courseSlug: string;
   lessonId: number;
@@ -122,56 +124,8 @@ function ErrorState({
   );
 }
 
-function calculateProgress(
-  overview: LearningOverview
-): LearningOverview {
-  const completed = overview.modules.reduce(
-    (total, module) =>
-      total +
-      module.lessons.filter(
-        (lesson) => (overview.course.progression_mode === "sequential" ? lesson.progression.status : lesson.progress.status) === "completed"
-      ).length,
-    0
-  );
-
-  const inProgress = overview.modules.reduce(
-    (total, module) =>
-      total +
-      module.lessons.filter(
-        (lesson) => (overview.course.progression_mode === "sequential" ? lesson.progression.status : lesson.progress.status) === "in_progress"
-      ).length,
-    0
-  );
-
-  const notStarted = Math.max(
-    0,
-    overview.progress_summary.total_lessons - completed - inProgress
-  );
-
-  const percentage =
-    overview.progress_summary.total_lessons > 0
-      ? Number(
-          (
-            (completed /
-              overview.progress_summary.total_lessons) *
-            100
-          ).toFixed(1)
-        )
-      : 0;
-
-  return {
-    ...overview,
-    progress_summary: {
-      ...overview.progress_summary,
-      completed_lessons: completed,
-      in_progress_lessons: inProgress,
-      not_started_lessons: notStarted,
-      completion_percentage: percentage,
-    },
-  };
-}
-
 export default function LearningPageClient({
+  accessMode,
   centerSlug,
   courseSlug,
   lessonId,
@@ -181,13 +135,15 @@ export default function LearningPageClient({
 }: LearningPageClientProps) {
   const router = useRouter();
 
-  const courseReturnHref =
-    adminPreviewReturnHref ??
-    `/courses/${encodeURIComponent(courseSlug)}`;
+  const courseReturnHref = adminPreviewReturnHref ?? (accessMode === "teacher"
+    ? `/teacher/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}`
+    : `/learn/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}`);
 
   const lessonHrefPrefix = adminPreviewBasePath
     ? `${adminPreviewBasePath}/lessons`
-    : `${courseReturnHref}/learn/lessons`;
+    : accessMode === "teacher"
+      ? `${courseReturnHref}/lessons`
+      : `${courseReturnHref}/lessons`;
   const lessonHrefSuffix = adminPreviewBasePath ? "/preview" : "";
   const previewLocaleQuery = adminPreviewBasePath ? `?locale=${locale}` : "";
   const lessonHref = (targetLessonId: number) =>
@@ -247,9 +203,10 @@ export default function LearningPageClient({
             getLearningOverview(
               centerSlug,
               courseSlug,
-              signal
+              signal,
+              accessMode
             ),
-            getLearningLesson(routeParams, signal),
+            getLearningLesson(routeParams, signal, accessMode),
             apiGetMe(),
           ]);
 
@@ -295,6 +252,7 @@ export default function LearningPageClient({
     [
       centerSlug,
       courseSlug,
+      accessMode,
       routeParams,
       currentPath,
       router,
@@ -320,7 +278,7 @@ export default function LearningPageClient({
     async (
       payload: UpdateLessonProgressPayload
     ): Promise<boolean> => {
-      // Administrative previews must never modify student progress.
+      // Only the backend-confirmed student mode may mutate personal progress.
       if (
         overview?.access_mode !== "student" ||
         lessonData?.access_mode !== "student"
@@ -357,33 +315,7 @@ export default function LearningPageClient({
           };
         });
 
-        setOverview((current) => {
-          if (!current) return current;
-
-          const updated: LearningOverview = {
-            ...current,
-            modules: current.modules.map((module) => ({
-              ...module,
-              lessons: module.lessons.map((lesson) =>
-                lesson.id === result.lesson_id
-                  ? {
-                      ...lesson,
-                      progress: {
-                        status: result.status,
-                        last_position_seconds:
-                          result.last_position_seconds,
-                        started_at: result.started_at,
-                        completed_at: result.completed_at,
-                        last_accessed_at: result.last_accessed_at,
-                      },
-                    }
-                  : lesson
-              ),
-            })),
-          };
-
-          return calculateProgress(updated);
-        });
+        await loadLearningPage();
 
         if (payload.completed) {
           setProgressMessage("Lesson completed successfully.");
@@ -419,6 +351,7 @@ export default function LearningPageClient({
       isSavingProgress,
       overview?.access_mode,
       lessonData?.access_mode,
+      loadLearningPage,
     ]
   );
 
@@ -453,10 +386,11 @@ export default function LearningPageClient({
   const isAdminPreview =
     overview.access_mode === "admin_preview" ||
     lessonData.access_mode === "admin_preview";
+  const isStudent = overview.access_mode === "student" && lessonData.access_mode === "student";
 
   const isLegacyAdminFallback = isAdminPreview && !lessonData.revision;
 
-  const isCompleted = !isAdminPreview && (
+  const isCompleted = isStudent && (
     lessonData.progression.mode === "sequential"
       ? lessonData.progression.lesson_status === "completed"
       : progress.status === "completed"
@@ -534,7 +468,9 @@ export default function LearningPageClient({
           overview={overview}
           lessonHrefPrefix={lessonHrefPrefix}
           lessonHrefSuffix={lessonHrefSuffix}
-          assessmentHrefPrefix={`/courses/${encodeURIComponent(courseSlug)}/learn/modules`}
+          assessmentHrefPrefix={overview.access_mode === "teacher"
+            ? `/teacher/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/modules`
+            : `/learn/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/modules`}
           centerSlug={centerSlug}
           courseOverviewHref={courseReturnHref}
           currentLessonId={lesson.id}
@@ -592,6 +528,8 @@ export default function LearningPageClient({
                         ? t("Draft Version")
                         : t("Legacy Lesson")}
                   </span>
+                ) : overview.access_mode === "teacher" ? (
+                  <span className="rounded-full bg-slate-100 px-3 py-1.5 text-[10px] font-extrabold text-slate-600">TEACHER VIEW</span>
                 ) : (
                   <span
                     className={`rounded-full px-3 py-1.5 text-[10px] font-extrabold ${
@@ -630,7 +568,7 @@ export default function LearningPageClient({
                   </span>
                 )}
 
-                {!isAdminPreview && (
+                {isStudent && (
                   <span>
                     {overview.progress_summary.completion_percentage}%
                     {" "}course progress
@@ -665,9 +603,13 @@ export default function LearningPageClient({
                           key={`block-${block.id}`}
                           block={block}
                           params={routeParams}
+                          accessMode={overview.access_mode}
                         />
                       );
                     case "exercise":
+                      if (overview.access_mode === "teacher") {
+                        return <article key={`block-${block.id}`} className="rounded-2xl border border-indigo-100 bg-indigo-50 p-5"><h3 className="font-black text-[#102b4c]">Practice exercise · teacher view</h3><p className="mt-2 text-sm text-slate-600">This published exercise is shown for inspection. Student attempts are unavailable in teacher view.</p></article>;
+                      }
                       return (
                         <LessonExerciseBlock
                           key={`block-${block.id}`}
@@ -684,7 +626,7 @@ export default function LearningPageClient({
                   return (
                     <div key={`block-${block.id}`} className="space-y-3">
                       {blockContent}
-                      {!isAdminPreview && currentStep && currentStep.status !== "locked" && currentStep.step_type !== "exercise" && (
+                      {isStudent && currentStep && currentStep.status !== "locked" && currentStep.step_type !== "exercise" && (
                         <button
                           type="button"
                           disabled={isSavingProgress}
@@ -741,6 +683,7 @@ export default function LearningPageClient({
                             key={asset.id}
                             asset={asset}
                             params={routeParams}
+                            accessMode={overview.access_mode}
                             locale={locale}
                           />
                         ))}
@@ -748,7 +691,7 @@ export default function LearningPageClient({
                     </section>
                   )}
 
-                  {lessonData.exercises.length > 0 && (
+                  {lessonData.exercises.length > 0 && overview.access_mode !== "teacher" && (
                     <section className="space-y-4">
                       {lessonData.exercises.map((exercise) => (
                         <LessonExerciseBlock
@@ -800,7 +743,7 @@ export default function LearningPageClient({
               )}
             </section>
 
-            {!isAdminPreview && (
+            {isStudent && (
                 <>
                   {/* Progress Feedback */}
                   {progressError && (

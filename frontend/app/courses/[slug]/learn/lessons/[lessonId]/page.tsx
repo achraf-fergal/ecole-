@@ -62,11 +62,7 @@ export default async function LearningLessonPage({
     notFound();
   }
 
-  // Resolve the center from searchParams or existing server environment configuration.
-  const rawCenter =
-    resolvedSearchParams.center?.trim() ||
-    process.env.CENTER_SLUG?.trim() ||
-    "";
+  const rawCenter = resolvedSearchParams.center?.trim() || "";
 
   const centerSlug = isValidCenterSlug(rawCenter) ? rawCenter : "";
 
@@ -75,12 +71,11 @@ export default async function LearningLessonPage({
       <main className="flex min-h-screen items-center justify-center bg-[#f8fafc] p-6">
         <div className="w-full max-w-md rounded-3xl border border-amber-200 bg-white p-8 text-center">
           <h1 className="text-xl font-black text-[#102b4c]">
-            Learning environment is not configured
+            Center is required
           </h1>
 
           <p className="mt-3 text-sm leading-7 text-slate-600">
-            Configure CENTER_SLUG in the frontend environment before
-            accessing learning content.
+            Open this lesson from My Learning so the correct learning center is selected.
           </p>
         </div>
       </main>
@@ -89,6 +84,7 @@ export default async function LearningLessonPage({
 
   return (
     <LearningPageClient
+      accessMode="student"
       centerSlug={centerSlug}
       courseSlug={slug}
       lessonId={Number(lessonId)}

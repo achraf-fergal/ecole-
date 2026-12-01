@@ -83,7 +83,7 @@ export default function ModuleAssessmentPageClient({ centerSlug, courseSlug, mod
   const questions = attempt?.questions ?? revision.questions;
 
   return <main className="mx-auto max-w-3xl space-y-6 p-5 sm:p-8">
-    <Link href={`/courses/${encodeURIComponent(courseSlug)}?center=${encodeURIComponent(centerSlug)}`} className="text-sm font-bold text-[#0e8988]">← Back to course</Link>
+    <Link href={`/learn/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}`} className="text-sm font-bold text-[#0e8988]">← Back to course</Link>
     <header className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
       <p className="text-xs font-bold uppercase tracking-wider text-[#0e8988]">Module final assessment · Version {revision.version_number}</p>
       <h1 className="mt-2 text-2xl font-black text-[#102b4c]">{revision.title}</h1>

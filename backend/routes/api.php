@@ -15,6 +15,8 @@ use App\Http\Controllers\Api\Learning\LessonAssetManagementController;
 use App\Http\Controllers\Api\Learning\LessonContentController;
 use App\Http\Controllers\Api\Learning\ModuleAssessmentAttemptController;
 use App\Http\Controllers\Api\Learning\ModuleAssessmentManagementController;
+use App\Http\Controllers\Api\Learning\StudentMyLearningController;
+use App\Http\Controllers\Api\Learning\TeacherLearningController;
 use App\Http\Controllers\Api\PlatformCenterController;
 use App\Http\Controllers\Api\PlatformCourseController;
 use App\Http\Controllers\Api\PlatformUserController;
@@ -60,6 +62,10 @@ Route::prefix('public/centers/{center:slug}')->group(function () {
         ->scopeBindings()
         ->name('api.public.centers.courses.show');
 });
+
+Route::get('/my-learning', StudentMyLearningController::class)
+    ->middleware(['auth.jwt', 'verified.api'])
+    ->name('api.student.my-learning');
 
 /*
 |--------------------------------------------------------------------------
@@ -546,11 +552,22 @@ Route::prefix('centers/{center}')
         Route::prefix('teacher')
             ->middleware('role:teacher')
             ->group(function () {
-                Route::get('/cohorts', function (Request $request) {
-                    return response()->json([
-                        'message' => 'Teacher access granted.',
-                    ]);
-                })->name('api.centers.teacher.cohorts');
+                Route::get('/courses', [TeacherLearningController::class, 'courses'])
+                    ->name('api.centers.teacher.courses.index');
+                Route::get('/cohorts', [TeacherLearningController::class, 'cohorts'])
+                    ->name('api.centers.teacher.cohorts');
+                Route::get('/courses/{course}', [TeacherLearningController::class, 'showCourse'])
+                    ->name('api.centers.teacher.courses.show');
+                Route::get('/courses/{course}/overview', LearningOverviewController::class)
+                    ->name('api.centers.teacher.learning.overview');
+                Route::get('/courses/{course}/lessons/{lesson}', [LearningLessonController::class, 'show'])
+                    ->name('api.centers.teacher.learning.lessons.show');
+                Route::get('/courses/{course}/lessons/{lesson}/assets/{asset}/access', [LessonAssetAccessController::class, 'show'])
+                    ->middleware('throttle:30,1')
+                    ->name('api.centers.teacher.learning.lessons.assets.access');
+                Route::get('/courses/{course}/lessons/{lesson}/assets/{asset}/download', [LessonAssetAccessController::class, 'download'])
+                    ->middleware('throttle:30,1')
+                    ->name('api.centers.teacher.learning.lessons.assets.download');
 
                 Route::get('/courses/{course}/modules/{module}/assessment', [ModuleAssessmentManagementController::class, 'show'])
                     ->name('api.centers.teacher.module-assessment.show');

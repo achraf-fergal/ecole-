@@ -91,6 +91,7 @@ export default function AdminLessonPageClient({
         </main>
       ) : (
         <LearningPageClient
+          accessMode="admin_preview"
           centerSlug={centerSlug}
           courseSlug={courseSlug}
           lessonId={lessonId}

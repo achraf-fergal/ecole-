@@ -74,12 +74,16 @@ class LessonAssetAccessController extends Controller
 
         $course = $courseQuery->firstOrFail();
 
-        Gate::authorize(
-            'viewLearning',
-            [$course, $center]
-        );
+        $isTeacherRoute = $request->routeIs('api.centers.teacher.learning.*');
+        if ($isTeacherRoute) {
+            abort_unless($this->learningAccess->canTeachCourse($request->user(), $course, $center), 403, 'Teacher assignment required.');
+        }
 
-        $isAdminPreview = $this->learningAccess
+        if (! $isTeacherRoute) {
+            Gate::authorize('viewLearning', [$course, $center]);
+        }
+
+        $isAdminPreview = ! $isTeacherRoute && $this->learningAccess
             ->isAdministrativeViewer(
                 $request->user(),
                 $center
@@ -129,10 +133,9 @@ class LessonAssetAccessController extends Controller
 
         $lesson = $lessonQuery->firstOrFail();
 
-        Gate::authorize(
-            'viewLearning',
-            [$lesson, $course, $center]
-        );
+        if (! $isTeacherRoute) {
+            Gate::authorize('viewLearning', [$lesson, $course, $center]);
+        }
 
         $assetParam = (string) $request->route('asset');
 
@@ -181,6 +184,7 @@ class LessonAssetAccessController extends Controller
                 ->firstOrFail();
             $this->progression->assertBlockUnlocked($course, $lesson, $block, $student);
         }
+
         return $asset;
     }
 }
