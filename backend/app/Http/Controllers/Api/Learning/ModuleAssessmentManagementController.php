@@ -27,6 +27,7 @@ class ModuleAssessmentManagementController extends Controller
         [$center, $course, $module] = $this->resolveModule($request);
         $assessment = ModuleAssessment::query()->where('center_id', $center->id)->where('course_module_id', $module->id)
             ->with(['draftRevision.questions.options', 'publishedRevision.questions.options'])->first();
+
         return response()->json(['data' => $assessment ? $this->assessmentPayload($assessment) : null]);
     }
 
@@ -93,6 +94,7 @@ class ModuleAssessmentManagementController extends Controller
                 }
             }
             $assessment->forceFill(['status' => $assessment->status === 'archived' ? 'draft' : $assessment->status, 'draft_revision_id' => $draft->id])->save();
+
             return response()->json(['data' => $this->assessmentPayload($assessment->fresh(['draftRevision.questions.options', 'publishedRevision.questions.options']))]);
         }, 3);
     }
@@ -118,8 +120,10 @@ class ModuleAssessmentManagementController extends Controller
             }
             $draft->update(['status' => 'published', 'published_at' => now()]);
             $assessment->update(['status' => 'published', 'published_revision_id' => $draft->id, 'draft_revision_id' => null]);
+
             return $assessment->fresh(['draftRevision.questions.options', 'publishedRevision.questions.options']);
         }, 3);
+
         return response()->json(['data' => $this->assessmentPayload($assessment)]);
     }
 
@@ -128,6 +132,7 @@ class ModuleAssessmentManagementController extends Controller
         [$center, , $module] = $this->resolveModule($request);
         $assessment = ModuleAssessment::query()->where('center_id', $center->id)->where('course_module_id', $module->id)->firstOrFail();
         $assessment->update(['status' => 'archived']);
+
         return response()->json(['data' => ['status' => 'archived']]);
     }
 
@@ -158,6 +163,7 @@ class ModuleAssessmentManagementController extends Controller
             }
         }
         $assessment->update(['draft_revision_id' => $revision->id]);
+
         return $revision;
     }
 
@@ -190,7 +196,10 @@ class ModuleAssessmentManagementController extends Controller
     private function assessmentPayload(ModuleAssessment $assessment): array
     {
         $revisionPayload = function (?ModuleAssessmentRevision $revision): ?array {
-            if (! $revision) return null;
+            if (! $revision) {
+                return null;
+            }
+
             return [
                 'id' => $revision->id, 'version_number' => $revision->version_number, 'status' => $revision->status,
                 'title' => $revision->title, 'instructions' => $revision->instructions, 'total_points' => (float) $revision->total_points,
@@ -204,6 +213,7 @@ class ModuleAssessmentManagementController extends Controller
                 ])->values(),
             ];
         };
+
         return ['id' => $assessment->id, 'status' => $assessment->status, 'draft_revision' => $revisionPayload($assessment->draftRevision), 'published_revision' => $revisionPayload($assessment->publishedRevision)];
     }
 
@@ -222,10 +232,13 @@ class ModuleAssessmentManagementController extends Controller
         abort_unless(ctype_digit($moduleValue), 404, 'Module not found.');
         $module = CourseModule::query()->forCenter($center->id)->where('course_id', $course->id)->whereKey((int) $moduleValue)->firstOrFail();
         $isCenterAdmin = $user->hasRoleInCenter($center, 'center_admin');
-        $isAssignedTeacher = $user->hasRoleInCenter($center, 'teacher') && Cohort::query()
-            ->forCenter($center->id)->where('course_id', $course->id)->where('teacher_user_id', $user->id)
-            ->whereNotIn('status', [Cohort::STATUS_DRAFT, Cohort::STATUS_CANCELLED])->exists();
+        $isAssignedTeacher = $user->hasRoleInCenter($center, 'teacher') && (
+            $course->teachers()->wherePivot('center_id', $center->id)->where('users.id', $user->id)->exists()
+            || Cohort::query()->forCenter($center->id)->where('course_id', $course->id)->where('teacher_user_id', $user->id)
+                ->whereNotIn('status', [Cohort::STATUS_DRAFT, Cohort::STATUS_CANCELLED])->exists()
+        );
         abort_unless($user->isPlatformAdmin() || $isCenterAdmin || $isAssignedTeacher, 403, 'You are not assigned to manage this module assessment.');
+
         return [$center, $course, $module];
     }
 }

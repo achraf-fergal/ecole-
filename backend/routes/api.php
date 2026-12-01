@@ -10,19 +10,19 @@ use App\Http\Controllers\Api\Learning\CloudflareStreamWebhookController;
 use App\Http\Controllers\Api\Learning\ExerciseAttemptController;
 use App\Http\Controllers\Api\Learning\LearningLessonController;
 use App\Http\Controllers\Api\Learning\LearningOverviewController;
-use App\Http\Controllers\Api\Learning\ModuleAssessmentManagementController;
-use App\Http\Controllers\Api\Learning\ModuleAssessmentAttemptController;
 use App\Http\Controllers\Api\Learning\LessonAssetAccessController;
 use App\Http\Controllers\Api\Learning\LessonAssetManagementController;
 use App\Http\Controllers\Api\Learning\LessonContentController;
+use App\Http\Controllers\Api\Learning\ModuleAssessmentAttemptController;
+use App\Http\Controllers\Api\Learning\ModuleAssessmentManagementController;
 use App\Http\Controllers\Api\PlatformCenterController;
 use App\Http\Controllers\Api\PlatformCourseController;
 use App\Http\Controllers\Api\PlatformUserController;
 use App\Http\Controllers\Api\PublicCourseController;
 use App\Http\Controllers\Api\PublicCourseDetailsController;
 use App\Http\Controllers\Api\PublicLeadController;
-use App\Http\Controllers\Api\TenantUserController;
 use App\Http\Controllers\Api\TenantLearningAssignmentController;
+use App\Http\Controllers\Api\TenantUserController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -194,6 +194,24 @@ Route::prefix('centers/{center}')
 
                 Route::get('/training-assignments', [TenantLearningAssignmentController::class, 'index'])
                     ->name('api.tenant.training-assignments.index');
+                Route::get('/courses/{course}/enrollments', [TenantLearningAssignmentController::class, 'enrollCourseStudent'])
+                    ->name('api.tenant.courses.enrollments.index');
+                Route::post('/courses/{course}/enrollments', [TenantLearningAssignmentController::class, 'enrollCourseStudent'])
+                    ->middleware('csrf.api')->name('api.tenant.courses.enrollments.store');
+                Route::patch('/enrollments/{enrollment}', [TenantLearningAssignmentController::class, 'updateEnrollment'])
+                    ->middleware('csrf.api')->name('api.tenant.enrollments.update');
+                Route::get('/courses/{course}/teachers', [TenantLearningAssignmentController::class, 'assignCourseTeacher'])
+                    ->name('api.tenant.courses.teachers.index');
+                Route::post('/courses/{course}/teachers', [TenantLearningAssignmentController::class, 'assignCourseTeacher'])
+                    ->middleware('csrf.api')->name('api.tenant.courses.teachers.store');
+                Route::delete('/courses/{course}/teachers/{teacher}', [TenantLearningAssignmentController::class, 'removeCourseTeacher'])
+                    ->middleware('csrf.api')->name('api.tenant.courses.teachers.destroy');
+                Route::post('/courses/{course}/cohorts', [TenantLearningAssignmentController::class, 'createCohort'])
+                    ->middleware('csrf.api')->name('api.tenant.courses.cohorts.store');
+                Route::patch('/cohorts/{cohort}', [TenantLearningAssignmentController::class, 'updateCohort'])
+                    ->middleware('csrf.api')->name('api.tenant.cohorts.update');
+                Route::put('/cohorts/{cohort}/schedules', [TenantLearningAssignmentController::class, 'saveCohortSchedules'])
+                    ->middleware('csrf.api')->name('api.tenant.cohorts.schedules.update');
                 Route::post('/cohorts/{cohort}/students', [TenantLearningAssignmentController::class, 'enrollStudent'])
                     ->middleware('csrf.api')
                     ->name('api.tenant.cohorts.students.store');

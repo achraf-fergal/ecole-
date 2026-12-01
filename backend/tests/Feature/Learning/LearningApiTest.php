@@ -221,6 +221,29 @@ class LearningApiTest extends TestCase
         );
     }
 
+    public function test_online_individual_student_can_retrieve_learning_overview_without_a_cohort(): void
+    {
+        [
+            'center' => $center,
+            'user' => $user,
+            'studentProfile' => $studentProfile,
+            'course' => $course,
+        ] = $this->createLearningContext(false);
+
+        $course->update(['study_format' => 'online', 'enrollment_mode' => 'individual']);
+        Enrollment::factory()->forStudentProfile($studentProfile)->create([
+            'course_id' => $course->id,
+            'cohort_id' => null,
+            'start_at' => now()->subDay(),
+            'end_at' => now()->addMonth(),
+        ]);
+
+        $response = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($user))
+            ->getJson(route('api.centers.courses.learn.overview', ['center' => $center->slug, 'course' => $course->slug]));
+
+        $response->assertOk()->assertJsonPath('data.course.slug', $course->slug);
+    }
+
     public function test_enrolled_student_can_retrieve_lesson_and_safe_exercise_data(): void
     {
         [

@@ -7,6 +7,7 @@ use App\Models\CenterUser;
 use App\Models\Cohort;
 use App\Models\Course;
 use App\Models\Enrollment;
+use App\Models\PlatformAdmin;
 use App\Models\Role;
 use App\Models\StudentProfile;
 use App\Models\User;
@@ -52,7 +53,7 @@ class TrainingAssignmentManagementTest extends TestCase
             ->getJson("{$base}/training-assignments")
             ->assertOk()
             ->assertJsonPath('courses.0.cohorts.0.id', $cohort->id)
-            ->assertJsonFragment(['id' => $student->id, 'roles' => ['student']]);
+            ->assertJsonMissingPath('members');
 
         $this->withHeader('Authorization', "Bearer {$token}")
             ->postJson("{$base}/cohorts/{$cohort->id}/students", ['user_id' => $student->id])
@@ -62,6 +63,7 @@ class TrainingAssignmentManagementTest extends TestCase
         $profile = StudentProfile::query()->where('center_id', $center->id)->where('user_id', $student->id)->firstOrFail();
         $this->assertDatabaseHas('enrollments', [
             'center_id' => $center->id,
+            'course_id' => $course->id,
             'student_profile_id' => $profile->id,
             'cohort_id' => $cohort->id,
             'status' => Enrollment::STATUS_ACTIVE,
@@ -73,6 +75,86 @@ class TrainingAssignmentManagementTest extends TestCase
             ->assertJsonPath('teacher.id', $teacher->id);
 
         $this->assertDatabaseHas('cohorts', ['id' => $cohort->id, 'teacher_user_id' => $teacher->id]);
+    }
+
+    public function test_online_individual_course_enrollment_does_not_require_a_cohort(): void
+    {
+        $center = Center::factory()->create();
+        $admin = $this->member($center, 'center_admin');
+        $student = $this->member($center, 'center_admin');
+        $course = Course::factory()->forCenter($center)->published()->create([
+            'study_format' => 'online',
+            'enrollment_mode' => 'individual',
+        ]);
+        $token = auth('api')->login($admin);
+        $base = "/api/centers/{$center->slug}/admin";
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/courses/{$course->slug}/enrollments", ['user_id' => $student->id])
+            ->assertCreated()
+            ->assertJsonPath('enrollment.status', Enrollment::STATUS_ACTIVE);
+
+        $profile = StudentProfile::query()->where('center_id', $center->id)->where('user_id', $student->id)->firstOrFail();
+        $this->assertDatabaseHas('enrollments', [
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'student_profile_id' => $profile->id,
+            'cohort_id' => null,
+            'status' => Enrollment::STATUS_ACTIVE,
+        ]);
+        $this->assertTrue($student->fresh()->hasRoleInCenter($center, 'student'));
+    }
+
+    public function test_course_instructor_assignment_requires_center_teacher_role(): void
+    {
+        $center = Center::factory()->create();
+        $admin = $this->member($center, 'center_admin');
+        $teacher = $this->member($center, 'teacher');
+        $memberWithoutTeacherRole = $this->member($center, 'student');
+        $course = Course::factory()->forCenter($center)->published()->create([
+            'study_format' => 'online',
+            'enrollment_mode' => 'individual',
+        ]);
+        $token = auth('api')->login($admin);
+        $url = "/api/centers/{$center->slug}/admin/courses/{$course->slug}/teachers";
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson($url, ['teacher_user_id' => $memberWithoutTeacherRole->id])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('user_id');
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson($url, ['teacher_user_id' => $teacher->id])
+            ->assertOk();
+
+        $this->assertDatabaseHas('course_teachers', [
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'teacher_user_id' => $teacher->id,
+        ]);
+    }
+
+    public function test_platform_admin_without_center_membership_can_grant_enrollment_without_invalid_grantor_fk(): void
+    {
+        $center = Center::factory()->create();
+        $student = $this->member($center, 'student');
+        $course = Course::factory()->forCenter($center)->published()->create([
+            'study_format' => 'online',
+            'enrollment_mode' => 'individual',
+        ]);
+        $platformAdmin = User::factory()->create(['email_verified_at' => now()]);
+        PlatformAdmin::query()->create(['user_id' => $platformAdmin->id]);
+        $token = auth('api')->login($platformAdmin);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/enrollments", ['user_id' => $student->id])
+            ->assertCreated();
+
+        $this->assertDatabaseHas('enrollments', [
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'granted_by_user_id' => null,
+        ]);
     }
 
     public function test_student_assignment_rejects_users_outside_the_center(): void

@@ -944,6 +944,7 @@ export interface CurriculumCourseSummary {
   cover_image_alt: string | null;
   source_locale: string;
   study_format: "in_person" | "online" | "hybrid";
+  enrollment_mode: "individual" | "cohort_based";
   duration_hours: number | null;
   price: string | null;
   currency: string | null;

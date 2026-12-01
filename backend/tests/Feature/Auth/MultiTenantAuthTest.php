@@ -14,6 +14,7 @@ use App\Models\Role;
 use App\Models\StudentProfile;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPOpenSourceSaver\JWTAuth\JWTGuard;
 use Tests\TestCase;
 
 class MultiTenantAuthTest extends TestCase
@@ -134,30 +135,32 @@ class MultiTenantAuthTest extends TestCase
             'message' => 'Forbidden. Insufficient role permissions.',
         ]);
     }
+
     /**
      * Generate a JWT for the given user.
      */
     private function tokenFor(User $user): string
     {
-        /** @var \PHPOpenSourceSaver\JWTAuth\JWTGuard $guard */
+        /** @var JWTGuard $guard */
         $guard = auth('api');
-    
+
         return $guard
             ->claims(['ver' => (int) $user->token_version])
             ->login($user);
     }
+
     public function test_student_cannot_access_course_without_active_enrollment(): void
     {
         $center = Center::factory()->create();
-    
+
         $language = Language::factory()
             ->for($center)
             ->create();
-    
+
         $level = Level::factory()
             ->for($center)
             ->create();
-    
+
         // Use a published course to test enrollment independently.
         $course = Course::factory()
             ->forCenter($center)
@@ -166,7 +169,7 @@ class MultiTenantAuthTest extends TestCase
                 'language_id' => $language->id,
                 'level_id' => $level->id,
             ]);
-    
+
         $cohort = Cohort::create([
             'center_id' => $center->id,
             'course_id' => $course->id,
@@ -176,28 +179,28 @@ class MultiTenantAuthTest extends TestCase
             'ends_at' => now()->addMonths(3),
             'status' => Cohort::STATUS_OPEN,
         ]);
-    
+
         $studentUser = User::factory()->create([
             'email_verified_at' => now(),
         ]);
-    
+
         $membership = CenterUser::create([
             'center_id' => $center->id,
             'user_id' => $studentUser->id,
             'status' => 'active',
         ]);
-    
+
         $membership->roles()->attach($this->studentRole->id);
-    
+
         $studentProfile = StudentProfile::create([
             'center_id' => $center->id,
             'user_id' => $studentUser->id,
             'student_code' => 'STU1001',
             'status' => StudentProfile::STATUS_ACTIVE,
         ]);
-    
+
         $token = $this->tokenFor($studentUser);
-    
+
         $overviewUrl = route(
             'api.centers.courses.learn.overview',
             [
@@ -205,42 +208,43 @@ class MultiTenantAuthTest extends TestCase
                 'course' => $course->slug,
             ]
         );
-    
+
         // Student without enrollment must be rejected.
         $noEnrollmentResponse = $this->withHeader(
             'Authorization',
             "Bearer {$token}"
         )->getJson($overviewUrl);
-    
+
         $noEnrollmentResponse->assertForbidden();
-    
+
         $noEnrollmentResponse->assertJson([
             'message' => 'Active course enrollment required.',
         ]);
-    
+
         // Grant active enrollment.
         Enrollment::create([
             'center_id' => $center->id,
+            'course_id' => $course->id,
             'student_profile_id' => $studentProfile->id,
             'cohort_id' => $cohort->id,
             'status' => Enrollment::STATUS_ACTIVE,
             'start_at' => now()->subDay(),
             'end_at' => now()->addMonths(3),
         ]);
-    
+
         // The enrolled student can now retrieve the actual learning overview.
         $enrolledResponse = $this->withHeader(
             'Authorization',
             "Bearer {$token}"
         )->getJson($overviewUrl);
-    
+
         $enrolledResponse->assertOk();
-    
+
         $enrolledResponse->assertJsonPath(
             'data.course.slug',
             $course->slug
         );
-    
+
         $enrolledResponse->assertJsonPath(
             'data.access_mode',
             'student'

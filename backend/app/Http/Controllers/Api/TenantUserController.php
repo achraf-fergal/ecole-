@@ -40,10 +40,15 @@ class TenantUserController extends Controller
         $center = $this->resolveCenter($request, $center);
         $search = trim((string) $request->query('search', ''));
         $roleFilter = trim((string) $request->query('role', ''));
+        $activeOnly = $request->boolean('active_only');
 
         $query = User::query()
-            ->whereHas('centerMemberships', function ($q) use ($center, $roleFilter) {
+            ->when($activeOnly, fn ($users) => $users->where('status', User::STATUS_ACTIVE))
+            ->whereHas('centerMemberships', function ($q) use ($center, $roleFilter, $activeOnly) {
                 $q->where('center_id', $center->id);
+                if ($activeOnly) {
+                    $q->where('status', 'active');
+                }
                 if (! empty($roleFilter)) {
                     $q->whereHas('roles', function ($rq) use ($roleFilter) {
                         $rq->where('key', $roleFilter);
@@ -51,8 +56,8 @@ class TenantUserController extends Controller
                 }
             })
             ->with([
-                'centerMemberships' => function ($q) use ($center) {
-                    $q->where('center_id', $center->id)->with('roles');
+                'centerMemberships' => function ($q) use ($center, $activeOnly) {
+                    $q->where('center_id', $center->id)->when($activeOnly, fn ($membership) => $membership->where('status', 'active'))->with('roles');
                 },
             ]);
 

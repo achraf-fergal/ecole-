@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Course extends Model
@@ -41,6 +42,7 @@ class Course extends Model
         'target_audience',
 
         'study_format',
+        'enrollment_mode',
         'duration_hours',
 
         'cover_image_url',
@@ -77,6 +79,12 @@ class Course extends Model
 
     protected static function booted(): void
     {
+        static::creating(function (Course $course): void {
+            if ($course->enrollment_mode === null) {
+                $course->enrollment_mode = $course->study_format === 'online' ? 'individual' : 'cohort_based';
+            }
+        });
+
         static::saving(function (Course $course): void {
             if ($course->status === 'published' && $course->first_published_at === null) {
                 $course->first_published_at = $course->published_at ?? now();
@@ -142,6 +150,18 @@ class Course extends Model
         return $this->hasMany(Cohort::class)
             ->orderBy('starts_at')
             ->orderBy('id');
+    }
+
+    public function enrollments(): HasMany
+    {
+        return $this->hasMany(Enrollment::class)->orderBy('created_at')->orderBy('id');
+    }
+
+    public function teachers(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'course_teachers', 'course_id', 'teacher_user_id')
+            ->withPivot(['center_id', 'assigned_by_user_id'])
+            ->withTimestamps();
     }
 
     public function isPublished(): bool

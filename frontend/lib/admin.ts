@@ -46,8 +46,13 @@ export interface PaginatedResponse<T> {
 export interface TrainingAssignmentCohort {
   id: number;
   name: string;
-  status: "open" | "in_progress";
+  code: string | null;
+  status: "draft" | "open" | "in_progress" | "completed" | "cancelled";
   capacity: number;
+  starts_at: string | null;
+  ends_at: string | null;
+  location_label: string | null;
+  schedules: { day_of_week: number; start_time: string; end_time: string; location_label: string | null }[];
   active_enrollment_count: number;
   teacher: { id: number; name: string; email: string } | null;
 }
@@ -56,6 +61,10 @@ export interface TrainingAssignmentCourse {
   id: number;
   title: string;
   slug: string;
+  study_format: "online" | "in_person" | "hybrid";
+  enrollment_mode: "individual" | "cohort_based";
+  active_student_count: number;
+  teachers: { id: number; name: string; email: string }[];
   cohorts: TrainingAssignmentCohort[];
 }
 
@@ -68,7 +77,6 @@ export interface TrainingAssignmentMember {
 
 export interface TrainingAssignmentData {
   courses: TrainingAssignmentCourse[];
-  members: TrainingAssignmentMember[];
 }
 
 export async function apiGetTrainingAssignments(centerSlug: string): Promise<TrainingAssignmentData> {
@@ -76,6 +84,80 @@ export async function apiGetTrainingAssignments(centerSlug: string): Promise<Tra
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(data?.message || "Failed to load training assignments.");
   return data as TrainingAssignmentData;
+}
+
+export interface CourseEnrollmentRow {
+  id: number; status: string; start_at: string; end_at: string | null;
+  student: { id: number; name: string; email: string };
+  cohort: { id: number; name: string; status: string } | null;
+}
+
+export async function apiGetCourseEnrollments(centerSlug: string, courseSlug: string, search = ""): Promise<CourseEnrollmentRow[]> {
+  const query = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : "";
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/enrollments${query}`);
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Could not load course students.");
+  return (data?.data ?? []) as CourseEnrollmentRow[];
+}
+
+export async function apiAddCourseEnrollment(centerSlug: string, courseSlug: string, userId: number, cohortId?: number): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/enrollments`, {
+    method: "POST", body: JSON.stringify({ user_id: userId, ...(cohortId ? { cohort_id: cohortId } : {}) }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.errors?.user_id?.[0] || data?.errors?.cohort_id?.[0] || data?.message || "Could not enroll student.");
+  return data as { message: string };
+}
+
+export async function apiUpdateEnrollmentStatus(centerSlug: string, enrollmentId: number, status: string, cohortId?: number): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/enrollments/${enrollmentId}`, { method: "PATCH", body: JSON.stringify({ status, ...(cohortId ? { cohort_id: cohortId } : {}) }) });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.errors?.status?.[0] || data?.message || "Could not update enrollment.");
+  return data as { message: string };
+}
+
+export async function apiGetCourseTeachers(centerSlug: string, courseSlug: string): Promise<{ id: number; name: string; email: string }[]> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/teachers`);
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Could not load instructors.");
+  return data.teachers as { id: number; name: string; email: string }[];
+}
+
+export async function apiAssignCourseTeacher(centerSlug: string, courseSlug: string, teacherUserId: number): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/teachers`, {
+    method: "POST", body: JSON.stringify({ teacher_user_id: teacherUserId }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.errors?.teacher_user_id?.[0] || data?.message || "Could not assign instructor.");
+  return data as { message: string };
+}
+
+export async function apiRemoveCourseTeacher(centerSlug: string, courseSlug: string, teacherUserId: number): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/teachers/${teacherUserId}`, { method: "DELETE" });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Could not remove instructor.");
+  return data as { message: string };
+}
+
+export async function apiCreateCourseCohort(centerSlug: string, courseSlug: string, payload: { name: string; code?: string; capacity: number; location_label?: string }): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/cohorts`, { method: "POST", body: JSON.stringify(payload) });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Could not create class group.");
+  return { message: "Class group created as a draft." };
+}
+
+export async function apiUpdateCohort(centerSlug: string, cohortId: number, payload: { status?: string; teacher_user_id?: number | null; name?: string; code?: string | null; capacity?: number; location_label?: string | null; starts_at?: string | null; ends_at?: string | null }): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/cohorts/${cohortId}`, { method: "PATCH", body: JSON.stringify(payload) });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Could not update class group.");
+  return { message: "Class group updated." };
+}
+
+export async function apiSaveCohortSchedules(centerSlug: string, cohortId: number, schedules: TrainingAssignmentCohort["schedules"]): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/cohorts/${cohortId}/schedules`, { method: "PUT", body: JSON.stringify({ schedules }) });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.errors?.schedules?.[0] || data?.message || "Could not save class schedule.");
+  return { message: "Weekly schedule saved." };
 }
 
 export async function apiEnrollStudentInCohort(centerSlug: string, cohortId: number, userId: number): Promise<{ message: string }> {
@@ -101,12 +183,13 @@ export async function apiAssignTeacherToCohort(centerSlug: string, cohortId: num
  */
 export async function apiGetCenterUsers(
   centerSlug: string,
-  params: { search?: string; role?: string; page?: number } = {}
+  params: { search?: string; role?: string; page?: number; activeOnly?: boolean } = {}
 ): Promise<PaginatedResponse<CenterMember>> {
   const query = new URLSearchParams();
   if (params.search) query.set("search", params.search);
   if (params.role) query.set("role", params.role);
   if (params.page) query.set("page", params.page.toString());
+  if (params.activeOnly) query.set("active_only", "1");
 
   const response = await authFetch(
     `/api/centers/${encodeURIComponent(centerSlug)}/admin/users?${query.toString()}`
@@ -385,6 +468,7 @@ export interface PlatformCourseMetadata {
   description_content_json?: import("@/lib/learning").TipTapDocument | null;
   source_locale: string;
   study_format: "online" | "in_person" | "hybrid";
+  enrollment_mode: "individual" | "cohort_based";
   duration_hours: number | null;
   cover_image_url: string | null;
   cover_image_alt: string | null;

@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 class PlatformCourseController extends Controller
@@ -175,6 +176,7 @@ class PlatformCourseController extends Controller
             ],
             'source_locale' => ['sometimes', 'required', 'string', 'max:35'],
             'study_format' => ['sometimes', 'required', Rule::in(['online', 'in_person', 'hybrid'])],
+            'enrollment_mode' => ['sometimes', 'required', Rule::in(['individual', 'cohort_based'])],
             'duration_hours' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:65535'],
             'cover_image_url' => ['sometimes', 'nullable', 'string', 'max:2048', 'url:http,https'],
             'cover_image_alt' => ['sometimes', 'nullable', 'string', 'max:255'],
@@ -189,6 +191,15 @@ class PlatformCourseController extends Controller
             $validated['description_content_json'] = $descriptionValidator->validate(
                 $validated['description_content_json']
             );
+        }
+
+        $targetFormat = $validated['study_format'] ?? $course->study_format;
+        $targetEnrollmentMode = $validated['enrollment_mode'] ?? $course->enrollment_mode;
+        if ($targetFormat !== 'online' && $targetEnrollmentMode !== 'cohort_based') {
+            throw ValidationException::withMessages(['enrollment_mode' => ['In-person and hybrid courses require scheduled class groups.']]);
+        }
+        if ($targetEnrollmentMode !== $course->enrollment_mode && $course->enrollments()->exists()) {
+            throw ValidationException::withMessages(['enrollment_mode' => ['Enrollment mode cannot be changed while student enrollment history exists.']]);
         }
 
         $storedCover = null;
@@ -252,6 +263,7 @@ class PlatformCourseController extends Controller
             'description_content_json' => $course->description_content_json,
             'source_locale' => $course->source_locale,
             'study_format' => $course->study_format,
+            'enrollment_mode' => $course->enrollment_mode,
             'duration_hours' => $course->duration_hours,
             'cover_image_url' => $course->cover_image_url,
             'cover_image_alt' => $course->cover_image_alt,

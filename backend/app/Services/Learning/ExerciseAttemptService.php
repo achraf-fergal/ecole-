@@ -3,7 +3,6 @@
 namespace App\Services\Learning;
 
 use App\Models\Center;
-use App\Models\Cohort;
 use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\Exercise;
@@ -15,7 +14,6 @@ use App\Models\LessonRevision;
 use App\Models\Question;
 use App\Models\StudentProfile;
 use App\Models\User;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -94,20 +92,8 @@ class ExerciseAttemptService
         $hasActiveEnrollment = Enrollment::query()
             ->forCenter($center->id)
             ->forStudentProfile($studentProfile->id)
+            ->forCourseAccess($course, $center->id)
             ->activeAt()
-            ->whereHas(
-                'cohort',
-                static function (Builder $query) use ($center, $course): void {
-                    $query
-                        ->where('center_id', $center->id)
-                        ->where('course_id', $course->id)
-                        ->whereIn('status', [
-                            Cohort::STATUS_OPEN,
-                            Cohort::STATUS_IN_PROGRESS,
-                            Cohort::STATUS_COMPLETED,
-                        ]);
-                }
-            )
             ->exists();
 
         abort_unless(
@@ -265,20 +251,8 @@ class ExerciseAttemptService
             $hasActiveEnrollment = Enrollment::query()
                 ->forCenter($center->id)
                 ->forStudentProfile($lockedStudentProfile->id)
+                ->forCourseAccess($lockedCourse, $center->id)
                 ->activeAt()
-                ->whereHas(
-                    'cohort',
-                    static function (Builder $query) use ($center, $lockedCourse): void {
-                        $query
-                            ->where('center_id', $center->id)
-                            ->where('course_id', $lockedCourse->id)
-                            ->whereIn('status', [
-                                Cohort::STATUS_OPEN,
-                                Cohort::STATUS_IN_PROGRESS,
-                                Cohort::STATUS_COMPLETED,
-                            ]);
-                    }
-                )
                 ->exists();
 
             abort_unless(
@@ -712,14 +686,14 @@ class ExerciseAttemptService
 
                     if ($answer->question_type_snapshot === Question::TYPE_FILL_IN_THE_BLANKS) {
                         $decoded = $answer->text_answer !== null ? json_decode($answer->text_answer, true) : null;
-                        $data['blank_answers'] = is_array($decoded) ? $decoded : new \stdClass();
+                        $data['blank_answers'] = is_array($decoded) ? $decoded : new \stdClass;
                     }
                 } else {
                     $data['selected_option_id'] = null;
                     $data['selected_option_ids'] = null;
                     $data['text_answer'] = null;
                     if ($answer->question_type_snapshot === Question::TYPE_FILL_IN_THE_BLANKS) {
-                        $data['blank_answers'] = new \stdClass();
+                        $data['blank_answers'] = new \stdClass;
                     }
                 }
 

@@ -148,6 +148,7 @@ class AdminCurriculumController extends Controller
                     'cover_image_alt' => $course->cover_image_alt,
                     'source_locale' => $course->source_locale,
                     'study_format' => $course->study_format,
+                    'enrollment_mode' => $course->enrollment_mode,
                     'duration_hours' => $course->duration_hours,
                     'price' => $course->price !== null ? (string) $course->price : null,
                     'currency' => $course->currency,
@@ -492,6 +493,7 @@ class AdminCurriculumController extends Controller
             ],
             'source_locale' => ['sometimes', 'required', 'string', 'max:35'],
             'study_format' => ['sometimes', 'required', Rule::in(['online', 'in_person', 'hybrid'])],
+            'enrollment_mode' => ['sometimes', 'required', Rule::in(['individual', 'cohort_based'])],
             'duration_hours' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:65535'],
             'cover_image_url' => ['sometimes', 'nullable', 'string', 'max:2048', 'url:http,https'],
             'cover_image_alt' => ['sometimes', 'nullable', 'string', 'max:255'],
@@ -523,6 +525,15 @@ class AdminCurriculumController extends Controller
             $validated['description_content_json'] = $descriptionValidator->validate(
                 $validated['description_content_json']
             );
+        }
+
+        $targetFormat = $validated['study_format'] ?? $course->study_format;
+        $targetEnrollmentMode = $validated['enrollment_mode'] ?? $course->enrollment_mode;
+        if ($targetFormat !== 'online' && $targetEnrollmentMode !== 'cohort_based') {
+            throw ValidationException::withMessages(['enrollment_mode' => ['In-person and hybrid courses require scheduled class groups.']]);
+        }
+        if ($targetEnrollmentMode !== $course->enrollment_mode && $course->enrollments()->exists()) {
+            throw ValidationException::withMessages(['enrollment_mode' => ['Enrollment mode cannot be changed while student enrollment history exists.']]);
         }
 
         $validated = $this->applyPricingRules($course, $validated);
@@ -774,6 +785,7 @@ class AdminCurriculumController extends Controller
             'cover_image_alt' => $fresh->cover_image_alt,
             'source_locale' => $fresh->source_locale,
             'study_format' => $fresh->study_format,
+            'enrollment_mode' => $fresh->enrollment_mode,
             'duration_hours' => $fresh->duration_hours,
             'price' => $fresh->price !== null ? (string) $fresh->price : null,
             'currency' => $fresh->currency,

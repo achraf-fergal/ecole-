@@ -43,7 +43,9 @@ class Enrollment extends Model
 
     protected $fillable = [
         'center_id',
+        'course_id',
         'student_profile_id',
+        'course_id',
         'cohort_id',
         'granted_by_user_id',
         'status',
@@ -77,6 +79,11 @@ class Enrollment extends Model
     public function center(): BelongsTo
     {
         return $this->belongsTo(Center::class);
+    }
+
+    public function course(): BelongsTo
+    {
+        return $this->belongsTo(Course::class);
     }
 
     /**
@@ -138,6 +145,21 @@ class Enrollment extends Model
             'student_profile_id',
             $studentProfileId
         );
+    }
+
+    public function scopeForCourseAccess(Builder $query, Course $course, int $centerId): Builder
+    {
+        $query->where('center_id', $centerId)->where('course_id', $course->id);
+
+        if ($course->enrollment_mode === 'cohort_based') {
+            return $query->whereHas('cohort', static function (Builder $cohorts) use ($course, $centerId): void {
+                $cohorts->where('center_id', $centerId)
+                    ->where('course_id', $course->id)
+                    ->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS, Cohort::STATUS_COMPLETED]);
+            });
+        }
+
+        return $query->whereNull('cohort_id');
     }
 
     /**

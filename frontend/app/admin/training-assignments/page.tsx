@@ -33,7 +33,7 @@ export default function TrainingAssignmentsPage() {
       <header>
         <p className="text-xs font-bold uppercase tracking-wider text-teal-700">Learning management</p>
         <h1 className="mt-1 text-2xl font-black text-[#092443]">Training Assignments</h1>
-        <p className="mt-1 text-sm text-slate-600">Enroll students in a training group and assign teachers to teach it.</p>
+        <p className="mt-1 text-sm text-slate-600">Manage student access, scheduled class groups, and course instructors from each course.</p>
       </header>
       {centerSlug ? <TrainingAssignmentForm centerSlug={centerSlug} /> : <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">No center is available for assignment management.</p>}
     </div>

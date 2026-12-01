@@ -51,6 +51,7 @@ interface CourseForm {
   level_id: string;
   source_locale: string;
   study_format: "in_person" | "online" | "hybrid";
+  enrollment_mode: "individual" | "cohort_based";
   duration_hours: string;
   cover_image_url: string;
   cover_image_alt: string;
@@ -251,6 +252,7 @@ type CourseCatalogFields = Pick<
   | "description"
   | "source_locale"
   | "study_format"
+  | "enrollment_mode"
   | "duration_hours"
   | "cover_image_url"
   | "cover_image_alt"
@@ -264,6 +266,7 @@ function courseAffectsCatalog(before: CourseCatalogFields, after: CourseCatalogF
     (before.short_description || before.description || "") !== (after.short_description || after.description || "") ||
     before.source_locale !== after.source_locale ||
     before.study_format !== after.study_format ||
+    before.enrollment_mode !== after.enrollment_mode ||
     before.duration_hours !== after.duration_hours ||
     before.cover_image_url !== after.cover_image_url ||
     before.cover_image_alt !== after.cover_image_alt ||
@@ -280,6 +283,7 @@ function toCourseForm(course: Partial<CurriculumCourseSummary> & {
   slug: string;
   source_locale: string;
   study_format: "in_person" | "online" | "hybrid";
+  enrollment_mode?: "individual" | "cohort_based";
   duration_hours: number | null;
   cover_image_url: string | null;
   cover_image_alt: string | null;
@@ -304,6 +308,7 @@ function toCourseForm(course: Partial<CurriculumCourseSummary> & {
     level_id: course.level ? String(course.level.id) : "",
     source_locale: course.source_locale,
     study_format: course.study_format,
+    enrollment_mode: course.enrollment_mode ?? (course.study_format === "online" ? "individual" : "cohort_based"),
     duration_hours: course.duration_hours === null ? "" : String(course.duration_hours),
     cover_image_url: course.cover_image_url ?? "",
     cover_image_alt: course.cover_image_alt ?? "",
@@ -792,6 +797,7 @@ export default function CourseDetailsClient({
       level_id: Number(nextForm.level_id),
       source_locale: nextForm.source_locale.trim(),
       study_format: nextForm.study_format,
+      enrollment_mode: nextForm.enrollment_mode,
       duration_hours: nextForm.duration_hours.trim() ? Number(nextForm.duration_hours) : null,
       cover_image_url: nextForm.cover_image_url.trim() || null,
       cover_image_alt: nextForm.cover_image_alt.trim() || null,
@@ -1216,11 +1222,19 @@ export default function CourseDetailsClient({
                     </div>
                     <div>
                       <label htmlFor="course-study-format" className="text-xs font-bold text-slate-700">{t("Study format")}</label>
-                      <select id="course-study-format" value={form.study_format} onChange={(event) => updateField("study_format", event.target.value as CourseForm["study_format"])} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500">
+                      <select id="course-study-format" value={form.study_format} onChange={(event) => { const studyFormat = event.target.value as CourseForm["study_format"]; updateField("study_format", studyFormat); if (studyFormat !== "online") updateField("enrollment_mode", "cohort_based"); }} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500">
                         <option value="in_person">{t("In person")}</option>
                         <option value="online">{t("Online")}</option>
                         <option value="hybrid">{t("Hybrid")}</option>
                       </select>
+                    </div>
+                    <div>
+                      <label htmlFor="course-enrollment-mode" className="text-xs font-bold text-slate-700">{t("Enrollment mode")}</label>
+                      <select id="course-enrollment-mode" value={form.enrollment_mode} disabled={form.study_format !== "online"} onChange={(event) => updateField("enrollment_mode", event.target.value as CourseForm["enrollment_mode"])} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500 disabled:bg-slate-100">
+                        <option value="individual">{t("Individual enrollment")}</option>
+                        <option value="cohort_based">{t("Scheduled class groups")}</option>
+                      </select>
+                      <p className="mt-1 text-[11px] text-slate-500">{form.study_format === "online" ? t("Online courses can be self-paced or delivered in scheduled groups.") : t("In-person and hybrid courses require scheduled class groups.")}</p>
                     </div>
                     <div>
                       <label htmlFor="course-duration" className="text-xs font-bold text-slate-700">{t("Duration (hours)")}</label>
