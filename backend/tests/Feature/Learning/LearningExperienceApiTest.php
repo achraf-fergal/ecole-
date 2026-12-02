@@ -6,7 +6,14 @@ use App\Models\Center;
 use App\Models\CenterUser;
 use App\Models\Cohort;
 use App\Models\Course;
+use App\Models\CourseModule;
 use App\Models\Enrollment;
+use App\Models\Exercise;
+use App\Models\Lesson;
+use App\Models\LessonBlock;
+use App\Models\LessonRevision;
+use App\Models\Question;
+use App\Models\QuestionOption;
 use App\Models\Role;
 use App\Models\StudentProfile;
 use App\Models\User;
@@ -60,6 +67,10 @@ class LearningExperienceApiTest extends TestCase
             ->assertJsonPath('data.0.center.slug', $center->slug)
             ->assertJsonPath('data.0.course.id', $course->id)
             ->assertJsonMissing(['id' => $suspended->id]);
+
+        $this->withHeader('Authorization', 'Bearer '.auth('api')->login($student))
+            ->getJson("/api/centers/{$center->slug}/courses/{$course->slug}/learn")
+            ->assertOk();
     }
 
     public function test_teacher_can_read_only_a_course_assigned_directly_or_through_a_valid_cohort(): void
@@ -71,6 +82,49 @@ class LearningExperienceApiTest extends TestCase
         $unassigned = Course::factory()->forCenter($center)->withLanguage($assigned->language)->withLevel($assigned->level)->published()->create();
         $assigned->teachers()->attach($teacher->id, ['center_id' => $center->id]);
         Cohort::factory()->forCourse($byCohort)->taughtBy($membership)->inProgress()->create();
+        $module = CourseModule::factory()->forCourse($assigned)->published()->create();
+        $lesson = Lesson::factory()->forModule($module)->published()->create();
+        $revision = LessonRevision::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'version_number' => 1,
+            'status' => LessonRevision::STATUS_PUBLISHED,
+            'title' => $lesson->title,
+            'description' => $lesson->description,
+            'content_locale' => $lesson->content_locale,
+            'duration_minutes' => $lesson->duration_minutes,
+            'published_at' => now(),
+        ]);
+        $lesson->forceFill(['published_revision_id' => $revision->id])->save();
+        $exercise = Exercise::factory()->forLesson($lesson)->published()->create([
+            'total_points' => 5,
+            'max_attempts' => 2,
+            'passing_score' => 80,
+        ]);
+        $question = Question::query()->create([
+            'center_id' => $center->id,
+            'exercise_id' => $exercise->id,
+            'question_type' => Question::TYPE_SINGLE_CHOICE,
+            'prompt' => 'Which option is correct?',
+            'explanation' => 'Private explanation.',
+            'points' => 5,
+            'sort_order' => 0,
+        ]);
+        QuestionOption::query()->create([
+            'center_id' => $center->id,
+            'question_id' => $question->id,
+            'option_text' => 'Public choice label',
+            'is_correct' => true,
+            'sort_order' => 0,
+        ]);
+        LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $revision->id,
+            'block_type' => LessonBlock::TYPE_EXERCISE,
+            'sort_order' => 0,
+            'exercise_id' => $exercise->id,
+        ]);
         $token = auth('api')->login($teacher);
         $base = "/api/centers/{$center->slug}/teacher";
 
@@ -80,13 +134,45 @@ class LearningExperienceApiTest extends TestCase
             ->assertJsonCount(2, 'data');
 
         $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/courses/{$byCohort->slug}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data.cohorts')
+            ->assertJsonPath('data.cohorts.0.course.slug', $byCohort->slug);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
             ->getJson("{$base}/courses/{$assigned->slug}/overview")
             ->assertOk()
-            ->assertJsonPath('data.access_mode', 'teacher');
+            ->assertJsonPath('data.access_mode', 'teacher')
+            ->assertJsonPath('data.progress_available', false)
+            ->assertJsonPath('data.progress_summary.total_lessons', 1);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/courses/{$assigned->slug}/lessons/{$lesson->id}")
+            ->assertOk()
+            ->assertJsonPath('data.access_mode', 'teacher')
+            ->assertJsonPath('data.progress_available', false)
+            ->assertJsonPath('data.progress', null)
+            ->assertJsonPath('data.blocks.0.exercise.questions.0.prompt', 'Which option is correct?')
+            ->assertJsonPath('data.blocks.0.exercise.questions.0.options.0.option_text', 'Public choice label')
+            ->assertJsonPath('data.blocks.0.exercise.questions.0.points', null)
+            ->assertJsonPath('data.blocks.0.exercise.total_points', null)
+            ->assertJsonMissingPath('data.blocks.0.exercise.questions.0.options.0.is_correct')
+            ->assertJsonMissingPath('data.blocks.0.exercise.questions.0.explanation');
 
         $this->withHeader('Authorization', "Bearer {$token}")
             ->getJson("{$base}/courses/{$unassigned->slug}/overview")
             ->assertForbidden();
+    }
+
+    public function test_non_student_cannot_receive_an_empty_my_learning_success_response(): void
+    {
+        $center = Center::factory()->create();
+        [$teacher] = $this->member($center, 'teacher');
+
+        $this->withHeader('Authorization', 'Bearer '.auth('api')->login($teacher))
+            ->getJson('/api/my-learning')
+            ->assertForbidden()
+            ->assertJsonPath('message', 'An active Student membership and profile are required.');
     }
 
     public function test_teacher_cohorts_endpoint_returns_only_their_assigned_valid_cohorts(): void

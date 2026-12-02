@@ -13,7 +13,9 @@ use App\Models\StudentProfile;
 use App\Services\Learning\LearningAccessService;
 use App\Services\Learning\LearningProgressionService;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 
 class LearningOverviewController extends Controller
@@ -31,6 +33,7 @@ class LearningOverviewController extends Controller
             $center,
             $request->route('course')
         );
+        $course->loadMissing(['language:id,name', 'level:id,name']);
 
         $isTeacher = $request->routeIs('api.centers.teacher.learning.*');
 
@@ -125,10 +128,9 @@ class LearningOverviewController extends Controller
         $stepStates = ! $isAdminPreview && $studentProfile && $this->progression->isSequential($course)
             ? $this->progression->lessonStates($course, $studentProfile)
             : [];
-        if ($this->progression->isSequential($course) && ! $isAdminPreview) {
+        if ($this->progression->isSequential($course) && $studentProfile instanceof StudentProfile) {
             $completedLessons = collect($stepStates)->where('status', 'completed')->count();
             $inProgressLessons = collect($stepStates)->where('status', 'in_progress')->count();
-            $totalLessons = count($stepStates);
             $completionPercentage = $totalLessons > 0 ? round(($completedLessons / $totalLessons) * 100, 1) : 0;
         }
 
@@ -149,6 +151,10 @@ class LearningOverviewController extends Controller
             }
         }
 
+        $continueTarget = $studentProfile instanceof StudentProfile
+            ? $this->continueTarget($modules, $progressByLesson, $stepStates, $assessmentsByModule, $this->progression->isSequential($course))
+            : null;
+
         return new LearningOverviewResource([
             'course' => $course,
             'modules' => $modules,
@@ -157,6 +163,8 @@ class LearningOverviewController extends Controller
             'step_states_by_lesson' => $stepStates,
             'assessments_by_module' => $assessmentsByModule,
             'access_mode' => $isAdminPreview ? 'admin_preview' : ($isTeacher ? 'teacher' : 'student'),
+            'progress_available' => ! $isAdminPreview && ! $isTeacher && $studentProfile instanceof StudentProfile,
+            'continue_target' => $continueTarget,
             'progress_summary' => [
                 'total_lessons' => $totalLessons,
                 'completed_lessons' => $completedLessons,
@@ -168,6 +176,56 @@ class LearningOverviewController extends Controller
                 'completion_percentage' => $completionPercentage,
             ],
         ]);
+    }
+
+    /**
+     * @param  EloquentCollection<int, CourseModule>  $modules
+     * @param  Collection<int, LessonProgress>  $progressByLesson
+     * @param  array<int, array{status: string}>  $stepStates
+     * @param  array<int, array{status: string}>  $assessmentsByModule
+     * @return array{type: 'lesson', lesson_id: int}|array{type: 'assessment', module_id: int}|array{type: 'completed'}|null
+     */
+    private function continueTarget(EloquentCollection $modules, Collection $progressByLesson, array $stepStates, array $assessmentsByModule, bool $isSequential): ?array
+    {
+        if (! $isSequential) {
+            $recentUnfinished = $modules->flatMap(fn (CourseModule $module) => $module->lessons)
+                ->filter(fn ($lesson): bool => $progressByLesson->get($lesson->id)?->status !== LessonProgress::STATUS_COMPLETED
+                    && $progressByLesson->get($lesson->id)?->last_accessed_at !== null)
+                ->sortByDesc(fn ($lesson) => $progressByLesson->get($lesson->id)->last_accessed_at)
+                ->first();
+            if ($recentUnfinished) {
+                return ['type' => 'lesson', 'lesson_id' => $recentUnfinished->id];
+            }
+        }
+
+        foreach ($modules as $module) {
+            $allLessonsComplete = true;
+            foreach ($module->lessons as $lesson) {
+                $status = $stepStates[$lesson->id]['status'] ?? $progressByLesson->get($lesson->id)?->status ?? 'not_started';
+                if ($status !== 'completed') {
+                    $allLessonsComplete = false;
+                    if ($status !== 'locked') {
+                        return ['type' => 'lesson', 'lesson_id' => $lesson->id];
+                    }
+                }
+            }
+
+            $assessment = $assessmentsByModule[$module->id] ?? null;
+            if ($allLessonsComplete && is_array($assessment) && in_array($assessment['status'], ['available', 'in_progress'], true)) {
+                return ['type' => 'assessment', 'module_id' => $module->id];
+            }
+        }
+
+        $hasIncompleteLesson = $modules->contains(fn ($module) => $module->lessons->contains(function ($lesson) use ($stepStates, $progressByLesson): bool {
+            $status = $stepStates[$lesson->id]['status'] ?? $progressByLesson->get($lesson->id)?->status ?? 'not_started';
+
+            return $status !== 'completed';
+        }));
+        $hasUnpassedAssessment = collect($assessmentsByModule)->contains(fn (array $assessment): bool => $assessment['status'] !== 'passed');
+
+        return ! $hasIncompleteLesson && ! $hasUnpassedAssessment
+            ? ['type' => 'completed']
+            : null;
     }
 
     private function currentCenter(Request $request): Center

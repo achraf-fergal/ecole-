@@ -17,6 +17,7 @@ import LessonAssetViewer from "./lesson-asset-viewer";
 import LessonTextBlock from "./lesson-text-block";
 import LessonMediaBlock from "./lesson-media-block";
 import LessonExerciseBlock from "./lesson-exercise-block";
+import TeacherExercisePreview from "./teacher-exercise-preview";
 import LearningPageSkeleton from "./learning-page-skeleton";
 
 import {
@@ -391,9 +392,9 @@ export default function LearningPageClient({
   const isLegacyAdminFallback = isAdminPreview && !lessonData.revision;
 
   const isCompleted = isStudent && (
-    lessonData.progression.mode === "sequential"
+    lessonData.progression?.mode === "sequential"
       ? lessonData.progression.lesson_status === "completed"
-      : progress.status === "completed"
+      : progress?.status === "completed"
   );
 
   const previousHref = navigation.previous_lesson
@@ -404,7 +405,7 @@ export default function LearningPageClient({
     ? overview.modules.flatMap((item) => item.lessons).find((item) => item.id === navigation.next_lesson?.id)
     : null;
   const nextHref = navigation.next_lesson && (
-    overview.course.progression_mode !== "sequential" || nextLessonState?.progression.status !== "locked"
+    overview.course.progression_mode !== "sequential" || nextLessonState?.progression?.status !== "locked"
   ) ? lessonHref(navigation.next_lesson.id) : null;
 
   return (
@@ -449,12 +450,12 @@ export default function LearningPageClient({
               </p>
 
               <p className="max-w-[180px] truncate text-xs font-bold text-[#102b4c]">
-                {currentUser?.name || "Student"}
+                {currentUser?.name || (overview.access_mode === "teacher" ? "Teacher" : "Student")}
               </p>
             </div>
 
             <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#092443] text-sm font-black text-white">
-              {(currentUser?.name || "S")
+              {(currentUser?.name || (overview.access_mode === "teacher" ? "T" : "S"))
                 .charAt(0)
                 .toUpperCase()}
             </div>
@@ -471,7 +472,6 @@ export default function LearningPageClient({
           assessmentHrefPrefix={overview.access_mode === "teacher"
             ? `/teacher/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/modules`
             : `/learn/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/modules`}
-          centerSlug={centerSlug}
           courseOverviewHref={courseReturnHref}
           currentLessonId={lesson.id}
           isMobileOpen={isSidebarOpen}
@@ -608,7 +608,7 @@ export default function LearningPageClient({
                       );
                     case "exercise":
                       if (overview.access_mode === "teacher") {
-                        return <article key={`block-${block.id}`} className="rounded-2xl border border-indigo-100 bg-indigo-50 p-5"><h3 className="font-black text-[#102b4c]">Practice exercise · teacher view</h3><p className="mt-2 text-sm text-slate-600">This published exercise is shown for inspection. Student attempts are unavailable in teacher view.</p></article>;
+                        return <TeacherExercisePreview key={`block-${block.id}`} exercise={block.exercise} />;
                       }
                       return (
                         <LessonExerciseBlock

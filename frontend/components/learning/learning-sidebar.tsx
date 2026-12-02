@@ -13,7 +13,6 @@ interface LearningSidebarProps {
   lessonHrefPrefix: string;
   lessonHrefSuffix?: string;
   assessmentHrefPrefix: string;
-  centerSlug: string;
   courseOverviewHref: string;
   currentLessonId: number;
   isMobileOpen: boolean;
@@ -92,7 +91,6 @@ export default function LearningSidebar({
   lessonHrefPrefix,
   lessonHrefSuffix = "",
   assessmentHrefPrefix,
-  centerSlug,
   courseOverviewHref,
   currentLessonId,
   isMobileOpen,
@@ -101,6 +99,7 @@ export default function LearningSidebar({
   const isAdminPreview =
     overview.access_mode === "admin_preview";
   const isStudent = overview.access_mode === "student";
+  const isTeacher = overview.access_mode === "teacher";
 
   const summary = overview.progress_summary;
 
@@ -223,7 +222,7 @@ export default function LearningSidebar({
             <div className="space-y-5">
               {overview.modules.map((module, moduleIndex) => {
                 const completedCount = module.lessons.filter(
-                  (lesson) => (overview.course.progression_mode === "sequential" ? lesson.progression.status : lesson.progress.status) === "completed"
+                  (lesson) => (overview.course.progression_mode === "sequential" ? lesson.progression?.status : lesson.progress?.status) === "completed"
                 ).length;
 
                 return (
@@ -250,11 +249,15 @@ export default function LearningSidebar({
                         <ContentStatusBadge
                           status={module.status}
                         />
-                      ) : (
+                      ) : isStudent && overview.progress_available ? (
                         <span className="shrink-0 rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-500">
                           {completedCount}/{module.lessons.length}
                         </span>
-                      )}
+                      ) : isTeacher ? (
+                        <span className="shrink-0 rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-500">
+                          {module.lessons.length} lessons
+                        </span>
+                      ) : null}
                     </div>
 
                     <div className="space-y-1">
@@ -263,7 +266,7 @@ export default function LearningSidebar({
                           lesson.id === currentLessonId;
 
                         const href = `${lessonHrefPrefix}/${lesson.id}${lessonHrefSuffix}`;
-                        const isLocked = isStudent && overview.course.progression_mode === "sequential" && lesson.progression.status === "locked";
+                        const isLocked = isStudent && overview.course.progression_mode === "sequential" && lesson.progression?.status === "locked";
 
                         return (
                           isLocked ? (
@@ -286,8 +289,10 @@ export default function LearningSidebar({
                           >
                             {isAdminPreview ? (
                               <span className="w-5 shrink-0" aria-hidden="true" />
+                            ) : isTeacher ? (
+                              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[10px] font-black text-indigo-700" aria-hidden="true">L</span>
                             ) : (
-                              <StatusIcon status={overview.course.progression_mode === "sequential" ? lesson.progression.status : lesson.progress.status} />
+                              <StatusIcon status={(overview.course.progression_mode === "sequential" ? lesson.progression?.status : lesson.progress?.status) ?? "not_started"} />
                             )}
 
                             <div className="min-w-0 flex-1">
@@ -343,7 +348,7 @@ export default function LearningSidebar({
                             <div className="min-w-0"><p className="text-xs font-bold text-slate-500">Final assessment</p><p className="mt-1 text-[10px] text-slate-400">Complete the module lessons to unlock</p></div>
                           </div>
                         ) : (
-                          <Link key={`assessment-${module.id}`} href={`${assessmentHrefPrefix}/${module.id}/assessment${overview.access_mode === "teacher" ? "" : `?center=${encodeURIComponent(centerSlug)}`}`} onClick={onClose} className="flex items-start gap-3 rounded-xl p-3 transition hover:bg-slate-50">
+                          <Link key={`assessment-${module.id}`} href={`${assessmentHrefPrefix}/${module.id}/assessment`} onClick={onClose} className="flex items-start gap-3 rounded-xl p-3 transition hover:bg-slate-50">
                             <StatusIcon status={module.assessment.status === "passed" ? "completed" : module.assessment.status === "in_progress" ? "in_progress" : "not_started"} />
                             <div className="min-w-0 flex-1"><p className="text-xs font-bold text-slate-700">{label}</p><p className="mt-1 text-[10px] text-slate-500">{module.assessment.title}{module.assessment.attempts_remaining !== null ? ` · ${module.assessment.attempts_remaining} attempts left` : ""}</p></div>
                           </Link>
@@ -365,7 +370,7 @@ export default function LearningSidebar({
             className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 transition hover:border-[#0e8988] hover:text-[#0e8988]"
           >
             <span aria-hidden="true">←</span>
-            {isAdminPreview ? "Back to curriculum" : "Back to course"}
+            {isAdminPreview ? "Back to curriculum" : isTeacher ? "Back to workspace" : "Back to course"}
           </Link>
         </div>
       </aside>

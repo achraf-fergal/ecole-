@@ -87,6 +87,14 @@ class TeacherLearningController extends Controller
         $course = $this->resolveCourse($center, $request->route('course'));
         abort_unless($this->learningAccess->canTeachCourse($request->user(), $course, $center), 403);
 
+        $cohorts = Cohort::query()
+            ->where('center_id', $center->id)
+            ->where('course_id', $course->id)
+            ->where('teacher_user_id', $request->user()->id)
+            ->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS, Cohort::STATUS_COMPLETED])
+            ->withCount(['activeEnrollments as active_student_count'])
+            ->orderBy('starts_at')->orderBy('id')->get();
+
         return response()->json(['data' => [
             'course' => [
                 'id' => $course->id,
@@ -101,8 +109,18 @@ class TeacherLearningController extends Controller
                 'language' => $course->language()->value('name'),
                 'level' => $course->level()->value('name'),
                 'progression_mode' => $course->progression_mode ?? 'free',
-                'assigned_cohort_count' => $course->cohorts()->where('teacher_user_id', $request->user()->id)->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS, Cohort::STATUS_COMPLETED])->count(),
+                'assigned_cohort_count' => $cohorts->count(),
             ],
+            'cohorts' => $cohorts->map(fn (Cohort $cohort): array => [
+                'id' => $cohort->id,
+                'name' => $cohort->name,
+                'code' => $cohort->code,
+                'status' => $cohort->status,
+                'starts_at' => $cohort->starts_at?->toIso8601String(),
+                'ends_at' => $cohort->ends_at?->toIso8601String(),
+                'active_student_count' => (int) $cohort->active_student_count,
+                'course' => ['id' => $course->id, 'title' => $course->title, 'slug' => $course->slug],
+            ])->values(),
             'overview' => route('api.centers.teacher.learning.overview', ['center' => $center->slug, 'course' => $course->slug]),
         ]]);
     }

@@ -1,5 +1,6 @@
 
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import LearningPageClient from "@/components/learning/learning-page-client";
@@ -77,6 +78,7 @@ export default async function LearningLessonPage({
           <p className="mt-3 text-sm leading-7 text-slate-600">
             Open this lesson from My Learning so the correct learning center is selected.
           </p>
+          <Link href="/my-learning" className="mt-5 inline-flex min-h-11 items-center rounded-lg bg-[#092443] px-4 text-sm font-bold text-white">Go to My Learning</Link>
         </div>
       </main>
     );

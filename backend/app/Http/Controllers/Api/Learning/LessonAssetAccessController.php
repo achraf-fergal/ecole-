@@ -172,7 +172,7 @@ class LessonAssetAccessController extends Controller
         }
 
         $asset = $assetQuery->firstOrFail();
-        if (! $isAdminPreview && $this->progression->isSequential($course)) {
+        if (! $isTeacherRoute && ! $isAdminPreview && $this->progression->isSequential($course)) {
             $student = $this->learningAccess->findActiveStudentProfile($request->user(), $center);
             abort_unless($student instanceof StudentProfile, 403, 'Active student profile required.');
             $block = LessonBlock::query()

@@ -200,6 +200,7 @@ class AuthController extends Controller
                 'name' => $membership->center->name,
                 'slug' => $membership->center->slug,
                 'status' => $membership->status,
+                'center_status' => $membership->center->status,
                 'roles' => $membership->roles->map(function ($role) {
                     return [
                         'key' => $role->key,

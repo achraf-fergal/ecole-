@@ -52,15 +52,27 @@ function LoginForm() {
 
       let destination = redirectTarget;
       if (!rawRedirect) {
+        const user = data.user;
+        const activeCenters = user?.centers.filter((center) => center.status === "active" && center.center_status === "active") ?? [];
+        const hasStudentAccess = activeCenters.some((center) => center.roles.some((role) => role.key === "student"));
+        const teacherCenters = activeCenters.filter((center) => center.roles.some((role) => role.key === "teacher"));
         if (
-          data.user?.is_platform_admin ||
-          data.user?.role === "center_admin" ||
-          data.user?.role === "super_admin" ||
-          data.user?.centers?.some((c) =>
-            c.roles.some((r) => r.key === "center_admin")
-          )
+          user?.is_platform_admin ||
+          user?.role === "center_admin" ||
+          user?.role === "super_admin" ||
+          activeCenters.some((center) => center.roles.some((role) => role.key === "center_admin"))
         ) {
           destination = "/admin/users";
+        } else if (hasStudentAccess && teacherCenters.length > 0) {
+          destination = "/learning-portal";
+        } else if (hasStudentAccess) {
+          destination = "/my-learning";
+        } else if (teacherCenters.length === 1) {
+          destination = `/teacher/centers/${encodeURIComponent(teacherCenters[0].slug)}/courses`;
+        } else if (teacherCenters.length > 1) {
+          destination = "/teacher/courses";
+        } else {
+          destination = "/courses";
         }
       }
 

@@ -506,6 +506,59 @@ class LessonAssetAccessTest extends TestCase
         $response->assertForbidden();
     }
 
+    public function test_assigned_teacher_without_student_profile_can_access_published_sequential_assets_read_only(): void
+    {
+        Storage::fake('private');
+        [
+            'center' => $center,
+            'course' => $course,
+            'lesson' => $lesson,
+        ] = $this->createLearningContext(false);
+
+        $course->update(['progression_mode' => Course::PROGRESSION_SEQUENTIAL]);
+        $teacher = User::factory()->create(['email_verified_at' => now()]);
+        $membership = CenterUser::query()->create([
+            'center_id' => $center->id,
+            'user_id' => $teacher->id,
+            'status' => 'active',
+        ]);
+        $membership->roles()->attach(Role::query()->where('key', 'teacher')->value('id'));
+        $course->teachers()->attach($teacher->id, ['center_id' => $center->id]);
+
+        $image = LessonAsset::factory()->forLesson($lesson)->image()->create();
+        $this->linkAssetToPublishedRevision($lesson, $image);
+        Storage::disk('private')->put($image->storage_key, 'image bytes');
+
+        $file = LessonAsset::factory()->forLesson($lesson)->privateFile()->create(['is_downloadable' => true]);
+        $this->linkAssetToPublishedRevision($lesson, $file);
+        Storage::disk('private')->put($file->storage_key, 'file bytes');
+
+        $teacherToken = $this->tokenFor($teacher);
+        $imageResponse = $this->withHeader('Authorization', "Bearer {$teacherToken}")
+            ->getJson(route('api.centers.teacher.learning.lessons.assets.access', [
+                'center' => $center->slug,
+                'course' => $course->slug,
+                'lesson' => $lesson->id,
+                'asset' => $image->id,
+            ]));
+        $imageResponse->assertOk()->assertJsonPath('data.asset_id', $image->id);
+
+        $downloadUrl = route('api.centers.teacher.learning.lessons.assets.download', [
+            'center' => $center->slug,
+            'course' => $course->slug,
+            'lesson' => $lesson->id,
+            'asset' => $file->id,
+        ]);
+        $this->withHeader('Authorization', "Bearer {$teacherToken}")
+            ->get($downloadUrl)
+            ->assertOk();
+
+        $file->update(['is_downloadable' => false]);
+        $this->withHeader('Authorization', "Bearer {$teacherToken}")
+            ->get($downloadUrl)
+            ->assertForbidden();
+    }
+
     public function test_cloudflare_video_returns_signed_playback_urls(): void
     {
         [

@@ -25,12 +25,17 @@ class LearningOverviewResource extends JsonResource
                 'short_description' => $course->short_description,
                 'duration_hours' => $course->duration_hours,
                 'cover_image_url' => $course->cover_image_url,
+                'language' => $course->language?->name,
+                'level' => $course->level?->name,
+                'study_format' => $course->study_format,
                 'status' => $course->status,
                 'published_at' => $course->published_at?->toIso8601String(),
                 'progression_mode' => $course->progression_mode ?? 'free',
             ],
 
             'progress_summary' => $this->resource['progress_summary'],
+            'progress_available' => $this->resource['progress_available'],
+            'continue_target' => $this->resource['continue_target'],
 
             'modules' => $modules->map(
                 function (CourseModule $module) use ($progressByLesson) {
@@ -57,18 +62,18 @@ class LearningOverviewResource extends JsonResource
                                     'status' => $lesson->status,
                                     'published_at' => $lesson->published_at?->toIso8601String(),
 
-                                    'progress' => [
+                                    'progress' => $this->resource['access_mode'] === 'teacher' ? null : [
                                         'status' => $progress?->status ?? 'not_started',
                                         'last_position_seconds' => $progress?->last_position_seconds ?? 0,
                                         'started_at' => $progress?->started_at?->toIso8601String(),
                                         'completed_at' => $progress?->completed_at?->toIso8601String(),
                                         'last_accessed_at' => $progress?->last_accessed_at?->toIso8601String(),
                                     ],
-                                    'progression' => $this->resource['step_states_by_lesson'][$lesson->id] ?? [
+                                    'progression' => $this->resource['access_mode'] === 'teacher' ? null : ($this->resource['step_states_by_lesson'][$lesson->id] ?? [
                                         'status' => $progress?->status ?? 'not_started',
                                         'completed_steps' => 0,
                                         'total_steps' => 0,
-                                    ],
+                                    ]),
                                 ];
                             }
                         )->values(),

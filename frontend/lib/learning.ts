@@ -96,6 +96,9 @@ export interface LearningCourseSummary {
   short_description: string | null;
   duration_hours: number | string | null;
   cover_image_url: string | null;
+  language: string | null;
+  level: string | null;
+  study_format: string;
   status: LearningContentStatus;
   published_at: string | null;
   progression_mode: ProgressionMode;
@@ -156,8 +159,8 @@ export interface LearningOverviewLesson {
   sort_order: number;
   status: LearningContentStatus;
   published_at: string | null;
-  progress: LessonProgress;
-  progression: { status: "locked" | "not_started" | "in_progress" | "completed"; completed_steps: number; total_steps: number };
+  progress: LessonProgress | null;
+  progression: { status: "locked" | "not_started" | "in_progress" | "completed"; completed_steps: number; total_steps: number } | null;
 }
 
 export interface LearningOverviewModule {
@@ -180,6 +183,8 @@ export interface LearningModuleAssessmentSummary {
 
 export interface LearningOverview {
   access_mode: LearningAccessMode;
+  progress_available: boolean;
+  continue_target: { type: "lesson"; lesson_id: number } | { type: "assessment"; module_id: number } | { type: "completed" } | null;
   course: LearningCourseSummary;
   progress_summary: LearningProgressSummary;
   modules: LearningOverviewModule[];
@@ -203,6 +208,8 @@ export interface MyLearningCourse {
     completed_lessons: number;
     total_lessons: number;
     last_accessed_at: string | null;
+    completed_assessments: number;
+    total_assessments: number;
   };
 }
 
@@ -231,6 +238,7 @@ export async function getTeacherCourses(centerSlug: string): Promise<TeacherCour
 
 export interface TeacherCourseWorkspace {
   course: TeacherCourse & { description: string | null; progression_mode: ProgressionMode };
+  cohorts: TeacherCohort[];
 }
 
 export interface TeacherCohort {
@@ -372,7 +380,7 @@ export interface LearningQuestion {
   question_type: QuestionType;
   prompt: string;
   explanation?: string | null;
-  points: number | string;
+  points: number | string | null;
   sort_order: number;
   options: LearningExerciseOption[];
   answer_config?: ShortAnswerConfig | null;
@@ -382,9 +390,9 @@ export interface LearningExercise {
   id: number;
   title: string;
   instructions: string | null;
-  total_points: number | string;
+  total_points: number | string | null;
   max_attempts: number | null;
-  passing_score: number | string;
+  passing_score: number | string | null;
   sort_order: number;
   status: LearningContentStatus;
   published_at: string | null;
@@ -448,16 +456,17 @@ export interface LessonBlock {
 
 export interface LearningLessonData {
   access_mode: LearningAccessMode;
+  progress_available: boolean;
   course: LearningLessonCourse;
   module: LearningLessonModule;
   lesson: LearningLesson;
   revision?: LessonRevisionSummary | null;
   blocks?: LessonBlock[];
-  progress: LessonProgress;
+  progress: LessonProgress | null;
   assets: LearningLessonAsset[];
   exercises: LearningExercise[];
   navigation: LearningLessonNavigation;
-  progression: { mode: ProgressionMode; lesson_status: string; steps: LearningStepState[] };
+  progression: { mode: ProgressionMode; lesson_status: string; steps: LearningStepState[] } | null;
 }
 
 /*

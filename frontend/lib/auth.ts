@@ -8,6 +8,7 @@ export interface UserCenterMembership {
   name: string;
   slug: string;
   status: string;
+  center_status?: string;
   roles: UserCenterRole[];
 }
 
