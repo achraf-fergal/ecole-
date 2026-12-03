@@ -56,7 +56,9 @@ export default function LearningCourseOverviewClient({ centerSlug, courseSlug, a
     ? `${base}/lessons/${target.lesson_id}`
     : target?.type === "assessment"
       ? `${base}/modules/${target.module_id}/assessment`
-      : null;
+      : target?.type === "final_exam"
+        ? `${base}/final-exam`
+        : null;
   const firstReviewLesson = overview.modules.flatMap((module) => module.lessons)[0];
   const openFinalExam = async () => {
     setStartingFinalExam(true); setFinalExamError("");
@@ -83,7 +85,7 @@ export default function LearningCourseOverviewClient({ centerSlug, courseSlug, a
         {isTeacher ? <div className="mt-5 flex flex-wrap gap-2"><span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold">Published course</span><span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold">{workspace?.course.assigned_cohort_count ?? 0} assigned cohorts</span></div> : overview.progress_available && <div className="mt-5 max-w-xl"><div className="flex justify-between text-xs font-bold"><span>Lesson progress</span><span>{overview.progress_summary.completion_percentage}%</span></div><div className="mt-2 h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-teal-600" style={{ width: `${overview.progress_summary.completion_percentage}%` }} /></div><p className="mt-2 text-xs text-slate-500">{overview.progress_summary.completed_lessons} of {overview.progress_summary.total_lessons} lessons complete</p></div>}
         {isTeacher && <p className="mt-4 text-sm text-slate-600">Published lesson content is available for inspection. Student progress and attempts are not shown.</p>}
         {isTeacher && <Link href={`${base}/final-exam`} className="mt-4 inline-flex rounded-lg border border-teal-300 px-4 py-2.5 text-sm font-bold text-teal-900">Manage course final exam</Link>}
-        {!isTeacher && targetHref && <Link href={targetHref} className="mt-5 inline-flex min-h-11 items-center rounded-lg bg-[#092443] px-5 py-3 text-sm font-bold text-white">{target?.type === "assessment" ? "Continue to final assessment" : "Continue Learning"}</Link>}
+        {!isTeacher && targetHref && <Link href={targetHref} className="mt-5 inline-flex min-h-11 items-center rounded-lg bg-[#092443] px-5 py-3 text-sm font-bold text-white">{target?.type === "assessment" ? "Continue to final assessment" : target?.type === "final_exam" ? "Continue to final exam" : "Continue Learning"}</Link>}
         {!isTeacher && target?.type === "completed" && <div className="mt-5"><p className="text-sm font-bold text-emerald-800">All lessons and published final assessments are complete.</p>{firstReviewLesson && <Link href={`${base}/lessons/${firstReviewLesson.id}`} className="mt-3 inline-flex rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-[#102b4c]">Review a lesson</Link>}</div>}
         {!isTeacher && !target && <p className="mt-5 text-sm font-semibold text-amber-800">No further action is available. Check any exhausted assessment with your Teacher.</p>}
         {!isTeacher && finalExam && finalExam.status !== "unavailable" && <section className="mt-5 rounded-2xl border border-teal-200 bg-white p-5 shadow-sm">

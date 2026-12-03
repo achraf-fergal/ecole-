@@ -111,9 +111,13 @@ export default function LessonVideoPlayer({ access, title, caption, posterUrl, l
   useEffect(() => { onWatchedRef.current = onWatched; }, [onWatched]);
   const t = (text: string) => locale === "fr" ? (text === "Loading video…" ? "Chargement de la vidéo…" : text) : text;
 
+  const [markedWatched, setMarkedWatched] = useState(false);
   const iframeUrl = access.provider === "cloudflare_stream" ? access.player_url : access.embed_url;
   const externalVideo = access.provider === "youtube" || access.provider === "google_drive";
   const openUrl = externalVideo ? access.open_url : null;
+  const effectiveIframeSrc = access.provider === "youtube" && typeof window !== "undefined"
+    ? `${iframeUrl}${iframeUrl.includes("?") ? "&" : "?"}enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`
+    : iframeUrl;
 
   useEffect(() => {
     if (access.provider === "google_drive" || hasError) return;
@@ -139,7 +143,6 @@ export default function LessonVideoPlayer({ access, title, caption, posterUrl, l
     };
 
     if (access.provider === "youtube") {
-      iframe.src = `${iframeUrl}${iframeUrl.includes("?") ? "&" : "?"}enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`;
       void loadPlayerApi("https://www.youtube.com/iframe_api", () => Boolean(window.YT?.Player))
         .then(() => {
           if (cancelled || !window.YT) return;
@@ -212,7 +215,7 @@ export default function LessonVideoPlayer({ access, title, caption, posterUrl, l
         ) : (
           <iframe
             ref={iframeRef}
-            src={iframeUrl}
+            src={effectiveIframeSrc}
             title={title}
             className="absolute inset-0 h-full w-full"
             loading="lazy"
@@ -227,13 +230,37 @@ export default function LessonVideoPlayer({ access, title, caption, posterUrl, l
       </div>
       {caption && <p className="mt-3 text-sm leading-6 text-slate-600">{caption}</p>}
       {trackingUnavailable && access.provider !== "google_drive" && (
-        <p role="status" className="mt-3 text-xs text-amber-800">
-          Playback progress could not be verified. This video step will remain incomplete.
-          <button type="button" onClick={() => { setTrackingUnavailable(false); setRetryCount((count) => count + 1); }} className="ml-1 font-semibold underline">Retry tracking</button>
-        </p>
+        <div role="status" className="mt-3 flex flex-wrap items-center gap-3 text-xs text-amber-800">
+          <span>
+            Playback progress could not be verified automatically.
+            <button type="button" onClick={() => { setTrackingUnavailable(false); setRetryCount((count) => count + 1); }} className="ml-1 font-semibold underline">Retry tracking</button>
+          </span>
+          {onWatched && !markedWatched && (
+            <button
+              type="button"
+              onClick={() => { setMarkedWatched(true); trackerRef.current.completed = true; onWatchedRef.current?.(); }}
+              className="rounded-lg bg-[#092443] px-3 py-1.5 font-bold text-white transition hover:bg-[#123b64]"
+            >
+              Mark video as watched
+            </button>
+          )}
+        </div>
       )}
       {access.provider === "youtube" && <p className="mt-3 text-xs leading-5 text-slate-500">Playback progress is tracked through YouTube’s IFrame API. Some videos cannot be embedded because of the owner’s settings or YouTube restrictions.{openUrl && <> <a href={openUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Open on YouTube</a>.</>}</p>}
-      {access.provider === "google_drive" && <p className="mt-3 text-xs leading-5 text-slate-500">Google Drive playback does not expose reliable watched progress. Open the video in Drive; this course will not record it as watched.</p>}
+      {access.provider === "google_drive" && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs leading-5 text-slate-500">
+          <span>Google Drive playback does not expose automatic watched progress.</span>
+          {onWatched && !markedWatched && (
+            <button
+              type="button"
+              onClick={() => { setMarkedWatched(true); trackerRef.current.completed = true; onWatchedRef.current?.(); }}
+              className="rounded-lg bg-[#092443] px-3 py-1.5 font-bold text-white transition hover:bg-[#123b64]"
+            >
+              Mark video as watched
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

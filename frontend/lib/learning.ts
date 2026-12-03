@@ -181,10 +181,19 @@ export interface LearningModuleAssessmentSummary {
   attempts_remaining: number | null;
 }
 
+export interface LearningFinalExamSummary {
+  status: "locked" | "available" | "in_progress" | "passed" | "attempts_exhausted";
+  title: string;
+  revision_id: number | null;
+  attempts_remaining: number | null;
+  reasons: string[];
+}
+
 export interface LearningOverview {
   access_mode: LearningAccessMode;
   progress_available: boolean;
-  continue_target: { type: "lesson"; lesson_id: number } | { type: "assessment"; module_id: number } | { type: "completed" } | null;
+  continue_target: { type: "lesson"; lesson_id: number } | { type: "assessment"; module_id: number } | { type: "final_exam" } | { type: "completed" } | null;
+  final_exam?: LearningFinalExamSummary | null;
   course: LearningCourseSummary;
   progress_summary: LearningProgressSummary;
   modules: LearningOverviewModule[];

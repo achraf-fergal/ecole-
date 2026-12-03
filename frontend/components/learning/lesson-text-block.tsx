@@ -39,6 +39,8 @@ interface RichTextContentProps {
 function StepVisibilitySentinel({ stepId, onViewed }: { stepId: number; onViewed: (stepId: number) => void }) {
   const sentinelRef = useRef<HTMLSpanElement | null>(null);
   const firedRef = useRef(false);
+  const onViewedRef = useRef(onViewed);
+  useEffect(() => { onViewedRef.current = onViewed; }, [onViewed]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -49,8 +51,8 @@ function StepVisibilitySentinel({ stepId, onViewed }: { stepId: number; onViewed
       if (firedRef.current || dwellTimer !== null) return;
       dwellTimer = window.setTimeout(() => {
         firedRef.current = true;
-        onViewed(stepId);
-      }, 900);
+        onViewedRef.current(stepId);
+      }, 300);
     };
     const clearDwell = () => {
       if (dwellTimer !== null) window.clearTimeout(dwellTimer);
@@ -59,12 +61,12 @@ function StepVisibilitySentinel({ stepId, onViewed }: { stepId: number; onViewed
 
     const observer = typeof IntersectionObserver === "function"
       ? new IntersectionObserver((entries) => {
-          if (entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.75)) {
+          if (entries.some((entry) => entry.isIntersecting)) {
             completeAfterDwell();
           } else {
             clearDwell();
           }
-        }, { threshold: [0, 0.75, 1] })
+        }, { threshold: 0 })
       : null;
 
     observer?.observe(sentinel);
@@ -76,7 +78,7 @@ function StepVisibilitySentinel({ stepId, onViewed }: { stepId: number; onViewed
       sentinel.removeEventListener("blur", clearDwell);
       clearDwell();
     };
-  }, [onViewed, stepId]);
+  }, [stepId]);
 
   return <span ref={sentinelRef} tabIndex={0} aria-label="End of this text step" className="inline-block h-2 w-full outline-none focus-visible:ring-2 focus-visible:ring-[#0e8988]" />;
 }

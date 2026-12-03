@@ -7,6 +7,7 @@ use App\Http\Resources\Api\Learning\LearningOverviewResource;
 use App\Models\Center;
 use App\Models\Course;
 use App\Models\CourseModule;
+use App\Models\Exercise;
 use App\Models\LessonProgress;
 use App\Models\ModuleAssessment;
 use App\Models\StudentProfile;
@@ -151,8 +152,45 @@ class LearningOverviewController extends Controller
             }
         }
 
+        $finalExam = Exercise::query()
+            ->where('center_id', $center->id)
+            ->where('course_final_exam_course_id', $course->id)
+            ->where('assessment_type', Exercise::TYPE_COURSE_FINAL)
+            ->with('publishedFinalExamRevision')
+            ->first();
+
+        $finalExamSummary = null;
+        if ($isTeacher) {
+            $finalExamSummary = [
+                'status' => 'available',
+                'title' => $finalExam?->publishedFinalExamRevision?->title ?? $finalExam?->title ?? 'Course Final Exam',
+                'revision_id' => $finalExam?->published_final_exam_revision_id,
+                'attempts_remaining' => null,
+                'reasons' => [],
+            ];
+        } elseif ($isAdminPreview && $finalExam?->publishedFinalExamRevision) {
+            $finalExamSummary = [
+                'status' => 'available',
+                'title' => $finalExam->publishedFinalExamRevision->title,
+                'revision_id' => $finalExam->published_final_exam_revision_id,
+                'attempts_remaining' => null,
+                'reasons' => [],
+            ];
+        } elseif ($studentProfile instanceof StudentProfile) {
+            $finalExamState = $this->progression->courseFinalExamState($course, $studentProfile, $finalExam);
+            if ($finalExamState['status'] !== 'unavailable') {
+                $finalExamSummary = [
+                    'status' => $finalExamState['status'],
+                    'title' => $finalExam?->publishedFinalExamRevision?->title ?? $finalExam?->title ?? 'Final Exam',
+                    'revision_id' => $finalExam?->published_final_exam_revision_id,
+                    'attempts_remaining' => $finalExamState['attempts_remaining'],
+                    'reasons' => $finalExamState['reasons'],
+                ];
+            }
+        }
+
         $continueTarget = $studentProfile instanceof StudentProfile
-            ? $this->continueTarget($modules, $progressByLesson, $stepStates, $assessmentsByModule, $this->progression->isSequential($course))
+            ? $this->continueTarget($modules, $progressByLesson, $stepStates, $assessmentsByModule, $this->progression->isSequential($course), $finalExamSummary)
             : null;
 
         return new LearningOverviewResource([
@@ -162,6 +200,7 @@ class LearningOverviewController extends Controller
             'progression_mode' => $course->progression_mode ?? 'free',
             'step_states_by_lesson' => $stepStates,
             'assessments_by_module' => $assessmentsByModule,
+            'final_exam' => $finalExamSummary,
             'access_mode' => $isAdminPreview ? 'admin_preview' : ($isTeacher ? 'teacher' : 'student'),
             'progress_available' => ! $isAdminPreview && ! $isTeacher && $studentProfile instanceof StudentProfile,
             'continue_target' => $continueTarget,
@@ -183,9 +222,10 @@ class LearningOverviewController extends Controller
      * @param  Collection<int, LessonProgress>  $progressByLesson
      * @param  array<int, array{status: string}>  $stepStates
      * @param  array<int, array{status: string}>  $assessmentsByModule
-     * @return array{type: 'lesson', lesson_id: int}|array{type: 'assessment', module_id: int}|array{type: 'completed'}|null
+     * @param  array{status: string}|null  $finalExamSummary
+     * @return array{type: 'lesson', lesson_id: int}|array{type: 'assessment', module_id: int}|array{type: 'final_exam'}|array{type: 'completed'}|null
      */
-    private function continueTarget(EloquentCollection $modules, Collection $progressByLesson, array $stepStates, array $assessmentsByModule, bool $isSequential): ?array
+    private function continueTarget(EloquentCollection $modules, Collection $progressByLesson, array $stepStates, array $assessmentsByModule, bool $isSequential, ?array $finalExamSummary = null): ?array
     {
         if (! $isSequential) {
             $recentUnfinished = $modules->flatMap(fn (CourseModule $module) => $module->lessons)
@@ -223,9 +263,15 @@ class LearningOverviewController extends Controller
         }));
         $hasUnpassedAssessment = collect($assessmentsByModule)->contains(fn (array $assessment): bool => $assessment['status'] !== 'passed');
 
-        return ! $hasIncompleteLesson && ! $hasUnpassedAssessment
-            ? ['type' => 'completed']
-            : null;
+        if ($hasIncompleteLesson || $hasUnpassedAssessment) {
+            return null;
+        }
+
+        if ($finalExamSummary !== null && in_array($finalExamSummary['status'], ['available', 'in_progress'], true)) {
+            return ['type' => 'final_exam'];
+        }
+
+        return ['type' => 'completed'];
     }
 
     private function currentCenter(Request $request): Center

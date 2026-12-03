@@ -35,7 +35,7 @@ return new class extends Migration
             $table->unique(['center_id', 'exercise_id', 'id'], 'cfer_exercise_revision_identity_unique');
             $table->unique(['center_id', 'course_id', 'id'], 'cfer_course_revision_identity_unique');
             $table->unique(['center_id', 'exercise_id', 'version_number'], 'cfer_version_unique');
-            $table->foreign(['center_id', 'course_id', 'exercise_id'])
+            $table->foreign(['center_id', 'course_id', 'exercise_id'], 'cfer_exercise_fk')
                 ->references(['center_id', 'course_final_exam_course_id', 'id'])->on('exercises')->restrictOnDelete();
         });
 

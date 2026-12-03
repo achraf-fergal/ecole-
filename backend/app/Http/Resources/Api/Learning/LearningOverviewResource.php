@@ -36,6 +36,7 @@ class LearningOverviewResource extends JsonResource
             'progress_summary' => $this->resource['progress_summary'],
             'progress_available' => $this->resource['progress_available'],
             'continue_target' => $this->resource['continue_target'],
+            'final_exam' => $this->resource['final_exam'] ?? null,
 
             'modules' => $modules->map(
                 function (CourseModule $module) use ($progressByLesson) {

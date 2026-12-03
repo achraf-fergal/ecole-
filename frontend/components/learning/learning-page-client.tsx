@@ -363,6 +363,39 @@ export default function LearningPageClient({
     overview.course.progression_mode !== "sequential" || nextLessonState?.progression?.status !== "locked"
   ) ? lessonHref(navigation.next_lesson.id) : null;
 
+  const currentModule = overview.modules.find((item) => item.id === module.id) ?? null;
+  const isLastLessonInModule = Boolean(
+    currentModule &&
+    currentModule.lessons.length > 0 &&
+    currentModule.lessons[currentModule.lessons.length - 1]?.id === lesson.id
+  );
+  const currentModuleAssessment = currentModule?.assessment ?? null;
+  const assessmentHref = currentModule
+    ? `${courseReturnHref}/modules/${currentModule.id}/assessment`
+    : null;
+  const finalExamHref = `${courseReturnHref}/final-exam`;
+
+  const activeIncompleteStep = isStudent
+    ? (lessonData.progression?.steps?.find((step) => step.status !== "completed" && step.status !== "locked") ?? null)
+    : null;
+  const activeStepBlock = activeIncompleteStep
+    ? (lessonData.blocks?.find((block) => block.id === activeIncompleteStep.lesson_block_id) ?? null)
+    : null;
+  const activeStepEvent: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | null =
+    activeIncompleteStep?.step_type === "text"
+      ? "text_viewed"
+      : activeIncompleteStep?.step_type === "media" && activeStepBlock?.asset
+        ? activeStepBlock.asset.asset_type === "video"
+          ? "video_watched"
+          : activeStepBlock.asset.asset_type === "image"
+            ? "image_viewed"
+            : activeStepBlock.asset.asset_type === "external_link"
+              ? "resource_opened"
+              : activeStepBlock.asset.asset_type === "file" && activeStepBlock.asset.mime_type === "application/pdf"
+                ? "pdf_opened"
+                : null
+        : null;
+
   return (
     <div className="min-h-screen bg-[#f8fafc]">
       {/* Learning Header */}
@@ -428,6 +461,7 @@ export default function LearningPageClient({
             ? `/teacher/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/modules`
             : `/learn/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/modules`}
           courseOverviewHref={courseReturnHref}
+          finalExamHref={!isAdminPreview ? finalExamHref : undefined}
           currentLessonId={lesson.id}
           isMobileOpen={isSidebarOpen}
           onClose={() => setIsSidebarOpen(false)}
@@ -701,6 +735,23 @@ export default function LearningPageClient({
               </div>
             )}
 
+            {isStudent && !isCompleted && activeIncompleteStep && activeStepEvent && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                <p className="text-xs font-medium text-slate-600">
+                  {activeStepEvent === "video_watched"
+                    ? "Finished watching this video? Mark it as completed to continue."
+                    : "Finished this step? Mark it as completed to continue."}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void recordStepView(activeIncompleteStep.id, activeStepEvent)}
+                  className="rounded-xl bg-[#0e8988] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#0b7271]"
+                >
+                  Mark as completed
+                </button>
+              </div>
+            )}
+
               {/* Previous and Next Navigation */}
               <nav
                 aria-label="Lesson navigation"
@@ -740,6 +791,66 @@ export default function LearningPageClient({
                       {navigation.next_lesson?.title}
                     </span>
                   </Link>
+                ) : isStudent && isLastLessonInModule && currentModuleAssessment && assessmentHref && currentModuleAssessment.status !== "passed" ? (
+                  currentModuleAssessment.status === "available" || currentModuleAssessment.status === "in_progress" ? (
+                    <Link
+                      href={assessmentHref}
+                      className="rounded-2xl border border-[#bce5df] bg-[#f0faf8] p-4 text-right transition hover:border-[#0e8988] hover:bg-[#e5f5f2]"
+                    >
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#0e8988]">
+                        {currentModuleAssessment.status === "in_progress"
+                          ? "Resume module assessment →"
+                          : "Take module assessment →"}
+                      </span>
+
+                      <span className="mt-2 block text-sm font-extrabold text-[#102b4c]">
+                        {currentModuleAssessment.title}
+                      </span>
+                    </Link>
+                  ) : (
+                    <div className="rounded-2xl border border-dashed border-slate-200 p-4 text-right">
+                      <p className="text-xs font-bold text-slate-600">
+                        {currentModuleAssessment.status === "failed"
+                          ? "Module assessment · Attempts exhausted"
+                          : "Module assessment locked"}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {currentModuleAssessment.status === "failed"
+                          ? "Contact your teacher for assistance."
+                          : `Complete this lesson to unlock ${currentModuleAssessment.title}.`}
+                      </p>
+                    </div>
+                  )
+                ) : isStudent && overview.final_exam ? (
+                  overview.final_exam.status === "locked" ? (
+                    <div className="rounded-2xl border border-dashed border-slate-200 p-4 text-right">
+                      <p className="text-xs font-bold text-slate-600">
+                        Course final exam locked
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {overview.final_exam.reasons[0] ?? "Complete all required lessons and module assessments to unlock."}
+                      </p>
+                    </div>
+                  ) : (
+                    <Link
+                      href={finalExamHref}
+                      className="rounded-2xl border border-[#bce5df] bg-[#f0faf8] p-4 text-right transition hover:border-[#0e8988] hover:bg-[#e5f5f2]"
+                    >
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#0e8988]">
+                        {overview.final_exam.status === "in_progress"
+                          ? "Resume final exam →"
+                          : overview.final_exam.status === "passed"
+                            ? "Final exam · Passed →"
+                            : overview.final_exam.status === "attempts_exhausted"
+                              ? "Final exam · Attempts exhausted →"
+                              : "Take final exam →"}
+                      </span>
+
+                      <span className="mt-2 block text-sm font-extrabold text-[#102b4c]">
+                        {overview.final_exam.title}
+                      </span>
+                    </Link>
+                  )
                 ) : (
                   <div className="rounded-2xl border border-dashed border-slate-200 p-4 text-right">
                     <p className="text-xs text-slate-400">

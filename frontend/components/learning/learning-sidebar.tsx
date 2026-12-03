@@ -14,6 +14,7 @@ interface LearningSidebarProps {
   lessonHrefSuffix?: string;
   assessmentHrefPrefix: string;
   courseOverviewHref: string;
+  finalExamHref?: string;
   currentLessonId: number;
   isMobileOpen: boolean;
   onClose: () => void;
@@ -92,6 +93,7 @@ export default function LearningSidebar({
   lessonHrefSuffix = "",
   assessmentHrefPrefix,
   courseOverviewHref,
+  finalExamHref,
   currentLessonId,
   isMobileOpen,
   onClose,
@@ -100,6 +102,7 @@ export default function LearningSidebar({
     overview.access_mode === "admin_preview";
   const isStudent = overview.access_mode === "student";
   const isTeacher = overview.access_mode === "teacher";
+  const finalExam = overview.final_exam ?? null;
 
   const summary = overview.progress_summary;
 
@@ -363,7 +366,87 @@ export default function LearningSidebar({
         </div>
 
         {/* Sidebar Footer */}
-        <div className="border-t border-slate-100 p-4">
+        <div className="space-y-3 border-t border-slate-100 p-4">
+          {isTeacher && finalExamHref && (
+            <section aria-labelledby="course-final-exam-nav">
+              <div className="mb-1.5">
+                <span className="text-[9px] font-extrabold uppercase tracking-[0.13em] text-[#0e8988]">
+                  COURSE FINAL EXAM
+                </span>
+              </div>
+              <Link
+                href={finalExamHref}
+                onClick={onClose}
+                className="flex items-center justify-between gap-2 rounded-xl border border-[#bce5df] bg-[#f0faf8] p-2.5 text-xs font-bold text-[#102b4c] transition hover:border-[#0e8988] hover:bg-[#e5f5f2]"
+              >
+                <span>Manage course final exam</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+            </section>
+          )}
+
+          {isStudent && finalExam && finalExamHref && (
+            <section aria-labelledby="course-final-exam-nav">
+              <div className="mb-1.5">
+                <span className="text-[9px] font-extrabold uppercase tracking-[0.13em] text-[#0e8988]">
+                  COURSE FINAL EXAM
+                </span>
+                <h3 id="course-final-exam-nav" className="mt-0.5 truncate text-xs font-black text-[#102b4c]">
+                  {finalExam.title}
+                </h3>
+              </div>
+
+              {finalExam.status === "locked" ? (
+                <div aria-disabled="true" className="flex items-start gap-2.5 rounded-xl bg-slate-50 p-2.5 opacity-65">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center text-slate-400" aria-label="Locked final exam">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-4 w-4" aria-hidden="true">
+                      <rect x="4" y="8" width="12" height="9" rx="2" />
+                      <path d="M6.5 8V6a3.5 3.5 0 0 1 7 0v2" />
+                    </svg>
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-500">Final exam · Locked</p>
+                    <p className="mt-0.5 line-clamp-2 text-[10px] text-slate-400">
+                      {finalExam.reasons[0] ?? "Complete all modules and assessments to unlock"}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <Link
+                  href={finalExamHref}
+                  onClick={onClose}
+                  className="flex items-start gap-2.5 rounded-xl border border-[#bce5df] bg-[#f0faf8] p-2.5 transition hover:border-[#0e8988] hover:bg-[#e5f5f2]"
+                >
+                  <StatusIcon
+                    status={
+                      finalExam.status === "passed"
+                        ? "completed"
+                        : finalExam.status === "in_progress"
+                          ? "in_progress"
+                          : "not_started"
+                    }
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-[#102b4c]">
+                      {finalExam.status === "passed"
+                        ? "Final exam · Passed"
+                        : finalExam.status === "in_progress"
+                          ? "Final exam · In progress"
+                          : finalExam.status === "attempts_exhausted"
+                            ? "Final exam · Attempts exhausted"
+                            : "Take Final Exam →"}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-slate-500">
+                      {finalExam.attempts_remaining === null
+                        ? "Unlimited attempts"
+                        : `${finalExam.attempts_remaining} attempts left`}
+                    </p>
+                  </div>
+                </Link>
+              )}
+            </section>
+          )}
+
           <Link
             href={courseOverviewHref}
             onClick={onClose}

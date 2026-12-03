@@ -286,7 +286,6 @@ class LearningProgressionService
             'resource_opened' => $step->step_type === 'media' && $asset?->asset_type === LessonAsset::TYPE_EXTERNAL_LINK ? 'resource_opened' : null,
             'video_watched' => $step->step_type === 'media'
                 && $asset?->asset_type === LessonAsset::TYPE_VIDEO
-                && in_array($asset?->video_provider, [LessonAsset::VIDEO_PROVIDER_CLOUDFLARE_STREAM, LessonAsset::VIDEO_PROVIDER_YOUTUBE], true)
                 ? 'video_watched'
                 : null,
             default => null,
