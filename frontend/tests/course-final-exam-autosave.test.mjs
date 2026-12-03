@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DebouncedAutosave } from "../components/learning/course-final-exam-autosave.mjs";
+import { submissionRecoveryState } from "../components/learning/course-final-exam-submission-recovery.mjs";
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -82,4 +83,21 @@ test("an unsuccessful submit can resume autosave for the still-active attempt", 
   assert.deepEqual(saved, [{ attemptId: 9, answers: ["recovered"] }]);
   assert.equal(states.at(-1), "saved");
   autosave.dispose();
+});
+
+test("ambiguous submission recovery distinguishes graded, active, and unknown server states", () => {
+  assert.equal(submissionRecoveryState({ status: "graded" }), "graded");
+  assert.equal(submissionRecoveryState({ status: "in_progress" }), "in_progress");
+  assert.equal(submissionRecoveryState({ status: "submitted" }), "unknown");
+  assert.equal(submissionRecoveryState(null), "unknown");
+});
+
+test("disposing autosave after a graded recovery prevents later answer writes", async () => {
+  const saved = [];
+  const autosave = new DebouncedAutosave(async (payload) => saved.push(payload), () => {}, 5);
+  await autosave.pauseForSubmit();
+  autosave.dispose();
+  autosave.schedule({ attemptId: 12, answers: ["graded"] });
+  await autosave.flush();
+  assert.deepEqual(saved, []);
 });

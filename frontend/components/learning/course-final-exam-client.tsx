@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  getCourseFinalExamHistory, getCourseFinalExamStatus, saveCourseFinalExamAnswers,
+  getCourseFinalExamAttemptStatus, getCourseFinalExamHistory, getCourseFinalExamStatus, saveCourseFinalExamAnswers,
   startCourseFinalExam, submitCourseFinalExam,
   type CourseFinalExamHistoryItem, type CourseFinalExamStatus, type ExerciseAttemptData, type LearningExercise,
   type SaveAttemptAnswerPayload,
@@ -12,6 +12,7 @@ import { downloadCourseCertificate } from "@/lib/course-final-exam";
 import { answersFromAttempt, attemptAnswerPayload, getQuestionCompletionStatus, type AnswerValue } from "./exercise-attempt-utils";
 import { ExerciseAttemptRunner } from "./exercise-attempt-runner";
 import { DebouncedAutosave, type AutosaveState } from "./course-final-exam-autosave.mjs";
+import { submissionRecoveryState } from "./course-final-exam-submission-recovery.mjs";
 import type { QuestionResponseValue } from "./question-response-renderer";
 
 type AutosavePayload = { attemptId: number; answers: SaveAttemptAnswerPayload[] };
@@ -39,6 +40,7 @@ export default function CourseFinalExamClient({ centerSlug, courseSlug, locale =
   const [saveError, setSaveError] = useState("");
   const [downloadError, setDownloadError] = useState("");
   const autosaveRef = useRef<DebouncedAutosave<AutosavePayload> | null>(null);
+  const runnerSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const autosave = new DebouncedAutosave<AutosavePayload>(async ({ attemptId, answers: payload }) => {
@@ -151,11 +153,28 @@ export default function CourseFinalExamClient({ centerSlug, courseSlug, locale =
       autosaveRef.current?.dispose();
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : tr("Could not submit the exam.", "Impossible de soumettre l'examen."));
-      const stillActive = attemptRef.current;
-      if (stillActive?.status === "in_progress") {
-        autosaveRef.current?.resume();
-        autosaveRef.current?.schedule({ attemptId: stillActive.id, answers: attemptAnswerPayload(stillActive.questions, answersRef.current) });
+      const submitError = cause instanceof Error ? cause.message : tr("Could not submit the exam.", "Impossible de soumettre l'examen.");
+      try {
+        const exactAttempt = await getCourseFinalExamAttemptStatus(paramsRef.current, active.id);
+        const recoveryState = submissionRecoveryState(exactAttempt);
+        if (recoveryState === "graded") {
+          installAttempt(exactAttempt);
+          autosaveRef.current?.dispose();
+          setError("");
+          await refresh();
+        } else if (recoveryState === "in_progress") {
+          attemptRef.current = exactAttempt;
+          setAttempt(exactAttempt);
+          setError(submitError);
+          autosaveRef.current?.resume();
+          autosaveRef.current?.schedule({ attemptId: exactAttempt.id, answers: attemptAnswerPayload(exactAttempt.questions, answersRef.current) });
+        } else {
+          attemptRef.current = exactAttempt;
+          setAttempt(exactAttempt);
+          setError(tr("The server returned an unexpected attempt state. Your answers are still on this device; retry submission or reload the attempt status.", "Le serveur a renvoyé un état inattendu. Vos réponses restent sur cet appareil ; réessayez l'envoi ou rechargez l'état de la tentative."));
+        }
+      } catch {
+        setError(tr("Submission could not be confirmed. Your answers remain on this device. Retry submission to the same attempt; a new attempt will not be started.", "La soumission n'a pas pu être confirmée. Vos réponses restent sur cet appareil. Réessayez l'envoi pour cette même tentative ; aucune nouvelle tentative ne sera créée."));
       }
     } finally {
       isSubmittingRef.current = false;
@@ -202,13 +221,15 @@ export default function CourseFinalExamClient({ centerSlug, courseSlug, locale =
 
   return <main className="mx-auto min-h-screen max-w-5xl px-4 py-7 sm:px-6">
     <Link href={`/learn/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}`} className="text-sm font-bold text-teal-800">{tr("← Back to course", "← Retour au cours")}</Link>
+    <div className="mt-4 flex flex-wrap gap-2 text-xs font-bold"><span className="rounded-full bg-slate-100 px-3 py-1">{tr("Availability", "Disponibilité")}: {state.availability.enabled ? tr("Enabled", "Activé") : tr("Disabled", "Désactivé")}</span><span className="rounded-full bg-slate-100 px-3 py-1">{state.availability.published ? tr("Published", "Publié") : tr("Unpublished", "Dépublié")}{state.availability.published_revision_number ? ` · v${state.availability.published_revision_number}` : ""}</span></div>
+    {activeAttempt && <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm"><span>{tr("Active attempt", "Tentative en cours")} #{activeAttempt.attempt_number} · v{activeAttempt.exam_revision?.version_number ?? "—"}</span><button type="button" onClick={() => runnerSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} className="rounded-lg bg-teal-800 px-3 py-2 text-xs font-bold text-white">{tr("Resume attempt", "Reprendre la tentative")}</button></div>}
     {state.exam && <header className="my-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-7"><p className="text-xs font-extrabold uppercase tracking-widest text-teal-800">{tr("Course Final Exam", "Examen final du cours")} · v{state.exam.version_number}</p><h1 className="mt-1 text-2xl font-black text-[#102b4c]">{state.exam.title}</h1>{state.exam.instructions && <p className="mt-2 text-sm leading-6 text-slate-600">{state.exam.instructions}</p>}<p className="mt-3 text-xs text-slate-500">{state.exam.questions.length} {tr("questions", "questions")} · {state.exam.total_points} {tr("points", "points")} · {tr("Passing score", "Score de réussite")} {state.exam.passing_score}%{state.attempts_remaining !== null ? ` · ${state.attempts_remaining} ${tr("attempts remaining", "tentatives restantes")}` : ""}</p></header>}
     {error && <div role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</div>}
     {downloadError && <div role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{downloadError}</div>}
 
     {!activeAttempt && state.exam && state.status !== "passed" && <section className="mb-5 rounded-2xl border bg-white p-6"><p className="text-sm text-slate-700">{state.status === "locked" ? state.reasons[0] : state.status === "attempts_exhausted" ? tr("No attempts remain for this version.", "Aucune tentative ne reste pour cette version.") : tr("You are ready to begin.", "Vous pouvez commencer.")}</p>{state.status === "available" && <button disabled={isStarting || isSubmitting} onClick={() => void start()} className="mt-4 rounded-lg bg-[#092443] px-5 py-3 text-sm font-bold text-white">{isStarting ? tr("Starting…", "Démarrage…") : tr("Start Final Exam", "Commencer l'examen final")}</button>}</section>}
 
-    {activeAttempt && runnerExercise && <section className="mb-5"><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-semibold text-teal-800">{tr("Attempt", "Tentative")} #{activeAttempt.attempt_number} · {activeAttempt.exam_revision?.title ?? tr("Historical version", "Version historique")}</span><span aria-live="polite" className="text-xs text-slate-600">{isSubmitting ? tr("Submitting…", "Soumission…") : autosaveMessage}</span></div>{saveError && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"><span>{tr("Unable to save — Retry", "Impossible d'enregistrer — Réessayer")}: {saveError}</span><button type="button" disabled={isSubmitting} onClick={() => void retrySave()} className="rounded border border-rose-300 px-3 py-1.5 font-bold">{tr("Retry", "Réessayer")}</button></div>}<ExerciseAttemptRunner mode="attempt" exercise={runnerExercise} activeAttempt={activeAttempt} currentQuestionIndex={questionIndex} answeredCount={answeredCount} selectedAnswers={answers} isSaving={autosaveState === "saving"} isSubmitting={isSubmitting} actionError={error || null} saveSuccessMessage={autosaveState === "saved" ? tr("Answers saved.", "Réponses enregistrées.") : null} saveError={saveError || null} navigateToQuestion={setQuestionIndex} handleStudentResponseChange={handleResponse} handleSaveAnswers={manualSave} handleSubmitAttempt={submit} /></section>}
+    {activeAttempt && runnerExercise && <section ref={runnerSectionRef} className="mb-5"><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-semibold text-teal-800">{tr("Attempt", "Tentative")} #{activeAttempt.attempt_number} · {tr("Version", "Version")} {activeAttempt.exam_revision?.version_number ?? tr("Historical", "Historique")} · {activeAttempt.exam_revision?.title ?? tr("Historical version", "Version historique")}</span><span aria-live="polite" className="text-xs text-slate-600">{isSubmitting ? tr("Submitting…", "Soumission…") : autosaveMessage}</span></div>{saveError && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"><span>{tr("Unable to save — Retry", "Impossible d'enregistrer — Réessayer")}: {saveError}</span><button type="button" disabled={isSubmitting} onClick={() => void retrySave()} className="rounded border border-rose-300 px-3 py-1.5 font-bold">{tr("Retry", "Réessayer")}</button></div>}<ExerciseAttemptRunner mode="attempt" exercise={runnerExercise} activeAttempt={activeAttempt} currentQuestionIndex={questionIndex} answeredCount={answeredCount} selectedAnswers={answers} isSaving={autosaveState === "saving"} isSubmitting={isSubmitting} actionError={error || null} saveSuccessMessage={autosaveState === "saved" ? tr("Answers saved.", "Réponses enregistrées.") : null} saveError={saveError || null} navigateToQuestion={setQuestionIndex} handleStudentResponseChange={handleResponse} handleSaveAnswers={manualSave} handleSubmitAttempt={submit} /></section>}
 
     {resultAttempt && <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-5"><h2 className="text-lg font-black text-[#102b4c]">{tr("Current version result", "Résultat de la version actuelle")} · {resultAttempt.exam_revision?.title ?? ""}</h2><div className="mt-3 flex flex-wrap gap-4 text-sm text-slate-700">{resultAttempt.result_visibility?.show_score && resultAttempt.score !== null && <span>{tr("Score", "Score")}: {resultAttempt.score} / {resultAttempt.max_score}</span>}{resultAttempt.result_visibility?.show_percentage && resultAttempt.percentage !== null && <span>{resultAttempt.percentage}%</span>}{resultAttempt.result_visibility?.show_pass_fail && resultAttempt.passed !== null && <span>{resultAttempt.passed ? tr("Passed", "Réussi") : tr("Not passed", "Non réussi")}</span>}</div></section>}
 

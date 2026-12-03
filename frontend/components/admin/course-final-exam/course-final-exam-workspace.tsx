@@ -9,9 +9,9 @@ import { saveBeforePublish } from "./publish-flow.mjs";
 import { toDraftQuestion, type DraftQuestion, type ExerciseDraft } from "@/components/admin/lesson-editor/exercise-builder-types";
 import type { AdminFullExercise } from "@/lib/admin-learning";
 import {
-  getCourseCertificateSettings, getCourseFinalExam, publishCourseFinalExam,
-  saveCourseCertificateSettings, saveCourseFinalExam, unpublishCourseFinalExam,
-  type CourseCertificateSettings, type CourseFinalExam,
+  downloadCourseCertificate, getCourseCertificateSettings, getCourseCertificates, getCourseFinalExam, publishCourseFinalExam,
+  revokeCourseCertificate, saveCourseCertificateSettings, saveCourseFinalExam, setCourseFinalExamAvailability, unpublishCourseFinalExam,
+  type CourseCertificateSettings, type CourseFinalExam, type ManagedCourseCertificate,
 } from "@/lib/course-final-exam";
 
 type Role = "admin" | "teacher";
@@ -49,6 +49,11 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
   });
   const [dirty, setDirty] = useState(false);
   const [certificateDirty, setCertificateDirty] = useState(false);
+  const [managedCertificates, setManagedCertificates] = useState<ManagedCourseCertificate[]>([]);
+  const [certificatePage, setCertificatePage] = useState({ current_page: 1, last_page: 1, total: 0 });
+  const [certificatesLoading, setCertificatesLoading] = useState(false);
+  const [certificatesError, setCertificatesError] = useState<string | null>(null);
+  const [revokingCertificateId, setRevokingCertificateId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [savingExam, setSavingExam] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -56,6 +61,7 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
   const [unpublishing, setUnpublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [publishNotice, setPublishNotice] = useState("");
   const saveLock = useRef(false);
   const publishLock = useRef(false);
   const certificateLock = useRef(false);
@@ -65,14 +71,21 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
     try {
-      const [workspaceResult, certificateResult] = await Promise.all([
+      const [workspaceResult, certificateResult, certificatesResult] = await Promise.all([
         getCourseFinalExam(centerSlug, courseSlug, role),
         role === "admin" ? getCourseCertificateSettings(centerSlug, courseSlug) : Promise.resolve({
           certificate_enabled: false, certificate_title: "", certificate_statement: "",
           certificate_signatory_name: "", certificate_signatory_title: "",
         }),
+        role === "admin"
+          ? getCourseCertificates(centerSlug, courseSlug).then((result) => ({ result, error: null as string | null })).catch((cause: unknown) => ({
+            result: { data: [], meta: { current_page: 1, last_page: 1, total: 0 } },
+            error: cause instanceof Error ? cause.message : tr("Could not load certificates.", "Impossible de charger les certificats."),
+          }))
+          : Promise.resolve({ result: { data: [], meta: { current_page: 1, last_page: 1, total: 0 } }, error: null as string | null }),
       ]);
       setExam(workspaceResult.exam); setCourseMeta(workspaceResult.course); setDraft(toDraft(workspaceResult.exam)); setCertificate(certificateResult);
+      setManagedCertificates(certificatesResult.result.data); setCertificatePage(certificatesResult.result.meta); setCertificatesError(certificatesResult.error);
       setDirty(false); setCertificateDirty(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : tr("Could not load course settings.", "Impossible de charger les paramètres du cours.")); }
     finally { setLoading(false); }
@@ -114,38 +127,50 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
 
   const publish = async () => {
     if (publishLock.current) return;
-    publishLock.current = true; setPublishing(true); setError(null);
+    publishLock.current = true; setPublishing(true); setError(null); setPublishNotice("");
     try {
-      const result = await saveBeforePublish({
-        dirty, hasDraft: Boolean(exam?.has_draft), save: saveExam,
-        publish: () => publishCourseFinalExam(centerSlug, courseSlug, role),
-      });
+      const result = !dirty && !exam?.has_draft && Boolean(exam?.published_version)
+        ? await publishCourseFinalExam(centerSlug, courseSlug, role)
+        : await saveBeforePublish({
+          dirty, hasDraft: Boolean(exam?.has_draft), save: saveExam,
+          publish: () => publishCourseFinalExam(centerSlug, courseSlug, role),
+        });
       setExam(result); setDraft(toDraft(result)); setDirty(false); setSaved(true);
+      setPublishNotice(tr(`Published revision ${result.published_version}.`, `Révision ${result.published_version} publiée.`));
     } catch (cause) { setError(cause instanceof Error ? cause.message : tr("Could not publish final exam.", "Impossible de publier l'examen final.")); }
     finally { publishLock.current = false; setPublishing(false); }
   };
 
   const toggleEnabled = async (enabled: boolean) => {
-    if (!draft) return;
+    if (!draft || dirty) return;
     if (saveLock.current) return;
     saveLock.current = true; setSavingExam(true); setError(null);
     try {
-      const result = await saveCourseFinalExam(centerSlug, courseSlug, role, {
-        enabled, title: draft.title.trim() || tr("Course final exam", "Examen final du cours"),
-        instructions: draft.instructions?.trim() || null, passing_score: Number(draft.passing_score),
-        max_attempts: draft.max_attempts, result_settings: draft.result_settings ?? DEFAULT_RESULT_SETTINGS,
-        questions: draft.questions.map((question, index) => ({
-          ...(question.id ? { id: question.id } : {}), prompt: question.prompt, question_type: question.question_type,
-          answer_config: question.answer_config as CourseFinalExam["questions"][number]["answer_config"],
-          explanation: question.explanation ?? null, points: Number(question.points ?? 1), sort_order: index,
-          options: question.options.map((option, sort_order) => ({
-            ...(option.id ? { id: option.id } : {}), option_text: option.option_text, is_correct: option.is_correct, sort_order,
-          })),
-        })),
-      });
-      setExam(result); setDraft(toDraft(result)); setDirty(false);
+      const result = await setCourseFinalExamAvailability(centerSlug, courseSlug, role, enabled);
+      setExam(result);
     } catch (cause) { setError(cause instanceof Error ? cause.message : tr("Could not update exam availability.", "Impossible de modifier la disponibilité.")); }
     finally { saveLock.current = false; setSavingExam(false); }
+  };
+
+  const loadCertificates = async (page = certificatePage.current_page) => {
+    setCertificatesLoading(true); setCertificatesError(null);
+    try {
+      const result = await getCourseCertificates(centerSlug, courseSlug, page);
+      setManagedCertificates(result.data); setCertificatePage(result.meta);
+    } catch (cause) { setCertificatesError(cause instanceof Error ? cause.message : tr("Could not load certificates.", "Impossible de charger les certificats.")); }
+    finally { setCertificatesLoading(false); }
+  };
+
+  const revokeCertificate = async (record: ManagedCourseCertificate) => {
+    if (record.status !== "issued" || revokingCertificateId !== null) return;
+    const reason = window.prompt(tr("Reason for revoking this certificate (optional):", "Motif de révocation du certificat (facultatif) :"));
+    if (reason === null || !window.confirm(tr(`Revoke certificate ${record.certificate_number}?`, `Révoquer le certificat ${record.certificate_number} ?`))) return;
+    setRevokingCertificateId(record.id); setCertificatesError(null);
+    try {
+      await revokeCourseCertificate(centerSlug, courseSlug, record.id, reason);
+      await loadCertificates();
+    } catch (cause) { setCertificatesError(cause instanceof Error ? cause.message : tr("Could not revoke this certificate.", "Impossible de révoquer ce certificat.")); }
+    finally { setRevokingCertificateId(null); }
   };
 
   const saveCertificate = async () => {
@@ -158,17 +183,20 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
     finally { certificateLock.current = false; setSavingCertificate(false); }
   };
 
-  const statusLabel = exam?.status === "published" ? tr("Published", "Publié") : tr("Draft", "Brouillon");
+  const statusLabel = exam?.published_version
+    ? `${exam.status === "published" ? tr("Published", "Publié") : tr("Unpublished", "Dépublié")}: Rev ${exam.published_version}`
+    : tr("No published revision", "Aucune révision publiée");
   return <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
     <div className="mb-5"><Link href={`/${role === "admin" ? "admin/learning" : "teacher"}/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}${localeSuffix}`} onClick={(event) => { if ((dirty || certificateDirty) && !window.confirm(tr("You have unsaved changes. Leave this page?", "Des modifications ne sont pas enregistrées. Quitter cette page ?"))) event.preventDefault(); }} className="text-xs font-bold text-teal-800">← {tr("Back to course", "Retour au cours")}</Link></div>
     <header className="mb-6 flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5">
       <div><p className="text-xs font-bold uppercase tracking-wider text-teal-800">{tr("Course assessment", "Évaluation du cours")}</p><h1 className="mt-1 text-2xl font-black text-[#102b4c]">{tr("Final Exam", "Examen final")}</h1><p className="mt-1 text-sm text-slate-600">{tr("This exam belongs to the whole course and unlocks after required lessons and module assessments are complete.", "Cet examen concerne tout le cours et se déverrouille après les leçons et évaluations de module requises.")}</p></div>
-      <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold">{statusLabel}</span>
+      <div className="flex flex-wrap gap-2"><span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold">{statusLabel}</span>{exam?.draft_version && <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">{tr("Draft", "Brouillon")}: Rev {exam.draft_version}</span>}<span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold">{tr("Availability", "Disponibilité")}: {exam?.enabled ? tr("Enabled", "Activé") : tr("Disabled", "Désactivé")}</span></div>
     </header>
     {error && <div role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</div>}
+    {publishNotice && <div role="status" className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-bold text-emerald-800">{publishNotice}</div>}
     {loading || !draft ? <div className="rounded-xl border bg-white p-8 text-sm text-slate-500">{tr("Loading final exam…", "Chargement de l'examen final…")}</div> : <div className="space-y-5">
       <section className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 md:grid-cols-2">
-        <label className="flex items-center gap-3 text-sm font-bold text-slate-800 md:col-span-2"><input type="checkbox" checked={Boolean(exam?.enabled)} disabled={busy} onChange={(event) => void toggleEnabled(event.target.checked)} />{tr("Enable this course final exam for students", "Activer cet examen final pour les étudiants")}</label>
+        <label className="flex items-center gap-3 text-sm font-bold text-slate-800 md:col-span-2"><input type="checkbox" checked={Boolean(exam?.enabled)} disabled={busy || dirty} onChange={(event) => void toggleEnabled(event.target.checked)} />{tr("Enable this course final exam for students", "Activer cet examen final pour les étudiants")}</label>
         <label className="text-xs font-bold text-slate-700">{tr("Exam title", "Titre de l'examen")}<input value={draft.title} maxLength={255} disabled={busy} onChange={(event) => { updateDraft({ title: event.target.value }); setDirty(true); }} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
         <label className="text-xs font-bold text-slate-700">{tr("Passing score (%)", "Score de réussite (%)")}<input type="number" min={0} max={100} value={draft.passing_score} disabled={busy} onChange={(event) => { updateDraft({ passing_score: Number(event.target.value) }); setDirty(true); }} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
         <label className="text-xs font-bold text-slate-700">{tr("Maximum attempts", "Nombre maximal de tentatives")}<input type="number" min={1} value={draft.max_attempts ?? ""} placeholder={tr("Unlimited", "Illimitées")} disabled={busy} onChange={(event) => { updateDraft({ max_attempts: event.target.value ? Number(event.target.value) : null }); setDirty(true); }} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
@@ -176,6 +204,12 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
         <p className="text-xs text-slate-600 md:col-span-2">{tr("Question total", "Total des points")}: {draft.questions.reduce((sum, question) => sum + Number(question.points ?? 0), 0)}</p>
       </section>
       <section className="rounded-2xl border border-slate-200 bg-white p-5"><ExerciseQuestionAuthoring questions={draft.questions as DraftQuestion[]} disabled={busy} previewTitle={draft.title} previewInstructions={draft.instructions ?? ""} passingScore={Number(draft.passing_score)} onChange={(questions) => { updateDraft({ questions }); setDirty(true); }} /></section>
+      {role === "admin" && <section className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-black text-[#102b4c]">{tr("Issued certificates", "Certificats délivrés")}</h2><p className="mt-1 text-sm text-slate-600">{certificatePage.total} {tr("certificates", "certificats")}</p></div><button type="button" disabled={certificatesLoading} onClick={() => void loadCertificates()} className="rounded-lg border px-3 py-2 text-xs font-bold">{certificatesLoading ? tr("Loading…", "Chargement…") : tr("Refresh", "Actualiser")}</button></div>
+        {certificatesError && <div role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{certificatesError}<button type="button" onClick={() => void loadCertificates()} className="ml-3 font-bold underline">{tr("Retry", "Réessayer")}</button></div>}
+        {!certificatesLoading && managedCertificates.length === 0 ? <p className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">{tr("No certificates have been issued for this course.", "Aucun certificat n'a été délivré pour ce cours.")}</p> : <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[760px] text-left text-xs"><thead><tr className="border-b text-slate-500"><th className="p-2">{tr("Student / certificate", "Étudiant / certificat")}</th><th className="p-2">{tr("Course / revision", "Cours / révision")}</th><th className="p-2">{tr("Issued", "Délivré le")}</th><th className="p-2">{tr("Status / relation", "Statut / lien")}</th><th className="p-2">{tr("Actions", "Actions")}</th></tr></thead><tbody>{managedCertificates.map((record) => <tr key={record.id} className="border-b last:border-0"><td className="p-2"><span className="font-bold">{record.student_name}</span><br /><span className="text-slate-500">{record.certificate_number}</span></td><td className="p-2">{record.course_title}<br /><span className="text-slate-500">{record.exam_revision ? `Rev ${record.exam_revision}` : tr("Unknown revision", "Révision inconnue")}</span></td><td className="p-2">{new Date(record.issued_at).toLocaleDateString(french ? "fr-FR" : "en-US")}</td><td className="p-2"><span className={record.status === "issued" ? "font-bold text-emerald-700" : "font-bold text-rose-700"}>{record.status === "issued" ? tr("Issued", "Délivré") : tr("Revoked", "Révoqué")}</span>{record.supersedes && <><br /><span className="text-slate-500">{tr("Replaces", "Remplace")} {record.supersedes.certificate_number}</span></>}{record.superseded_by && <><br /><span className="text-slate-500">{tr("Replaced by", "Remplacé par")} {record.superseded_by.certificate_number}</span></>}</td><td className="p-2"><div className="flex flex-wrap gap-2"><details className="relative"><summary className="cursor-pointer rounded border px-2 py-1 font-bold">{tr("Details", "Détails")}</summary><div className="absolute right-0 z-10 mt-1 w-64 rounded-lg border bg-white p-3 shadow-lg">{record.student_name}<br />{record.certificate_number}<br />{record.course_title}<br />{tr("Exam revision", "Révision de l'examen")}: {record.exam_revision ?? "—"}<br />{tr("Issued", "Délivré le")}: {new Date(record.issued_at).toLocaleString(french ? "fr-FR" : "en-US")}<br />{record.supersedes ? `${tr("Predecessor", "Prédécesseur")}: ${record.supersedes.certificate_number}` : tr("Original certificate", "Certificat d'origine")}<br />{record.superseded_by && `${tr("Replacement", "Remplacement")}: ${record.superseded_by.certificate_number}`}</div></details>{record.download_url && <button type="button" onClick={() => void downloadCourseCertificate(record.download_url!, `${record.certificate_number}.pdf`).catch((cause: unknown) => setCertificatesError(cause instanceof Error ? cause.message : tr("Could not download certificate.", "Impossible de télécharger le certificat.")))} className="rounded border px-2 py-1 font-bold">{tr("Download", "Télécharger")}</button>}{record.status === "issued" && <button type="button" disabled={revokingCertificateId !== null} onClick={() => void revokeCertificate(record)} className="rounded border border-rose-200 px-2 py-1 font-bold text-rose-700">{revokingCertificateId === record.id ? tr("Revoking…", "Révocation…") : tr("Revoke", "Révoquer")}</button>}</div></td></tr>)}</tbody></table></div>}
+        {certificatePage.last_page > 1 && <div className="mt-3 flex items-center justify-end gap-2 text-xs"><button disabled={certificatesLoading || certificatePage.current_page <= 1} onClick={() => void loadCertificates(certificatePage.current_page - 1)} className="rounded border px-3 py-1.5">{tr("Previous", "Précédent")}</button><span>{certificatePage.current_page} / {certificatePage.last_page}</span><button disabled={certificatesLoading || certificatePage.current_page >= certificatePage.last_page} onClick={() => void loadCertificates(certificatePage.current_page + 1)} className="rounded border px-3 py-1.5">{tr("Next", "Suivant")}</button></div>}
+      </section>}
       <section className="rounded-2xl border border-slate-200 bg-white p-5">
         <h2 className="text-lg font-black text-[#102b4c]">{tr("Result visibility", "Visibilité des résultats")}</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -209,7 +243,7 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
           {role === "admin" && <button disabled={busy || !certificateDirty} onClick={() => void saveCertificate()} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">{savingCertificate ? tr("Saving certificate…", "Enregistrement du certificat…") : tr("Save certificate settings", "Enregistrer le certificat")}</button>}
           {exam?.status === "published" && <button disabled={busy} onClick={async () => { if (unpublishLock.current) return; unpublishLock.current = true; setUnpublishing(true); setError(null); try { const next = await unpublishCourseFinalExam(centerSlug, courseSlug, role); setExam(next); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not unpublish exam."); } finally { unpublishLock.current = false; setUnpublishing(false); } }} className="rounded-lg border border-amber-300 px-3 py-2 text-xs font-bold">{unpublishing ? tr("Unpublishing…", "Dépublication…") : tr("Unpublish", "Dépublier")}</button>}
           <button type="button" disabled={busy || !dirty} onClick={() => void saveExam().catch(() => undefined)} className="rounded-lg border border-teal-300 px-4 py-2 text-xs font-bold text-teal-900">{savingExam ? tr("Saving draft…", "Enregistrement du brouillon…") : tr("Save draft", "Enregistrer le brouillon")}</button>
-          <button type="button" disabled={busy || !draft.questions.length || !exam || (!exam.has_draft && !dirty)} onClick={() => void publish()} className="rounded-lg bg-[#0e8988] px-4 py-2 text-xs font-bold text-white">{publishing ? tr("Publishing…", "Publication…") : exam?.published_version ? tr("Publish new version", "Publier la nouvelle version") : tr("Publish", "Publier")}</button>
+          <button type="button" disabled={busy || !exam || (dirty && !draft.questions.length) || (!exam.has_draft && !dirty && !exam.published_version)} onClick={() => void publish()} className="rounded-lg bg-[#0e8988] px-4 py-2 text-xs font-bold text-white">{publishing ? tr("Publishing…", "Publication…") : exam?.has_draft || dirty ? exam?.published_version ? tr("Publish new version", "Publier la nouvelle version") : tr("Publish", "Publier") : tr("Republish current version", "Republier la version actuelle")}</button>
         </div>
       </footer>
     </div>}

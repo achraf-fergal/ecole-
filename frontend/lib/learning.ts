@@ -305,6 +305,7 @@ export interface ModuleAssessmentAnswerPayload {
 }
 
 export interface CourseFinalExamStatus {
+  availability: { enabled: boolean; published: boolean; published_revision_number: number | null };
   exam: {
     id: number; revision_id: number; version_number: number; title: string; instructions: string | null; total_points: number; passing_score: number;
     max_attempts: number | null;
@@ -1250,6 +1251,10 @@ export async function getCourseFinalExamStatus(params: Pick<LearningRouteParams,
 
 export async function startCourseFinalExam(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">): Promise<ExerciseAttemptData> {
   return requestLearningData(`${courseFinalExamPath(params)}/attempts`, { method: "POST" });
+}
+
+export async function getCourseFinalExamAttemptStatus(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, attemptId: number): Promise<ExerciseAttemptData> {
+  return requestLearningData(`${courseFinalExamPath(params)}/attempts/${attemptId}/status`, { method: "GET" });
 }
 
 export async function saveCourseFinalExamAnswers(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, attemptId: number, answers: SaveAttemptAnswerPayload[]): Promise<ExerciseAttemptData> {

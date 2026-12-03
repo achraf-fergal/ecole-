@@ -7,8 +7,11 @@ use chillerlan\QRCode\Output\QROutputInterface;
 use chillerlan\QRCode\QRCode;
 use chillerlan\QRCode\QROptions;
 use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Mpdf\Mpdf;
+use RuntimeException;
+use Throwable;
 
 class CourseCertificatePdfService
 {
@@ -16,17 +19,51 @@ class CourseCertificatePdfService
     {
         $path = $this->relativePath($certificate);
         $disk = $this->disk();
+        $diskName = (string) config('filesystems.certificate_disk', 'private');
 
-        if (! $disk->exists($path)) {
-            $disk->put($path, $this->generate($certificate));
+        try {
+            if ($disk->exists($path)) {
+                $cachedContents = $disk->get($path);
+                $cachedSize = $disk->size($path);
+                if (is_string($cachedContents) && str_starts_with($cachedContents, '%PDF-')
+                    && is_numeric($cachedSize) && (int) $cachedSize > 0) {
+                    return $cachedContents;
+                }
+            }
+
+            $pdf = $this->generate($certificate);
+            if ($pdf === '' || ! str_starts_with($pdf, '%PDF-')) {
+                throw new RuntimeException('The generated certificate PDF is empty or invalid.');
+            }
+            if ($disk->put($path, $pdf) !== true || ! $disk->exists($path)) {
+                throw new RuntimeException('The certificate PDF could not be stored.');
+            }
+            $storedSize = $disk->size($path);
+            if (! is_numeric($storedSize) || (int) $storedSize <= 0) {
+                throw new RuntimeException('The stored certificate PDF is empty or invalid.');
+            }
+
+            $contents = $disk->get($path);
+            if (! is_string($contents) || $contents === '' || ! str_starts_with($contents, '%PDF-')) {
+                throw new RuntimeException('The stored certificate PDF is empty or invalid.');
+            }
+
+            return $contents;
+        } catch (Throwable $exception) {
+            Log::error('Certificate PDF generation or storage failed.', [
+                'certificate_id' => $certificate->id,
+                'disk' => $diskName,
+                'exception' => $exception::class,
+            ]);
+
+            throw new RuntimeException('The certificate PDF is temporarily unavailable.', previous: $exception);
         }
-
-        return $disk->get($path);
     }
 
     public function relativePath(Certificate $certificate): string
     {
-        $version = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) config('certificates.template_version', 'v2')) ?: 'v2';
+        $legacyVersion = (string) config('certificates.legacy_template_version', 'v1');
+        $version = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($certificate->template_version_snapshot ?: $legacyVersion)) ?: $legacyVersion;
 
         return 'certificates/'.$version.'/'.$certificate->id.'.pdf';
     }
@@ -74,7 +111,9 @@ class CourseCertificatePdfService
         $statement = $certificate->completion_statement_snapshot
             ?: ($arabic ? 'استوفى متطلبات الدورة والاختبار النهائي.' : ($locale === 'fr' ? 'Les exigences du cours et de l’examen final ont été satisfaites.' : 'Course requirements and final examination completed.'));
         $issueDate = $certificate->issued_at->locale($locale)->translatedFormat('j F Y');
-        $html = view('certificates.course-completion', compact(
+        $template = config("certificates.templates.{$this->templateVersion($certificate)}")
+            ?? config('certificates.templates.'.config('certificates.legacy_template_version', 'v1'));
+        $html = view($template, compact(
             'certificate', 'direction', 'labels', 'locale', 'logo', 'qrCode', 'studentFontSize', 'courseFontSize', 'statement', 'issueDate'
         ))->render();
 
@@ -94,6 +133,14 @@ class CourseCertificatePdfService
         $pdf->WriteHTML($html);
 
         return $pdf->Output('', 'S');
+    }
+
+    private function templateVersion(Certificate $certificate): string
+    {
+        $version = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($certificate->template_version_snapshot
+            ?: config('certificates.legacy_template_version', 'v1')));
+
+        return $version !== '' && config("certificates.templates.{$version}") ? $version : (string) config('certificates.legacy_template_version', 'v1');
     }
 
     private function centerLogoDataUri(?string $logoUrl): ?string

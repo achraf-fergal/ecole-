@@ -26,6 +26,7 @@ use App\Models\QuestionOption;
 use App\Models\Role;
 use App\Models\StudentProfile;
 use App\Models\User;
+use App\Services\Learning\LearningProgressionService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPOpenSourceSaver\JWTAuth\JWTGuard;
@@ -101,6 +102,33 @@ class LearningProgressionTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$token}")
             ->postJson("{$base}/lessons/{$first->id}/steps/{$futureStep->id}/complete", ['event' => 'text_viewed'])
             ->assertStatus(409);
+    }
+
+    public function test_required_published_lesson_without_steps_fails_closed_with_a_repair_reason(): void
+    {
+        [, $course, $student, $lesson] = $this->context();
+        LessonRevisionStep::query()->where('lesson_id', $lesson->id)->delete();
+
+        $requirements = app(LearningProgressionService::class)
+            ->courseCompletionRequirements($course, $student);
+
+        $this->assertFalse($requirements['eligible']);
+        $this->assertContains(
+            "Required lesson {$lesson->title} has no published learning steps; an administrator must republish or repair it.",
+            $requirements['reasons']
+        );
+    }
+
+    public function test_lessons_with_only_optional_steps_do_not_block_final_exam_eligibility(): void
+    {
+        [, $course, $student] = $this->context();
+        LessonRevisionStep::query()->whereIn('lesson_id', $course->modules()->firstOrFail()->lessons()->pluck('lessons.id'))
+            ->update(['is_required' => false]);
+
+        $requirements = app(LearningProgressionService::class)->courseCompletionRequirements($course, $student);
+
+        $this->assertTrue($requirements['eligible']);
+        $this->assertSame([], $requirements['reasons']);
     }
 
     public function test_free_course_keeps_all_text_steps_available_and_records_nonsequential_viewing(): void

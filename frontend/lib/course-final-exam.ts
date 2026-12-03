@@ -45,6 +45,25 @@ export interface CourseCertificateSettings {
   certificate_signatory_title: string | null;
 }
 
+export interface ManagedCourseCertificate {
+  id: number;
+  certificate_number: string;
+  student_name: string;
+  course_title: string;
+  issued_at: string;
+  exam_revision: number | null;
+  supersedes: { id: number; certificate_number: string } | null;
+  superseded_by: { id: number; certificate_number: string } | null;
+  status: "issued" | "revoked";
+  revoked_at: string | null;
+  download_url: string | null;
+}
+
+export interface ManagedCourseCertificatesPage {
+  data: ManagedCourseCertificate[];
+  meta: { current_page: number; last_page: number; total: number };
+}
+
 async function unwrap<T>(response: Response, fallback: string): Promise<T> {
   const payload = await response.json().catch(() => ({})) as { data?: T; message?: string };
   if (!response.ok) throw new Error(payload.message || fallback);
@@ -63,6 +82,21 @@ export async function getCourseFinalExam(center: string, course: string, role: "
 
 export async function saveCourseFinalExam(center: string, course: string, role: "admin" | "teacher", payload: Pick<CourseFinalExam, "enabled" | "title" | "instructions" | "passing_score" | "max_attempts" | "result_settings" | "questions">): Promise<CourseFinalExam> {
   return unwrap(await authFetch(`${base(center, course, role)}/final-exam`, { method: "PUT", body: JSON.stringify(payload) }), "Could not save course final exam.");
+}
+
+export async function setCourseFinalExamAvailability(center: string, course: string, role: "admin" | "teacher", enabled: boolean): Promise<CourseFinalExam> {
+  return unwrap(await authFetch(`${base(center, course, role)}/final-exam/availability`, { method: "PATCH", body: JSON.stringify({ enabled }) }), "Could not update exam availability.");
+}
+
+export async function getCourseCertificates(center: string, course: string, page = 1): Promise<ManagedCourseCertificatesPage> {
+  const response = await authFetch(`${base(center, course, "admin")}/certificates?page=${page}`);
+  const payload = await response.json().catch(() => ({})) as { data?: ManagedCourseCertificate[]; meta?: ManagedCourseCertificatesPage["meta"]; message?: string };
+  if (!response.ok) throw new Error(payload.message || "Could not load course certificates.");
+  return { data: payload.data ?? [], meta: payload.meta ?? { current_page: 1, last_page: 1, total: 0 } };
+}
+
+export async function revokeCourseCertificate(center: string, course: string, certificateId: number, reason: string): Promise<void> {
+  await unwrap(await authFetch(`${base(center, course, "admin")}/certificates/${certificateId}/revoke`, { method: "PATCH", body: JSON.stringify({ reason }) }), "Could not revoke this certificate.");
 }
 
 export async function publishCourseFinalExam(center: string, course: string, role: "admin" | "teacher"): Promise<CourseFinalExam> {

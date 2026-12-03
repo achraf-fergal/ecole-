@@ -22,6 +22,41 @@ class AdminExerciseService
         protected ExerciseAnswerGrader $answerGrader
     ) {}
 
+    /** Change student availability without creating or editing an exam revision. */
+    public function setCourseFinalExamAvailability(Course $course, bool $enabled): Exercise
+    {
+        return DB::transaction(function () use ($course, $enabled): Exercise {
+            $lockedCourse = Course::query()->forCenter((int) $course->center_id)
+                ->whereKey($course->id)->lockForUpdate()->firstOrFail();
+            $exercise = Exercise::query()->where('center_id', $lockedCourse->center_id)
+                ->where('course_final_exam_course_id', $lockedCourse->id)->lockForUpdate()->first();
+
+            if (! $exercise) {
+                $exercise = Exercise::query()->create([
+                    'center_id' => $lockedCourse->center_id,
+                    'lesson_id' => null,
+                    'assessment_type' => Exercise::TYPE_COURSE_FINAL,
+                    'course_final_exam_course_id' => $lockedCourse->id,
+                    'enabled' => $enabled,
+                    'title' => 'Course Final Exam',
+                    'instructions' => null,
+                    'max_attempts' => null,
+                    'passing_score' => 70,
+                    'total_points' => 0,
+                    'show_correct_answers_after_submission' => false,
+                    'result_settings' => Exercise::defaultResultSettings(),
+                    'sort_order' => 0,
+                    'status' => Exercise::STATUS_DRAFT,
+                ]);
+            } else {
+                abort_unless($exercise->isCourseFinalExam(), 409, 'Assessment ownership is invalid.');
+                $exercise->update(['enabled' => $enabled]);
+            }
+
+            return $exercise->fresh(['draftFinalExamRevision', 'publishedFinalExamRevision']);
+        }, 3);
+    }
+
     /** Save a course-owned final exam through the existing exercise/question authoring engine. */
     public function saveCourseFinalExam(Course $course, array $data): Exercise
     {
@@ -76,7 +111,6 @@ class AdminExerciseService
                     $data['result_settings'] ?? $draft->result_settings
                 );
                 $exercise->update([
-                    'enabled' => (bool) ($data['enabled'] ?? $exercise->enabled),
                     'title' => $data['title'] ?? $exercise->title,
                     'instructions' => $data['instructions'] ?? null,
                     'max_attempts' => array_key_exists('max_attempts', $data) ? $data['max_attempts'] : $exercise->max_attempts,
@@ -1225,7 +1259,19 @@ class AdminExerciseService
             $lockedExercise = Exercise::query()->where('center_id', $course->center_id)
                 ->where('course_final_exam_course_id', $course->id)->whereKey($exercise->id)
                 ->lockForUpdate()->firstOrFail();
-            abort_unless($lockedExercise->draft_final_exam_revision_id, 422, 'Save a draft revision before publishing.');
+            if (! $lockedExercise->draft_final_exam_revision_id) {
+                $published = $lockedExercise->published_final_exam_revision_id
+                    ? CourseFinalExamRevision::query()->where('center_id', $course->center_id)
+                        ->where('course_id', $course->id)->where('exercise_id', $lockedExercise->id)
+                        ->where('status', CourseFinalExamRevision::STATUS_PUBLISHED)
+                        ->whereKey($lockedExercise->published_final_exam_revision_id)->lockForUpdate()->first()
+                    : null;
+                abort_unless($published, 422, 'Save a draft revision before publishing.');
+
+                $lockedExercise->update(['status' => Exercise::STATUS_PUBLISHED, 'published_at' => now()]);
+
+                return $lockedExercise->fresh(['questions.options', 'publishedFinalExamRevision']);
+            }
             $draft = CourseFinalExamRevision::query()->where('center_id', $course->center_id)
                 ->where('course_id', $course->id)->where('exercise_id', $lockedExercise->id)
                 ->whereKey($lockedExercise->draft_final_exam_revision_id)->with('questions.options')->lockForUpdate()->firstOrFail();

@@ -262,6 +262,8 @@ Route::prefix('centers/{center}')
                             ->name('api.centers.admin.learning.course.final-exam.show');
                         Route::put('/final-exam', [CourseFinalExamController::class, 'save'])
                             ->middleware('csrf.api')->name('api.centers.admin.learning.course.final-exam.save');
+                        Route::patch('/final-exam/availability', [CourseFinalExamController::class, 'setAvailability'])
+                            ->middleware('csrf.api')->name('api.centers.admin.learning.course.final-exam.availability');
                         Route::post('/final-exam/publish', [CourseFinalExamController::class, 'publish'])
                             ->middleware('csrf.api')->name('api.centers.admin.learning.course.final-exam.publish');
                         Route::post('/final-exam/unpublish', [CourseFinalExamController::class, 'unpublish'])
@@ -587,6 +589,8 @@ Route::prefix('centers/{center}')
                     ->name('api.centers.teacher.learning.course.final-exam.show');
                 Route::put('/courses/{course}/final-exam', [CourseFinalExamController::class, 'save'])
                     ->middleware('csrf.api')->name('api.centers.teacher.learning.course.final-exam.save');
+                Route::patch('/courses/{course}/final-exam/availability', [CourseFinalExamController::class, 'setAvailability'])
+                    ->middleware('csrf.api')->name('api.centers.teacher.learning.course.final-exam.availability');
                 Route::post('/courses/{course}/final-exam/publish', [CourseFinalExamController::class, 'publish'])
                     ->middleware('csrf.api')->name('api.centers.teacher.learning.course.final-exam.publish');
                 Route::post('/courses/{course}/final-exam/unpublish', [CourseFinalExamController::class, 'unpublish'])
@@ -659,6 +663,8 @@ Route::prefix('centers/{center}')
                     ->name('api.centers.courses.learn.final-exam.status');
                 Route::post('/final-exam/attempts', [CourseFinalExamController::class, 'start'])
                     ->middleware(['role:student', 'csrf.api'])->name('api.centers.courses.learn.final-exam.attempts.start');
+                Route::get('/final-exam/attempts/{attempt}/status', [CourseFinalExamController::class, 'attemptStatus'])
+                    ->middleware('role:student')->whereNumber('attempt')->name('api.centers.courses.learn.final-exam.attempts.status');
                 Route::patch('/final-exam/attempts/current', [CourseFinalExamController::class, 'saveAnswers'])
                     ->middleware(['role:student', 'csrf.api'])->name('api.centers.courses.learn.final-exam.attempts.save');
                 Route::post('/final-exam/attempts/current/submit', [CourseFinalExamController::class, 'submit'])
@@ -845,8 +851,16 @@ Route::prefix('platform-admin')
             ->name('api.platform.centers.courses.certificate-settings.show');
         Route::put('/centers/{center:slug}/courses/{course}/final-exam', [CourseFinalExamController::class, 'save'])
             ->middleware('csrf.api')->name('api.platform.centers.courses.final-exam.save');
+        Route::patch('/centers/{center:slug}/courses/{course}/final-exam/availability', [CourseFinalExamController::class, 'setAvailability'])
+            ->middleware('csrf.api')->name('api.platform.centers.courses.final-exam.availability');
         Route::post('/centers/{center:slug}/courses/{course}/final-exam/publish', [CourseFinalExamController::class, 'publish'])
             ->middleware('csrf.api')->name('api.platform.centers.courses.final-exam.publish');
+        Route::post('/centers/{center:slug}/courses/{course}/final-exam/unpublish', [CourseFinalExamController::class, 'unpublish'])
+            ->middleware('csrf.api')->name('api.platform.centers.courses.final-exam.unpublish');
         Route::put('/centers/{center:slug}/courses/{course}/certificate-settings', [CourseFinalExamController::class, 'saveCertificateSettings'])
             ->middleware('csrf.api')->name('api.platform.centers.courses.certificate-settings.save');
+        Route::get('/centers/{center:slug}/courses/{course}/certificates', [CourseFinalExamController::class, 'certificates'])
+            ->name('api.platform.centers.courses.certificates.index');
+        Route::patch('/centers/{center:slug}/courses/{course}/certificates/{certificate}/revoke', [CourseFinalExamController::class, 'revokeCertificate'])
+            ->middleware('csrf.api')->whereNumber('certificate')->name('api.platform.centers.courses.certificates.revoke');
     });

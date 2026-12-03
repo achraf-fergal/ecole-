@@ -461,6 +461,15 @@ class ExerciseAttemptService
             $revision = $lockedExercise->publishedFinalExamRevision()
                 ->where('status', CourseFinalExamRevision::STATUS_PUBLISHED)->lockForUpdate()->first();
             abort_unless($lockedExercise->enabled && $lockedExercise->isPublished() && $revision, 404, 'Final exam is not published.');
+
+            $passedAttempt = ExerciseAttempt::query()->where('center_id', $center->id)
+                ->where('student_profile_id', $lockedStudent->id)->where('exercise_id', $lockedExercise->id)
+                ->where('course_final_exam_revision_id', $revision->id)->where('status', ExerciseAttempt::STATUS_GRADED)
+                ->where('passed', true)->orderByDesc('attempt_number')->lockForUpdate()->first();
+            if ($passedAttempt) {
+                return $passedAttempt->load('answers');
+            }
+
             $requirements = app(LearningProgressionService::class)->courseCompletionRequirements($lockedCourse, $lockedStudent);
             abort_unless($requirements['eligible'], 409, implode(' ', $requirements['reasons']));
 

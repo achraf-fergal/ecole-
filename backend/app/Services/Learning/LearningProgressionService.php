@@ -38,7 +38,9 @@ class LearningProgressionService
         foreach ($modules as $module) {
             foreach ($module->lessons as $lesson) {
                 if (! $this->lessonCompleted($lesson, $student)) {
-                    $reasons[] = "Complete the required learning steps in {$lesson->title}.";
+                    $reasons[] = $this->stepsForLesson($lesson)->isEmpty()
+                        ? "Required lesson {$lesson->title} has no published learning steps; an administrator must republish or repair it."
+                        : "Complete the required learning steps in {$lesson->title}.";
                 }
             }
 

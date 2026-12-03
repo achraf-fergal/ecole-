@@ -21,6 +21,7 @@ use App\Services\Learning\CourseCertificatePdfService;
 use App\Services\Learning\CourseCertificateService;
 use App\Services\Learning\LearningProgressionService;
 use Database\Seeders\RoleSeeder;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Mpdf\Mpdf;
@@ -55,11 +56,15 @@ class CourseFinalExamTest extends TestCase
         $studentToken = $this->tokenFor($student);
         $learnBase = "{$base}/courses/{$course->slug}/learn";
         $this->withHeader('Authorization', "Bearer {$studentToken}")->getJson("{$learnBase}/final-exam")
-            ->assertOk()->assertJsonPath('data.status', 'available')->assertJsonPath('data.exam.id', $exam->id);
+            ->assertOk()->assertJsonPath('data.status', 'available')->assertJsonPath('data.exam.id', $exam->id)
+            ->assertJsonPath('data.availability.enabled', true)->assertJsonPath('data.availability.published', true);
 
         $started = $this->withHeader('Authorization', "Bearer {$studentToken}")->postJson("{$learnBase}/final-exam/attempts")->assertCreated();
         $attemptId = (int) $started->json('data.id');
         $this->assertSame(ExerciseAttempt::STATUS_IN_PROGRESS, ExerciseAttempt::query()->findOrFail($attemptId)->status);
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->getJson("{$learnBase}/final-exam/attempts/{$attemptId}/status")
+            ->assertOk()->assertJsonPath('data.id', $attemptId)->assertJsonPath('data.status', ExerciseAttempt::STATUS_IN_PROGRESS);
 
         $otherStudent = User::factory()->create(['email_verified_at' => now()]);
         $otherMembership = CenterUser::query()->create(['center_id' => $center->id, 'user_id' => $otherStudent->id, 'status' => 'active']);
@@ -75,6 +80,9 @@ class CourseFinalExamTest extends TestCase
                     'selected_option_id' => $ownedAnswer->correct_option_id_snapshot,
                 ]],
             ])
+            ->assertNotFound();
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($otherStudent))
+            ->getJson("{$learnBase}/final-exam/attempts/{$attemptId}/status")
             ->assertNotFound();
 
         $this->withHeader('Authorization', "Bearer {$studentToken}")->postJson("{$learnBase}/final-exam/attempts")->assertCreated()->assertJsonPath('data.id', $attemptId);
@@ -104,7 +112,7 @@ class CourseFinalExamTest extends TestCase
 
     public function test_published_exam_versions_keep_attempts_and_attempt_allowances_separate(): void
     {
-        [$center, $course, $admin, $student] = $this->context();
+        [$center, $course, $admin, $student, $profile] = $this->context();
         $adminToken = $this->tokenFor($admin);
         $studentToken = $this->tokenFor($student);
         $base = "/api/centers/{$center->slug}";
@@ -127,48 +135,62 @@ class CourseFinalExamTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$studentToken}")->getJson($learn)
             ->assertOk()->assertJsonPath('data.status', 'passed')->assertJsonPath('data.published_revision_id', $revisionOneId);
         $activeRevisionOne = $this->withHeader('Authorization', "Bearer {$studentToken}")->postJson("{$learn}/attempts")
-            ->assertCreated()->json('data');
+            ->assertOk()->json('data');
+        $this->assertSame($attemptOne->id, $activeRevisionOne['id']);
+        $this->assertSame(1, ExerciseAttempt::query()->where('student_profile_id', $attemptOne->student_profile_id)
+            ->where('course_final_exam_revision_id', $revisionOneId)->count());
         $this->assertSame($revisionOneId, $activeRevisionOne['course_final_exam_revision_id']);
 
         $versionTwo = $this->examPayload();
         $versionTwo['title'] = 'Updated Final Exam';
         $versionTwo['questions'][0]['prompt'] = 'Choose the updated answer.';
         $versionTwo['max_attempts'] = 1;
+        $versionTwo['enabled'] = false;
         $this->withHeader('Authorization', "Bearer {$adminToken}")->putJson("{$base}/admin/courses/{$course->slug}/final-exam", $versionTwo)
-            ->assertCreated()->assertJsonPath('data.published_version', 1)->assertJsonPath('data.draft_version', 2);
+            ->assertCreated()->assertJsonPath('data.enabled', true)->assertJsonPath('data.published_version', 1)->assertJsonPath('data.draft_version', 2);
         $this->assertSame($oldPrompt, $attemptOne->fresh('answers')->answers->first()->prompt_snapshot);
         $revisionOne = CourseFinalExamRevision::query()->findOrFail($revisionOneId);
         $this->assertSame('Course Final Exam', $revisionOne->title);
+        $this->withHeader('Authorization', "Bearer {$studentToken}")->getJson($learn)
+            ->assertOk()->assertJsonPath('data.exam.version_number', 1)
+            ->assertJsonPath('data.published_revision_id', $revisionOneId)
+            ->assertJsonPath('data.status', 'passed');
 
         $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/courses/{$course->slug}/final-exam/publish")
             ->assertOk()->assertJsonPath('data.published_version', 2);
         $revisionTwoId = Exercise::query()->where('course_final_exam_course_id', $course->id)->value('published_final_exam_revision_id');
         $this->withHeader('Authorization', "Bearer {$studentToken}")->getJson($learn)
-            ->assertOk()->assertJsonPath('data.status', 'in_progress')->assertJsonPath('data.attempts_remaining', 1)
-            ->assertJsonPath('data.active_attempt.id', $activeRevisionOne['id'])
+            ->assertOk()->assertJsonPath('data.status', 'available')->assertJsonPath('data.attempts_remaining', 1)
+            ->assertJsonPath('data.active_attempt', null)
             ->assertJsonPath('data.latest_attempt.course_final_exam_revision_id', $revisionOneId);
 
-        $this->withHeader('Authorization', "Bearer {$studentToken}")->postJson("{$learn}/attempts")
-            ->assertCreated()->assertJsonPath('data.id', $activeRevisionOne['id']);
-        $activeQuestion = ExerciseAttempt::query()->with('answers')->findOrFail($activeRevisionOne['id'])->answers->firstOrFail();
-        $this->withHeader('Authorization', "Bearer {$studentToken}")->postJson("{$learn}/attempts/current/submit", [
-            'attempt_id' => $activeRevisionOne['id'],
-            'answers' => [[
-                'question_id' => $activeQuestion->question_id,
-                'selected_option_id' => $activeQuestion->correct_option_id_snapshot,
-            ]],
-        ])->assertOk()->assertJsonPath('data.attempt.course_final_exam_revision_id', $revisionOneId);
         $startedTwo = $this->withHeader('Authorization', "Bearer {$studentToken}")->postJson("{$learn}/attempts")->assertCreated();
         $attemptTwoId = (int) $startedTwo->json('data.id');
         $this->assertSame($revisionTwoId, ExerciseAttempt::query()->findOrFail($attemptTwoId)->course_final_exam_revision_id);
         $this->assertSame($revisionOneId, $attemptOne->fresh()->course_final_exam_revision_id);
 
         $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/courses/{$course->slug}/final-exam/unpublish")
-            ->assertOk();
+            ->assertOk()->assertJsonPath('data.status', 'draft');
+        $this->withHeader('Authorization', "Bearer {$studentToken}")->getJson($learn)
+            ->assertOk()->assertJsonPath('data.availability.published', false)
+            ->assertJsonPath('data.active_attempt.id', $attemptTwoId);
         $this->withHeader('Authorization', "Bearer {$studentToken}")->postJson("{$learn}/attempts")
             ->assertCreated()->assertJsonPath('data.id', $attemptTwoId);
+        $attemptTwo = ExerciseAttempt::query()->with('answers')->findOrFail($attemptTwoId);
+        $attemptTwoAnswer = $attemptTwo->answers->firstOrFail();
+        $this->withHeader('Authorization', "Bearer {$studentToken}")->postJson("{$learn}/attempts/current/submit", [
+            'attempt_id' => $attemptTwoId,
+            'answers' => [['question_id' => $attemptTwoAnswer->question_id, 'selected_option_id' => $attemptTwoAnswer->correct_option_id_snapshot]],
+        ])->assertOk()->assertJsonPath('data.attempt.status', ExerciseAttempt::STATUS_GRADED)
+            ->assertJsonPath('data.attempt.course_final_exam_revision_id', $revisionTwoId);
+        $this->withHeader('Authorization', "Bearer {$studentToken}")->postJson("{$learn}/attempts")->assertNotFound();
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/courses/{$course->slug}/final-exam/publish")
+            ->assertOk()->assertJsonPath('data.published_version', 2);
+        $this->withHeader('Authorization', "Bearer {$studentToken}")->postJson("{$learn}/attempts")
+            ->assertOk()->assertJsonPath('data.id', $attemptTwoId)->assertJsonPath('data.status', ExerciseAttempt::STATUS_GRADED);
         $this->withHeader('Authorization', "Bearer {$studentToken}")->getJson("{$learn}/attempts/history")
-            ->assertOk()->assertJsonPath('data.0.course_final_exam_revision_id', $revisionOneId);
+            ->assertOk()->assertJsonPath('data.0.course_final_exam_revision_id', $revisionTwoId)
+            ->assertJsonPath('data.1.course_final_exam_revision_id', $revisionOneId);
     }
 
     public function test_another_center_cannot_manage_a_course_final_exam(): void
@@ -186,6 +208,51 @@ class CourseFinalExamTest extends TestCase
             'center_id' => $center->id,
             'course_final_exam_course_id' => $course->id,
         ]);
+    }
+
+    public function test_availability_changes_do_not_create_or_publish_exam_revisions(): void
+    {
+        [$center, $course, $admin] = $this->context();
+        $token = $this->tokenFor($admin);
+        $base = "/api/centers/{$center->slug}/admin/courses/{$course->slug}/final-exam";
+        $this->withHeader('Authorization', "Bearer {$token}")->putJson($base, $this->examPayload())->assertCreated();
+        $this->withHeader('Authorization', "Bearer {$token}")->postJson("{$base}/publish")->assertOk();
+        $exam = Exercise::query()->where('course_final_exam_course_id', $course->id)->firstOrFail();
+        $revisionId = $exam->published_final_exam_revision_id;
+        $revisionCount = CourseFinalExamRevision::query()->where('exercise_id', $exam->id)->count();
+
+        $this->withHeader('Authorization', "Bearer {$token}")->patchJson("{$base}/availability", ['enabled' => false])
+            ->assertOk()->assertJsonPath('data.enabled', false)->assertJsonPath('data.published_version', 1)
+            ->assertJsonPath('data.draft_version', null);
+        $exam->refresh();
+        $this->assertSame($revisionId, $exam->published_final_exam_revision_id);
+        $this->assertSame($revisionCount, CourseFinalExamRevision::query()->where('exercise_id', $exam->id)->count());
+    }
+
+    public function test_failed_current_revision_attempt_respects_its_attempt_limit(): void
+    {
+        [$center, $course, $admin, $student, $profile] = $this->context();
+        $adminToken = $this->tokenFor($admin);
+        $studentToken = $this->tokenFor($student);
+        $base = "/api/centers/{$center->slug}";
+        $learn = "{$base}/courses/{$course->slug}/learn/final-exam";
+        $payload = $this->examPayload();
+        $payload['max_attempts'] = 1;
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->putJson("{$base}/admin/courses/{$course->slug}/final-exam", $payload)->assertCreated();
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/courses/{$course->slug}/final-exam/publish")->assertOk();
+        $attempt = $this->withHeader('Authorization', "Bearer {$studentToken}")->postJson("{$learn}/attempts")->assertCreated()->json('data');
+        $answer = ExerciseAttempt::query()->with('answers')->findOrFail($attempt['id'])->answers->firstOrFail();
+        $wrongOptionId = collect($answer->options_snapshot)
+            ->first(fn (array $option): bool => (int) $option['id'] !== (int) $answer->correct_option_id_snapshot)['id'];
+
+        $this->withHeader('Authorization', "Bearer {$studentToken}")->postJson("{$learn}/attempts/current/submit", [
+            'attempt_id' => $attempt['id'],
+            'answers' => [['question_id' => $answer->question_id, 'selected_option_id' => $wrongOptionId]],
+        ])->assertOk()->assertJsonPath('data.attempt.passed', false);
+        $this->withHeader('Authorization', "Bearer {$studentToken}")->postJson("{$learn}/attempts")->assertUnprocessable();
+        $this->assertSame(1, ExerciseAttempt::query()->where('exercise_id', $attempt['exercise_id'])
+            ->where('student_profile_id', $profile->id)->count());
     }
 
     public function test_assigned_teacher_cannot_view_or_change_certificate_issuer_settings(): void
@@ -206,6 +273,12 @@ class CourseFinalExamTest extends TestCase
             'certificate_signatory_name' => null,
             'certificate_signatory_title' => null,
         ])->assertForbidden();
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/certificates")
+            ->assertForbidden();
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->patchJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/certificates/1/revoke", ['reason' => 'Unauthorized'])
+            ->assertForbidden();
         $this->assertFalse((bool) $course->fresh()->certificate_enabled);
     }
 
@@ -227,7 +300,7 @@ class CourseFinalExamTest extends TestCase
             'percentage' => 100, 'passed' => true, 'started_at' => now(), 'submitted_at' => now(), 'graded_at' => now(),
         ]);
         $progression = \Mockery::mock(LearningProgressionService::class);
-        $progression->shouldReceive('courseCompletionRequirements')->twice()->andReturn(['eligible' => true, 'reasons' => []]);
+        $progression->shouldReceive('courseCompletionRequirements')->times(3)->andReturn(['eligible' => true, 'reasons' => []]);
         $this->app->instance(LearningProgressionService::class, $progression);
 
         $service = app(CourseCertificateService::class);
@@ -247,12 +320,38 @@ class CourseFinalExamTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->getJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/certificates")
             ->assertOk()->assertJsonPath('data.0.certificate_number', $certificate->certificate_number)
+            ->assertJsonPath('data.0.exam_revision', 1)->assertJsonPath('data.0.download_url', url("/api/centers/{$center->id}/certificates/{$certificate->id}/download"))
             ->assertJsonMissing(['verification_token' => $certificate->verification_token]);
         $this->assertDatabaseHas('certificates', [
             'id' => $certificate->id, 'center_id' => $center->id, 'course_id' => $course->id,
         ]);
         $this->getJson('/api/public/certificates/'.$certificate->verification_token)->assertOk()
             ->assertJsonPath('data.valid', true)->assertJsonMissing(['verification_token' => $certificate->verification_token]);
+
+        $nextExamPayload = $this->examPayload();
+        $nextExamPayload['title'] = 'Updated Final Exam';
+        $nextExamPayload['questions'][0]['prompt'] = 'Updated question prompt.';
+        $exam = $authoring->saveCourseFinalExam($course, $nextExamPayload);
+        $exam = $authoring->publishExercise($exam, $admin);
+        $this->getJson('/api/public/certificates/'.$certificate->verification_token)->assertOk()->assertJsonPath('data.valid', true);
+        $this->assertNull($service->issueForPassedFinalExam($course, $profile, $attempt));
+
+        $replacementAttempt = ExerciseAttempt::query()->create([
+            'center_id' => $center->id, 'exercise_id' => $exam->id, 'course_final_exam_revision_id' => $exam->published_final_exam_revision_id,
+            'student_profile_id' => $profile->id, 'attempt_number' => 2, 'status' => ExerciseAttempt::STATUS_GRADED,
+            'passing_score_snapshot' => 70, 'max_attempts_snapshot' => null,
+            'show_correct_answers_after_submission_snapshot' => false, 'result_settings_snapshot' => Exercise::defaultResultSettings(),
+            'score' => 1, 'max_score' => 1, 'percentage' => 100, 'passed' => true,
+            'started_at' => now(), 'submitted_at' => now(), 'graded_at' => now(),
+        ]);
+        $replacementCertificate = $service->issueForPassedFinalExam($course, $profile, $replacementAttempt);
+        $this->assertNotNull($replacementCertificate);
+        $this->assertNotSame($certificate->certificate_number, $replacementCertificate->certificate_number);
+        $this->assertNotSame($certificate->verification_token, $replacementCertificate->verification_token);
+        $this->assertSame($certificate->id, $replacementCertificate->supersedes_certificate_id);
+        $this->assertSame($exam->published_final_exam_revision_id, $replacementCertificate->course_final_exam_revision_id);
+        $this->assertDatabaseHas('certificates', ['id' => $certificate->id, 'status' => Certificate::STATUS_ISSUED]);
+
         Storage::fake('private');
         config(['filesystems.certificate_disk' => 'private']);
         $this->withHeader('Authorization', "Bearer {$studentToken}")
@@ -268,6 +367,8 @@ class CourseFinalExamTest extends TestCase
             ->assertStatus(410);
         $this->getJson('/api/public/certificates/'.$certificate->verification_token)->assertOk()
             ->assertJsonPath('data.valid', false)->assertJsonPath('data.status', Certificate::STATUS_REVOKED);
+        $this->getJson('/api/public/certificates/'.$replacementCertificate->verification_token)->assertOk()
+            ->assertJsonPath('data.valid', true);
         $certificate->update(['locale_snapshot' => 'ar', 'student_name_snapshot' => 'ليلى حمزة']);
         Storage::fake('private');
         config(['filesystems.certificate_disk' => 'private']);
@@ -294,6 +395,7 @@ class CourseFinalExamTest extends TestCase
             'certificate_number' => 'LC-TEST-0001',
             'issued_at' => now(),
             'locale_snapshot' => 'fr',
+            'template_version_snapshot' => 'v2',
         ]);
         $certificate->forceFill(['id' => 9001]);
         $service = app(CourseCertificatePdfService::class);
@@ -308,13 +410,13 @@ class CourseFinalExamTest extends TestCase
         Storage::disk('private')->assertExists('certificates/v2/9001.pdf');
 
         config(['certificates.template_version' => 'v3']);
+        Storage::fake('private');
         $certificate->locale_snapshot = 'ar';
         $certificate->student_name_snapshot = str_repeat('ليلى حمزة ', 7);
         $arabicPdf = $service->contents($certificate);
         $this->assertStringStartsWith('%PDF-', $arabicPdf);
         $arabicParser = new Mpdf(['tempDir' => storage_path('framework/cache/mpdf')]);
         $this->assertSame(1, $arabicParser->setSourceFile(StreamReader::createByString($arabicPdf)));
-        Storage::disk('private')->assertExists('certificates/v3/9001.pdf');
         Storage::disk('private')->assertExists('certificates/v2/9001.pdf');
 
         $english = $certificate->replicate()->forceFill([
@@ -324,6 +426,52 @@ class CourseFinalExamTest extends TestCase
         $this->assertStringStartsWith('%PDF-', $englishPdf);
         $englishParser = new Mpdf(['tempDir' => storage_path('framework/cache/mpdf')]);
         $this->assertSame(1, $englishParser->setSourceFile(StreamReader::createByString($englishPdf)));
+
+        $versionOne = $certificate->replicate()->forceFill([
+            'id' => 9003, 'template_version_snapshot' => 'v1', 'locale_snapshot' => 'en',
+            'student_name_snapshot' => 'Legacy Template Student',
+        ]);
+        $versionOnePdf = $service->contents($versionOne);
+        $this->assertStringStartsWith('%PDF-', $versionOnePdf);
+        Storage::disk('private')->assertExists('certificates/v1/9003.pdf');
+    }
+
+    public function test_certificate_pdf_storage_failure_is_reported_without_mutating_the_issued_certificate(): void
+    {
+        [$center, $course, , , $profile] = $this->context();
+        $course->update(['certificate_enabled' => true]);
+        $admin = CenterUser::query()->where('center_id', $center->id)->whereHas('roles', fn ($query) => $query->where('key', 'center_admin'))->firstOrFail()->user;
+        $exam = app(AdminExerciseService::class)->saveCourseFinalExam($course, $this->examPayload());
+        $exam = app(AdminExerciseService::class)->publishExercise($exam, $admin);
+        $attempt = ExerciseAttempt::query()->create([
+            'center_id' => $center->id, 'exercise_id' => $exam->id, 'course_final_exam_revision_id' => $exam->published_final_exam_revision_id,
+            'student_profile_id' => $profile->id, 'attempt_number' => 1, 'status' => ExerciseAttempt::STATUS_GRADED,
+            'passing_score_snapshot' => 70, 'max_attempts_snapshot' => null,
+            'show_correct_answers_after_submission_snapshot' => false, 'result_settings_snapshot' => Exercise::defaultResultSettings(),
+            'score' => 1, 'max_score' => 1, 'percentage' => 100, 'passed' => true,
+            'started_at' => now(), 'submitted_at' => now(), 'graded_at' => now(),
+        ]);
+        $progression = \Mockery::mock(LearningProgressionService::class);
+        $progression->shouldReceive('courseCompletionRequirements')->once()->andReturn(['eligible' => true, 'reasons' => []]);
+        $this->app->instance(LearningProgressionService::class, $progression);
+        $certificate = app(CourseCertificateService::class)->issueForPassedFinalExam($course, $profile, $attempt);
+        $this->assertNotNull($certificate);
+
+        $fake = Storage::fake('private');
+        $brokenDisk = \Mockery::mock(FilesystemAdapter::class, [$fake->getDriver(), $fake->getAdapter(), []])->makePartial();
+        $brokenDisk->shouldReceive('exists')->once()->andReturn(false);
+        $brokenDisk->shouldReceive('put')->once()->andReturn(false);
+        Storage::shouldReceive('disk')->once()->with('private')->andReturn($brokenDisk);
+
+        try {
+            app(CourseCertificatePdfService::class)->contents($certificate);
+            $this->fail('Expected the PDF storage failure to be reported.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('The certificate PDF is temporarily unavailable.', $exception->getMessage());
+        }
+
+        $this->assertDatabaseHas('certificates', ['id' => $certificate->id, 'status' => Certificate::STATUS_ISSUED]);
+        $this->assertSame(1, Certificate::query()->where('final_exam_attempt_id', $attempt->id)->count());
     }
 
     private function context(): array

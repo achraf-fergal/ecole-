@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Center;
 use App\Models\Certificate;
 use App\Models\Course;
+use App\Models\CourseFinalExamRevision;
 use App\Models\Enrollment;
 use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
@@ -20,6 +21,7 @@ use App\Services\Learning\ExerciseAttemptService;
 use App\Services\Learning\LearningProgressionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -88,14 +90,38 @@ class CourseFinalExamController extends Controller
         return response()->json(['data' => $this->adminPayload($this->authoring->publishExercise($exam, $request->user()))]);
     }
 
+    public function setAvailability(Request $request): JsonResponse
+    {
+        [, $course] = $this->managementContext($request);
+        $validated = $request->validate(['enabled' => ['required', 'boolean']]);
+        $exam = $this->authoring->setCourseFinalExamAvailability($course, (bool) $validated['enabled']);
+
+        return response()->json(['data' => $this->adminPayload($exam)]);
+    }
+
     public function unpublish(Request $request): JsonResponse
     {
         [$center, $course] = $this->managementContext($request);
-        $exam = $this->findExam($center, $course);
-        abort_unless($exam instanceof Exercise, 404, 'Final exam not found.');
-        $exam->update(['status' => Exercise::STATUS_DRAFT, 'published_at' => null]);
 
-        return response()->json(['data' => $this->adminPayload($exam->fresh(['questions.options']))]);
+        $exam = DB::transaction(function () use ($center, $course): Exercise {
+            $lockedCourse = Course::query()->forCenter((int) $center->id)
+                ->whereKey($course->id)->lockForUpdate()->firstOrFail();
+            $lockedExam = Exercise::query()->forCenter((int) $center->id)
+                ->where('course_final_exam_course_id', $lockedCourse->id)
+                ->where('assessment_type', Exercise::TYPE_COURSE_FINAL)->lockForUpdate()->firstOrFail();
+
+            if ($lockedExam->published_final_exam_revision_id) {
+                CourseFinalExamRevision::query()->where('center_id', $center->id)
+                    ->where('course_id', $lockedCourse->id)->where('exercise_id', $lockedExam->id)
+                    ->whereKey($lockedExam->published_final_exam_revision_id)->lockForUpdate()->firstOrFail();
+            }
+
+            $lockedExam->update(['status' => Exercise::STATUS_DRAFT, 'published_at' => null]);
+
+            return $lockedExam->fresh(['questions.options', 'draftFinalExamRevision', 'publishedFinalExamRevision']);
+        }, 3);
+
+        return response()->json(['data' => $this->adminPayload($exam)]);
     }
 
     public function certificateSettings(Request $request): JsonResponse
@@ -127,6 +153,11 @@ class CourseFinalExamController extends Controller
         $revision = $exam?->publishedFinalExamRevision;
 
         return response()->json(['data' => [
+            'availability' => [
+                'enabled' => (bool) $exam?->enabled,
+                'published' => (bool) $exam?->isPublished(),
+                'published_revision_number' => $revision?->version_number,
+            ],
             'exam' => $exam && $revision && $exam->enabled && $exam->isPublished() ? [
                 'id' => $exam->id, 'revision_id' => $revision->id, 'version_number' => $revision->version_number,
                 'title' => $revision->title, 'instructions' => $revision->instructions,
@@ -156,7 +187,21 @@ class CourseFinalExamController extends Controller
         abort_unless($exam instanceof Exercise, 404, 'Final exam is unavailable.');
         $attempt = $this->attempts->startOrResumeCourseFinalAttempt($request->user(), $course, $exam, $student, $center);
 
-        return response()->json(['data' => $this->attempts->formatAttemptPayload($attempt)], 201);
+        $status = $attempt->status === ExerciseAttempt::STATUS_GRADED ? 200 : 201;
+
+        return response()->json(['data' => $this->attempts->formatAttemptPayload($attempt)], $status);
+    }
+
+    public function attemptStatus(Request $request): JsonResponse
+    {
+        [$center, $course, $student] = $this->studentContext($request);
+        $exam = $this->findExam($center, $course);
+        abort_unless($exam instanceof Exercise, 404, 'Final exam not found.');
+        $attemptId = $request->route('attempt');
+        abort_unless(is_numeric($attemptId) && (int) $attemptId > 0, 404, 'Attempt not found.');
+        $attempt = $this->ownedAttempt($center, $course, $student, $exam, (int) $attemptId);
+
+        return response()->json(['data' => $this->attempts->formatAttemptPayload($attempt)]);
     }
 
     public function saveAnswers(Request $request): JsonResponse
@@ -241,8 +286,9 @@ class CourseFinalExamController extends Controller
 
     public function certificates(Request $request): JsonResponse
     {
-        [$center, $course] = $this->managementContext($request);
+        [$center, $course] = $this->certificateManagementContext($request);
         $records = Certificate::query()->where('center_id', $center->id)->where('course_id', $course->id)
+            ->with(['revision:id,version_number', 'supersedes:id,certificate_number', 'replacement:id,certificate_number,supersedes_certificate_id'])
             ->orderByDesc('issued_at')->paginate(min(max((int) $request->query('per_page', 20), 1), 100));
 
         return response()->json(['data' => collect($records->items())->map(fn (Certificate $record): array => $this->certificateManagementDto($record)), 'meta' => [
@@ -301,8 +347,20 @@ class CourseFinalExamController extends Controller
             'student_name' => $certificate->student_name_snapshot,
             'course_title' => $certificate->course_title_snapshot,
             'issued_at' => $certificate->issued_at->toIso8601String(),
+            'exam_revision' => $certificate->revision?->version_number,
+            'supersedes' => $certificate->supersedes ? [
+                'id' => $certificate->supersedes->id,
+                'certificate_number' => $certificate->supersedes->certificate_number,
+            ] : null,
+            'superseded_by' => $certificate->replacement ? [
+                'id' => $certificate->replacement->id,
+                'certificate_number' => $certificate->replacement->certificate_number,
+            ] : null,
             'status' => $certificate->status,
             'revoked_at' => $certificate->revoked_at?->toIso8601String(),
+            'download_url' => $certificate->status === Certificate::STATUS_ISSUED
+                ? route('api.centers.certificates.download', ['center' => $certificate->center_id, 'certificate' => $certificate->id])
+                : null,
         ];
     }
 
