@@ -306,7 +306,7 @@ export interface ModuleAssessmentAnswerPayload {
 
 export interface CourseFinalExamStatus {
   exam: {
-    id: number; title: string; instructions: string | null; total_points: number; passing_score: number;
+    id: number; revision_id: number; version_number: number; title: string; instructions: string | null; total_points: number; passing_score: number;
     max_attempts: number | null;
     questions: Array<{
       id: number; question_type: QuestionType; prompt: string; points: number;
@@ -317,6 +317,7 @@ export interface CourseFinalExamStatus {
   eligible: boolean;
   reasons: string[];
   attempts_remaining: number | null;
+  published_revision_id: number | null;
   active_attempt: ExerciseAttemptData | null;
   latest_attempt: ExerciseAttemptData | null;
   certificate: { status: "issued" | "revoked"; certificate_number: string; issued_at: string; verification_url: string; download_url: string } | null;
@@ -326,6 +327,8 @@ export interface CourseFinalExamSubmission {
   attempt: ExerciseAttemptData;
   certificate: CourseFinalExamStatus["certificate"];
 }
+
+export type CourseFinalExamHistoryItem = ExerciseAttemptData;
 /*
 |--------------------------------------------------------------------------
 | Lesson Content
@@ -1098,6 +1101,9 @@ export interface AttemptQuestion {
 export interface ExerciseAttemptData {
   id: number;
   exercise_id: number;
+  course_final_exam_revision_id?: number | null;
+  max_attempts_snapshot?: number | null;
+  exam_revision?: { version_number: number; title: string; instructions: string | null } | null;
   attempt_number: number;
   status: "in_progress" | "submitted" | "graded";
   passing_score: number | null;
@@ -1246,12 +1252,16 @@ export async function startCourseFinalExam(params: Pick<LearningRouteParams, "ce
   return requestLearningData(`${courseFinalExamPath(params)}/attempts`, { method: "POST" });
 }
 
-export async function saveCourseFinalExamAnswers(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, answers: SaveAttemptAnswerPayload[]): Promise<ExerciseAttemptData> {
-  return requestLearningData(`${courseFinalExamPath(params)}/attempts/current`, { method: "PATCH", body: JSON.stringify({ answers }) });
+export async function saveCourseFinalExamAnswers(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, attemptId: number, answers: SaveAttemptAnswerPayload[]): Promise<ExerciseAttemptData> {
+  return requestLearningData(`${courseFinalExamPath(params)}/attempts/current`, { method: "PATCH", body: JSON.stringify({ attempt_id: attemptId, answers }) });
 }
 
-export async function submitCourseFinalExam(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, answers: SaveAttemptAnswerPayload[]): Promise<CourseFinalExamSubmission> {
-  return requestLearningData(`${courseFinalExamPath(params)}/attempts/current/submit`, { method: "POST", body: JSON.stringify({ answers }) });
+export async function submitCourseFinalExam(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, attemptId: number, answers: SaveAttemptAnswerPayload[]): Promise<CourseFinalExamSubmission> {
+  return requestLearningData(`${courseFinalExamPath(params)}/attempts/current/submit`, { method: "POST", body: JSON.stringify({ attempt_id: attemptId, answers }) });
+}
+
+export async function getCourseFinalExamHistory(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">): Promise<CourseFinalExamHistoryItem[]> {
+  return requestLearningData(`${courseFinalExamPath(params)}/attempts/history`, { method: "GET" });
 }
 
 export async function getModuleAssessment(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, moduleId: number): Promise<{ assessment: ModuleAssessmentData; progression: { status: string } }> {

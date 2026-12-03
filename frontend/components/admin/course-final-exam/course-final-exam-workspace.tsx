@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import Image from "next/image";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ExerciseQuestionAuthoring } from "@/components/admin/module-assessment/exercise-question-authoring";
+import { saveBeforePublish } from "./publish-flow.mjs";
 import { toDraftQuestion, type DraftQuestion, type ExerciseDraft } from "@/components/admin/lesson-editor/exercise-builder-types";
 import type { AdminFullExercise } from "@/lib/admin-learning";
 import {
@@ -37,8 +39,9 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
   const searchParams = useSearchParams();
   const french = searchParams.get("locale") === "fr";
   const localeSuffix = french ? "?locale=fr" : "";
-  const tr = (english: string, francais: string) => french ? francais : english;
+  const tr = useCallback((english: string, francais: string) => french ? francais : english, [french]);
   const [exam, setExam] = useState<CourseFinalExam | null>(null);
+  const [courseMeta, setCourseMeta] = useState<{ title: string; center_name: string; center_logo_url: string | null }>({ title: "", center_name: "", center_logo_url: null });
   const [draft, setDraft] = useState<ExerciseDraft | null>(null);
   const [certificate, setCertificate] = useState<CourseCertificateSettings>({
     certificate_enabled: false, certificate_title: "", certificate_statement: "",
@@ -47,30 +50,48 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
   const [dirty, setDirty] = useState(false);
   const [certificateDirty, setCertificateDirty] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [savingExam, setSavingExam] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [savingCertificate, setSavingCertificate] = useState(false);
+  const [unpublishing, setUnpublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const saveLock = useRef(false);
+  const publishLock = useRef(false);
+  const certificateLock = useRef(false);
+  const unpublishLock = useRef(false);
+  const busy = savingExam || publishing || savingCertificate || unpublishing;
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
     try {
-      const [examResult, certificateResult] = await Promise.all([
+      const [workspaceResult, certificateResult] = await Promise.all([
         getCourseFinalExam(centerSlug, courseSlug, role),
-        getCourseCertificateSettings(centerSlug, courseSlug, role),
+        role === "admin" ? getCourseCertificateSettings(centerSlug, courseSlug) : Promise.resolve({
+          certificate_enabled: false, certificate_title: "", certificate_statement: "",
+          certificate_signatory_name: "", certificate_signatory_title: "",
+        }),
       ]);
-      setExam(examResult); setDraft(toDraft(examResult)); setCertificate(certificateResult);
+      setExam(workspaceResult.exam); setCourseMeta(workspaceResult.course); setDraft(toDraft(workspaceResult.exam)); setCertificate(certificateResult);
       setDirty(false); setCertificateDirty(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : tr("Could not load course settings.", "Impossible de charger les paramètres du cours.")); }
     finally { setLoading(false); }
-  }, [centerSlug, courseSlug, role, french]);
+  }, [centerSlug, courseSlug, role, tr]);
+
+  useEffect(() => {
+    if (!dirty && !certificateDirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, certificateDirty]);
 
   useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
 
   const updateDraft = (patch: Partial<ExerciseDraft>) => setDraft((current) => current ? { ...current, ...patch } : current);
   const updateCertificate = (patch: Partial<CourseCertificateSettings>) => setCertificate((current) => ({ ...current, ...patch }));
-  const saveExam = async () => {
-    if (!draft) return;
-    setBusy(true); setError(null); setSaved(false);
+  const saveExam = async (): Promise<CourseFinalExam | null> => {
+    if (!draft || saveLock.current) return null;
+    saveLock.current = true; setSavingExam(true); setError(null); setSaved(false);
     try {
       const result = await saveCourseFinalExam(centerSlug, courseSlug, role, {
         enabled: Boolean(exam?.enabled), title: draft.title.trim(), instructions: draft.instructions?.trim() || null,
@@ -86,23 +107,28 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
         })),
       });
       setExam(result); setDraft(toDraft(result)); setDirty(false); setSaved(true);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : tr("Could not save final exam.", "Impossible d'enregistrer l'examen final.")); }
-    finally { setBusy(false); }
+      return result;
+    } catch (cause) { setError(cause instanceof Error ? cause.message : tr("Could not save final exam.", "Impossible d'enregistrer l'examen final.")); throw cause; }
+    finally { saveLock.current = false; setSavingExam(false); }
   };
 
   const publish = async () => {
-    setBusy(true); setError(null);
+    if (publishLock.current) return;
+    publishLock.current = true; setPublishing(true); setError(null);
     try {
-      if (dirty) await saveExam();
-      const result = await publishCourseFinalExam(centerSlug, courseSlug, role);
-      setExam(result); setDraft(toDraft(result)); setDirty(false);
+      const result = await saveBeforePublish({
+        dirty, hasDraft: Boolean(exam?.has_draft), save: saveExam,
+        publish: () => publishCourseFinalExam(centerSlug, courseSlug, role),
+      });
+      setExam(result); setDraft(toDraft(result)); setDirty(false); setSaved(true);
     } catch (cause) { setError(cause instanceof Error ? cause.message : tr("Could not publish final exam.", "Impossible de publier l'examen final.")); }
-    finally { setBusy(false); }
+    finally { publishLock.current = false; setPublishing(false); }
   };
 
   const toggleEnabled = async (enabled: boolean) => {
     if (!draft) return;
-    setBusy(true); setError(null);
+    if (saveLock.current) return;
+    saveLock.current = true; setSavingExam(true); setError(null);
     try {
       const result = await saveCourseFinalExam(centerSlug, courseSlug, role, {
         enabled, title: draft.title.trim() || tr("Course final exam", "Examen final du cours"),
@@ -119,21 +145,22 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
       });
       setExam(result); setDraft(toDraft(result)); setDirty(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : tr("Could not update exam availability.", "Impossible de modifier la disponibilité.")); }
-    finally { setBusy(false); }
+    finally { saveLock.current = false; setSavingExam(false); }
   };
 
   const saveCertificate = async () => {
-    setBusy(true); setError(null);
+    if (role !== "admin" || certificateLock.current) return;
+    certificateLock.current = true; setSavingCertificate(true); setError(null);
     try {
-      setCertificate(await saveCourseCertificateSettings(centerSlug, courseSlug, role, certificate));
+      setCertificate(await saveCourseCertificateSettings(centerSlug, courseSlug, certificate));
       setCertificateDirty(false);
     } catch (cause) { setError(cause instanceof Error ? cause.message : tr("Could not save certificate settings.", "Impossible d'enregistrer les paramètres du certificat.")); }
-    finally { setBusy(false); }
+    finally { certificateLock.current = false; setSavingCertificate(false); }
   };
 
   const statusLabel = exam?.status === "published" ? tr("Published", "Publié") : tr("Draft", "Brouillon");
   return <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-    <div className="mb-5"><Link href={`/${role === "admin" ? "admin/learning" : "teacher"}/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}${localeSuffix}`} className="text-xs font-bold text-teal-800">← {tr("Back to course", "Retour au cours")}</Link></div>
+    <div className="mb-5"><Link href={`/${role === "admin" ? "admin/learning" : "teacher"}/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}${localeSuffix}`} onClick={(event) => { if ((dirty || certificateDirty) && !window.confirm(tr("You have unsaved changes. Leave this page?", "Des modifications ne sont pas enregistrées. Quitter cette page ?"))) event.preventDefault(); }} className="text-xs font-bold text-teal-800">← {tr("Back to course", "Retour au cours")}</Link></div>
     <header className="mb-6 flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5">
       <div><p className="text-xs font-bold uppercase tracking-wider text-teal-800">{tr("Course assessment", "Évaluation du cours")}</p><h1 className="mt-1 text-2xl font-black text-[#102b4c]">{tr("Final Exam", "Examen final")}</h1><p className="mt-1 text-sm text-slate-600">{tr("This exam belongs to the whole course and unlocks after required lessons and module assessments are complete.", "Cet examen concerne tout le cours et se déverrouille après les leçons et évaluations de module requises.")}</p></div>
       <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold">{statusLabel}</span>
@@ -165,7 +192,7 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
         </div>
         <label className="mt-4 block max-w-sm text-xs font-bold text-slate-700">{tr("Release results", "Publication des résultats")}<select value={(draft.result_settings ?? DEFAULT_RESULT_SETTINGS).release_timing} disabled={busy} onChange={(event) => { updateDraft({ result_settings: { ...(draft.result_settings ?? DEFAULT_RESULT_SETTINGS), release_timing: event.target.value as "immediately" | "after_final_attempt" } }); setDirty(true); }} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm"><option value="immediately">{tr("Immediately", "Immédiatement")}</option><option value="after_final_attempt">{tr("After the final attempt", "Après la dernière tentative")}</option></select></label>
       </section>
-      <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
+      {role === "admin" && <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
         <div><h2 className="text-lg font-black text-[#102b4c]">{tr("Optional certificate", "Certificat facultatif")}</h2><p className="mt-1 text-sm text-slate-600">{tr("Automatically issued after course requirements are complete and a student passes this exam.", "Émis automatiquement après les exigences du cours et la réussite de cet examen.")}</p></div>
         <label className="flex items-center gap-3 text-sm font-bold"><input type="checkbox" checked={certificate.certificate_enabled} disabled={busy} onChange={(event) => { updateCertificate({ certificate_enabled: event.target.checked }); setCertificateDirty(true); }} />{tr("Issue certificates automatically", "Émettre automatiquement les certificats")}</label>
         <div className="grid gap-3 md:grid-cols-2">
@@ -174,15 +201,15 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
           <label className="text-xs font-bold">{tr("Signatory name", "Nom du signataire")}<input value={certificate.certificate_signatory_name ?? ""} disabled={busy} maxLength={255} onChange={(event) => { updateCertificate({ certificate_signatory_name: event.target.value }); setCertificateDirty(true); }} className="mt-1 w-full rounded-lg border p-2.5 text-sm" /></label>
           <label className="text-xs font-bold">{tr("Signatory title", "Titre du signataire")}<input value={certificate.certificate_signatory_title ?? ""} disabled={busy} maxLength={255} onChange={(event) => { updateCertificate({ certificate_signatory_title: event.target.value }); setCertificateDirty(true); }} className="mt-1 w-full rounded-lg border p-2.5 text-sm" /></label>
         </div>
-        <div className="rounded-xl border border-teal-100 bg-teal-50 p-5 text-center"><p className="text-xs font-bold uppercase tracking-widest text-teal-800">{tr("Certificate preview", "Aperçu du certificat")}</p><h3 className="mt-3 text-xl font-black text-[#102b4c]">{certificate.certificate_title || tr("Certificate of Completion", "Certificat de réussite")}</h3><p className="mt-2 text-sm text-slate-700">{tr("Awarded to Student Name for completing", "Décerné à Nom de l'étudiant pour avoir terminé")}</p><p className="font-bold text-slate-900">{courseSlug}</p><p className="mt-2 text-xs text-slate-600">{certificate.certificate_statement || tr("Course requirements and final exam completed.", "Exigences du cours et examen final réussis.")}</p></div>
-      </section>
+        <div className="rounded-xl border border-teal-100 bg-teal-50 p-5 sm:p-7"><p className="text-center text-xs font-bold uppercase tracking-widest text-teal-800">{tr("Certificate preview", "Aperçu du certificat")}</p><div className="mx-auto mt-3 flex max-w-3xl items-center justify-between gap-3 border-b border-teal-200 pb-3">{courseMeta.center_logo_url ? <Image src={courseMeta.center_logo_url} alt="" width={96} height={40} unoptimized className="h-10 max-w-24 object-contain" /> : <span className="text-xs text-slate-500">{tr("Center logo", "Logo du centre")}</span>}<span className="text-sm font-bold text-slate-700">{courseMeta.center_name}</span></div><div className="mx-auto max-w-3xl py-6 text-center"><h3 className="text-2xl font-black text-[#102b4c]">{certificate.certificate_title || tr("Certificate of Completion", "Certificat de réussite")}</h3><p className="mt-4 text-sm text-slate-700">{tr("Awarded to", "Décerné à")}</p><p className="mt-1 break-words text-2xl font-bold text-slate-900">{tr("Student Name", "Nom de l'étudiant")}</p><p className="mt-3 text-sm text-slate-700">{tr("for successfully completing", "pour avoir terminé avec succès")}</p><p className="mt-1 break-words text-lg font-bold text-slate-900">{courseMeta.title || tr("Course title", "Titre du cours")}</p><p className="mx-auto mt-3 max-w-2xl text-sm text-slate-600">{certificate.certificate_statement || tr("Course requirements and final exam completed.", "Exigences du cours et examen final réussis.")}</p></div><div className="mx-auto flex max-w-3xl items-end justify-between gap-4 border-t border-teal-200 pt-3 text-xs text-slate-600"><div><p>{tr("Issue date", "Date de délivrance")}</p><p className="mt-1 font-bold">{tr("Date issued", "Date de délivrance")}</p></div><div className="text-center"><p className="font-bold text-slate-800">{certificate.certificate_signatory_name || tr("Authorized signatory", "Signataire autorisé")}</p><p>{certificate.certificate_signatory_title || tr("Position", "Fonction")}</p></div><div className="text-right"><p>{tr("QR verification code is included on the issued PDF.", "Le code QR de vérification figure sur le PDF émis.")}</p><p className="mt-1">{tr("Preview only · no certificate issued", "Aperçu uniquement · aucun certificat émis")}</p></div></div></div>
+      </section>}
       <footer className="sticky bottom-3 flex flex-wrap justify-between gap-3 rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-lg backdrop-blur">
         <div className="self-center text-xs text-slate-600">{saved ? tr("Saved", "Enregistré") : dirty || certificateDirty ? tr("Unsaved changes", "Modifications non enregistrées") : tr("All changes saved", "Toutes les modifications sont enregistrées")}</div>
         <div className="flex flex-wrap gap-2">
-          <button disabled={busy || !certificateDirty} onClick={() => void saveCertificate()} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">{tr("Save certificate settings", "Enregistrer le certificat")}</button>
-          {exam?.status === "published" && <button disabled={busy} onClick={async () => { setBusy(true); try { const next = await unpublishCourseFinalExam(centerSlug, courseSlug, role); setExam(next); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not unpublish exam."); } finally { setBusy(false); } }} className="rounded-lg border border-amber-300 px-3 py-2 text-xs font-bold">{tr("Unpublish", "Dépublier")}</button>}
-          <button type="button" disabled={busy || !dirty} onClick={() => void saveExam()} className="rounded-lg border border-teal-300 px-4 py-2 text-xs font-bold text-teal-900">{tr("Save draft", "Enregistrer le brouillon")}</button>
-          <button type="button" disabled={busy || !draft.questions.length || !exam || exam.status === "published"} onClick={() => void publish()} className="rounded-lg bg-[#0e8988] px-4 py-2 text-xs font-bold text-white">{tr("Publish", "Publier")}</button>
+          {role === "admin" && <button disabled={busy || !certificateDirty} onClick={() => void saveCertificate()} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">{savingCertificate ? tr("Saving certificate…", "Enregistrement du certificat…") : tr("Save certificate settings", "Enregistrer le certificat")}</button>}
+          {exam?.status === "published" && <button disabled={busy} onClick={async () => { if (unpublishLock.current) return; unpublishLock.current = true; setUnpublishing(true); setError(null); try { const next = await unpublishCourseFinalExam(centerSlug, courseSlug, role); setExam(next); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not unpublish exam."); } finally { unpublishLock.current = false; setUnpublishing(false); } }} className="rounded-lg border border-amber-300 px-3 py-2 text-xs font-bold">{unpublishing ? tr("Unpublishing…", "Dépublication…") : tr("Unpublish", "Dépublier")}</button>}
+          <button type="button" disabled={busy || !dirty} onClick={() => void saveExam().catch(() => undefined)} className="rounded-lg border border-teal-300 px-4 py-2 text-xs font-bold text-teal-900">{savingExam ? tr("Saving draft…", "Enregistrement du brouillon…") : tr("Save draft", "Enregistrer le brouillon")}</button>
+          <button type="button" disabled={busy || !draft.questions.length || !exam || (!exam.has_draft && !dirty)} onClick={() => void publish()} className="rounded-lg bg-[#0e8988] px-4 py-2 text-xs font-bold text-white">{publishing ? tr("Publishing…", "Publication…") : exam?.published_version ? tr("Publish new version", "Publier la nouvelle version") : tr("Publish", "Publier")}</button>
         </div>
       </footer>
     </div>}

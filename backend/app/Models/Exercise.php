@@ -47,6 +47,8 @@ class Exercise extends Model
         'sort_order',
         'status',
         'published_at',
+        'draft_final_exam_revision_id',
+        'published_final_exam_revision_id',
     ];
 
     protected function casts(): array
@@ -60,6 +62,8 @@ class Exercise extends Model
             'sort_order' => 'integer',
             'published_at' => 'datetime',
             'enabled' => 'boolean',
+            'draft_final_exam_revision_id' => 'integer',
+            'published_final_exam_revision_id' => 'integer',
         ];
     }
 
@@ -115,9 +119,23 @@ class Exercise extends Model
      */
     public function questions(): HasMany
     {
-        return $this->hasMany(Question::class)
-            ->orderBy('sort_order')
-            ->orderBy('id');
+        $questions = $this->hasMany(Question::class);
+        if ($this->isCourseFinalExam()) {
+            $revisionId = $this->draft_final_exam_revision_id ?? $this->published_final_exam_revision_id;
+            $questions->where('course_final_exam_revision_id', $revisionId ?? 0);
+        }
+
+        return $questions->orderBy('sort_order')->orderBy('id');
+    }
+
+    public function draftFinalExamRevision(): BelongsTo
+    {
+        return $this->belongsTo(CourseFinalExamRevision::class, 'draft_final_exam_revision_id');
+    }
+
+    public function publishedFinalExamRevision(): BelongsTo
+    {
+        return $this->belongsTo(CourseFinalExamRevision::class, 'published_final_exam_revision_id');
     }
 
     /**

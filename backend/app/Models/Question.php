@@ -33,6 +33,7 @@ class Question extends Model
     protected $fillable = [
         'center_id',
         'exercise_id',
+        'course_final_exam_revision_id',
         'question_type',
         'prompt',
         'explanation',
@@ -72,6 +73,11 @@ class Question extends Model
     public function exercise(): BelongsTo
     {
         return $this->belongsTo(Exercise::class);
+    }
+
+    public function courseFinalExamRevision(): BelongsTo
+    {
+        return $this->belongsTo(CourseFinalExamRevision::class, 'course_final_exam_revision_id');
     }
 
     /**

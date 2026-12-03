@@ -38,7 +38,10 @@ class CourseFinalExamController extends Controller
         [$center, $course] = $this->managementContext($request);
         $exam = $this->findExam($center, $course);
 
-        return response()->json(['data' => $exam ? $this->adminPayload($exam) : null]);
+        return response()->json(['data' => [
+            'exam' => $exam ? $this->adminPayload($exam) : null,
+            'course' => ['title' => $course->title, 'center_name' => $center->name, 'center_logo_url' => $center->logo_url],
+        ]]);
     }
 
     public function save(Request $request): JsonResponse
@@ -49,7 +52,7 @@ class CourseFinalExamController extends Controller
             'instructions' => ['nullable', 'string', 'max:10000'], 'passing_score' => ['required', 'numeric', 'min:0', 'max:100'],
             'max_attempts' => ['nullable', 'integer', 'min:1', 'max:65535'],
             'result_settings' => ['sometimes', 'nullable', 'array:show_score,show_percentage,show_pass_fail,show_question_results,show_student_answers,show_correct_answers,show_explanations,show_points_per_question,release_timing'],
-            'questions' => ['required', 'array', 'max:100'],
+            'questions' => ['present', 'array', 'max:100'],
             'questions.*' => ['required', 'array:id,prompt,question_type,answer_config,explanation,points,sort_order,options'],
             'questions.*.id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'questions.*.prompt' => ['required', 'string', 'max:10000'],
@@ -70,7 +73,7 @@ class CourseFinalExamController extends Controller
             'result_settings.show_explanations' => ['sometimes', 'boolean'], 'result_settings.show_points_per_question' => ['sometimes', 'boolean'],
             'result_settings.release_timing' => ['sometimes', 'string', Rule::in(Exercise::RELEASE_TIMINGS)],
         ]);
-        $this->validateQuestionConfigurations($validated['questions']);
+        $this->validateQuestionConfigurations($validated['questions'] ?? []);
         $exam = $this->authoring->saveCourseFinalExam($course, $validated);
 
         return response()->json(['data' => $this->adminPayload($exam)], 201);
@@ -97,14 +100,14 @@ class CourseFinalExamController extends Controller
 
     public function certificateSettings(Request $request): JsonResponse
     {
-        [, $course] = $this->managementContext($request);
+        [, $course] = $this->certificateManagementContext($request);
 
         return response()->json(['data' => $this->certificateSettingsPayload($course)]);
     }
 
     public function saveCertificateSettings(Request $request): JsonResponse
     {
-        [, $course] = $this->managementContext($request);
+        [, $course] = $this->certificateManagementContext($request);
         $validated = $request->validate([
             'certificate_enabled' => ['required', 'boolean'], 'certificate_title' => ['nullable', 'string', 'max:255'],
             'certificate_statement' => ['nullable', 'string', 'max:2000'],
@@ -121,22 +124,25 @@ class CourseFinalExamController extends Controller
         [$center, $course, $student] = $this->studentContext($request);
         $exam = $this->findExam($center, $course);
         $state = $this->progression->courseFinalExamState($course, $student, $exam);
+        $revision = $exam?->publishedFinalExamRevision;
 
         return response()->json(['data' => [
-            'exam' => $exam && (($exam->enabled && $exam->isPublished()) || $state['status'] === 'in_progress') ? [
-                'id' => $exam->id, 'title' => $exam->title, 'instructions' => $exam->instructions,
-                'total_points' => (float) $exam->total_points, 'passing_score' => (float) $exam->passing_score,
-                'max_attempts' => $exam->max_attempts,
-                'questions' => $exam->questions->map(fn ($question): array => [
-                    'id' => $question->id, 'question_type' => $question->question_type, 'prompt' => $question->prompt,
-                    'points' => (float) $question->points,
-                    'options' => $question->options->map(fn ($option): array => [
-                        'id' => $option->id, 'option_text' => $option->option_text, 'sort_order' => $option->sort_order,
+            'exam' => $exam && $revision && $exam->enabled && $exam->isPublished() ? [
+                'id' => $exam->id, 'revision_id' => $revision->id, 'version_number' => $revision->version_number,
+                'title' => $revision->title, 'instructions' => $revision->instructions,
+                'total_points' => (float) $revision->total_points, 'passing_score' => (float) $revision->passing_score,
+                'max_attempts' => $revision->max_attempts,
+                'questions' => collect($revision->questions_snapshot ?? [])->map(fn ($question): array => [
+                    'id' => (int) $question['id'], 'question_type' => $question['question_type'], 'prompt' => $question['prompt'],
+                    'points' => (float) $question['points'],
+                    'options' => collect($question['options'] ?? [])->map(fn ($option): array => [
+                        'id' => (int) $option['id'], 'option_text' => $option['option_text'], 'sort_order' => (int) $option['sort_order'],
                     ])->values(),
                 ])->values(),
             ] : null,
             'status' => $state['status'], 'eligible' => $state['eligible'], 'reasons' => $state['reasons'],
             'attempts_remaining' => $state['attempts_remaining'],
+            'published_revision_id' => $exam?->published_final_exam_revision_id,
             'active_attempt' => $state['active_attempt'] ? $this->attempts->formatAttemptPayload($state['active_attempt']) : null,
             'latest_attempt' => $state['latest_attempt'] ? $this->attempts->formatAttemptPayload($state['latest_attempt']) : null,
             'certificate' => $state['certificate'] ? $this->studentCertificatePayload($state['certificate']) : null,
@@ -155,11 +161,12 @@ class CourseFinalExamController extends Controller
 
     public function saveAnswers(Request $request): JsonResponse
     {
-        [$center, , $student] = $this->studentContext($request);
-        $exam = $this->findExam($center, $this->findCourse($request, $center));
+        [$center, $course, $student] = $this->studentContext($request);
+        $exam = $this->findExam($center, $course);
         abort_unless($exam instanceof Exercise, 404, 'Final exam not found.');
         $answers = $this->validatedAnswers($request);
-        $attempt = $this->activeAttempt($center, $student, $exam);
+        $attemptId = $request->validate(['attempt_id' => ['required', 'integer', 'min:1']])['attempt_id'];
+        $attempt = $this->ownedAttempt($center, $course, $student, $exam, (int) $attemptId, true);
         $updated = $this->attempts->saveAnswers($attempt, $answers);
 
         return response()->json(['data' => $this->attempts->formatAttemptPayload($updated)]);
@@ -170,20 +177,10 @@ class CourseFinalExamController extends Controller
         [$center, $course, $student] = $this->studentContext($request);
         $exam = $this->findExam($center, $course);
         abort_unless($exam instanceof Exercise, 404, 'Final exam not found.');
-        $answers = $this->validatedAnswers($request, false);
-        $activeAttempt = ExerciseAttempt::query()->where('center_id', $center->id)->where('student_profile_id', $student->id)
-            ->where('exercise_id', $exam->id)->where('status', ExerciseAttempt::STATUS_IN_PROGRESS)->with('answers')->first();
-        if ($activeAttempt === null) {
-            $alreadyGraded = ExerciseAttempt::query()->where('center_id', $center->id)->where('student_profile_id', $student->id)
-                ->where('exercise_id', $exam->id)->where('status', ExerciseAttempt::STATUS_GRADED)->orderByDesc('attempt_number')->with('answers')->firstOrFail();
-            $certificate = $alreadyGraded->passed ? $this->certificates->issueForPassedFinalExam($course, $student, $alreadyGraded) : null;
-
-            return response()->json(['data' => [
-                'attempt' => $this->attempts->formatAttemptPayload($alreadyGraded),
-                'certificate' => $certificate ? $this->studentCertificatePayload($certificate) : null,
-            ]]);
-        }
-        $graded = $this->attempts->submitAttempt($activeAttempt, $answers, $request->exists('answers'));
+        $answers = $this->validatedAnswers($request);
+        $attemptId = $request->validate(['attempt_id' => ['required', 'integer', 'min:1']])['attempt_id'];
+        $targetAttempt = $this->ownedAttempt($center, $course, $student, $exam, (int) $attemptId);
+        $graded = $this->attempts->submitAttempt($targetAttempt, $answers, true);
         $certificate = $graded->passed ? $this->certificates->issueForPassedFinalExam($course, $student, $graded) : null;
 
         return response()->json(['data' => [
@@ -216,15 +213,15 @@ class CourseFinalExamController extends Controller
         ]]);
     }
 
-    public function downloadCertificate(Request $request, string $certificate): mixed
+    public function downloadCertificate(Request $request): mixed
     {
+        $certificate = (string) $request->route('certificate');
         $center = $request->attributes->get('current_center');
         $user = $request->user();
         if (! $center instanceof Center && $request->route('center') instanceof Center && $user instanceof User && $user->isPlatformAdmin()) {
             $center = $request->route('center');
         }
         abort_unless($center instanceof Center && $user instanceof User && $user->isActive(), 401, 'Authentication required.');
-        abort_unless(ctype_digit($certificate), 404, 'Certificate not found.');
         $record = Certificate::query()->where('center_id', $center->id)->whereKey((int) $certificate)->firstOrFail();
         $ownsCertificate = (int) $record->user_id === (int) $user->id
             && StudentProfile::query()->forCenter((int) $center->id)->whereKey($record->student_profile_id)
@@ -233,9 +230,12 @@ class CourseFinalExamController extends Controller
         abort_unless($ownsCertificate || $isAuthorizedStaff, 403, 'You cannot download this certificate.');
         abort_unless($record->status === Certificate::STATUS_ISSUED, 410, 'This certificate has been revoked.');
 
-        return response()->download($this->certificatePdf->privatePath($record), $record->certificate_number.'.pdf', [
+        return response($this->certificatePdf->contents($record), 200, [
+            'Content-Disposition' => 'attachment; filename="'.$record->certificate_number.'.pdf"',
             'Content-Type' => 'application/pdf',
-            'Cache-Control' => 'private, no-store',
+            'Cache-Control' => 'private, no-store, no-cache, must-revalidate',
+            'Pragma' => 'no-cache',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 
@@ -245,18 +245,18 @@ class CourseFinalExamController extends Controller
         $records = Certificate::query()->where('center_id', $center->id)->where('course_id', $course->id)
             ->orderByDesc('issued_at')->paginate(min(max((int) $request->query('per_page', 20), 1), 100));
 
-        return response()->json(['data' => $records->items(), 'meta' => [
+        return response()->json(['data' => collect($records->items())->map(fn (Certificate $record): array => $this->certificateManagementDto($record)), 'meta' => [
             'current_page' => $records->currentPage(), 'last_page' => $records->lastPage(), 'total' => $records->total(),
         ]]);
     }
 
-    public function revokeCertificate(Request $request, string $certificate): JsonResponse
+    public function revokeCertificate(Request $request): JsonResponse
     {
         [$center, $course] = $this->managementContext($request);
         $user = $request->user();
         abort_unless($user->isPlatformAdmin() || $user->hasRoleInCenter($center, 'center_admin'), 403, 'Center administrator access required.');
         $validated = $request->validate(['reason' => ['nullable', 'string', 'max:2000']]);
-        abort_unless(ctype_digit($certificate), 404, 'Certificate not found.');
+        $certificate = (string) $request->route('certificate');
         $record = Certificate::query()->where('center_id', $center->id)->where('course_id', $course->id)->whereKey((int) $certificate)->firstOrFail();
         if ($record->status !== Certificate::STATUS_REVOKED) {
             $record->update(['status' => Certificate::STATUS_REVOKED, 'revoked_at' => now(), 'revocation_reason' => $validated['reason'] ?? null]);
@@ -282,6 +282,28 @@ class CourseFinalExamController extends Controller
         abort_unless($user->isPlatformAdmin() || $user->hasRoleInCenter($center, 'center_admin') || $isAssignedTeacher, 403, 'You cannot manage assessments for this course.');
 
         return [$center, $course];
+    }
+
+    private function certificateManagementContext(Request $request): array
+    {
+        [$center, $course] = $this->managementContext($request);
+        $user = $request->user();
+        abort_unless($user instanceof User && ($user->isPlatformAdmin() || $user->hasRoleInCenter($center, 'center_admin')), 403, 'Certificate issuer settings are restricted to administrators.');
+
+        return [$center, $course];
+    }
+
+    private function certificateManagementDto(Certificate $certificate): array
+    {
+        return [
+            'id' => $certificate->id,
+            'certificate_number' => $certificate->certificate_number,
+            'student_name' => $certificate->student_name_snapshot,
+            'course_title' => $certificate->course_title_snapshot,
+            'issued_at' => $certificate->issued_at->toIso8601String(),
+            'status' => $certificate->status,
+            'revoked_at' => $certificate->revoked_at?->toIso8601String(),
+        ];
     }
 
     private function studentContext(Request $request): array
@@ -321,9 +343,21 @@ class CourseFinalExamController extends Controller
             ->where('exercise_id', $exam->id)->where('status', ExerciseAttempt::STATUS_IN_PROGRESS)->with('answers')->firstOrFail();
     }
 
+    private function ownedAttempt(Center $center, Course $course, StudentProfile $student, Exercise $exam, int $attemptId, bool $inProgressOnly = false): ExerciseAttempt
+    {
+        $query = ExerciseAttempt::query()->where('center_id', $center->id)->where('student_profile_id', $student->id)
+            ->where('exercise_id', $exam->id)->whereHas('courseFinalExamRevision', fn ($revision) => $revision
+            ->where('center_id', $center->id)->where('course_id', $course->id)->where('exercise_id', $exam->id));
+        if ($inProgressOnly) {
+            $query->where('status', ExerciseAttempt::STATUS_IN_PROGRESS);
+        }
+
+        return $query->with('answers')->whereKey($attemptId)->firstOrFail();
+    }
+
     private function validatedAnswers(Request $request, bool $required = true): array
     {
-        $unknown = array_diff(array_keys($request->all()), ['answers']);
+        $unknown = array_diff(array_keys($request->all()), ['answers', 'attempt_id']);
         if ($unknown !== []) {
             throw ValidationException::withMessages([(string) reset($unknown) => ['This field is not accepted.']]);
         }
@@ -364,12 +398,25 @@ class CourseFinalExamController extends Controller
 
     private function adminPayload(Exercise $exam): array
     {
+        $revision = $exam->draftFinalExamRevision ?? $exam->publishedFinalExamRevision;
+        $questions = $revision?->questions()->with('options')->get() ?? collect();
+
         return [
             'id' => $exam->id, 'status' => $exam->status, 'enabled' => (bool) $exam->enabled,
-            'title' => $exam->title, 'instructions' => $exam->instructions, 'passing_score' => (float) $exam->passing_score,
-            'max_attempts' => $exam->max_attempts, 'total_points' => (float) $exam->total_points,
-            'result_settings' => $exam->resolvedResultSettings(), 'published_at' => $exam->published_at?->toIso8601String(),
-            'questions' => $exam->questions->map(fn ($question): array => [
+            'title' => $revision?->title ?? $exam->title,
+            'instructions' => $revision?->instructions ?? $exam->instructions,
+            'passing_score' => (float) ($revision?->passing_score ?? $exam->passing_score),
+            'max_attempts' => $revision?->max_attempts ?? $exam->max_attempts,
+            'total_points' => (float) ($revision?->total_points ?? $exam->total_points),
+            'result_settings' => Exercise::normalizeResultSettings($revision?->result_settings ?? $exam->resolvedResultSettings()),
+            'published_at' => $exam->published_at?->toIso8601String(),
+            'draft_version' => $exam->draftFinalExamRevision?->version_number,
+            'published_version' => $exam->publishedFinalExamRevision?->version_number,
+            'has_draft' => $exam->draft_final_exam_revision_id !== null,
+            'course_title' => $exam->course?->title,
+            'center_name' => $exam->center?->name,
+            'center_logo_url' => $exam->center?->logo_url,
+            'questions' => $questions->map(fn ($question): array => [
                 'id' => $question->id, 'prompt' => $question->prompt, 'question_type' => $question->question_type,
                 'answer_config' => $question->answer_config, 'explanation' => $question->explanation,
                 'points' => (float) $question->points, 'sort_order' => $question->sort_order,

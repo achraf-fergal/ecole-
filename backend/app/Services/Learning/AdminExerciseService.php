@@ -3,6 +3,7 @@
 namespace App\Services\Learning;
 
 use App\Models\Course;
+use App\Models\CourseFinalExamRevision;
 use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
 use App\Models\ExerciseAttemptAnswer;
@@ -54,11 +55,25 @@ class AdminExerciseService
                     'sort_order' => 0,
                     'status' => Exercise::STATUS_DRAFT,
                 ]);
+                $draft = $this->createCourseFinalExamDraft($exercise, null);
+                $exercise->forceFill(['draft_final_exam_revision_id' => $draft->id])->save();
             } else {
                 abort_unless($exercise->isCourseFinalExam(), 409, 'Assessment ownership is invalid.');
-                $this->revisionService->assertExerciseCanBeModified($exercise);
+                $draft = $exercise->draft_final_exam_revision_id
+                    ? CourseFinalExamRevision::query()->where('center_id', $exercise->center_id)
+                        ->whereKey($exercise->draft_final_exam_revision_id)->lockForUpdate()->firstOrFail()
+                    : $this->createCourseFinalExamDraft(
+                        $exercise,
+                        $exercise->published_final_exam_revision_id
+                            ? CourseFinalExamRevision::query()->where('center_id', $exercise->center_id)
+                                ->whereKey($exercise->published_final_exam_revision_id)->with('questions.options')->firstOrFail()
+                            : null
+                    );
+                if (! $exercise->draft_final_exam_revision_id) {
+                    $exercise->forceFill(['draft_final_exam_revision_id' => $draft->id])->save();
+                }
                 $settings = Exercise::normalizeResultSettings(
-                    $data['result_settings'] ?? $exercise->resolvedResultSettings()
+                    $data['result_settings'] ?? $draft->result_settings
                 );
                 $exercise->update([
                     'enabled' => (bool) ($data['enabled'] ?? $exercise->enabled),
@@ -68,10 +83,18 @@ class AdminExerciseService
                     'passing_score' => $data['passing_score'] ?? $exercise->passing_score,
                     'result_settings' => $settings,
                     'show_correct_answers_after_submission' => (bool) $settings['show_correct_answers'],
-                    'status' => Exercise::STATUS_DRAFT,
-                    'published_at' => null,
                 ]);
             }
+
+            $settings = Exercise::normalizeResultSettings($data['result_settings'] ?? $draft->result_settings);
+            $draft->fill([
+                'title' => $data['title'] ?? $draft->title,
+                'instructions' => $data['instructions'] ?? null,
+                'passing_score' => $data['passing_score'] ?? $draft->passing_score,
+                'max_attempts' => array_key_exists('max_attempts', $data) ? $data['max_attempts'] : $draft->max_attempts,
+                'result_settings' => $settings,
+                'total_points' => $exercise->total_points,
+            ])->save();
 
             $this->assertValidResultReleaseConfiguration(
                 $exercise->max_attempts,
@@ -81,6 +104,11 @@ class AdminExerciseService
             if (isset($data['questions']) && is_array($data['questions'])) {
                 $this->syncQuestionsAndOptions($exercise, $data['questions']);
             }
+
+            $draft->update([
+                'total_points' => $exercise->fresh()->total_points,
+                'questions_snapshot' => $this->courseFinalExamQuestionSnapshot($draft->fresh('questions.options')),
+            ]);
 
             return $exercise->fresh(['questions.options']);
         }, 3);
@@ -325,9 +353,15 @@ class AdminExerciseService
         array $questionsData
     ): void {
         DB::transaction(function () use ($exercise, $questionsData): void {
+            $revision = null;
             if ($exercise->isCourseFinalExam()) {
                 Course::query()->forCenter((int) $exercise->center_id)
                     ->whereKey($exercise->course_final_exam_course_id)->lockForUpdate()->firstOrFail();
+                abort_unless($exercise->draft_final_exam_revision_id, 409, 'Save a draft revision before editing questions.');
+                $revision = CourseFinalExamRevision::query()->where('center_id', $exercise->center_id)
+                    ->where('course_id', $exercise->course_final_exam_course_id)
+                    ->where('exercise_id', $exercise->id)->whereKey($exercise->draft_final_exam_revision_id)
+                    ->lockForUpdate()->firstOrFail();
                 $lockedExercise = Exercise::query()->where('center_id', $exercise->center_id)
                     ->where('course_final_exam_course_id', $exercise->course_final_exam_course_id)
                     ->whereKey($exercise->id)->lockForUpdate()->firstOrFail();
@@ -346,13 +380,16 @@ class AdminExerciseService
                     ->firstOrFail();
             }
 
-            $this->revisionService->assertExerciseCanBeModified($lockedExercise);
+            if (! $lockedExercise->isCourseFinalExam()) {
+                $this->revisionService->assertExerciseCanBeModified($lockedExercise);
+            }
 
             // Pre-validation: Strictly validate question and option IDs while locks are held.
             $submittedQuestionIds = [];
             $existingQuestionIdsInDb = Question::query()
                 ->where('center_id', $lockedExercise->center_id)
                 ->where('exercise_id', $lockedExercise->id)
+                ->when($lockedExercise->isCourseFinalExam(), fn ($query) => $query->where('course_final_exam_revision_id', $revision->id))
                 ->lockForUpdate()
                 ->pluck('id')
                 ->map(fn ($id) => (int) $id)
@@ -490,6 +527,7 @@ class AdminExerciseService
             $deletedQuestionIds = Question::query()
                 ->where('center_id', $lockedExercise->center_id)
                 ->where('exercise_id', $lockedExercise->id)
+                ->when($lockedExercise->isCourseFinalExam(), fn ($query) => $query->where('course_final_exam_revision_id', $revision->id))
                 ->whereNotIn('id', $submittedQuestionIds)
                 ->pluck('id');
 
@@ -502,6 +540,7 @@ class AdminExerciseService
                 Question::query()
                     ->where('center_id', $lockedExercise->center_id)
                     ->where('exercise_id', $lockedExercise->id)
+                    ->when($lockedExercise->isCourseFinalExam(), fn ($query) => $query->where('course_final_exam_revision_id', $revision->id))
                     ->whereIn('id', $deletedQuestionIds)
                     ->delete();
             }
@@ -531,6 +570,7 @@ class AdminExerciseService
                     $q = Question::query()
                         ->where('center_id', $lockedExercise->center_id)
                         ->where('exercise_id', $lockedExercise->id)
+                        ->when($lockedExercise->isCourseFinalExam(), fn ($query) => $query->where('course_final_exam_revision_id', $revision->id))
                         ->lockForUpdate()
                         ->findOrFail($qId);
 
@@ -546,6 +586,7 @@ class AdminExerciseService
                     $q = Question::query()->create([
                         'center_id' => $lockedExercise->center_id,
                         'exercise_id' => $lockedExercise->id,
+                        'course_final_exam_revision_id' => $lockedExercise->isCourseFinalExam() ? $revision->id : null,
                         'question_type' => $questionType,
                         'prompt' => $qData['prompt'] ?? '',
                         'explanation' => $qData['explanation'] ?? null,
@@ -614,6 +655,10 @@ class AdminExerciseService
         Exercise $exercise,
         User $actor
     ): Exercise {
+        if ($exercise->isCourseFinalExam()) {
+            return $this->publishCourseFinalExamRevision($exercise);
+        }
+
         return DB::transaction(function () use ($exercise): Exercise {
             if ($exercise->isCourseFinalExam()) {
                 Course::query()->forCenter((int) $exercise->center_id)
@@ -1170,6 +1215,129 @@ class AdminExerciseService
                 $this->storedQuestionTotalMinorUnits($exercise)
             ),
         ])->save();
+    }
+
+    private function publishCourseFinalExamRevision(Exercise $exercise): Exercise
+    {
+        return DB::transaction(function () use ($exercise): Exercise {
+            $course = Course::query()->forCenter((int) $exercise->center_id)
+                ->whereKey($exercise->course_final_exam_course_id)->lockForUpdate()->firstOrFail();
+            $lockedExercise = Exercise::query()->where('center_id', $course->center_id)
+                ->where('course_final_exam_course_id', $course->id)->whereKey($exercise->id)
+                ->lockForUpdate()->firstOrFail();
+            abort_unless($lockedExercise->draft_final_exam_revision_id, 422, 'Save a draft revision before publishing.');
+            $draft = CourseFinalExamRevision::query()->where('center_id', $course->center_id)
+                ->where('course_id', $course->id)->where('exercise_id', $lockedExercise->id)
+                ->whereKey($lockedExercise->draft_final_exam_revision_id)->with('questions.options')->lockForUpdate()->firstOrFail();
+            abort_if($draft->questions->isEmpty(), 422, 'A final exam needs at least one question.');
+            foreach ($draft->questions as $index => $question) {
+                $errors = $question->optionConfigurationErrors();
+                if ($errors !== []) {
+                    throw ValidationException::withMessages(["questions.{$index}.options" => $errors]);
+                }
+                if ($question->question_type === Question::TYPE_SHORT_ANSWER
+                    && $this->answerGrader->configurationErrors($question->answer_config, true) !== []) {
+                    throw ValidationException::withMessages(["questions.{$index}.answer_config" => ['A valid answer key is required.']]);
+                }
+                if ($question->question_type === Question::TYPE_FILL_IN_THE_BLANKS
+                    && ($this->answerGrader->blankConfigurationErrors($question->answer_config, true) !== []
+                        || $this->answerGrader->promptPlaceholderErrors($question->prompt, $question->answer_config) !== [])) {
+                    throw ValidationException::withMessages(["questions.{$index}.answer_config" => ['A valid answer key and prompt placeholders are required.']]);
+                }
+            }
+            $this->assertValidResultReleaseConfiguration($draft->max_attempts, $draft->result_settings);
+            if ($lockedExercise->published_final_exam_revision_id) {
+                CourseFinalExamRevision::query()->whereKey($lockedExercise->published_final_exam_revision_id)
+                    ->update(['status' => CourseFinalExamRevision::STATUS_SUPERSEDED]);
+            }
+            $publishedAt = now();
+            $draft->update([
+                'status' => CourseFinalExamRevision::STATUS_PUBLISHED,
+                'published_at' => $publishedAt,
+                'questions_snapshot' => $this->courseFinalExamQuestionSnapshot($draft),
+            ]);
+            $lockedExercise->update([
+                'status' => Exercise::STATUS_PUBLISHED,
+                'published_at' => $publishedAt,
+                'published_final_exam_revision_id' => $draft->id,
+                'draft_final_exam_revision_id' => null,
+                'title' => $draft->title,
+                'instructions' => $draft->instructions,
+                'passing_score' => $draft->passing_score,
+                'max_attempts' => $draft->max_attempts,
+                'result_settings' => $draft->result_settings,
+                'total_points' => $draft->total_points,
+                'show_correct_answers_after_submission' => (bool) ($draft->result_settings['show_correct_answers'] ?? false),
+            ]);
+
+            return $lockedExercise->fresh(['questions.options', 'publishedFinalExamRevision']);
+        }, 3);
+    }
+
+    private function createCourseFinalExamDraft(Exercise $exercise, ?CourseFinalExamRevision $source): CourseFinalExamRevision
+    {
+        $revision = CourseFinalExamRevision::query()->create([
+            'center_id' => $exercise->center_id,
+            'course_id' => $exercise->course_final_exam_course_id,
+            'exercise_id' => $exercise->id,
+            'version_number' => ((int) CourseFinalExamRevision::query()->where('center_id', $exercise->center_id)
+                ->where('exercise_id', $exercise->id)->max('version_number')) + 1,
+            'status' => CourseFinalExamRevision::STATUS_DRAFT,
+            'title' => $source?->title ?? $exercise->title,
+            'instructions' => $source?->instructions ?? $exercise->instructions,
+            'passing_score' => $source?->passing_score ?? $exercise->passing_score,
+            'max_attempts' => $source?->max_attempts ?? $exercise->max_attempts,
+            'result_settings' => $source?->result_settings ?? $exercise->resolvedResultSettings(),
+            'total_points' => $source?->total_points ?? 0,
+            'questions_snapshot' => $source?->questions_snapshot ?? [],
+        ]);
+
+        if ($source) {
+            $source->loadMissing('questions.options');
+            foreach ($source->questions as $question) {
+                $copy = Question::query()->create([
+                    'center_id' => $question->center_id,
+                    'exercise_id' => $exercise->id,
+                    'course_final_exam_revision_id' => $revision->id,
+                    'question_type' => $question->question_type,
+                    'prompt' => $question->prompt,
+                    'explanation' => $question->explanation,
+                    'answer_config' => $question->answer_config,
+                    'points' => $question->points,
+                    'sort_order' => $question->sort_order,
+                ]);
+                foreach ($question->options as $option) {
+                    QuestionOption::query()->create([
+                        'center_id' => $option->center_id,
+                        'question_id' => $copy->id,
+                        'option_text' => $option->option_text,
+                        'is_correct' => $option->is_correct,
+                        'sort_order' => $option->sort_order,
+                    ]);
+                }
+            }
+        }
+
+        return $revision->fresh('questions.options');
+    }
+
+    private function courseFinalExamQuestionSnapshot(CourseFinalExamRevision $revision): array
+    {
+        return $revision->questions()->with('options')->get()->map(fn (Question $question): array => [
+            'id' => (int) $question->id,
+            'question_type' => $question->question_type,
+            'prompt' => $question->prompt,
+            'answer_config' => $question->answer_config,
+            'explanation' => $question->explanation,
+            'points' => (float) $question->points,
+            'sort_order' => (int) $question->sort_order,
+            'options' => $question->options->map(fn (QuestionOption $option): array => [
+                'id' => (int) $option->id,
+                'option_text' => $option->option_text,
+                'is_correct' => (bool) $option->is_correct,
+                'sort_order' => (int) $option->sort_order,
+            ])->values()->all(),
+        ])->values()->all();
     }
 
     private function isSimulatedFillBlankUnanswered(?string $textAnswer): bool

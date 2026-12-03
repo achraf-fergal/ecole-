@@ -21,6 +21,7 @@ class ExerciseAttempt extends Model
     protected $fillable = [
         'center_id',
         'exercise_id',
+        'course_final_exam_revision_id',
         'student_profile_id',
         'attempt_number',
         'status',
@@ -42,6 +43,7 @@ class ExerciseAttempt extends Model
     {
         return [
             'attempt_number' => 'integer',
+            'course_final_exam_revision_id' => 'integer',
             'passing_score_snapshot' => 'decimal:2',
             'max_attempts_snapshot' => 'integer',
             'show_correct_answers_after_submission_snapshot' => 'boolean',
@@ -70,6 +72,11 @@ class ExerciseAttempt extends Model
     public function exercise(): BelongsTo
     {
         return $this->belongsTo(Exercise::class);
+    }
+
+    public function courseFinalExamRevision(): BelongsTo
+    {
+        return $this->belongsTo(CourseFinalExamRevision::class, 'course_final_exam_revision_id');
     }
 
     /**

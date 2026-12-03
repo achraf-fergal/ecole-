@@ -4,6 +4,7 @@ namespace App\Services\Learning;
 
 use App\Models\Center;
 use App\Models\Course;
+use App\Models\CourseFinalExamRevision;
 use App\Models\Enrollment;
 use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
@@ -457,21 +458,30 @@ class ExerciseAttemptService
                 return $activeAttempt->load('answers');
             }
 
-            abort_unless($lockedExercise->enabled && $lockedExercise->isPublished(), 404, 'Final exam is not published.');
+            $revision = $lockedExercise->publishedFinalExamRevision()
+                ->where('status', CourseFinalExamRevision::STATUS_PUBLISHED)->lockForUpdate()->first();
+            abort_unless($lockedExercise->enabled && $lockedExercise->isPublished() && $revision, 404, 'Final exam is not published.');
             $requirements = app(LearningProgressionService::class)->courseCompletionRequirements($lockedCourse, $lockedStudent);
             abort_unless($requirements['eligible'], 409, implode(' ', $requirements['reasons']));
 
-            if ($lockedExercise->max_attempts !== null) {
-                $completedCount = ExerciseAttempt::query()->where('center_id', $center->id)->where('student_profile_id', $lockedStudent->id)
-                    ->where('exercise_id', $lockedExercise->id)->whereIn('status', [ExerciseAttempt::STATUS_SUBMITTED, ExerciseAttempt::STATUS_GRADED])->count();
-                if ($completedCount >= (int) $lockedExercise->max_attempts) {
+            $completedRevisionAttempts = ExerciseAttempt::query()->where('center_id', $center->id)
+                ->where('student_profile_id', $lockedStudent->id)->where('exercise_id', $lockedExercise->id)
+                ->where('course_final_exam_revision_id', $revision->id)
+                ->whereIn('status', [ExerciseAttempt::STATUS_SUBMITTED, ExerciseAttempt::STATUS_GRADED]);
+            $maxAttempts = $revision->max_attempts;
+            if ($completedRevisionAttempts->exists()) {
+                $maxAttempts = (clone $completedRevisionAttempts)->orderBy('attempt_number')->value('max_attempts_snapshot');
+            }
+            if ($maxAttempts !== null) {
+                $completedCount = (clone $completedRevisionAttempts)->count();
+                if ($completedCount >= (int) $maxAttempts) {
                     throw ValidationException::withMessages(['attempt' => ['Maximum number of attempts reached for this final exam.']]);
                 }
             }
 
             $lastAttemptNumber = ExerciseAttempt::query()->where('center_id', $center->id)->where('student_profile_id', $lockedStudent->id)
                 ->where('exercise_id', $lockedExercise->id)->lockForUpdate()->max('attempt_number');
-            $questions = $lockedExercise->questions()->with('options')->get();
+            $questions = $revision->questions()->with('options')->get();
             if ($questions->isEmpty()) {
                 throw ValidationException::withMessages(['exam' => ['The final exam has no questions.']]);
             }
@@ -492,15 +502,16 @@ class ExerciseAttemptService
                 $maxScoreMinor += $this->decimalToMinorUnits($question->points);
             }
 
-            $settings = $lockedExercise->resolvedResultSettings();
+            $settings = Exercise::normalizeResultSettings($revision->result_settings);
             $attempt = ExerciseAttempt::query()->create([
                 'center_id' => $center->id,
                 'exercise_id' => $lockedExercise->id,
+                'course_final_exam_revision_id' => $revision->id,
                 'student_profile_id' => $lockedStudent->id,
                 'attempt_number' => $lastAttemptNumber === null ? 1 : (int) $lastAttemptNumber + 1,
                 'status' => ExerciseAttempt::STATUS_IN_PROGRESS,
-                'passing_score_snapshot' => $lockedExercise->passing_score,
-                'max_attempts_snapshot' => $lockedExercise->max_attempts,
+                'passing_score_snapshot' => $revision->passing_score,
+                'max_attempts_snapshot' => $revision->max_attempts,
                 'show_correct_answers_after_submission_snapshot' => (bool) $settings['show_correct_answers'],
                 'result_settings_snapshot' => $settings,
                 'score' => null,
@@ -706,16 +717,14 @@ class ExerciseAttemptService
         } elseif ($isFinished) {
             if (($settings['release_timing'] ?? Exercise::RELEASE_TIMING_IMMEDIATELY) === Exercise::RELEASE_TIMING_AFTER_FINAL_ATTEMPT) {
                 $maxAttempts = $attempt->max_attempts_snapshot;
-                $resultsReleased = $maxAttempts !== null && (
-                    $attempt->attempt_number >= $maxAttempts
-                    || ExerciseAttempt::query()
-                        ->forCenter((int) $attempt->center_id)
-                        ->forExercise((int) $attempt->exercise_id)
-                        ->forStudent((int) $attempt->student_profile_id)
-                        ->completed()
-                        ->where('attempt_number', '>=', $maxAttempts)
-                        ->exists()
-                );
+                if ($maxAttempts !== null) {
+                    $completed = ExerciseAttempt::query()->forCenter((int) $attempt->center_id)
+                        ->forExercise((int) $attempt->exercise_id)->forStudent((int) $attempt->student_profile_id)->completed();
+                    if ($attempt->course_final_exam_revision_id !== null) {
+                        $completed->where('course_final_exam_revision_id', $attempt->course_final_exam_revision_id);
+                    }
+                    $resultsReleased = $completed->count() >= $maxAttempts;
+                }
             } else {
                 $resultsReleased = true;
             }
@@ -749,6 +758,13 @@ class ExerciseAttemptService
         return [
             'id' => $attempt->id,
             'exercise_id' => $attempt->exercise_id,
+            'course_final_exam_revision_id' => $attempt->course_final_exam_revision_id,
+            'max_attempts_snapshot' => $attempt->max_attempts_snapshot,
+            'exam_revision' => $attempt->courseFinalExamRevision ? [
+                'version_number' => $attempt->courseFinalExamRevision->version_number,
+                'title' => $attempt->courseFinalExamRevision->title,
+                'instructions' => $attempt->courseFinalExamRevision->instructions,
+            ] : null,
             'attempt_number' => $attempt->attempt_number,
             'status' => $attempt->status,
             'passing_score' => (! $isFinished || $showPassFail) ? (float) $attempt->passing_score_snapshot : null,

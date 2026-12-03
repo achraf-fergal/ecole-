@@ -37,10 +37,8 @@ class LearningProgressionService
 
         foreach ($modules as $module) {
             foreach ($module->lessons as $lesson) {
-                $requiredSteps = $this->stepsForLesson($lesson)->filter(fn (LessonRevisionStep $step): bool => $step->is_required);
-                if ($requiredSteps->contains(fn (LessonRevisionStep $step): bool => ! $this->stepCompleted($step, $student))) {
-                    $reasons[] = "Complete the required lessons in {$module->title}.";
-                    break;
+                if (! $this->lessonCompleted($lesson, $student)) {
+                    $reasons[] = "Complete the required learning steps in {$lesson->title}.";
                 }
             }
 
@@ -78,12 +76,17 @@ class LearningProgressionService
             ->where('exercise_id', $exam->id)->where('student_profile_id', $student->id)
             ->whereIn('status', [ExerciseAttempt::STATUS_SUBMITTED, ExerciseAttempt::STATUS_GRADED]);
         $latest = (clone $attempts)->with('answers')->orderByDesc('attempt_number')->first();
-        $completedCount = (clone $attempts)->count();
-        $remaining = $exam->max_attempts === null ? null : max(0, $exam->max_attempts - $completedCount);
-        $passed = (clone $attempts)->where('status', ExerciseAttempt::STATUS_GRADED)->where('passed', true)->exists();
+        $revision = $exam->publishedFinalExamRevision;
+        $revisionAttempts = (clone $attempts)->where('course_final_exam_revision_id', $revision?->id);
+        $revisionAttemptCount = (clone $revisionAttempts)->count();
+        $attemptLimit = $revisionAttemptCount > 0
+            ? (clone $revisionAttempts)->orderBy('attempt_number')->value('max_attempts_snapshot')
+            : $revision?->max_attempts;
+        $remaining = $attemptLimit === null ? null : max(0, (int) $attemptLimit - $revisionAttemptCount);
+        $passed = $revision !== null && (clone $revisionAttempts)->where('status', ExerciseAttempt::STATUS_GRADED)->where('passed', true)->exists();
         $certificate = Certificate::query()->where('center_id', $course->center_id)
-            ->where('course_id', $course->id)->where('student_profile_id', $student->id)->first();
-        if ((! $exam->enabled || ! $exam->isPublished()) && ! $active) {
+            ->where('course_id', $course->id)->where('student_profile_id', $student->id)->orderByDesc('issued_at')->first();
+        if ((! $exam->enabled || ! $exam->isPublished() || ! $revision) && ! $active) {
             return ['status' => $passed ? 'passed' : 'unavailable', 'eligible' => false, 'reasons' => [],
                 'attempts_remaining' => $remaining, 'active_attempt' => null, 'latest_attempt' => $latest,
                 'certificate' => $certificate];
@@ -92,7 +95,7 @@ class LearningProgressionService
         $requirements = $this->courseCompletionRequirements($course, $student);
 
         return [
-            'status' => $passed ? 'passed' : ($active ? 'in_progress' : (! $requirements['eligible'] ? 'locked' : ($remaining === 0 ? 'attempts_exhausted' : 'available'))),
+            'status' => $active ? 'in_progress' : ($passed ? 'passed' : (! $revision ? 'unavailable' : (! $requirements['eligible'] ? 'locked' : ($remaining === 0 ? 'attempts_exhausted' : 'available')))),
             'eligible' => $requirements['eligible'],
             'reasons' => $requirements['reasons'],
             'attempts_remaining' => $remaining,

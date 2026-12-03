@@ -70,6 +70,7 @@ Route::get('/my-learning', StudentMyLearningController::class)
 
 Route::get('/public/certificates/{token}', [CourseFinalExamController::class, 'verify'])
     ->where('token', '[A-Fa-f0-9]{64}')
+    ->middleware('throttle:30,1')
     ->name('api.public.certificates.verify');
 
 /*
@@ -840,6 +841,8 @@ Route::prefix('platform-admin')
 
         Route::get('/centers/{center:slug}/courses/{course}/final-exam', [CourseFinalExamController::class, 'adminShow'])
             ->name('api.platform.centers.courses.final-exam.show');
+        Route::get('/centers/{center:slug}/courses/{course}/certificate-settings', [CourseFinalExamController::class, 'certificateSettings'])
+            ->name('api.platform.centers.courses.certificate-settings.show');
         Route::put('/centers/{center:slug}/courses/{course}/final-exam', [CourseFinalExamController::class, 'save'])
             ->middleware('csrf.api')->name('api.platform.centers.courses.final-exam.save');
         Route::post('/centers/{center:slug}/courses/{course}/final-exam/publish', [CourseFinalExamController::class, 'publish'])

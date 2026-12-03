@@ -23,7 +23,18 @@ export interface CourseFinalExam {
   total_points: number;
   result_settings: ExerciseResultSettingsPayload;
   published_at: string | null;
+  draft_version: number | null;
+  published_version: number | null;
+  has_draft: boolean;
+  course_title: string | null;
+  center_name: string | null;
+  center_logo_url: string | null;
   questions: CourseFinalExamQuestion[];
+}
+
+export interface CourseFinalExamWorkspaceData {
+  exam: CourseFinalExam | null;
+  course: { title: string; center_name: string; center_logo_url: string | null };
 }
 
 export interface CourseCertificateSettings {
@@ -46,7 +57,7 @@ function base(center: string, course: string, role: "admin" | "teacher"): string
   return `/api/centers/${encodeURIComponent(center)}/${prefix}${middle}/${encodeURIComponent(course)}`;
 }
 
-export async function getCourseFinalExam(center: string, course: string, role: "admin" | "teacher"): Promise<CourseFinalExam | null> {
+export async function getCourseFinalExam(center: string, course: string, role: "admin" | "teacher"): Promise<CourseFinalExamWorkspaceData> {
   return unwrap(await authFetch(`${base(center, course, role)}/final-exam`), "Could not load course final exam.");
 }
 
@@ -62,10 +73,22 @@ export async function unpublishCourseFinalExam(center: string, course: string, r
   return unwrap(await authFetch(`${base(center, course, role)}/final-exam/unpublish`, { method: "POST" }), "Could not unpublish course final exam.");
 }
 
-export async function getCourseCertificateSettings(center: string, course: string, role: "admin" | "teacher"): Promise<CourseCertificateSettings> {
-  return unwrap(await authFetch(`${base(center, course, role)}/certificate-settings`), "Could not load certificate settings.");
+export async function getCourseCertificateSettings(center: string, course: string): Promise<CourseCertificateSettings> {
+  return unwrap(await authFetch(`${base(center, course, "admin")}/certificate-settings`), "Could not load certificate settings.");
 }
 
-export async function saveCourseCertificateSettings(center: string, course: string, role: "admin" | "teacher", payload: CourseCertificateSettings): Promise<CourseCertificateSettings> {
-  return unwrap(await authFetch(`${base(center, course, role)}/certificate-settings`, { method: "PUT", body: JSON.stringify(payload) }), "Could not save certificate settings.");
+export async function saveCourseCertificateSettings(center: string, course: string, payload: CourseCertificateSettings): Promise<CourseCertificateSettings> {
+  return unwrap(await authFetch(`${base(center, course, "admin")}/certificate-settings`, { method: "PUT", body: JSON.stringify(payload) }), "Could not save certificate settings.");
+}
+
+export async function downloadCourseCertificate(url: string, filename: string): Promise<void> {
+  const response = await authFetch(url, { method: "GET" });
+  if (!response.ok) throw new Error("Could not download this certificate.");
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(objectUrl);
 }
