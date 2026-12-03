@@ -11,7 +11,7 @@ interface LessonMediaBlockProps {
   autoPreviewImages?: boolean;
   locale?: "en" | "fr";
   stepId?: number;
-  onStepViewed?: (stepId: number, event: "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched") => void;
+  onStepViewed?: (stepId: number, event: "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested") => void;
 }
 
 export default function LessonMediaBlock({ block, params, accessMode, autoPreviewImages, locale, stepId, onStepViewed }: LessonMediaBlockProps) {

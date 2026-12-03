@@ -239,14 +239,25 @@ export async function apiLogin(credentials: {
     body: JSON.stringify(credentials),
   });
 
-  const data = await response.json();
+  const data = await response.json().catch(() => null) as {
+    errors?: { email?: string[] };
+    message?: string;
+    user?: AuthUser;
+    email_verified?: boolean;
+  } | null;
 
   if (!response.ok) {
     const errorMsg =
       data?.errors?.email?.[0] ||
       data?.message ||
-      "Invalid login credentials.";
+      (response.status >= 500
+        ? `The server couldn't complete sign-in (HTTP ${response.status}). Please try again.`
+        : "Invalid login credentials.");
     throw new Error(errorMsg);
+  }
+
+  if (!data) {
+    throw new Error("The server returned an unexpected response. Please try again.");
   }
 
   return data as AuthResponse;

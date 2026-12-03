@@ -97,9 +97,7 @@ class StudentMyLearningController extends Controller
                 ->where('student_profile_id', $profile->id)
                 ->whereIn('lesson_id', $lessons->pluck('id'))
                 ->get();
-            $completed = $course->progression_mode === Course::PROGRESSION_SEQUENTIAL
-                ? collect($this->progression->lessonStates($course, $profile))->where('status', 'completed')->count()
-                : $progress->where('status', LessonProgress::STATUS_COMPLETED)->count();
+            $completed = collect($this->progression->lessonStates($course, $profile))->where('status', 'completed')->count();
             $lastAccessed = $progress->max('last_accessed_at');
             $assessments = ModuleAssessment::query()
                 ->where('center_id', $center->id)

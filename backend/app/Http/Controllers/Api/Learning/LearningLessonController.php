@@ -398,7 +398,7 @@ class LearningLessonController extends Controller
             ->whereKey((int) $stepParam)
             ->firstOrFail();
         $validated = $request->validate([
-            'event' => ['required', 'string', 'in:text_viewed,image_viewed,pdf_opened,resource_opened,video_watched'],
+            'event' => ['required', 'string', 'in:text_viewed,image_viewed,pdf_opened,resource_opened,video_watched,video_self_attested'],
         ]);
         $this->progression->completeViewedStep($course, $lesson, $step, $studentProfile, $validated['event']);
 

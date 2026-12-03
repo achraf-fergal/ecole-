@@ -6,6 +6,7 @@ use App\Models\Center;
 use App\Models\CenterUser;
 use App\Models\Cohort;
 use App\Models\Course;
+use App\Models\CourseFinalExamRevision;
 use App\Models\CourseModule;
 use App\Models\Enrollment;
 use App\Models\Exercise;
@@ -435,6 +436,298 @@ class LearningProgressionTest extends TestCase
         $assessment->update(['published_revision_id' => $newRevision->id]);
         $this->assertSame(1, ModuleAssessmentAttempt::query()->where('module_assessment_revision_id', $revision->id)->count());
         $this->withHeader('Authorization', "Bearer {$token}")->getJson("{$base}/lessons/{$nextLesson->id}")->assertStatus(409);
+    }
+
+    public function test_completed_free_and_sequential_courses_expose_final_exam_as_available_in_overview_and_status(): void
+    {
+        foreach (['free', 'sequential'] as $mode) {
+            [$center, $course, $student, $firstLesson, $secondLesson, $token] = $this->context($mode);
+            $this->createCourseFinalExam($center, $course);
+            $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+
+            $this->completeLessonSteps($center, $student, [$firstLesson, $secondLesson]);
+
+            $this->withHeader('Authorization', "Bearer {$token}")
+                ->getJson($base)
+                ->assertOk()
+                ->assertJsonPath('data.progress_summary.completion_percentage', 100)
+                ->assertJsonPath('data.final_exam.status', 'available')
+                ->assertJsonPath('data.continue_target.type', 'final_exam');
+
+            $this->withHeader('Authorization', "Bearer {$token}")
+                ->getJson("{$base}/final-exam")
+                ->assertOk()
+                ->assertJsonPath('data.status', 'available')
+                ->assertJsonPath('data.eligible', true);
+        }
+    }
+
+    public function test_incomplete_required_step_keeps_final_exam_locked_and_continue_target_not_completed(): void
+    {
+        [$center, $course, $student, $firstLesson, $secondLesson, $token] = $this->context('free');
+        $this->createCourseFinalExam($center, $course);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+
+        $this->completeLessonSteps($center, $student, [$firstLesson]);
+        LessonProgress::query()->create([
+            'center_id' => $center->id,
+            'student_profile_id' => $student->id,
+            'lesson_id' => $secondLesson->id,
+            'status' => LessonProgress::STATUS_COMPLETED,
+            'started_at' => now()->subMinutes(10),
+            'completed_at' => now()->subMinutes(5),
+            'last_accessed_at' => now()->subMinutes(5),
+        ]);
+        // Second lesson was published AFTER legacy LessonProgress, so it must not be reconciled.
+        $secondLesson->publishedRevision->update(['published_at' => now()]);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson($base)
+            ->assertOk()
+            ->assertJsonPath('data.progress_summary.completion_percentage', 50)
+            ->assertJsonPath('data.final_exam.status', 'locked')
+            ->assertJsonPath('data.continue_target.type', 'lesson')
+            ->assertJsonPath('data.continue_target.lesson_id', $secondLesson->id);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/final-exam")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'locked')
+            ->assertJsonPath('data.eligible', false);
+    }
+
+    public function test_legacy_completed_lesson_progress_reconciles_when_same_revision_and_blocks_republished_revision(): void
+    {
+        [$center, $course, $student, $firstLesson, $secondLesson, $token] = $this->context('free');
+        $this->createCourseFinalExam($center, $course);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+
+        foreach ([$firstLesson, $secondLesson] as $lesson) {
+            $lesson->publishedRevision->update(['published_at' => now()->subDays(2)]);
+            LessonRevisionStep::query()->where('lesson_id', $lesson->id)->update(['created_at' => now()->subDays(2)]);
+            LessonProgress::query()->create([
+                'center_id' => $center->id,
+                'student_profile_id' => $student->id,
+                'lesson_id' => $lesson->id,
+                'status' => LessonProgress::STATUS_COMPLETED,
+                'started_at' => now()->subDay(),
+                'completed_at' => now()->subDay(),
+                'last_accessed_at' => now()->subDay(),
+            ]);
+        }
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/final-exam")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'available')
+            ->assertJsonPath('data.eligible', true);
+
+        // Republish second lesson with a newly required step.
+        $newRevision = LessonRevision::query()->create([
+            'center_id' => $center->id, 'lesson_id' => $secondLesson->id, 'version_number' => 2,
+            'status' => LessonRevision::STATUS_PUBLISHED, 'title' => $secondLesson->title,
+            'content_locale' => 'en', 'published_at' => now(),
+        ]);
+        $newBlock = LessonBlock::query()->create([
+            'center_id' => $center->id, 'lesson_id' => $secondLesson->id, 'lesson_revision_id' => $newRevision->id,
+            'block_type' => LessonBlock::TYPE_TEXT, 'sort_order' => 0,
+            'content_json' => ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'Updated']]]]],
+        ]);
+        $secondLesson->forceFill(['published_revision_id' => $newRevision->id])->save();
+        $newStep = LessonRevisionStep::query()->create([
+            'center_id' => $center->id, 'course_id' => $course->id, 'lesson_id' => $secondLesson->id,
+            'lesson_revision_id' => $newRevision->id, 'lesson_block_id' => $newBlock->id,
+            'step_type' => 'text', 'node_index' => 0, 'sort_order' => 0, 'is_required' => true,
+        ]);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/final-exam")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'locked')
+            ->assertJsonPath('data.reasons.0', "Lesson {$secondLesson->title} was updated after your previous completion; complete the required learning steps.");
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$secondLesson->id}/steps/{$newStep->id}/complete", ['event' => 'text_viewed'])
+            ->assertOk();
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/final-exam")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'available');
+    }
+
+    public function test_module_assessment_current_revision_is_required_before_final_exam(): void
+    {
+        [$center, $course, $student, $firstLesson, $secondLesson, $token] = $this->context('free');
+        $module = $firstLesson->courseModule;
+        $this->createCourseFinalExam($center, $course);
+        $this->completeLessonSteps($center, $student, [$firstLesson, $secondLesson]);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+
+        $assessment = ModuleAssessment::query()->create([
+            'center_id' => $center->id, 'course_id' => $course->id, 'course_module_id' => $module->id, 'status' => 'published',
+        ]);
+        $rev1 = ModuleAssessmentRevision::query()->create([
+            'center_id' => $center->id, 'module_assessment_id' => $assessment->id, 'course_id' => $course->id,
+            'course_module_id' => $module->id, 'version_number' => 1, 'status' => 'published', 'title' => 'Module exam v1',
+            'total_points' => 1, 'passing_score' => 60, 'published_at' => now(),
+        ]);
+        $assessment->update(['published_revision_id' => $rev1->id]);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson($base)
+            ->assertOk()
+            ->assertJsonPath('data.final_exam.status', 'locked')
+            ->assertJsonPath('data.continue_target.type', 'assessment');
+
+        ModuleAssessmentAttempt::query()->create([
+            'center_id' => $center->id, 'course_id' => $course->id, 'course_module_id' => $module->id,
+            'module_assessment_id' => $assessment->id, 'module_assessment_revision_id' => $rev1->id,
+            'student_profile_id' => $student->id, 'attempt_number' => 1, 'status' => 'graded', 'score' => 1, 'max_score' => 1,
+            'percentage' => 100, 'passing_score_snapshot' => 60, 'questions_snapshot' => [], 'passed' => true, 'started_at' => now(), 'submitted_at' => now(), 'graded_at' => now(),
+        ]);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/final-exam")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'available');
+
+        $rev2 = ModuleAssessmentRevision::query()->create([
+            'center_id' => $center->id, 'module_assessment_id' => $assessment->id, 'course_id' => $course->id,
+            'course_module_id' => $module->id, 'version_number' => 2, 'status' => 'published', 'title' => 'Module exam v2',
+            'total_points' => 1, 'passing_score' => 60, 'published_at' => now(),
+        ]);
+        $assessment->update(['published_revision_id' => $rev2->id]);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/final-exam")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'locked');
+    }
+
+    public function test_disabled_or_unpublished_final_exam_is_unavailable_and_enabled_published_is_available(): void
+    {
+        [$center, $course, $student, $firstLesson, $secondLesson, $token] = $this->context('free');
+        $exam = $this->createCourseFinalExam($center, $course, enabled: false, published: true);
+        $this->completeLessonSteps($center, $student, [$firstLesson, $secondLesson]);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/final-exam")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'unavailable')
+            ->assertJsonPath('data.reason_code', 'disabled');
+
+        $exam->update(['enabled' => true, 'status' => Exercise::STATUS_DRAFT]);
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/final-exam")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'unavailable')
+            ->assertJsonPath('data.reason_code', 'unpublished');
+
+        $exam->update(['enabled' => true, 'status' => Exercise::STATUS_PUBLISHED]);
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/final-exam")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'available');
+    }
+
+    public function test_student_cannot_bypass_video_tracking_with_forged_video_watched_event_for_unsupported_provider(): void
+    {
+        [$center, $course, $student, $lesson, , $token] = $this->context('free');
+        $driveAsset = LessonAsset::factory()->forLesson($lesson)->create([
+            'asset_type' => LessonAsset::TYPE_VIDEO,
+            'video_provider' => LessonAsset::VIDEO_PROVIDER_GOOGLE_DRIVE,
+            'provider_asset_id' => '1AbCDefGhIjKlMnOpQrStUvWxYz',
+        ]);
+        $driveBlock = LessonBlock::query()->create([
+            'center_id' => $center->id, 'lesson_id' => $lesson->id, 'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_MEDIA, 'sort_order' => 1, 'lesson_asset_id' => $driveAsset->id,
+        ]);
+        $driveStep = LessonRevisionStep::query()->create([
+            'center_id' => $center->id, 'course_id' => $course->id, 'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id, 'lesson_block_id' => $driveBlock->id,
+            'step_type' => 'media', 'node_index' => null, 'sort_order' => 3, 'is_required' => true,
+        ]);
+
+        $youtubeAsset = LessonAsset::factory()->forLesson($lesson)->create([
+            'asset_type' => LessonAsset::TYPE_VIDEO,
+            'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+            'provider_asset_id' => 'dQw4w9WgXcQ',
+        ]);
+        $youtubeBlock = LessonBlock::query()->create([
+            'center_id' => $center->id, 'lesson_id' => $lesson->id, 'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_MEDIA, 'sort_order' => 2, 'lesson_asset_id' => $youtubeAsset->id,
+        ]);
+        $youtubeStep = LessonRevisionStep::query()->create([
+            'center_id' => $center->id, 'course_id' => $course->id, 'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id, 'lesson_block_id' => $youtubeBlock->id,
+            'step_type' => 'media', 'node_index' => null, 'sort_order' => 4, 'is_required' => true,
+        ]);
+
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$driveStep->id}/complete", ['event' => 'video_watched'])
+            ->assertUnprocessable();
+        $this->assertDatabaseMissing('lesson_step_progresses', ['lesson_revision_step_id' => $driveStep->id]);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$driveStep->id}/complete", ['event' => 'video_self_attested'])
+            ->assertOk();
+        $this->assertDatabaseHas('lesson_step_progresses', [
+            'student_profile_id' => $student->id,
+            'lesson_revision_step_id' => $driveStep->id,
+            'completion_source' => 'video_self_attested',
+        ]);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$youtubeStep->id}/complete", ['event' => 'video_self_attested'])
+            ->assertUnprocessable();
+    }
+
+    private function completeLessonSteps(Center $center, StudentProfile $student, array $lessons): void
+    {
+        foreach ($lessons as $lesson) {
+            foreach (LessonRevisionStep::query()->where('lesson_id', $lesson->id)->where('lesson_revision_id', $lesson->published_revision_id)->get() as $step) {
+                LessonStepProgress::query()->create([
+                    'center_id' => $center->id, 'student_profile_id' => $student->id, 'lesson_id' => $lesson->id,
+                    'lesson_revision_id' => $step->lesson_revision_id, 'lesson_revision_step_id' => $step->id,
+                    'status' => 'completed', 'completion_source' => 'text_viewed', 'started_at' => now(),
+                    'last_accessed_at' => now(), 'completed_at' => now(),
+                ]);
+            }
+        }
+    }
+
+    private function createCourseFinalExam(Center $center, Course $course, bool $enabled = true, bool $published = true): Exercise
+    {
+        $exam = Exercise::query()->create([
+            'center_id' => $center->id,
+            'course_final_exam_course_id' => $course->id,
+            'assessment_type' => Exercise::TYPE_COURSE_FINAL,
+            'title' => 'Final Exam',
+            'passing_score' => 60,
+            'total_points' => 1,
+            'enabled' => $enabled,
+            'status' => $published ? Exercise::STATUS_PUBLISHED : Exercise::STATUS_DRAFT,
+            'published_at' => $published ? now() : null,
+        ]);
+        $revision = CourseFinalExamRevision::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'exercise_id' => $exam->id,
+            'version_number' => 1,
+            'title' => 'Final Exam',
+            'total_points' => 1,
+            'passing_score' => 60,
+            'questions_snapshot' => [],
+            'result_settings' => [],
+            'published_at' => $published ? now() : null,
+        ]);
+        $exam->forceFill(['published_final_exam_revision_id' => $revision->id])->save();
+
+        return $exam->fresh();
     }
 
     private function context(string $progressionMode = 'sequential'): array

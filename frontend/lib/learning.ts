@@ -182,7 +182,8 @@ export interface LearningModuleAssessmentSummary {
 }
 
 export interface LearningFinalExamSummary {
-  status: "locked" | "available" | "in_progress" | "passed" | "attempts_exhausted";
+  status: "unavailable" | "locked" | "available" | "in_progress" | "passed" | "attempts_exhausted";
+  reason_code?: "not_configured" | "disabled" | "unpublished" | null;
   title: string;
   revision_id: number | null;
   attempts_remaining: number | null;
@@ -192,7 +193,7 @@ export interface LearningFinalExamSummary {
 export interface LearningOverview {
   access_mode: LearningAccessMode;
   progress_available: boolean;
-  continue_target: { type: "lesson"; lesson_id: number } | { type: "assessment"; module_id: number } | { type: "final_exam" } | { type: "completed" } | null;
+  continue_target: { type: "lesson"; lesson_id: number } | { type: "assessment"; module_id: number } | { type: "final_exam" } | { type: "final_exam_locked"; reasons: string[] } | { type: "completed" } | null;
   final_exam?: LearningFinalExamSummary | null;
   course: LearningCourseSummary;
   progress_summary: LearningProgressSummary;
@@ -324,6 +325,7 @@ export interface CourseFinalExamStatus {
     }>;
   } | null;
   status: "unavailable" | "locked" | "available" | "in_progress" | "passed" | "attempts_exhausted";
+  reason_code?: "not_configured" | "disabled" | "unpublished" | null;
   eligible: boolean;
   reasons: string[];
   attempts_remaining: number | null;
@@ -947,10 +949,12 @@ export async function updateLessonProgress(
   );
 }
 
+export type LearningStepViewEvent = "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested";
+
 export async function completeLearningStep(
   params: LearningRouteParams,
   stepId: number,
-  event: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched"
+  event: LearningStepViewEvent
 ): Promise<{ step_id: number; status: "completed" }> {
   if (!Number.isSafeInteger(stepId) || stepId <= 0) throw new Error("Invalid learning step ID.");
   return requestLearningData<{ step_id: number; status: "completed" }>(`${buildLessonPath(params)}/steps/${stepId}/complete`, {

@@ -52,7 +52,7 @@ function StepVisibilitySentinel({ stepId, onViewed }: { stepId: number; onViewed
       dwellTimer = window.setTimeout(() => {
         firedRef.current = true;
         onViewedRef.current(stepId);
-      }, 300);
+      }, 900);
     };
     const clearDwell = () => {
       if (dwellTimer !== null) window.clearTimeout(dwellTimer);
@@ -61,12 +61,12 @@ function StepVisibilitySentinel({ stepId, onViewed }: { stepId: number; onViewed
 
     const observer = typeof IntersectionObserver === "function"
       ? new IntersectionObserver((entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) {
+          if (entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.75)) {
             completeAfterDwell();
           } else {
             clearDwell();
           }
-        }, { threshold: 0 })
+        }, { threshold: [0, 0.75, 1] })
       : null;
 
     observer?.observe(sentinel);

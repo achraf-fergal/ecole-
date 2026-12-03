@@ -547,7 +547,7 @@ class CourseFinalExamTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->getJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/certificates")
             ->assertOk()->assertJsonPath('data.0.certificate_number', $certificate->certificate_number)
-            ->assertJsonPath('data.0.exam_revision', 1)->assertJsonPath('data.0.download_url', url("/api/centers/{$center->id}/certificates/{$certificate->id}/download"))
+            ->assertJsonPath('data.0.exam_revision', 1)->assertJsonPath('data.0.download_url', "/api/centers/{$center->id}/certificates/{$certificate->id}/download")
             ->assertJsonMissing(['verification_token' => $certificate->verification_token]);
         $this->assertDatabaseHas('certificates', [
             'id' => $certificate->id, 'center_id' => $center->id, 'course_id' => $course->id,

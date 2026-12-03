@@ -12,6 +12,7 @@ interface LessonVideoPlayerProps {
   posterUrl?: string | null;
   locale?: "en" | "fr";
   onWatched?: () => void;
+  onSelfAttested?: () => void;
 }
 
 interface PlaybackTracker {
@@ -100,7 +101,7 @@ function isTrustedEmbedUrl(access: VideoAccess): boolean {
     && /^\/file\/d\/[A-Za-z0-9_-]{10,200}\/preview$/.test(url.pathname);
 }
 
-export default function LessonVideoPlayer({ access, title, caption, posterUrl, locale = "en", onWatched }: LessonVideoPlayerProps) {
+export default function LessonVideoPlayer({ access, title, caption, posterUrl, locale = "en", onWatched, onSelfAttested }: LessonVideoPlayerProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [trackingUnavailable, setTrackingUnavailable] = useState(false);
@@ -232,31 +233,22 @@ export default function LessonVideoPlayer({ access, title, caption, posterUrl, l
       {trackingUnavailable && access.provider !== "google_drive" && (
         <div role="status" className="mt-3 flex flex-wrap items-center gap-3 text-xs text-amber-800">
           <span>
-            Playback progress could not be verified automatically.
+            Playback progress could not be verified automatically. This video step will remain incomplete until playback tracking succeeds.
             <button type="button" onClick={() => { setTrackingUnavailable(false); setRetryCount((count) => count + 1); }} className="ml-1 font-semibold underline">Retry tracking</button>
           </span>
-          {onWatched && !markedWatched && (
-            <button
-              type="button"
-              onClick={() => { setMarkedWatched(true); trackerRef.current.completed = true; onWatchedRef.current?.(); }}
-              className="rounded-lg bg-[#092443] px-3 py-1.5 font-bold text-white transition hover:bg-[#123b64]"
-            >
-              Mark video as watched
-            </button>
-          )}
         </div>
       )}
       {access.provider === "youtube" && <p className="mt-3 text-xs leading-5 text-slate-500">Playback progress is tracked through YouTube’s IFrame API. Some videos cannot be embedded because of the owner’s settings or YouTube restrictions.{openUrl && <> <a href={openUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Open on YouTube</a>.</>}</p>}
       {access.provider === "google_drive" && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs leading-5 text-slate-500">
           <span>Google Drive playback does not expose automatic watched progress.</span>
-          {onWatched && !markedWatched && (
+          {onSelfAttested && !markedWatched && (
             <button
               type="button"
-              onClick={() => { setMarkedWatched(true); trackerRef.current.completed = true; onWatchedRef.current?.(); }}
+              onClick={() => { setMarkedWatched(true); trackerRef.current.completed = true; onSelfAttested(); }}
               className="rounded-lg bg-[#092443] px-3 py-1.5 font-bold text-white transition hover:bg-[#123b64]"
             >
-              Mark video as watched
+              Confirm I watched this video (self-attested)
             </button>
           )}
         </div>

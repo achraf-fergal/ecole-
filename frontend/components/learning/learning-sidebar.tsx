@@ -411,6 +411,15 @@ export default function LearningSidebar({
                     </p>
                   </div>
                 </div>
+              ) : finalExam.status === "unavailable" ? (
+                <div aria-disabled="true" className="flex items-start gap-2.5 rounded-xl bg-slate-50 p-2.5 opacity-75">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-500">Final exam · Unavailable</p>
+                    <p className="mt-0.5 line-clamp-2 text-[10px] text-slate-400">
+                      {finalExam.reasons[0] ?? "No final exam is currently available."}
+                    </p>
+                  </div>
+                </div>
               ) : (
                 <Link
                   href={finalExamHref}

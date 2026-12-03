@@ -171,7 +171,7 @@ class CourseFinalExamController extends Controller
                     ])->values(),
                 ])->values(),
             ] : null,
-            'status' => $state['status'], 'eligible' => $state['eligible'], 'reasons' => $state['reasons'],
+            'status' => $state['status'], 'reason_code' => $state['reason_code'] ?? null, 'eligible' => $state['eligible'], 'reasons' => $state['reasons'],
             'attempts_remaining' => $state['attempts_remaining'],
             'published_revision_id' => $exam?->published_final_exam_revision_id,
             'active_attempt' => $state['active_attempt'] ? $this->attempts->formatAttemptPayload($state['active_attempt']) : null,
@@ -392,7 +392,7 @@ class CourseFinalExamController extends Controller
             'status' => $certificate->status,
             'revoked_at' => $certificate->revoked_at?->toIso8601String(),
             'download_url' => $certificate->status === Certificate::STATUS_ISSUED
-                ? route('api.centers.certificates.download', ['center' => $certificate->center_id, 'certificate' => $certificate->id])
+                ? route('api.centers.certificates.download', ['center' => $certificate->center_id, 'certificate' => $certificate->id], false)
                 : null,
         ];
     }
@@ -536,7 +536,7 @@ class CourseFinalExamController extends Controller
             'status' => $certificate->status, 'certificate_number' => $certificate->certificate_number,
             'issued_at' => $certificate->issued_at->toDateString(),
             'verification_url' => $this->certificatePdf->verificationUrl($certificate),
-            'download_url' => route('api.centers.certificates.download', ['center' => $certificate->center_id, 'certificate' => $certificate->id]),
+            'download_url' => route('api.centers.certificates.download', ['center' => $certificate->center_id, 'certificate' => $certificate->id], false),
         ];
     }
 }

@@ -186,7 +186,7 @@ export default function LearningPageClient({
   const [progressError, setProgressError] = useState("");
   const [failedViewEvent, setFailedViewEvent] = useState<{
     stepId: number;
-    event: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched";
+    event: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested";
   } | null>(null);
   const completedViewEvents = useRef(new Set<number>());
   const pendingViewEvents = useRef(new Set<number>());
@@ -282,7 +282,7 @@ export default function LearningPageClient({
 
   const recordStepView = useCallback(async (
     stepId: number,
-    event: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched"
+    event: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested"
   ) => {
     if (overview?.access_mode !== "student" || lessonData?.access_mode !== "student") return;
     if (completedViewEvents.current.has(stepId) || pendingViewEvents.current.has(stepId)) return;
@@ -735,12 +735,10 @@ export default function LearningPageClient({
               </div>
             )}
 
-            {isStudent && !isCompleted && activeIncompleteStep && activeStepEvent && (
+            {isStudent && !isCompleted && activeIncompleteStep && activeStepEvent && activeStepEvent !== "video_watched" && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
                 <p className="text-xs font-medium text-slate-600">
-                  {activeStepEvent === "video_watched"
-                    ? "Finished watching this video? Mark it as completed to continue."
-                    : "Finished this step? Mark it as completed to continue."}
+                  Finished this step? Mark it as completed to continue.
                 </p>
                 <button
                   type="button"
@@ -829,6 +827,15 @@ export default function LearningPageClient({
                       </p>
                       <p className="mt-1 text-xs text-slate-400">
                         {overview.final_exam.reasons[0] ?? "Complete all required lessons and module assessments to unlock."}
+                      </p>
+                    </div>
+                  ) : overview.final_exam.status === "unavailable" ? (
+                    <div className="rounded-2xl border border-dashed border-slate-200 p-4 text-right">
+                      <p className="text-xs font-bold text-slate-600">
+                        Course final exam unavailable
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {overview.final_exam.reasons[0] ?? "No final exam is currently available."}
                       </p>
                     </div>
                   ) : (

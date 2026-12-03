@@ -100,7 +100,7 @@ export default function ModuleAssessmentPageClient({ centerSlug, courseSlug, mod
     ? { href: `${courseBase}/lessons/${continueTarget.lesson_id}`, label: "Continue to next lesson →" }
     : continueTarget?.type === "assessment" && continueTarget.module_id !== moduleId
       ? { href: `${courseBase}/modules/${continueTarget.module_id}/assessment`, label: "Next module assessment →" }
-      : continueTarget?.type === "final_exam" || (finalExam && finalExam.status !== "locked")
+      : continueTarget?.type === "final_exam" || (finalExam && finalExam.status !== "locked" && finalExam.status !== "unavailable")
         ? {
             href: `${courseBase}/final-exam`,
             label: finalExam?.status === "in_progress"
