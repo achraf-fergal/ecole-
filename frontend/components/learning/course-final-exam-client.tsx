@@ -13,6 +13,10 @@ import { answersFromAttempt, attemptAnswerPayload, getQuestionCompletionStatus, 
 import { ExerciseAttemptRunner } from "./exercise-attempt-runner";
 import { DebouncedAutosave, type AutosaveState } from "./course-final-exam-autosave.mjs";
 import { submissionRecoveryState } from "./course-final-exam-submission-recovery.mjs";
+import {
+  selectCurrentRevisionResult,
+  activeAttemptRevisionNotice,
+} from "./course-final-exam-view-state.mjs";
 import type { QuestionResponseValue } from "./question-response-renderer";
 
 type AutosavePayload = { attemptId: number; answers: SaveAttemptAnswerPayload[] };
@@ -210,8 +214,21 @@ export default function CourseFinalExamClient({ centerSlug, courseSlug, locale =
     })),
   } : currentExercise;
   const answeredCount = activeAttempt ? activeAttempt.questions.filter((question) => getQuestionCompletionStatus(question, answers[question.id]) === "answered").length : 0;
-  const currentRevisionLatest = history.find((item) => item.course_final_exam_revision_id === state?.published_revision_id);
-  const resultAttempt = attempt?.status === "graded" ? attempt : currentRevisionLatest ?? null;
+  const resultAttempt = selectCurrentRevisionResult({
+    localAttempt: attempt,
+    history,
+    publishedRevisionId: state?.published_revision_id ?? null,
+    published: state?.availability.published ?? false,
+  });
+  const activeAttemptNotice = activeAttemptRevisionNotice({
+    activeAttempt,
+    availability: state?.availability ?? {
+      enabled: false,
+      published: false,
+      published_revision_number: null,
+    },
+    publishedRevisionId: state?.published_revision_id ?? null,
+  });
   const autosaveMessage = autosaveState === "saving" ? tr("Saving answers…", "Enregistrement des réponses…")
     : autosaveState === "saved" ? tr("Saved.", "Enregistrées.")
       : autosaveState === "unsaved" ? tr("Unsaved changes", "Modifications non enregistrées") : null;
@@ -222,7 +239,80 @@ export default function CourseFinalExamClient({ centerSlug, courseSlug, locale =
   return <main className="mx-auto min-h-screen max-w-5xl px-4 py-7 sm:px-6">
     <Link href={`/learn/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}`} className="text-sm font-bold text-teal-800">{tr("← Back to course", "← Retour au cours")}</Link>
     <div className="mt-4 flex flex-wrap gap-2 text-xs font-bold"><span className="rounded-full bg-slate-100 px-3 py-1">{tr("Availability", "Disponibilité")}: {state.availability.enabled ? tr("Enabled", "Activé") : tr("Disabled", "Désactivé")}</span><span className="rounded-full bg-slate-100 px-3 py-1">{state.availability.published ? tr("Published", "Publié") : tr("Unpublished", "Dépublié")}{state.availability.published_revision_number ? ` · v${state.availability.published_revision_number}` : ""}</span></div>
-    {activeAttempt && <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm"><span>{tr("Active attempt", "Tentative en cours")} #{activeAttempt.attempt_number} · v{activeAttempt.exam_revision?.version_number ?? "—"}</span><button type="button" onClick={() => runnerSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} className="rounded-lg bg-teal-800 px-3 py-2 text-xs font-bold text-white">{tr("Resume attempt", "Reprendre la tentative")}</button></div>}
+    {activeAttempt && (
+      <div className="mt-3 rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="font-semibold text-teal-900">
+            {tr("Overall attempt", "Tentative globale")} #{activeAttempt.attempt_number}
+            {" · "}
+            {tr("Version", "Version")} {activeAttempt.exam_revision?.version_number ?? "—"}
+          </span>
+
+          <button
+            type="button"
+            onClick={() =>
+              runnerSectionRef.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+              })
+            }
+            className="rounded-lg bg-teal-800 px-3 py-2 text-xs font-bold text-white"
+          >
+            {tr("Resume attempt", "Reprendre la tentative")}
+          </button>
+        </div>
+      </div>
+    )}
+
+    {activeAttemptNotice === "newer_revision" && (
+      <div
+        role="status"
+        className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900"
+      >
+        <p className="font-bold">
+          {tr(
+            "A newer exam version has been published.",
+            "Une nouvelle version de l'examen a été publiée."
+          )}
+        </p>
+
+        <p className="mt-1 leading-6">
+          {tr(
+            "Your current attempt remains attached to its original version. Finish this attempt before starting the new version.",
+            "Votre tentative actuelle reste liée à sa version d'origine. Terminez cette tentative avant de commencer la nouvelle version."
+          )}
+        </p>
+
+        <p className="mt-2 text-xs font-semibold">
+          {tr(
+            "Currently published version",
+            "Version actuellement publiée"
+          )}
+          : v{state.availability.published_revision_number ?? "—"}
+        </p>
+      </div>
+    )}
+
+    {activeAttemptNotice === "unavailable" && (
+      <div
+        role="status"
+        className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+      >
+        <p className="font-bold">
+          {tr(
+            "The exam is unavailable for new attempts.",
+            "L'examen n'est pas disponible pour de nouvelles tentatives."
+          )}
+        </p>
+
+        <p className="mt-1 leading-6">
+          {tr(
+            "You can still complete the attempt you already started using its original exam version.",
+            "Vous pouvez toujours terminer la tentative déjà commencée en utilisant sa version originale."
+          )}
+        </p>
+      </div>
+    )}
     {state.exam && <header className="my-5 rounded-2xl border border-slate-200 bg-white p-5 sm:p-7"><p className="text-xs font-extrabold uppercase tracking-widest text-teal-800">{tr("Course Final Exam", "Examen final du cours")} · v{state.exam.version_number}</p><h1 className="mt-1 text-2xl font-black text-[#102b4c]">{state.exam.title}</h1>{state.exam.instructions && <p className="mt-2 text-sm leading-6 text-slate-600">{state.exam.instructions}</p>}<p className="mt-3 text-xs text-slate-500">{state.exam.questions.length} {tr("questions", "questions")} · {state.exam.total_points} {tr("points", "points")} · {tr("Passing score", "Score de réussite")} {state.exam.passing_score}%{state.attempts_remaining !== null ? ` · ${state.attempts_remaining} ${tr("attempts remaining", "tentatives restantes")}` : ""}</p></header>}
     {error && <div role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</div>}
     {downloadError && <div role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{downloadError}</div>}
@@ -231,12 +321,23 @@ export default function CourseFinalExamClient({ centerSlug, courseSlug, locale =
 
     {activeAttempt && runnerExercise && <section ref={runnerSectionRef} className="mb-5"><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-semibold text-teal-800">{tr("Attempt", "Tentative")} #{activeAttempt.attempt_number} · {tr("Version", "Version")} {activeAttempt.exam_revision?.version_number ?? tr("Historical", "Historique")} · {activeAttempt.exam_revision?.title ?? tr("Historical version", "Version historique")}</span><span aria-live="polite" className="text-xs text-slate-600">{isSubmitting ? tr("Submitting…", "Soumission…") : autosaveMessage}</span></div>{saveError && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"><span>{tr("Unable to save — Retry", "Impossible d'enregistrer — Réessayer")}: {saveError}</span><button type="button" disabled={isSubmitting} onClick={() => void retrySave()} className="rounded border border-rose-300 px-3 py-1.5 font-bold">{tr("Retry", "Réessayer")}</button></div>}<ExerciseAttemptRunner mode="attempt" exercise={runnerExercise} activeAttempt={activeAttempt} currentQuestionIndex={questionIndex} answeredCount={answeredCount} selectedAnswers={answers} isSaving={autosaveState === "saving"} isSubmitting={isSubmitting} actionError={error || null} saveSuccessMessage={autosaveState === "saved" ? tr("Answers saved.", "Réponses enregistrées.") : null} saveError={saveError || null} navigateToQuestion={setQuestionIndex} handleStudentResponseChange={handleResponse} handleSaveAnswers={manualSave} handleSubmitAttempt={submit} /></section>}
 
-    {resultAttempt && <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-5"><h2 className="text-lg font-black text-[#102b4c]">{tr("Current version result", "Résultat de la version actuelle")} · {resultAttempt.exam_revision?.title ?? ""}</h2><div className="mt-3 flex flex-wrap gap-4 text-sm text-slate-700">{resultAttempt.result_visibility?.show_score && resultAttempt.score !== null && <span>{tr("Score", "Score")}: {resultAttempt.score} / {resultAttempt.max_score}</span>}{resultAttempt.result_visibility?.show_percentage && resultAttempt.percentage !== null && <span>{resultAttempt.percentage}%</span>}{resultAttempt.result_visibility?.show_pass_fail && resultAttempt.passed !== null && <span>{resultAttempt.passed ? tr("Passed", "Réussi") : tr("Not passed", "Non réussi")}</span>}</div></section>}
+    {resultAttempt && (
+      <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-5">
+        <h2 className="text-lg font-black text-[#102b4c]">
+          {tr("Current version result", "Résultat de la version actuelle")}
+          {" · "}
+          {resultAttempt.exam_revision?.title ?? ""}
+          {" · v"}
+          {resultAttempt.exam_revision?.version_number ?? "—"}
+        </h2>
+        <div className="mt-3 flex flex-wrap gap-4 text-sm text-slate-700">{resultAttempt.result_visibility?.show_score && resultAttempt.score !== null && <span>{tr("Score", "Score")}: {resultAttempt.score} / {resultAttempt.max_score}</span>}{resultAttempt.result_visibility?.show_percentage && resultAttempt.percentage !== null && <span>{resultAttempt.percentage}%</span>}{resultAttempt.result_visibility?.show_pass_fail && resultAttempt.passed !== null && <span>{resultAttempt.passed ? tr("Passed", "Réussi") : tr("Not passed", "Non réussi")}</span>}</div>
+      </section>
+    )}
 
     {state.certificate && <section className="mb-5 rounded-2xl border border-teal-200 bg-white p-5"><h2 className="font-black text-[#102b4c]">{tr("Certificate", "Certificat")} · {state.certificate.certificate_number}</h2><p className="mt-1 text-sm text-slate-700">{state.certificate.status === "issued" ? tr("Issued", "Délivré") : tr("Revoked", "Révoqué")} · {state.certificate.issued_at}</p>{state.certificate.status === "issued" && <button type="button" onClick={() => { setDownloadError(""); void downloadCourseCertificate(state.certificate!.download_url, `${state.certificate!.certificate_number}.pdf`).catch((cause: unknown) => setDownloadError(cause instanceof Error ? cause.message : tr("Could not download the certificate.", "Impossible de télécharger le certificat."))); }} className="mt-3 rounded-lg bg-[#0e8988] px-4 py-2.5 text-sm font-bold text-white">{tr("Download Certificate", "Télécharger le certificat")}</button>}</section>}
 
     {state.status === "unavailable" && !state.exam && !activeAttempt && history.length === 0 && <p className="mb-5 rounded-xl border bg-white p-5 text-sm text-slate-700">{tr("The final exam is not currently available.", "L'examen final n'est pas disponible actuellement.")}</p>}
 
-    <section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="text-lg font-black text-[#102b4c]">{tr("Attempt History", "Historique des tentatives")}</h2>{history.length === 0 ? <p className="mt-2 text-sm text-slate-600">{tr("No completed attempts yet.", "Aucune tentative terminée.")}</p> : <ol className="mt-3 divide-y divide-slate-100">{history.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><div><p className="font-bold text-slate-800">{tr("Attempt", "Tentative")} #{item.attempt_number} · {item.exam_revision?.title ?? tr("Historical version", "Version historique")} {item.exam_revision && <span className="font-normal text-slate-500">v{item.exam_revision.version_number}</span>}</p><p className="mt-1 text-xs text-slate-500">{item.submitted_at ? new Date(item.submitted_at).toLocaleString(french ? "fr-FR" : "en-US") : tr("Not submitted", "Non soumise")}</p></div><div className="flex flex-wrap gap-3 text-xs text-slate-700">{item.result_visibility?.show_score && item.score !== null && <span>{item.score} / {item.max_score}</span>}{item.result_visibility?.show_percentage && item.percentage !== null && <span>{item.percentage}%</span>}{item.result_visibility?.show_pass_fail && item.passed !== null && <span className={item.passed ? "font-bold text-emerald-700" : "font-bold text-amber-800"}>{item.passed ? tr("Passed", "Réussi") : tr("Not passed", "Non réussi")}</span>}</div></li>)}</ol>}</section>
+    <section className="rounded-2xl border border-slate-200 bg-white p-5"><h2 className="text-lg font-black text-[#102b4c]">{tr("Attempt History", "Historique des tentatives")}</h2>{history.length === 0 ? <p className="mt-2 text-sm text-slate-600">{tr("No completed attempts yet.", "Aucune tentative terminée.")}</p> : <ol className="mt-3 divide-y divide-slate-100">{history.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"><div><p className="font-bold text-slate-800">{tr("Overall attempt", "Tentative globale")} #{item.attempt_number} · {item.exam_revision?.title ?? tr("Historical version", "Version historique")} {item.exam_revision && <span className="font-normal text-slate-500">v{item.exam_revision.version_number}</span>}</p><p className="mt-1 text-xs text-slate-500">{item.submitted_at ? new Date(item.submitted_at).toLocaleString(french ? "fr-FR" : "en-US") : tr("Not submitted", "Non soumise")}</p></div><div className="flex flex-wrap gap-3 text-xs text-slate-700">{item.result_visibility?.show_score && item.score !== null && <span>{item.score} / {item.max_score}</span>}{item.result_visibility?.show_percentage && item.percentage !== null && <span>{item.percentage}%</span>}{item.result_visibility?.show_pass_fail && item.passed !== null && <span className={item.passed ? "font-bold text-emerald-700" : "font-bold text-amber-800"}>{item.passed ? tr("Passed", "Réussi") : tr("Not passed", "Non réussi")}</span>}</div></li>)}</ol>}</section>
   </main>;
 }

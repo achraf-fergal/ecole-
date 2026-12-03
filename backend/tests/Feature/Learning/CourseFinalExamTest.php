@@ -474,6 +474,28 @@ class CourseFinalExamTest extends TestCase
         $this->assertSame(1, Certificate::query()->where('final_exam_attempt_id', $attempt->id)->count());
     }
 
+    public function test_final_exam_history_returns_empty_when_course_has_no_final_exam(): void
+    {
+        [$center, $course, , $student] = $this->context();
+
+        $studentToken = $this->tokenFor($student);
+
+        $learnBase = "/api/centers/{$center->slug}/courses/{$course->slug}/learn/final-exam";
+
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->getJson($learnBase)
+            ->assertOk()
+            ->assertJsonPath('data.status', 'unavailable')
+            ->assertJsonPath('data.exam', null);
+
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->getJson("{$learnBase}/attempts/history")
+            ->assertOk()
+            ->assertExactJson([
+                'data' => [],
+            ]);
+    }
+
     private function context(): array
     {
         $center = Center::factory()->create();

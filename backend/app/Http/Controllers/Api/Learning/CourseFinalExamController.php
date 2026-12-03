@@ -237,13 +237,35 @@ class CourseFinalExamController extends Controller
     public function history(Request $request): JsonResponse
     {
         [$center, $course, $student] = $this->studentContext($request);
-        $exam = $this->findExam($center, $course);
-        abort_unless($exam instanceof Exercise, 404, 'Final exam not found.');
-        $history = ExerciseAttempt::query()->where('center_id', $center->id)->where('exercise_id', $exam->id)
-            ->where('student_profile_id', $student->id)->whereIn('status', [ExerciseAttempt::STATUS_SUBMITTED, ExerciseAttempt::STATUS_GRADED])
-            ->with('answers')->orderByDesc('attempt_number')->limit(50)->get();
 
-        return response()->json(['data' => $history->map(fn (ExerciseAttempt $item): array => $this->attempts->formatAttemptPayload($item))->values()]);
+        $exam = $this->findExam($center, $course);
+
+        // A course without a configured final exam has no exam history.
+        // Keep the student route valid and return an empty collection.
+        if (! ($exam instanceof Exercise)) {
+            return response()->json([
+                'data' => [],
+            ]);
+        }
+
+        $history = ExerciseAttempt::query()
+            ->where('center_id', $center->id)
+            ->where('exercise_id', $exam->id)
+            ->where('student_profile_id', $student->id)
+            ->whereIn('status', [
+                ExerciseAttempt::STATUS_SUBMITTED,
+                ExerciseAttempt::STATUS_GRADED,
+            ])
+            ->with('answers')
+            ->orderByDesc('attempt_number')
+            ->limit(50)
+            ->get();
+
+        return response()->json([
+            'data' => $history
+                ->map(fn (ExerciseAttempt $item): array => $this->attempts->formatAttemptPayload($item))
+                ->values(),
+        ]);
     }
 
     public function verify(string $token): JsonResponse
@@ -391,8 +413,11 @@ class CourseFinalExamController extends Controller
 
     private function findExam(Center $center, Course $course): ?Exercise
     {
-        return Exercise::query()->where('center_id', $center->id)->where('course_final_exam_course_id', $course->id)
-            ->where('assessment_type', Exercise::TYPE_COURSE_FINAL)->with('questions.options')->first();
+        return Exercise::query()
+            ->where('center_id', $center->id)
+            ->where('course_final_exam_course_id', $course->id)
+            ->where('assessment_type', Exercise::TYPE_COURSE_FINAL)
+            ->first();
     }
 
     private function activeAttempt(Center $center, StudentProfile $student, Exercise $exam): ExerciseAttempt

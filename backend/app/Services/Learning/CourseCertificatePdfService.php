@@ -75,7 +75,14 @@ class CourseCertificatePdfService
 
     private function generate(Certificate $certificate): string
     {
-        $verifyUrl = rtrim((string) config('app.frontend_url'), '/').'/certificates/verify/'.$certificate->verification_token;
+        $verificationLocale = $certificate->locale_snapshot === 'fr'
+            ? 'fr'
+            : 'en';
+
+        $verifyUrl = rtrim((string) config('app.frontend_url'), '/')
+            . '/certificates/verify/'
+            . $certificate->verification_token
+            . ($verificationLocale === 'fr' ? '?locale=fr' : '');
         $qrOptions = new QROptions([
             'outputType' => QROutputInterface::MARKUP_SVG,
             'outputBase64' => true,
