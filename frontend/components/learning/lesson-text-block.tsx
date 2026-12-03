@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   getLessonAssetAccess,
   type LearningRouteParams,
@@ -8,6 +8,7 @@ import {
   type TipTapDocument,
   type TipTapMark,
   type TipTapNode,
+  type LearningStepState,
 } from "@/lib/learning";
 import {
   imageWidthCss,
@@ -21,6 +22,8 @@ interface LessonTextBlockProps {
   block: LessonBlock;
   params?: LearningRouteParams;
   locale?: "en" | "fr";
+  steps?: LearningStepState[];
+  onStepViewed?: (stepId: number) => void;
 }
 
 interface RichTextContentProps {
@@ -29,6 +32,53 @@ interface RichTextContentProps {
   locale?: "en" | "fr";
   baseFontSize?: "sm" | "base";
   className?: string;
+  steps?: LearningStepState[];
+  onStepViewed?: (stepId: number) => void;
+}
+
+function StepVisibilitySentinel({ stepId, onViewed }: { stepId: number; onViewed: (stepId: number) => void }) {
+  const sentinelRef = useRef<HTMLSpanElement | null>(null);
+  const firedRef = useRef(false);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel || firedRef.current) return;
+
+    let dwellTimer: number | null = null;
+    const completeAfterDwell = () => {
+      if (firedRef.current || dwellTimer !== null) return;
+      dwellTimer = window.setTimeout(() => {
+        firedRef.current = true;
+        onViewed(stepId);
+      }, 900);
+    };
+    const clearDwell = () => {
+      if (dwellTimer !== null) window.clearTimeout(dwellTimer);
+      dwellTimer = null;
+    };
+
+    const observer = typeof IntersectionObserver === "function"
+      ? new IntersectionObserver((entries) => {
+          if (entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.75)) {
+            completeAfterDwell();
+          } else {
+            clearDwell();
+          }
+        }, { threshold: [0, 0.75, 1] })
+      : null;
+
+    observer?.observe(sentinel);
+    sentinel.addEventListener("focus", completeAfterDwell);
+    sentinel.addEventListener("blur", clearDwell);
+    return () => {
+      observer?.disconnect();
+      sentinel.removeEventListener("focus", completeAfterDwell);
+      sentinel.removeEventListener("blur", clearDwell);
+      clearDwell();
+    };
+  }, [onViewed, stepId]);
+
+  return <span ref={sentinelRef} tabIndex={0} aria-label="End of this text step" className="inline-block h-2 w-full outline-none focus-visible:ring-2 focus-visible:ring-[#0e8988]" />;
 }
 
 function lessonText(locale: "en" | "fr", text: string): string {
@@ -389,6 +439,8 @@ export function RichTextContent({
   locale = "en",
   baseFontSize = "sm",
   className,
+  steps,
+  onStepViewed,
 }: RichTextContentProps) {
   if (!content || !Array.isArray(content.content) || content.content.length === 0) {
     return null;
@@ -396,12 +448,23 @@ export function RichTextContent({
 
   return (
     <div dir="auto" className={`lesson-prose rich-text-content max-w-none ${className ?? ""}`}>
-      {content.content.map((node, i) => renderNode(node, i, params, locale, baseFontSize))}
+      {content.content.map((node, i) => {
+        const step = steps?.[i];
+        const isCurrentIncompleteStep = step && step.status !== "completed" && step.status !== "locked";
+        return (
+          <React.Fragment key={`step-node-${step?.id ?? i}`}>
+            {renderNode(node, i, params, locale, baseFontSize)}
+            {isCurrentIncompleteStep && onStepViewed && (
+              <StepVisibilitySentinel stepId={step.id} onViewed={onStepViewed} />
+            )}
+          </React.Fragment>
+        );
+      })}
     </div>
   );
 }
 
-export default function LessonTextBlock({ block, params, locale = "en" }: LessonTextBlockProps) {
+export default function LessonTextBlock({ block, params, locale = "en", steps, onStepViewed }: LessonTextBlockProps) {
   const content = block.content_json as TipTapDocument | null;
 
   if (!content || !Array.isArray(content.content) || content.content.length === 0) {
@@ -410,7 +473,7 @@ export default function LessonTextBlock({ block, params, locale = "en" }: Lesson
 
   return (
     <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-7">
-      <RichTextContent content={content} params={params} locale={locale} />
+      <RichTextContent content={content} params={params} locale={locale} steps={steps} onStepViewed={onStepViewed} />
     </article>
   );
 }

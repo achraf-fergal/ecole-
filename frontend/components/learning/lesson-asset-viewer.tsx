@@ -41,6 +41,8 @@ interface LessonAssetViewerProps {
   autoPreviewImages?: boolean;
   autoPreviewVideos?: boolean;
   locale?: "en" | "fr";
+  stepId?: number;
+  onStepViewed?: (stepId: number, event: "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched") => void;
 }
 
 const ASSET_VIEWER_FR: Record<string, string> = {
@@ -101,10 +103,17 @@ export default function LessonAssetViewer({
   autoPreviewImages = true,
   autoPreviewVideos = true,
   locale = "en",
+  stepId,
+  onStepViewed,
 }: LessonAssetViewerProps) {
   const t = (text: string) => assetViewerText(locale, text);
   const { centerSlug, courseSlug, lessonId } = params;
   const videoPreviewRef = useRef<HTMLDivElement | null>(null);
+  const imageRef = useRef<HTMLImageElement | null>(null);
+  const pdfRef = useRef<HTMLIFrameElement | null>(null);
+  const viewedEventRef = useRef(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const [pdfLoaded, setPdfLoaded] = useState(false);
   const [access, setAccess] = useState<LessonAssetAccess | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
@@ -119,6 +128,56 @@ export default function LessonAssetViewer({
     (isImage && autoPreviewImages) || (isVideo && autoPreviewVideos && isVideoNearViewport);
   const isPdf = asset.mime_type === "application/pdf";
   const isArchived = asset.status === "archived";
+
+  useEffect(() => {
+    if (!stepId || !onStepViewed || !imageLoaded || viewedEventRef.current) return;
+    const image = imageRef.current;
+    if (!image || typeof IntersectionObserver !== "function") return;
+    let dwellTimer: number | null = null;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.25)) {
+        if (dwellTimer === null) {
+          dwellTimer = window.setTimeout(() => {
+            viewedEventRef.current = true;
+            onStepViewed(stepId, "image_viewed");
+          }, 600);
+        }
+      } else if (dwellTimer !== null) {
+        window.clearTimeout(dwellTimer);
+        dwellTimer = null;
+      }
+    }, { threshold: [0, 0.25, 1] });
+    observer.observe(image);
+    return () => {
+      observer.disconnect();
+      if (dwellTimer !== null) window.clearTimeout(dwellTimer);
+    };
+  }, [imageLoaded, onStepViewed, stepId, access]);
+
+  useEffect(() => {
+    if (!stepId || !onStepViewed || !isPdf || !access || !pdfLoaded || viewedEventRef.current) return;
+    const frame = pdfRef.current;
+    if (!frame || typeof IntersectionObserver !== "function") return;
+    let dwellTimer: number | null = null;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) {
+        if (dwellTimer === null) {
+          dwellTimer = window.setTimeout(() => {
+            viewedEventRef.current = true;
+            onStepViewed(stepId, "pdf_opened");
+          }, 900);
+        }
+      } else if (dwellTimer !== null) {
+        window.clearTimeout(dwellTimer);
+        dwellTimer = null;
+      }
+    }, { threshold: [0, 0.5, 1] });
+    observer.observe(frame);
+    return () => {
+      observer.disconnect();
+      if (dwellTimer !== null) window.clearTimeout(dwellTimer);
+    };
+  }, [access, isPdf, onStepViewed, pdfLoaded, stepId]);
 
   const videoThumbnailFailed = Boolean(
     asset.video_thumbnail_url && failedVideoThumbnailUrl === asset.video_thumbnail_url
@@ -158,6 +217,9 @@ export default function LessonAssetViewer({
       .then((result) => {
         if (!cancelled) {
           setImageLoadFailed(false);
+          setImageLoaded(false);
+          setPdfLoaded(false);
+          viewedEventRef.current = false;
           setAccess(result);
         }
       })
@@ -193,6 +255,9 @@ export default function LessonAssetViewer({
       );
 
       setImageLoadFailed(false);
+      setImageLoaded(false);
+      setPdfLoaded(false);
+      viewedEventRef.current = false;
       setAccess(result);
     } catch (err: unknown) {
       if (
@@ -267,6 +332,8 @@ export default function LessonAssetViewer({
 
   function retryImage() {
     setImageLoadFailed(false);
+    setImageLoaded(false);
+    viewedEventRef.current = false;
     setAccess(null);
     setError("");
   }
@@ -297,10 +364,12 @@ export default function LessonAssetViewer({
         ) : isStoredAsset(access) && !imageLoadFailed ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
+            ref={imageRef}
             src={access.url}
             alt={access.alt_text || title}
             loading="lazy"
             decoding="async"
+            onLoad={() => setImageLoaded(true)}
             onError={() => setImageLoadFailed(true)}
             className="block h-auto w-full rounded-xl border border-slate-200"
           />
@@ -477,11 +546,13 @@ export default function LessonAssetViewer({
                   // The URL is short-lived and issued by the protected asset endpoint.
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
+                    ref={imageRef}
                     src={access.url}
                     alt={access.alt_text || title}
                     className="mx-auto max-h-[560px] w-full object-contain"
                     loading="lazy"
-                    onError={() => setImageLoadFailed(true)}
+                    onLoad={() => setImageLoaded(true)}
+                    onError={() => { setImageLoaded(false); setImageLoadFailed(true); }}
                   />
                 )}
               </div>
@@ -533,6 +604,12 @@ export default function LessonAssetViewer({
                     href={access.url}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() => {
+                      if (stepId && onStepViewed && !viewedEventRef.current) {
+                        viewedEventRef.current = true;
+                        onStepViewed(stepId, "pdf_opened");
+                      }
+                    }}
                     className="text-xs font-bold text-[#0e8988] hover:underline"
                   >
                     Open in new tab
@@ -540,10 +617,12 @@ export default function LessonAssetViewer({
                 </div>
 
                 <iframe
+                  ref={pdfRef}
                   src={access.url}
                   title={title}
                   className="h-[560px] w-full rounded-xl border border-slate-200 bg-slate-50"
                   loading="lazy"
+                  onLoad={() => setPdfLoaded(true)}
                 />
               </div>
             )}
@@ -560,6 +639,12 @@ export default function LessonAssetViewer({
                   href={access.url}
                   target="_blank"
                   rel="noopener noreferrer"
+                    onClick={() => {
+                      if (stepId && onStepViewed && !viewedEventRef.current) {
+                        viewedEventRef.current = true;
+                        onStepViewed(stepId, "resource_opened");
+                      }
+                    }}
                   className="text-xs font-extrabold text-[#0e8988] hover:underline"
                 >
                   Open resource →
@@ -575,6 +660,12 @@ export default function LessonAssetViewer({
                   caption={asset.caption}
                   posterUrl={asset.video_thumbnail_url}
                   locale={locale}
+                  onWatched={() => {
+                    if (stepId && onStepViewed && !viewedEventRef.current) {
+                      viewedEventRef.current = true;
+                      onStepViewed(stepId, "video_watched");
+                    }
+                  }}
                 />
                 <dl className="flex flex-wrap gap-x-8 gap-y-3 rounded-xl bg-slate-50 p-4 text-xs">
                   <div>
@@ -611,6 +702,12 @@ export default function LessonAssetViewer({
                 href={access.url}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => {
+                  if (stepId && onStepViewed && !viewedEventRef.current) {
+                    viewedEventRef.current = true;
+                    onStepViewed(stepId, "resource_opened");
+                  }
+                }}
                 className="text-sm font-bold text-[#0e8988] hover:underline"
               >
                 Open external learning resource →

@@ -3,12 +3,15 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { getLearningOverview, getTeacherCourseWorkspace, LearningApiError, type LearningAccessMode, type LearningOverview, type TeacherCourseWorkspace } from "@/lib/learning";
+import { getCourseFinalExamStatus, startCourseFinalExam, getLearningOverview, getTeacherCourseWorkspace, LearningApiError, type CourseFinalExamStatus, type LearningAccessMode, type LearningOverview, type TeacherCourseWorkspace } from "@/lib/learning";
 
 export default function LearningCourseOverviewClient({ centerSlug, courseSlug, accessMode }: { centerSlug: string; courseSlug: string; accessMode: Extract<LearningAccessMode, "student" | "teacher"> }) {
   const router = useRouter();
   const [overview, setOverview] = useState<LearningOverview | null>(null);
   const [workspace, setWorkspace] = useState<TeacherCourseWorkspace | null>(null);
+  const [finalExam, setFinalExam] = useState<CourseFinalExamStatus | null>(null);
+  const [startingFinalExam, setStartingFinalExam] = useState(false);
+  const [finalExamError, setFinalExamError] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const base = `/${accessMode === "teacher" ? "teacher" : "learn"}/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}`;
@@ -20,6 +23,9 @@ export default function LearningCourseOverviewClient({ centerSlug, courseSlug, a
         const data = await getLearningOverview(centerSlug, courseSlug, undefined, accessMode);
         if (!alive) return;
         setOverview(data);
+        if (accessMode === "student") {
+          setFinalExam(await getCourseFinalExamStatus({ centerSlug, courseSlug }).catch(() => null));
+        }
         if (accessMode === "teacher") {
           const teacherWorkspace = await getTeacherCourseWorkspace(centerSlug, courseSlug).catch(() => null);
           if (alive) setWorkspace(teacherWorkspace);
@@ -52,6 +58,14 @@ export default function LearningCourseOverviewClient({ centerSlug, courseSlug, a
       ? `${base}/modules/${target.module_id}/assessment`
       : null;
   const firstReviewLesson = overview.modules.flatMap((module) => module.lessons)[0];
+  const openFinalExam = async () => {
+    setStartingFinalExam(true); setFinalExamError("");
+    try {
+      await startCourseFinalExam({ centerSlug, courseSlug });
+      router.push(`${base}/final-exam`);
+    } catch (cause) { setFinalExamError(cause instanceof Error ? cause.message : "Could not start the final exam."); }
+    finally { setStartingFinalExam(false); }
+  };
 
   return <main className="mx-auto min-h-screen max-w-6xl px-4 py-8 sm:px-6">
     <nav className="mb-5 flex flex-wrap gap-4 text-sm font-bold">
@@ -68,9 +82,26 @@ export default function LearningCourseOverviewClient({ centerSlug, courseSlug, a
         <p className="mt-3 text-xs text-slate-500">{[course.language, course.level, course.study_format, workspace?.course.enrollment_mode.replaceAll("_", " ")].filter(Boolean).join(" · ")}</p>
         {isTeacher ? <div className="mt-5 flex flex-wrap gap-2"><span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold">Published course</span><span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold">{workspace?.course.assigned_cohort_count ?? 0} assigned cohorts</span></div> : overview.progress_available && <div className="mt-5 max-w-xl"><div className="flex justify-between text-xs font-bold"><span>Lesson progress</span><span>{overview.progress_summary.completion_percentage}%</span></div><div className="mt-2 h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-teal-600" style={{ width: `${overview.progress_summary.completion_percentage}%` }} /></div><p className="mt-2 text-xs text-slate-500">{overview.progress_summary.completed_lessons} of {overview.progress_summary.total_lessons} lessons complete</p></div>}
         {isTeacher && <p className="mt-4 text-sm text-slate-600">Published lesson content is available for inspection. Student progress and attempts are not shown.</p>}
+        {isTeacher && <Link href={`${base}/final-exam`} className="mt-4 inline-flex rounded-lg border border-teal-300 px-4 py-2.5 text-sm font-bold text-teal-900">Manage course final exam</Link>}
         {!isTeacher && targetHref && <Link href={targetHref} className="mt-5 inline-flex min-h-11 items-center rounded-lg bg-[#092443] px-5 py-3 text-sm font-bold text-white">{target?.type === "assessment" ? "Continue to final assessment" : "Continue Learning"}</Link>}
         {!isTeacher && target?.type === "completed" && <div className="mt-5"><p className="text-sm font-bold text-emerald-800">All lessons and published final assessments are complete.</p>{firstReviewLesson && <Link href={`${base}/lessons/${firstReviewLesson.id}`} className="mt-3 inline-flex rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-[#102b4c]">Review a lesson</Link>}</div>}
         {!isTeacher && !target && <p className="mt-5 text-sm font-semibold text-amber-800">No further action is available. Check any exhausted assessment with your Teacher.</p>}
+        {!isTeacher && finalExam && finalExam.status !== "unavailable" && <section className="mt-5 rounded-2xl border border-teal-200 bg-white p-5 shadow-sm">
+          <p className="text-xs font-extrabold uppercase tracking-widest text-teal-800">Course Final Exam</p>
+          <h2 className="mt-1 text-xl font-black text-[#102b4c]">{finalExam.exam?.title ?? "Final Exam"}</h2>
+          {finalExam.status === "locked" && <p className="mt-2 text-sm text-amber-800">Locked · {finalExam.reasons[0] ?? "Complete required course work first."}</p>}
+          {finalExam.status === "available" && <p className="mt-2 text-sm text-slate-600">Available · {finalExam.attempts_remaining === null ? "Unlimited attempts" : `${finalExam.attempts_remaining} attempts remaining`}</p>}
+          {finalExam.status === "in_progress" && <p className="mt-2 text-sm text-teal-800">An attempt is in progress.</p>}
+          {finalExam.status === "attempts_exhausted" && <p className="mt-2 text-sm text-amber-800">No attempts remain.</p>}
+          {finalExam.status === "passed" && <p className="mt-2 text-sm font-bold text-emerald-800">Final exam passed.</p>}
+          {finalExam.latest_attempt?.result_visibility?.show_score && finalExam.latest_attempt.score !== null && <p className="mt-1 text-xs text-slate-600">Latest score: {finalExam.latest_attempt.score} / {finalExam.latest_attempt.max_score}</p>}
+          {finalExamError && <p role="alert" className="mt-2 text-sm text-rose-700">{finalExamError}</p>}
+          <div className="mt-4 flex flex-wrap gap-2">
+            {finalExam.status === "available" && <button type="button" disabled={startingFinalExam} onClick={() => void openFinalExam()} className="rounded-lg bg-[#092443] px-4 py-2.5 text-sm font-bold text-white">{startingFinalExam ? "Starting…" : "Start Final Exam"}</button>}
+            {finalExam.status === "in_progress" && <Link href={`${base}/final-exam`} className="rounded-lg bg-[#092443] px-4 py-2.5 text-sm font-bold text-white">Resume Exam</Link>}
+            {finalExam.status === "passed" && finalExam.certificate?.status === "issued" && <a href={finalExam.certificate.download_url} className="rounded-lg bg-[#0e8988] px-4 py-2.5 text-sm font-bold text-white">Download Certificate</a>}
+          </div>
+        </section>}
       </div>
     </header>
 

@@ -303,6 +303,29 @@ export interface ModuleAssessmentAnswerPayload {
   text_answer?: string | null;
   blank_answers?: Record<string, string>;
 }
+
+export interface CourseFinalExamStatus {
+  exam: {
+    id: number; title: string; instructions: string | null; total_points: number; passing_score: number;
+    max_attempts: number | null;
+    questions: Array<{
+      id: number; question_type: QuestionType; prompt: string; points: number;
+      options: Array<{ id: number; option_text: string; sort_order: number }>;
+    }>;
+  } | null;
+  status: "unavailable" | "locked" | "available" | "in_progress" | "passed" | "attempts_exhausted";
+  eligible: boolean;
+  reasons: string[];
+  attempts_remaining: number | null;
+  active_attempt: ExerciseAttemptData | null;
+  latest_attempt: ExerciseAttemptData | null;
+  certificate: { status: "issued" | "revoked"; certificate_number: string; issued_at: string; verification_url: string; download_url: string } | null;
+}
+
+export interface CourseFinalExamSubmission {
+  attempt: ExerciseAttemptData;
+  certificate: CourseFinalExamStatus["certificate"];
+}
 /*
 |--------------------------------------------------------------------------
 | Lesson Content
@@ -477,7 +500,6 @@ export interface LearningLessonData {
 
 export interface UpdateLessonProgressPayload {
   last_position_seconds?: number;
-  completed?: boolean;
 }
 
 export interface LessonProgressResponse {
@@ -881,7 +903,7 @@ export async function getLearningLesson(
 */
 
 /**
- * Save video position or explicitly complete a lesson.
+ * Save video playback position.
  */
 export async function updateLessonProgress(
   params: LearningRouteParams,
@@ -897,17 +919,7 @@ export async function updateLessonProgress(
     throw new Error("Invalid lesson playback position.");
   }
 
-  if (
-    payload.completed !== undefined &&
-    typeof payload.completed !== "boolean"
-  ) {
-    throw new Error("Invalid lesson completion value.");
-  }
-
-  if (
-    payload.last_position_seconds === undefined &&
-    payload.completed === undefined
-  ) {
+  if (payload.last_position_seconds === undefined) {
     throw new Error("No lesson progress data provided.");
   }
 
@@ -924,12 +936,13 @@ export async function updateLessonProgress(
 
 export async function completeLearningStep(
   params: LearningRouteParams,
-  stepId: number
+  stepId: number,
+  event: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched"
 ): Promise<{ step_id: number; status: "completed" }> {
   if (!Number.isSafeInteger(stepId) || stepId <= 0) throw new Error("Invalid learning step ID.");
   return requestLearningData<{ step_id: number; status: "completed" }>(`${buildLessonPath(params)}/steps/${stepId}/complete`, {
     method: "POST",
-    body: JSON.stringify({}),
+    body: JSON.stringify({ event }),
   });
 }
 
@@ -1219,6 +1232,26 @@ export async function getExerciseAttemptHistory(
 function moduleAssessmentPath(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, moduleId: number): string {
   if (!Number.isSafeInteger(moduleId) || moduleId <= 0) throw new Error("Invalid module ID.");
   return `${buildLearningBasePath(params.centerSlug, params.courseSlug)}/modules/${moduleId}/assessment`;
+}
+
+function courseFinalExamPath(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">): string {
+  return `${buildLearningBasePath(params.centerSlug, params.courseSlug)}/final-exam`;
+}
+
+export async function getCourseFinalExamStatus(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">): Promise<CourseFinalExamStatus> {
+  return requestLearningData(courseFinalExamPath(params), { method: "GET" });
+}
+
+export async function startCourseFinalExam(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">): Promise<ExerciseAttemptData> {
+  return requestLearningData(`${courseFinalExamPath(params)}/attempts`, { method: "POST" });
+}
+
+export async function saveCourseFinalExamAnswers(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, answers: SaveAttemptAnswerPayload[]): Promise<ExerciseAttemptData> {
+  return requestLearningData(`${courseFinalExamPath(params)}/attempts/current`, { method: "PATCH", body: JSON.stringify({ answers }) });
+}
+
+export async function submitCourseFinalExam(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, answers: SaveAttemptAnswerPayload[]): Promise<CourseFinalExamSubmission> {
+  return requestLearningData(`${courseFinalExamPath(params)}/attempts/current/submit`, { method: "POST", body: JSON.stringify({ answers }) });
 }
 
 export async function getModuleAssessment(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, moduleId: number): Promise<{ assessment: ModuleAssessmentData; progression: { status: string } }> {

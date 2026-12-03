@@ -191,28 +191,30 @@ class LearningLessonController extends Controller
         }
 
         $stepStates = collect();
-        if (! $isAdminPreview && $studentProfile instanceof StudentProfile && $this->progression->isSequential($course)) {
+        if (! $isAdminPreview && $studentProfile instanceof StudentProfile) {
             $stepStates = $this->progression->stepStates($course, $lesson, $studentProfile);
-            abort_if($stepStates->isEmpty(), 409, 'Published lesson steps are unavailable.');
-            $visibleByBlock = $this->progression->visibleSteps($course, $lesson, $studentProfile)
-                ->groupBy('lesson_block_id');
+            if ($this->progression->isSequential($course)) {
+                abort_if($stepStates->isEmpty(), 409, 'Published lesson steps are unavailable.');
+                $visibleByBlock = $this->progression->visibleSteps($course, $lesson, $studentProfile)
+                    ->groupBy('lesson_block_id');
 
-            $blocks = $blocks->filter(function (LessonBlock $block) use ($visibleByBlock): bool {
-                return $visibleByBlock->has($block->id);
-            })->map(function (LessonBlock $block) use ($visibleByBlock): LessonBlock {
-                $steps = $visibleByBlock->get($block->id, collect());
-                if ($block->isText()) {
-                    $document = $block->content_json;
-                    $nodes = is_array($document) && is_array($document['content'] ?? null) ? $document['content'] : [];
-                    $allowedIndexes = $steps->pluck('node_index')->filter(fn ($index) => $index !== null)->all();
-                    $document['content'] = array_values(array_intersect_key($nodes, array_flip($allowedIndexes)));
-                    $block->setAttribute('content_json', $document);
-                }
+                $blocks = $blocks->filter(function (LessonBlock $block) use ($visibleByBlock): bool {
+                    return $visibleByBlock->has($block->id);
+                })->map(function (LessonBlock $block) use ($visibleByBlock): LessonBlock {
+                    $steps = $visibleByBlock->get($block->id, collect());
+                    if ($block->isText()) {
+                        $document = $block->content_json;
+                        $nodes = is_array($document) && is_array($document['content'] ?? null) ? $document['content'] : [];
+                        $allowedIndexes = $steps->pluck('node_index')->filter(fn ($index) => $index !== null)->all();
+                        $document['content'] = array_values(array_intersect_key($nodes, array_flip($allowedIndexes)));
+                        $block->setAttribute('content_json', $document);
+                    }
 
-                return $block;
-            })->values();
-            $this->progression->touchAvailableSteps($course, $lesson, $studentProfile);
-            $stepStates = $this->progression->stepStates($course, $lesson, $studentProfile);
+                    return $block;
+                })->values();
+                $this->progression->touchAvailableSteps($course, $lesson, $studentProfile);
+                $stepStates = $this->progression->stepStates($course, $lesson, $studentProfile);
+            }
         }
 
         // Administrative previews remain compatible with legacy lessons.
@@ -323,16 +325,10 @@ class LearningLessonController extends Controller
                 'min:0',
                 'max:4294967295',
             ],
-            'completed' => [
-                'sometimes',
-                'boolean',
-            ],
+            'completed' => ['prohibited'],
         ]);
 
         $now = now();
-
-        $completedRequested = ! $this->progression->isSequential($course)
-            && (bool) ($validated['completed'] ?? false);
 
         $progressValues = [
             'center_id' => $center->id,
@@ -357,15 +353,7 @@ class LearningLessonController extends Controller
             $updateColumns[] = 'last_position_seconds';
         }
 
-        DB::transaction(function () use (
-            $progressValues,
-            $updateColumns,
-            $center,
-            $studentProfile,
-            $lesson,
-            $completedRequested,
-            $now
-        ): void {
+        DB::transaction(function () use ($progressValues, $updateColumns): void {
             // The unique database constraint protects simultaneous first writes.
             DB::table('lesson_progresses')->upsert(
                 [$progressValues],
@@ -377,19 +365,6 @@ class LearningLessonController extends Controller
                 $updateColumns
             );
 
-            // Preserve the original completion timestamp.
-            if ($completedRequested) {
-                DB::table('lesson_progresses')
-                    ->where('center_id', $center->id)
-                    ->where('student_profile_id', $studentProfile->id)
-                    ->where('lesson_id', $lesson->id)
-                    ->whereNull('completed_at')
-                    ->update([
-                        'status' => LessonProgress::STATUS_COMPLETED,
-                        'completed_at' => $now,
-                        'updated_at' => $now,
-                    ]);
-            }
         });
 
         $progress = LessonProgress::query()
@@ -422,7 +397,10 @@ class LearningLessonController extends Controller
             ->where('lesson_revision_id', $lesson->published_revision_id)
             ->whereKey((int) $stepParam)
             ->firstOrFail();
-        $this->progression->completeManualStep($course, $lesson, $step, $studentProfile);
+        $validated = $request->validate([
+            'event' => ['required', 'string', 'in:text_viewed,image_viewed,pdf_opened,resource_opened,video_watched'],
+        ]);
+        $this->progression->completeViewedStep($course, $lesson, $step, $studentProfile, $validated['event']);
 
         return response()->json(['data' => ['step_id' => $step->id, 'status' => 'completed']]);
     }

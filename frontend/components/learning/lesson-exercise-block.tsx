@@ -74,6 +74,7 @@ export default function LessonExerciseBlock({
   const [saveSuccessMessage, setSaveSuccessMessage] = useState<string | null>(
     null
   );
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Attempt history state
   const [historyData, setHistoryData] = useState<PaginatedExerciseAttempts | null>(null);
@@ -229,6 +230,7 @@ export default function LessonExerciseBlock({
     latestAnswersRef.current = updated;
     setSelectedAnswers(updated);
     setSaveSuccessMessage(null);
+    setSaveError(null);
   };
 
   const handleSelectTextAnswer = (questionId: number, value: string) => {
@@ -308,6 +310,7 @@ export default function LessonExerciseBlock({
     if (!quiet) {
       setActionError(null);
       setSaveSuccessMessage(null);
+      setSaveError(null);
     }
 
     let wasSaved = false;
@@ -322,8 +325,10 @@ export default function LessonExerciseBlock({
       autoSaveRetryRef.current = null;
       wasSaved = true;
       setActionError(null);
+      setSaveError(null);
       setSaveSuccessMessage("Progress saved successfully.");
     } catch (err: unknown) {
+      setSaveError(err instanceof LearningApiError ? err.message : "Failed to save progress.");
       if (err instanceof LearningApiError) {
         setActionError(err.message);
       } else {
@@ -352,6 +357,7 @@ export default function LessonExerciseBlock({
         wasSaved
         && latestSignature !== lastSavedSignatureRef.current
         && activeAttempt.status === "in_progress"
+        && !submitInFlightRef.current
       ) {
         autoSaveTimerRef.current = window.setTimeout(() => {
           void saveHandlerRef.current(true);
@@ -393,9 +399,8 @@ export default function LessonExerciseBlock({
 
   const handleSubmitAttempt = async () => {
     if (!params || !exerciseId || !activeAttempt) return;
-    if (submitInFlightRef.current || isSubmitting || isSaving) return;
+    if (submitInFlightRef.current || isSubmitting) return;
 
-    if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
     const incompleteCount = activeAttempt.questions.filter((question) =>
       getQuestionCompletionStatus(question, selectedAnswers[question.id]) !== "answered"
     ).length;
@@ -411,22 +416,32 @@ export default function LessonExerciseBlock({
       return;
     }
 
+    if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
     setIsSubmitting(true);
     submitInFlightRef.current = true;
     setActionError(null);
     setSaveSuccessMessage(null);
 
     try {
+      while (saveInFlightRef.current) {
+        await new Promise((resolve) => window.setTimeout(resolve, 25));
+      }
       const answersPayload = attemptAnswerPayload(activeAttempt.questions, latestAnswersRef.current);
 
-      await submitExerciseAttempt(
+      const gradedAttempt = await submitExerciseAttempt(
         params,
         exerciseId,
         activeAttempt.id,
         answersPayload
       );
-      setActiveAttempt(null);
       setHistoryData(null);
+      setAttemptState((current) => current ? {
+        ...current,
+        active_attempt: null,
+        latest_completed_attempt: gradedAttempt,
+        exercise: { ...current.exercise, has_active_attempt: false },
+      } : current);
+      setActiveAttempt(null);
       // Reload attempt state to display graded result and updated attempt counts
       const state = await getExerciseCurrentAttempt(params, exerciseId);
       setAttemptState(state);
@@ -795,6 +810,7 @@ export default function LessonExerciseBlock({
         isSubmitting={isSubmitting}
         actionError={actionError}
         saveSuccessMessage={saveSuccessMessage}
+        saveError={saveError}
         navigateToQuestion={navigateToQuestion}
         handleStudentResponseChange={handleStudentResponseChange}
         handleSaveAnswers={handleSaveAnswers}

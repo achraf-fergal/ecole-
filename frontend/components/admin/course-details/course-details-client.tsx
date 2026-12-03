@@ -94,6 +94,9 @@ const COURSE_DETAILS_FR: Record<string, string> = {
   "Return to learning centers": "Retour aux centres de formation",
   Courses: "Cours",
   "Course details unavailable": "Détails du cours indisponibles",
+  "Final Exam & Certificate": "Examen final et certificat",
+  "Configure the course-level final exam and optional certificate.": "Configurez l'examen final du cours et le certificat facultatif.",
+  "Manage Final Exam": "Gérer l'examen final",
   "This course may have been removed.": "Ce cours a peut-être été supprimé.",
   "Back to courses": "Retour aux cours",
   "No course description has been added.": "Aucune description n'a été ajoutée.",
@@ -1186,6 +1189,16 @@ export default function CourseDetailsClient({
                       {tabLabel}
                     </button>
                   ))}
+                </div>
+
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-100 bg-teal-50 p-4">
+                  <div>
+                    <h3 className="text-sm font-black text-[#102b4c]">{t("Final Exam & Certificate")}</h3>
+                    <p className="mt-1 text-xs text-slate-600">{t("Configure the course-level final exam and optional certificate.")}</p>
+                  </div>
+                  <Link href={`/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/final-exam${uiLocale === "fr" ? "?locale=fr" : ""}`} className="rounded-lg bg-[#0e8988] px-4 py-2.5 text-xs font-bold text-white">
+                    {t("Manage Final Exam")}
+                  </Link>
                 </div>
 
                 <form onSubmit={(event) => void handleSave(event)} className="space-y-5">

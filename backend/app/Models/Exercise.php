@@ -18,6 +18,10 @@ class Exercise extends Model
 
     public const STATUS_ARCHIVED = 'archived';
 
+    public const TYPE_LESSON = 'lesson_exercise';
+
+    public const TYPE_COURSE_FINAL = 'course_final_exam';
+
     public const RELEASE_TIMING_IMMEDIATELY = 'immediately';
 
     public const RELEASE_TIMING_AFTER_FINAL_ATTEMPT = 'after_final_attempt';
@@ -30,6 +34,9 @@ class Exercise extends Model
     protected $fillable = [
         'center_id',
         'lesson_id',
+        'assessment_type',
+        'course_final_exam_course_id',
+        'enabled',
         'title',
         'instructions',
         'max_attempts',
@@ -52,6 +59,7 @@ class Exercise extends Model
             'result_settings' => 'array',
             'sort_order' => 'integer',
             'published_at' => 'datetime',
+            'enabled' => 'boolean',
         ];
     }
 
@@ -88,6 +96,18 @@ class Exercise extends Model
     public function lesson(): BelongsTo
     {
         return $this->belongsTo(Lesson::class);
+    }
+
+    public function course(): BelongsTo
+    {
+        return $this->belongsTo(Course::class, 'course_final_exam_course_id');
+    }
+
+    public function isCourseFinalExam(): bool
+    {
+        return $this->assessment_type === self::TYPE_COURSE_FINAL
+            && $this->lesson_id === null
+            && $this->course_final_exam_course_id !== null;
     }
 
     /**

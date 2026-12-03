@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -23,14 +24,12 @@ import LearningPageSkeleton from "./learning-page-skeleton";
 import {
   getLearningLesson,
   getLearningOverview,
-  updateLessonProgress,
   completeLearningStep,
   LearningApiError,
   type LearningLessonData,
   type LearningOverview,
   type LearningRouteParams,
   type LearningAccessMode,
-  type UpdateLessonProgressPayload,
 } from "@/lib/learning";
 
 interface LearningPageClientProps {
@@ -153,8 +152,6 @@ export default function LearningPageClient({
     ? ({
         "Student Preview Simulation": "Simulation de l'aperçu élève",
         "Draft Version": "Version brouillon",
-        "Mark this step complete": "Terminer cette étape",
-        "Mark this media step complete": "Terminer cette étape média",
         "Published Version": "Version publiée",
         "Legacy Lesson": "Leçon héritée",
       }[text] ?? text)
@@ -186,11 +183,13 @@ export default function LearningPageClient({
   const [pageError, setPageError] =
     useState<PageError | null>(null);
 
-  const [isSavingProgress, setIsSavingProgress] =
-    useState(false);
-
   const [progressError, setProgressError] = useState("");
-  const [progressMessage, setProgressMessage] = useState("");
+  const [failedViewEvent, setFailedViewEvent] = useState<{
+    stepId: number;
+    event: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched";
+  } | null>(null);
+  const completedViewEvents = useRef(new Set<number>());
+  const pendingViewEvents = useRef(new Set<number>());
 
   const loadLearningPage = useCallback(
     async (signal?: AbortSignal) => {
@@ -272,89 +271,45 @@ export default function LearningPageClient({
     };
   }, [loadLearningPage]);
 
-  /**
-   * Apply a server-confirmed progress update to both views.
-   */
-  const saveProgress = useCallback(
-    async (
-      payload: UpdateLessonProgressPayload
-    ): Promise<boolean> => {
-      // Only the backend-confirmed student mode may mutate personal progress.
-      if (
-        overview?.access_mode !== "student" ||
-        lessonData?.access_mode !== "student"
-      ) {
-        return false;
+  const refreshProgressData = useCallback(async () => {
+    const [overviewResult, lessonResult] = await Promise.all([
+      getLearningOverview(centerSlug, courseSlug, undefined, accessMode),
+      getLearningLesson(routeParams, undefined, accessMode),
+    ]);
+    setOverview(overviewResult);
+    setLessonData(lessonResult);
+  }, [accessMode, centerSlug, courseSlug, routeParams]);
+
+  const recordStepView = useCallback(async (
+    stepId: number,
+    event: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched"
+  ) => {
+    if (overview?.access_mode !== "student" || lessonData?.access_mode !== "student") return;
+    if (completedViewEvents.current.has(stepId) || pendingViewEvents.current.has(stepId)) return;
+    pendingViewEvents.current.add(stepId);
+    setProgressError("");
+    try {
+      await completeLearningStep(routeParams, stepId, event);
+      completedViewEvents.current.add(stepId);
+      setFailedViewEvent(null);
+    } catch (error: unknown) {
+      setFailedViewEvent({ stepId, event });
+      if (error instanceof LearningApiError && error.status === 401) {
+        router.replace(`/login?redirect=${encodeURIComponent(currentPath)}`);
+      } else {
+        setProgressError(error instanceof Error ? error.message : "Unable to update learning progress.");
       }
-
-      if (isSavingProgress) return false;
-
-      setIsSavingProgress(true);
-      setProgressError("");
-      setProgressMessage("");
-
-      try {
-        const result = await updateLessonProgress(
-          routeParams,
-          payload
-        );
-
-        setLessonData((current) => {
-          if (!current) return current;
-
-          return {
-            ...current,
-            progress: {
-              ...current.progress,
-              status: result.status,
-              last_position_seconds:
-                result.last_position_seconds,
-              started_at: result.started_at,
-              completed_at: result.completed_at,
-              last_accessed_at: result.last_accessed_at,
-            },
-          };
-        });
-
-        await loadLearningPage();
-
-        if (payload.completed) {
-          setProgressMessage("Lesson completed successfully.");
-        }
-
-        return true;
-      } catch (error: unknown) {
-        if (
-          error instanceof LearningApiError &&
-          error.status === 401
-        ) {
-          router.replace(
-            `/login?redirect=${encodeURIComponent(currentPath)}`
-          );
-          return false;
-        }
-
-        setProgressError(
-          error instanceof Error
-            ? error.message
-            : "Unable to save lesson progress."
-        );
-
-        return false;
-      } finally {
-        setIsSavingProgress(false);
-      }
-    },
-    [
-      routeParams,
-      currentPath,
-      router,
-      isSavingProgress,
-      overview?.access_mode,
-      lessonData?.access_mode,
-      loadLearningPage,
-    ]
-  );
+      pendingViewEvents.current.delete(stepId);
+      return;
+    }
+    try {
+      await refreshProgressData();
+    } catch (error: unknown) {
+      setProgressError(error instanceof Error ? error.message : "Unable to refresh learning progress.");
+    } finally {
+      pendingViewEvents.current.delete(stepId);
+    }
+  }, [currentPath, lessonData?.access_mode, overview?.access_mode, refreshProgressData, routeParams, router]);
 
   if (isLoading) {
     return <LearningPageSkeleton />;
@@ -595,17 +550,24 @@ export default function LearningPageClient({
                           block={block}
                           params={routeParams}
                           locale={locale}
+                          steps={block.steps}
+                          onStepViewed={(stepId) => void recordStepView(stepId, "text_viewed")}
                         />
                       );
                     case "media":
-                      return (
-                        <LessonMediaBlock
-                          key={`block-${block.id}`}
-                          block={block}
-                          params={routeParams}
-                          accessMode={overview.access_mode}
-                        />
-                      );
+                      {
+                        const activeMediaStep = block.steps?.find((step) => step.status !== "completed" && step.status !== "locked");
+                        return (
+                          <LessonMediaBlock
+                            key={`block-${block.id}`}
+                            block={block}
+                            params={routeParams}
+                            accessMode={overview.access_mode}
+                            stepId={isStudent ? activeMediaStep?.id : undefined}
+                            onStepViewed={(stepId, event) => void recordStepView(stepId, event)}
+                          />
+                        );
+                      }
                     case "exercise":
                       if (overview.access_mode === "teacher") {
                         return <TeacherExercisePreview key={`block-${block.id}`} exercise={block.exercise} />;
@@ -616,34 +578,15 @@ export default function LearningPageClient({
                           block={block}
                           isAdminPreview={isAdminPreview}
                           params={routeParams}
-                          onProgressChanged={() => void loadLearningPage()}
+                          onProgressChanged={() => void refreshProgressData()}
                         />
                       );
                     default:
                       return null;
                   } })();
-                  const currentStep = block.steps?.find((step) => step.status !== "completed");
                   return (
                     <div key={`block-${block.id}`} className="space-y-3">
                       {blockContent}
-                      {isStudent && currentStep && currentStep.status !== "locked" && currentStep.step_type !== "exercise" && (
-                        <button
-                          type="button"
-                          disabled={isSavingProgress}
-                          onClick={async () => {
-                            setProgressError("");
-                            try {
-                              await completeLearningStep(routeParams, currentStep.id);
-                              await loadLearningPage();
-                            } catch (error) {
-                              setProgressError(error instanceof Error ? error.message : "Unable to complete this step.");
-                            }
-                          }}
-                          className="min-h-10 rounded-xl bg-[#0e8988] px-4 text-xs font-bold text-white disabled:opacity-50"
-                        >
-                          {t(currentStep.step_type === "text" ? "Mark this step complete" : "Mark this media step complete")}
-                        </button>
-                      )}
                     </div>
                   );
                 })
@@ -743,56 +686,20 @@ export default function LearningPageClient({
               )}
             </section>
 
-            {isStudent && (
-                <>
-                  {/* Progress Feedback */}
-                  {progressError && (
-                    <div
-                      role="alert"
-                      className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700"
-                    >
-                      {progressError}
-                    </div>
-                  )}
-
-                  {progressMessage && (
-                    <div
-                      role="status"
-                      className="rounded-xl border border-[#bce5df] bg-[#e8f5f3] p-4 text-xs font-bold text-[#087b83]"
-                    >
-                      {progressMessage}
-                    </div>
-                  )}
-
-                  {/* Lesson Actions */}
-                  <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-                    <div>
-                      <p className="text-sm font-black text-[#102b4c]">
-                        Lesson completion
-                      </p>
-
-                      <p className="mt-1 text-xs text-slate-500">
-                        Mark this lesson as completed when you finish studying.
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={isCompleted || isSavingProgress}
-                      onClick={() =>
-                        void saveProgress({ completed: true })
-                      }
-                      className="min-h-12 rounded-xl bg-[#0e8988] px-6 py-3 text-xs font-extrabold text-white transition hover:bg-[#087b83] disabled:cursor-not-allowed disabled:bg-slate-300"
-                    >
-                      {isSavingProgress
-                        ? "Saving..."
-                        : isCompleted
-                          ? "Lesson completed"
-                          : "Complete lesson"}
-                    </button>
-                  </div>
-                </>
-              )}
+            {progressError && isStudent && (
+              <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+                {progressError}
+                <button
+                  type="button"
+                  onClick={() => failedViewEvent
+                    ? void recordStepView(failedViewEvent.stepId, failedViewEvent.event)
+                    : void refreshProgressData()}
+                  className="shrink-0 font-bold underline"
+                >
+                  Retry lesson update
+                </button>
+              </div>
+            )}
 
               {/* Previous and Next Navigation */}
               <nav

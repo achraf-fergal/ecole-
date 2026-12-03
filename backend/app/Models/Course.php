@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Course extends Model
 {
@@ -62,6 +63,11 @@ class Course extends Model
         'sort_order',
         'published_at',
         'first_published_at',
+        'certificate_enabled',
+        'certificate_title',
+        'certificate_statement',
+        'certificate_signatory_name',
+        'certificate_signatory_title',
     ];
 
     protected function casts(): array
@@ -74,6 +80,7 @@ class Course extends Model
             'is_curriculum_public' => 'boolean',
             'published_at' => 'datetime',
             'first_published_at' => 'datetime',
+            'certificate_enabled' => 'boolean',
         ];
     }
 
@@ -162,6 +169,17 @@ class Course extends Model
         return $this->belongsToMany(User::class, 'course_teachers', 'course_id', 'teacher_user_id')
             ->withPivot(['center_id', 'assigned_by_user_id'])
             ->withTimestamps();
+    }
+
+    public function finalExam(): HasOne
+    {
+        return $this->hasOne(Exercise::class, 'course_final_exam_course_id')
+            ->where('assessment_type', Exercise::TYPE_COURSE_FINAL);
+    }
+
+    public function certificates(): HasMany
+    {
+        return $this->hasMany(Certificate::class);
     }
 
     public function isPublished(): bool

@@ -2,17 +2,20 @@
 
 namespace App\Services\Learning;
 
+use App\Models\Certificate;
 use App\Models\Course;
 use App\Models\CourseModule;
+use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
 use App\Models\Lesson;
+use App\Models\LessonAsset;
 use App\Models\LessonBlock;
-use App\Models\LessonRevisionStep;
 use App\Models\LessonProgress;
+use App\Models\LessonRevisionStep;
 use App\Models\LessonStepProgress;
-use App\Models\StudentProfile;
 use App\Models\ModuleAssessment;
 use App\Models\ModuleAssessmentAttempt;
+use App\Models\StudentProfile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -21,6 +24,82 @@ class LearningProgressionService
     public function isSequential(Course $course): bool
     {
         return $course->progression_mode === Course::PROGRESSION_SEQUENTIAL;
+    }
+
+    /** Return authoritative required-content completion details for course-level eligibility. */
+    public function courseCompletionRequirements(Course $course, StudentProfile $student): array
+    {
+        $modules = $this->publishedModules($course);
+        $reasons = [];
+        if ($modules->isEmpty()) {
+            $reasons[] = 'No published course modules are available.';
+        }
+
+        foreach ($modules as $module) {
+            foreach ($module->lessons as $lesson) {
+                $requiredSteps = $this->stepsForLesson($lesson)->filter(fn (LessonRevisionStep $step): bool => $step->is_required);
+                if ($requiredSteps->contains(fn (LessonRevisionStep $step): bool => ! $this->stepCompleted($step, $student))) {
+                    $reasons[] = "Complete the required lessons in {$module->title}.";
+                    break;
+                }
+            }
+
+            $assessment = ModuleAssessment::query()
+                ->where('center_id', $module->center_id)
+                ->where('course_id', $module->course_id)
+                ->where('course_module_id', $module->id)
+                ->where('status', 'published')
+                ->first();
+            if ($assessment?->published_revision_id && ! ModuleAssessmentAttempt::query()
+                ->where('center_id', $module->center_id)
+                ->where('student_profile_id', $student->id)
+                ->where('module_assessment_id', $assessment->id)
+                ->where('module_assessment_revision_id', $assessment->published_revision_id)
+                ->where('status', 'graded')
+                ->where('passed', true)
+                ->exists()) {
+                $reasons[] = "Pass the final assessment for {$module->title}.";
+            }
+        }
+
+        return ['eligible' => $reasons === [], 'reasons' => array_values(array_unique($reasons))];
+    }
+
+    public function courseFinalExamState(Course $course, StudentProfile $student, ?Exercise $exam): array
+    {
+        if (! $exam) {
+            return ['status' => 'unavailable', 'eligible' => false, 'reasons' => [], 'attempts_remaining' => null,
+                'active_attempt' => null, 'latest_attempt' => null, 'certificate' => null];
+        }
+        $active = ExerciseAttempt::query()->where('center_id', $course->center_id)
+            ->where('exercise_id', $exam->id)->where('student_profile_id', $student->id)
+            ->where('status', ExerciseAttempt::STATUS_IN_PROGRESS)->orderByDesc('attempt_number')->first();
+        $attempts = ExerciseAttempt::query()->where('center_id', $course->center_id)
+            ->where('exercise_id', $exam->id)->where('student_profile_id', $student->id)
+            ->whereIn('status', [ExerciseAttempt::STATUS_SUBMITTED, ExerciseAttempt::STATUS_GRADED]);
+        $latest = (clone $attempts)->with('answers')->orderByDesc('attempt_number')->first();
+        $completedCount = (clone $attempts)->count();
+        $remaining = $exam->max_attempts === null ? null : max(0, $exam->max_attempts - $completedCount);
+        $passed = (clone $attempts)->where('status', ExerciseAttempt::STATUS_GRADED)->where('passed', true)->exists();
+        $certificate = Certificate::query()->where('center_id', $course->center_id)
+            ->where('course_id', $course->id)->where('student_profile_id', $student->id)->first();
+        if ((! $exam->enabled || ! $exam->isPublished()) && ! $active) {
+            return ['status' => $passed ? 'passed' : 'unavailable', 'eligible' => false, 'reasons' => [],
+                'attempts_remaining' => $remaining, 'active_attempt' => null, 'latest_attempt' => $latest,
+                'certificate' => $certificate];
+        }
+
+        $requirements = $this->courseCompletionRequirements($course, $student);
+
+        return [
+            'status' => $passed ? 'passed' : ($active ? 'in_progress' : (! $requirements['eligible'] ? 'locked' : ($remaining === 0 ? 'attempts_exhausted' : 'available'))),
+            'eligible' => $requirements['eligible'],
+            'reasons' => $requirements['reasons'],
+            'attempts_remaining' => $remaining,
+            'active_attempt' => $active,
+            'latest_attempt' => $latest,
+            'certificate' => $certificate,
+        ];
     }
 
     public function assertLessonUnlocked(Course $course, Lesson $lesson, StudentProfile $student): void
@@ -45,7 +124,9 @@ class LearningProgressionService
 
     public function assertModuleAssessmentUnlocked(Course $course, CourseModule $module, StudentProfile $student): void
     {
-        if (! $this->isSequential($course)) return;
+        if (! $this->isSequential($course)) {
+            return;
+        }
         $modules = $this->publishedModules($course);
         $moduleIndex = $modules->search(fn (CourseModule $item): bool => (int) $item->id === (int) $module->id);
         abort_if($moduleIndex === false, 404, 'Published module not found.');
@@ -59,7 +140,9 @@ class LearningProgressionService
     {
         $assessment = ModuleAssessment::query()->where('center_id', $module->center_id)->where('course_id', $module->course_id)
             ->where('course_module_id', $module->id)->where('status', 'published')->with('publishedRevision')->first();
-        if (! $assessment?->publishedRevision) return null;
+        if (! $assessment?->publishedRevision) {
+            return null;
+        }
         $revision = $assessment->publishedRevision;
         $passed = ModuleAssessmentAttempt::query()->where('center_id', $module->center_id)->where('student_profile_id', $student->id)
             ->where('module_assessment_id', $assessment->id)->where('module_assessment_revision_id', $revision->id)
@@ -72,12 +155,18 @@ class LearningProgressionService
             $modules = $this->publishedModules($course);
             $index = $modules->search(fn (CourseModule $item): bool => (int) $item->id === (int) $module->id);
             $unlocked = $index !== false && $this->moduleLessonsCompleted($modules->get($index), $student);
-            if ($unlocked) foreach ($modules->take($index) as $prior) {
-                if (! $this->moduleCompleted($prior, $student)) { $unlocked = false; break; }
+            if ($unlocked) {
+                foreach ($modules->take($index) as $prior) {
+                    if (! $this->moduleCompleted($prior, $student)) {
+                        $unlocked = false;
+                        break;
+                    }
+                }
             }
         }
         $attemptsRemaining = $revision->max_attempts === null ? null : max(0, (int) $revision->max_attempts - ModuleAssessmentAttempt::query()
             ->where('center_id', $module->center_id)->where('student_profile_id', $student->id)->where('module_assessment_revision_id', $revision->id)->where('status', 'graded')->count());
+
         return [
             'status' => ! $unlocked ? 'locked' : ($passed ? 'passed' : ($active ? 'in_progress' : ($attemptsRemaining === 0 ? 'failed' : 'available'))),
             'title' => $revision->title,
@@ -97,6 +186,7 @@ class LearningProgressionService
             ->firstOrFail();
 
         $this->assertStepUnlocked($course, $lesson, $step, $student);
+
         return $step;
     }
 
@@ -121,18 +211,19 @@ class LearningProgressionService
         $firstIncomplete = $steps->first(fn (LessonRevisionStep $step): bool => ! $this->stepCompleted($step, $student));
         $cutoff = $firstIncomplete?->sort_order;
 
-        return $steps->filter(fn (LessonRevisionStep $step): bool =>
-            $this->stepCompleted($step, $student) || ($cutoff !== null && $step->sort_order === $cutoff)
+        return $steps->filter(fn (LessonRevisionStep $step): bool => $this->stepCompleted($step, $student) || ($cutoff !== null && $step->sort_order === $cutoff)
         )->values();
     }
 
     public function stepStates(Course $course, Lesson $lesson, StudentProfile $student): Collection
     {
         $visible = $this->visibleSteps($course, $lesson, $student)->keyBy('id');
+
         return $this->stepsForLesson($lesson)->map(function (LessonRevisionStep $step) use ($visible, $student): array {
             $progress = $this->progressFor($step, $student);
             $completed = $progress?->status === LessonStepProgress::STATUS_COMPLETED;
             $isVisible = $visible->has($step->id);
+
             return [
                 'id' => $step->id,
                 'lesson_block_id' => $step->lesson_block_id,
@@ -178,17 +269,32 @@ class LearningProgressionService
         ]], ['center_id', 'student_profile_id', 'lesson_id'], ['last_accessed_at', 'updated_at']);
     }
 
-    public function completeManualStep(Course $course, Lesson $lesson, LessonRevisionStep $step, StudentProfile $student): void
+    public function completeViewedStep(Course $course, Lesson $lesson, LessonRevisionStep $step, StudentProfile $student, string $event): void
     {
         $this->assertStepUnlocked($course, $lesson, $step, $student);
-        abort_unless(in_array($step->step_type, ['text', 'media'], true), 422, 'Only text and media steps can be completed manually.');
-        $this->recordCompletion($step, $student, 'manual');
+        $block = $step->block()->with('asset')->firstOrFail();
+        $asset = $block->asset;
+        $completionSource = match ($event) {
+            'text_viewed' => $step->step_type === 'text' ? 'text_viewed' : null,
+            'image_viewed' => $step->step_type === 'media' && $asset?->asset_type === LessonAsset::TYPE_IMAGE ? 'image_viewed' : null,
+            'pdf_opened' => $step->step_type === 'media' && $asset?->asset_type === LessonAsset::TYPE_FILE && $asset?->mime_type === 'application/pdf' ? 'pdf_opened' : null,
+            'resource_opened' => $step->step_type === 'media' && $asset?->asset_type === LessonAsset::TYPE_EXTERNAL_LINK ? 'resource_opened' : null,
+            'video_watched' => $step->step_type === 'media'
+                && $asset?->asset_type === LessonAsset::TYPE_VIDEO
+                && in_array($asset?->video_provider, [LessonAsset::VIDEO_PROVIDER_CLOUDFLARE_STREAM, LessonAsset::VIDEO_PROVIDER_YOUTUBE], true)
+                ? 'video_watched'
+                : null,
+            default => null,
+        };
+        abort_unless($completionSource !== null, 422, 'This view event is not valid for the learning step.');
+
+        $this->recordCompletion($step, $student, $completionSource);
         $this->syncLessonCompletion($lesson, $student);
     }
 
     public function completeExerciseStep(Course $course, Lesson $lesson, int $exerciseId, StudentProfile $student, ExerciseAttempt $attempt): void
     {
-        if (! $this->isSequential($course) || ! $attempt->passed) {
+        if ($attempt->status !== 'graded' || ($this->isSequential($course) && ! $attempt->passed)) {
             return;
         }
         $block = LessonBlock::query()
@@ -199,7 +305,7 @@ class LearningProgressionService
             ->where('exercise_id', $exerciseId)
             ->firstOrFail();
         $step = $this->assertBlockUnlocked($course, $lesson, $block, $student);
-        $this->recordCompletion($step, $student, 'exercise_pass', $attempt->id);
+        $this->recordCompletion($step, $student, $this->isSequential($course) ? 'exercise_pass' : 'exercise_submitted', $attempt->id);
         $this->syncLessonCompletion($lesson, $student);
     }
 
@@ -221,6 +327,7 @@ class LearningProgressionService
     public function lessonCompleted(Lesson $lesson, StudentProfile $student): bool
     {
         $steps = $this->stepsForLesson($lesson);
+
         return $steps->isNotEmpty() && $steps->every(fn (LessonRevisionStep $step): bool => ! $step->is_required || $this->stepCompleted($step, $student));
     }
 
@@ -243,6 +350,7 @@ class LearningProgressionService
             }
             $previousModulesComplete = $previousModulesComplete && $this->moduleCompleted($module, $student);
         }
+
         return $states;
     }
 
@@ -281,10 +389,15 @@ class LearningProgressionService
 
     private function moduleCompleted(CourseModule $module, StudentProfile $student): bool
     {
-        if (! $this->moduleLessonsCompleted($module, $student)) return false;
+        if (! $this->moduleLessonsCompleted($module, $student)) {
+            return false;
+        }
         $assessment = ModuleAssessment::query()->where('center_id', $module->center_id)->where('course_id', $module->course_id)
             ->where('course_module_id', $module->id)->where('status', 'published')->first();
-        if (! $assessment || ! $assessment->published_revision_id) return true;
+        if (! $assessment || ! $assessment->published_revision_id) {
+            return true;
+        }
+
         return ModuleAssessmentAttempt::query()->where('center_id', $module->center_id)->where('student_profile_id', $student->id)
             ->where('module_assessment_id', $assessment->id)->where('module_assessment_revision_id', $assessment->published_revision_id)
             ->where('status', 'graded')->where('passed', true)->exists();
@@ -347,17 +460,37 @@ class LearningProgressionService
             return;
         }
         $now = now();
-        DB::table('lesson_progresses')->upsert([[
-            'center_id' => $lesson->center_id,
-            'student_profile_id' => $student->id,
-            'lesson_id' => $lesson->id,
-            'status' => LessonProgress::STATUS_COMPLETED,
-            'last_position_seconds' => 0,
-            'started_at' => $now,
-            'last_accessed_at' => $now,
-            'completed_at' => $now,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]], ['center_id', 'student_profile_id', 'lesson_id'], ['status', 'completed_at', 'last_accessed_at', 'updated_at']);
+        DB::transaction(function () use ($lesson, $student, $now): void {
+            $courseId = $lesson->courseModule()->value('course_id');
+            DB::table('courses')->where('id', $courseId)->lockForUpdate()->first();
+            $progress = LessonProgress::query()
+                ->where('center_id', $lesson->center_id)
+                ->where('student_profile_id', $student->id)
+                ->where('lesson_id', $lesson->id)
+                ->lockForUpdate()
+                ->first();
+            if ($progress?->status === LessonProgress::STATUS_COMPLETED) {
+                return;
+            }
+            if ($progress) {
+                $progress->forceFill([
+                    'status' => LessonProgress::STATUS_COMPLETED,
+                    'completed_at' => $now,
+                    'last_accessed_at' => $now,
+                ])->save();
+
+                return;
+            }
+            LessonProgress::query()->create([
+                'center_id' => $lesson->center_id,
+                'student_profile_id' => $student->id,
+                'lesson_id' => $lesson->id,
+                'status' => LessonProgress::STATUS_COMPLETED,
+                'last_position_seconds' => 0,
+                'started_at' => $now,
+                'last_accessed_at' => $now,
+                'completed_at' => $now,
+            ]);
+        });
     }
 }

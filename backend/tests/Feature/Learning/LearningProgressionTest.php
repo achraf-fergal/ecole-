@@ -8,8 +8,11 @@ use App\Models\Cohort;
 use App\Models\Course;
 use App\Models\CourseModule;
 use App\Models\Enrollment;
+use App\Models\Exercise;
 use App\Models\Lesson;
+use App\Models\LessonAsset;
 use App\Models\LessonBlock;
+use App\Models\LessonProgress;
 use App\Models\LessonRevision;
 use App\Models\LessonRevisionStep;
 use App\Models\LessonStepProgress;
@@ -18,6 +21,8 @@ use App\Models\ModuleAssessmentAttempt;
 use App\Models\ModuleAssessmentQuestion;
 use App\Models\ModuleAssessmentQuestionOption;
 use App\Models\ModuleAssessmentRevision;
+use App\Models\Question;
+use App\Models\QuestionOption;
 use App\Models\Role;
 use App\Models\StudentProfile;
 use App\Models\User;
@@ -52,6 +57,19 @@ class LearningProgressionTest extends TestCase
             ->assertJsonPath('data.blocks.0.steps.2.status', 'locked');
 
         $response->assertJsonMissing(['text' => 'Paragraph 2']);
+        $this->assertDatabaseMissing('lesson_step_progresses', [
+            'student_profile_id' => $student->id,
+            'lesson_revision_step_id' => LessonRevisionStep::query()->where('lesson_id', $first->id)->orderBy('sort_order')->firstOrFail()->id,
+            'status' => 'completed',
+        ]);
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->patchJson("{$base}/lessons/{$first->id}/progress", ['completed' => true])
+            ->assertUnprocessable();
+        $this->assertDatabaseMissing('lesson_progresses', [
+            'student_profile_id' => $student->id,
+            'lesson_id' => $first->id,
+            'status' => 'completed',
+        ]);
         $this->withHeader('Authorization', "Bearer {$token}")
             ->getJson("{$base}/lessons/{$second->id}")
             ->assertStatus(409);
@@ -59,7 +77,17 @@ class LearningProgressionTest extends TestCase
         $firstStep = LessonRevisionStep::query()->where('lesson_id', $first->id)->orderBy('sort_order')->firstOrFail();
         $this->withHeader('Authorization', "Bearer {$token}")
             ->postJson("{$base}/lessons/{$first->id}/steps/{$firstStep->id}/complete")
+            ->assertUnprocessable();
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$first->id}/steps/{$firstStep->id}/complete", ['event' => 'text_viewed'])
             ->assertOk();
+        $completedAt = LessonStepProgress::query()->where('lesson_revision_step_id', $firstStep->id)->firstOrFail()->completed_at->toIso8601String();
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$first->id}/steps/{$firstStep->id}/complete", ['event' => 'text_viewed'])
+            ->assertOk();
+        $this->assertSame(1, LessonStepProgress::query()->where('student_profile_id', $student->id)->where('lesson_revision_step_id', $firstStep->id)->count());
+        $this->assertSame('text_viewed', LessonStepProgress::query()->where('lesson_revision_step_id', $firstStep->id)->value('completion_source'));
+        $this->assertSame($completedAt, LessonStepProgress::query()->where('lesson_revision_step_id', $firstStep->id)->firstOrFail()->completed_at->toIso8601String());
 
         $this->withHeader('Authorization', "Bearer {$token}")
             ->getJson("{$base}/lessons/{$first->id}")
@@ -71,8 +99,252 @@ class LearningProgressionTest extends TestCase
 
         $futureStep = LessonRevisionStep::query()->where('lesson_id', $first->id)->orderByDesc('sort_order')->firstOrFail();
         $this->withHeader('Authorization', "Bearer {$token}")
-            ->postJson("{$base}/lessons/{$first->id}/steps/{$futureStep->id}/complete")
+            ->postJson("{$base}/lessons/{$first->id}/steps/{$futureStep->id}/complete", ['event' => 'text_viewed'])
             ->assertStatus(409);
+    }
+
+    public function test_free_course_keeps_all_text_steps_available_and_records_nonsequential_viewing(): void
+    {
+        [$center, $course, $student, $lesson, , $token] = $this->context('free');
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+        $steps = LessonRevisionStep::query()->where('lesson_id', $lesson->id)->orderBy('sort_order')->get();
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/lessons/{$lesson->id}")
+            ->assertOk()
+            ->assertJsonPath('data.progression.mode', 'free')
+            ->assertJsonCount(3, 'data.blocks.0.content_json.content')
+            ->assertJsonPath('data.blocks.0.steps.2.status', 'not_started');
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$steps[2]->id}/complete", ['event' => 'text_viewed'])
+            ->assertOk();
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/lessons/{$lesson->id}")
+            ->assertOk()
+            ->assertJsonCount(3, 'data.blocks.0.content_json.content')
+            ->assertJsonPath('data.blocks.0.steps.2.status', 'completed')
+            ->assertJsonPath('data.blocks.0.steps.0.status', 'not_started');
+    }
+
+    public function test_image_view_event_must_match_the_media_asset_type(): void
+    {
+        [$center, $course, $student, $lesson, , $token] = $this->context('free');
+        $asset = LessonAsset::factory()->forLesson($lesson)->image()->create();
+        $block = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_MEDIA,
+            'sort_order' => 1,
+            'lesson_asset_id' => $asset->id,
+        ]);
+        $step = LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_block_id' => $block->id,
+            'step_type' => 'media',
+            'node_index' => null,
+            'sort_order' => 3,
+            'is_required' => true,
+        ]);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete", ['event' => 'video_watched'])
+            ->assertUnprocessable();
+        $this->assertDatabaseMissing('lesson_step_progresses', ['lesson_revision_step_id' => $step->id]);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete", ['event' => 'image_viewed'])
+            ->assertOk();
+        $this->assertDatabaseHas('lesson_step_progresses', [
+            'student_profile_id' => $student->id,
+            'lesson_revision_step_id' => $step->id,
+            'completion_source' => 'image_viewed',
+        ]);
+    }
+
+    public function test_required_viewed_steps_synchronize_lesson_completion_once_all_are_complete(): void
+    {
+        [$center, $course, $student, $lesson, , $token] = $this->context();
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+        $steps = LessonRevisionStep::query()->where('lesson_id', $lesson->id)->orderBy('sort_order')->get();
+
+        foreach ($steps as $step) {
+            $this->withHeader('Authorization', "Bearer {$token}")
+                ->postJson("{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete", ['event' => 'text_viewed'])
+                ->assertOk();
+        }
+
+        $progress = LessonProgress::query()->where('student_profile_id', $student->id)->where('lesson_id', $lesson->id)->firstOrFail();
+        $completedAt = $progress->completed_at->toIso8601String();
+        $this->assertSame(LessonProgress::STATUS_COMPLETED, $progress->status);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$steps->last()->id}/complete", ['event' => 'text_viewed'])
+            ->assertOk();
+
+        $this->assertSame($completedAt, $progress->fresh()->completed_at->toIso8601String());
+    }
+
+    public function test_free_course_completes_exercise_step_after_a_graded_attempt_even_when_failed(): void
+    {
+        [$center, $course, $student, $lesson, , $token] = $this->context('free');
+        $exercise = Exercise::factory()->forLesson($lesson)->published()->create(['total_points' => 1, 'passing_score' => 100]);
+        $question = Question::query()->create([
+            'center_id' => $center->id,
+            'exercise_id' => $exercise->id,
+            'question_type' => Question::TYPE_SINGLE_CHOICE,
+            'prompt' => 'Choose the correct answer.',
+            'points' => 1,
+            'sort_order' => 0,
+        ]);
+        QuestionOption::query()->create([
+            'center_id' => $center->id,
+            'question_id' => $question->id,
+            'option_text' => 'Correct',
+            'is_correct' => true,
+            'sort_order' => 0,
+        ]);
+        $wrongOption = QuestionOption::query()->create([
+            'center_id' => $center->id,
+            'question_id' => $question->id,
+            'option_text' => 'Incorrect',
+            'is_correct' => false,
+            'sort_order' => 1,
+        ]);
+        $block = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_EXERCISE,
+            'sort_order' => 1,
+            'exercise_id' => $exercise->id,
+        ]);
+        $step = LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_block_id' => $block->id,
+            'step_type' => 'exercise',
+            'node_index' => null,
+            'sort_order' => 3,
+            'is_required' => true,
+        ]);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+        $attempt = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$lesson->id}/exercises/{$exercise->id}/attempts")
+            ->assertCreated()
+            ->json('data');
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$lesson->id}/exercises/{$exercise->id}/attempts/{$attempt['id']}/submit", [
+                'answers' => [['question_id' => $question->id, 'selected_option_id' => $wrongOption->id]],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.passed', false);
+
+        $this->assertDatabaseHas('lesson_step_progresses', [
+            'student_profile_id' => $student->id,
+            'lesson_revision_step_id' => $step->id,
+            'completion_source' => 'exercise_submitted',
+            'exercise_attempt_id' => $attempt['id'],
+        ]);
+    }
+
+    public function test_failed_sequential_exercise_does_not_unlock_the_next_step(): void
+    {
+        [$center, $course, $student, $lesson, , $token] = $this->context();
+        $exercise = Exercise::factory()->forLesson($lesson)->published()->create(['total_points' => 1, 'passing_score' => 100]);
+        $question = Question::query()->create([
+            'center_id' => $center->id,
+            'exercise_id' => $exercise->id,
+            'question_type' => Question::TYPE_SINGLE_CHOICE,
+            'prompt' => 'Choose the correct answer.',
+            'points' => 1,
+            'sort_order' => 0,
+        ]);
+        QuestionOption::query()->create([
+            'center_id' => $center->id,
+            'question_id' => $question->id,
+            'option_text' => 'Correct',
+            'is_correct' => true,
+            'sort_order' => 0,
+        ]);
+        $wrongOption = QuestionOption::query()->create([
+            'center_id' => $center->id,
+            'question_id' => $question->id,
+            'option_text' => 'Incorrect',
+            'is_correct' => false,
+            'sort_order' => 1,
+        ]);
+        $exerciseBlock = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_EXERCISE,
+            'sort_order' => 1,
+            'exercise_id' => $exercise->id,
+        ]);
+        $exerciseStep = LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_block_id' => $exerciseBlock->id,
+            'step_type' => 'exercise',
+            'node_index' => null,
+            'sort_order' => 3,
+            'is_required' => true,
+        ]);
+        $nextBlock = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_TEXT,
+            'sort_order' => 2,
+            'content_json' => ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'Next step']]]]],
+        ]);
+        LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_block_id' => $nextBlock->id,
+            'step_type' => 'text',
+            'node_index' => 0,
+            'sort_order' => 4,
+            'is_required' => true,
+        ]);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+        $textSteps = LessonRevisionStep::query()->where('lesson_id', $lesson->id)->where('step_type', 'text')->orderBy('sort_order')->limit(3)->get();
+        foreach ($textSteps as $step) {
+            $this->withHeader('Authorization', "Bearer {$token}")
+                ->postJson("{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete", ['event' => 'text_viewed'])
+                ->assertOk();
+        }
+        $attempt = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$lesson->id}/exercises/{$exercise->id}/attempts")
+            ->assertCreated()
+            ->json('data');
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$lesson->id}/exercises/{$exercise->id}/attempts/{$attempt['id']}/submit", [
+                'answers' => [['question_id' => $question->id, 'selected_option_id' => $wrongOption->id]],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.passed', false);
+
+        $this->assertDatabaseMissing('lesson_step_progresses', ['student_profile_id' => $student->id, 'lesson_revision_step_id' => $exerciseStep->id]);
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/lessons/{$lesson->id}")
+            ->assertOk()
+            ->assertJsonPath('data.progression.steps.3.status', 'in_progress')
+            ->assertJsonPath('data.progression.steps.4.status', 'locked');
     }
 
     public function test_module_assessment_pass_unlocks_next_module_only_for_current_published_revision(): void
@@ -137,14 +409,14 @@ class LearningProgressionTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$token}")->getJson("{$base}/lessons/{$nextLesson->id}")->assertStatus(409);
     }
 
-    private function context(): array
+    private function context(string $progressionMode = 'sequential'): array
     {
         $center = Center::factory()->create();
         $user = User::factory()->create(['email_verified_at' => now()]);
         $membership = CenterUser::query()->create(['center_id' => $center->id, 'user_id' => $user->id, 'status' => 'active']);
         $membership->roles()->attach(Role::query()->where('key', 'student')->firstOrFail()->id);
         $student = StudentProfile::factory()->forMembership($membership)->create();
-        $course = Course::factory()->forCenter($center)->published()->create(['progression_mode' => 'sequential']);
+        $course = Course::factory()->forCenter($center)->published()->create(['progression_mode' => $progressionMode]);
         $cohort = Cohort::factory()->forCourse($course)->inProgress()->create(['starts_at' => now()->subDay(), 'ends_at' => now()->addMonth()]);
         Enrollment::factory()->forStudentProfile($student)->forCohort($cohort)->create(['start_at' => now()->subDay(), 'end_at' => now()->addMonth()]);
         $module = CourseModule::factory()->forCourse($course)->published()->create();
@@ -152,6 +424,7 @@ class LearningProgressionTest extends TestCase
         $second = $this->makeLesson($center, $course, $module, ['Second lesson']);
         /** @var JWTGuard $guard */
         $guard = auth('api');
+
         return [$center, $course, $student, $first, $second, $guard->login($user)];
     }
 
@@ -179,6 +452,7 @@ class LearningProgressionTest extends TestCase
                 'step_type' => 'text', 'node_index' => $index, 'sort_order' => $index, 'is_required' => true,
             ]);
         }
+
         return $lesson;
     }
 }

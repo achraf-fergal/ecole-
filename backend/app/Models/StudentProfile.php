@@ -57,6 +57,11 @@ class StudentProfile extends Model
         return $this->hasMany(ExerciseAttempt::class, 'student_profile_id');
     }
 
+    public function certificates(): HasMany
+    {
+        return $this->hasMany(Certificate::class);
+    }
+
     /**
      * Restrict profiles to a specific tenant.
      */

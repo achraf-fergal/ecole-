@@ -107,6 +107,11 @@ class Center extends Model
         return $this->hasMany(Exercise::class);
     }
 
+    public function certificates(): HasMany
+    {
+        return $this->hasMany(Certificate::class);
+    }
+
     /**
      * Course cohorts owned by this center.
      */

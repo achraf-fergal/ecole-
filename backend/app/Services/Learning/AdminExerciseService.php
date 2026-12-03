@@ -2,6 +2,7 @@
 
 namespace App\Services\Learning;
 
+use App\Models\Course;
 use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
 use App\Models\ExerciseAttemptAnswer;
@@ -19,6 +20,71 @@ class AdminExerciseService
         protected LessonRevisionService $revisionService,
         protected ExerciseAnswerGrader $answerGrader
     ) {}
+
+    /** Save a course-owned final exam through the existing exercise/question authoring engine. */
+    public function saveCourseFinalExam(Course $course, array $data): Exercise
+    {
+        return DB::transaction(function () use ($course, $data): Exercise {
+            $lockedCourse = Course::query()
+                ->forCenter((int) $course->center_id)
+                ->whereKey($course->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $exercise = Exercise::query()
+                ->where('center_id', $lockedCourse->center_id)
+                ->where('course_final_exam_course_id', $lockedCourse->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($exercise === null) {
+                $exercise = Exercise::query()->create([
+                    'center_id' => $lockedCourse->center_id,
+                    'lesson_id' => null,
+                    'assessment_type' => Exercise::TYPE_COURSE_FINAL,
+                    'course_final_exam_course_id' => $lockedCourse->id,
+                    'enabled' => (bool) ($data['enabled'] ?? false),
+                    'title' => $data['title'],
+                    'instructions' => $data['instructions'] ?? null,
+                    'max_attempts' => $data['max_attempts'] ?? null,
+                    'passing_score' => $data['passing_score'] ?? 70,
+                    'total_points' => 0,
+                    'show_correct_answers_after_submission' => false,
+                    'result_settings' => Exercise::normalizeResultSettings($data['result_settings'] ?? null),
+                    'sort_order' => 0,
+                    'status' => Exercise::STATUS_DRAFT,
+                ]);
+            } else {
+                abort_unless($exercise->isCourseFinalExam(), 409, 'Assessment ownership is invalid.');
+                $this->revisionService->assertExerciseCanBeModified($exercise);
+                $settings = Exercise::normalizeResultSettings(
+                    $data['result_settings'] ?? $exercise->resolvedResultSettings()
+                );
+                $exercise->update([
+                    'enabled' => (bool) ($data['enabled'] ?? $exercise->enabled),
+                    'title' => $data['title'] ?? $exercise->title,
+                    'instructions' => $data['instructions'] ?? null,
+                    'max_attempts' => array_key_exists('max_attempts', $data) ? $data['max_attempts'] : $exercise->max_attempts,
+                    'passing_score' => $data['passing_score'] ?? $exercise->passing_score,
+                    'result_settings' => $settings,
+                    'show_correct_answers_after_submission' => (bool) $settings['show_correct_answers'],
+                    'status' => Exercise::STATUS_DRAFT,
+                    'published_at' => null,
+                ]);
+            }
+
+            $this->assertValidResultReleaseConfiguration(
+                $exercise->max_attempts,
+                $exercise->resolvedResultSettings()
+            );
+
+            if (isset($data['questions']) && is_array($data['questions'])) {
+                $this->syncQuestionsAndOptions($exercise, $data['questions']);
+            }
+
+            return $exercise->fresh(['questions.options']);
+        }, 3);
+    }
 
     /**
      * Create an exercise in draft status for a lesson.
@@ -259,18 +325,26 @@ class AdminExerciseService
         array $questionsData
     ): void {
         DB::transaction(function () use ($exercise, $questionsData): void {
-            $lockedLesson = Lesson::query()
-                ->forCenter((int) $exercise->center_id)
-                ->whereKey($exercise->lesson_id)
-                ->lockForUpdate()
-                ->firstOrFail();
+            if ($exercise->isCourseFinalExam()) {
+                Course::query()->forCenter((int) $exercise->center_id)
+                    ->whereKey($exercise->course_final_exam_course_id)->lockForUpdate()->firstOrFail();
+                $lockedExercise = Exercise::query()->where('center_id', $exercise->center_id)
+                    ->where('course_final_exam_course_id', $exercise->course_final_exam_course_id)
+                    ->whereKey($exercise->id)->lockForUpdate()->firstOrFail();
+            } else {
+                $lockedLesson = Lesson::query()
+                    ->forCenter((int) $exercise->center_id)
+                    ->whereKey($exercise->lesson_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
-            $lockedExercise = Exercise::query()
-                ->where('center_id', $lockedLesson->center_id)
-                ->where('lesson_id', $lockedLesson->id)
-                ->whereKey($exercise->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+                $lockedExercise = Exercise::query()
+                    ->where('center_id', $lockedLesson->center_id)
+                    ->where('lesson_id', $lockedLesson->id)
+                    ->whereKey($exercise->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+            }
 
             $this->revisionService->assertExerciseCanBeModified($lockedExercise);
 
@@ -541,18 +615,26 @@ class AdminExerciseService
         User $actor
     ): Exercise {
         return DB::transaction(function () use ($exercise): Exercise {
-            $lockedLesson = Lesson::query()
-                ->forCenter((int) $exercise->center_id)
-                ->whereKey($exercise->lesson_id)
-                ->lockForUpdate()
-                ->firstOrFail();
+            if ($exercise->isCourseFinalExam()) {
+                Course::query()->forCenter((int) $exercise->center_id)
+                    ->whereKey($exercise->course_final_exam_course_id)->lockForUpdate()->firstOrFail();
+                $lockedExercise = Exercise::query()->where('center_id', $exercise->center_id)
+                    ->where('course_final_exam_course_id', $exercise->course_final_exam_course_id)
+                    ->whereKey($exercise->id)->lockForUpdate()->firstOrFail();
+            } else {
+                $lockedLesson = Lesson::query()
+                    ->forCenter((int) $exercise->center_id)
+                    ->whereKey($exercise->lesson_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
 
-            $lockedExercise = Exercise::query()
-                ->where('center_id', $lockedLesson->center_id)
-                ->where('lesson_id', $lockedLesson->id)
-                ->whereKey($exercise->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+                $lockedExercise = Exercise::query()
+                    ->where('center_id', $lockedLesson->center_id)
+                    ->where('lesson_id', $lockedLesson->id)
+                    ->whereKey($exercise->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+            }
 
             $this->revisionService->assertExerciseCanBeModified($lockedExercise);
 

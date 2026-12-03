@@ -427,6 +427,118 @@ class ExerciseAttemptService
         });
     }
 
+    /** Start or resume the course-owned final exam using the same attempt snapshot format. */
+    public function startOrResumeCourseFinalAttempt(
+        User $user,
+        Course $course,
+        Exercise $exercise,
+        StudentProfile $studentProfile,
+        Center $center
+    ): ExerciseAttempt {
+        return DB::transaction(function () use ($user, $course, $exercise, $studentProfile, $center): ExerciseAttempt {
+            $lockedCourse = Course::query()->forCenter((int) $center->id)->whereKey($course->id)->lockForUpdate()->firstOrFail();
+            abort_unless($user->isActive() && $center->isActive() && $lockedCourse->isPublished(), 404, 'Published course not found.');
+            abort_unless($user->hasRoleInCenter($center, 'student'), 403, 'Student assessment requires a student role in this center.');
+
+            $lockedStudent = StudentProfile::query()->forCenter((int) $center->id)->where('user_id', $user->id)
+                ->where('status', StudentProfile::STATUS_ACTIVE)->whereKey($studentProfile->id)->lockForUpdate()->firstOrFail();
+            abort_unless(Enrollment::query()->forCenter((int) $center->id)->forStudentProfile($lockedStudent->id)
+                ->forCourseAccess($lockedCourse, (int) $center->id)->activeAt()->exists(), 403, 'Active course enrollment required.');
+
+            $lockedExercise = Exercise::query()->forCenter((int) $center->id)
+                ->where('course_final_exam_course_id', $lockedCourse->id)
+                ->where('assessment_type', Exercise::TYPE_COURSE_FINAL)
+                ->whereKey($exercise->id)->lockForUpdate()->firstOrFail();
+
+            $activeAttempt = ExerciseAttempt::query()->where('center_id', $center->id)->where('student_profile_id', $lockedStudent->id)
+                ->where('exercise_id', $lockedExercise->id)->where('status', ExerciseAttempt::STATUS_IN_PROGRESS)
+                ->lockForUpdate()->first();
+            if ($activeAttempt) {
+                return $activeAttempt->load('answers');
+            }
+
+            abort_unless($lockedExercise->enabled && $lockedExercise->isPublished(), 404, 'Final exam is not published.');
+            $requirements = app(LearningProgressionService::class)->courseCompletionRequirements($lockedCourse, $lockedStudent);
+            abort_unless($requirements['eligible'], 409, implode(' ', $requirements['reasons']));
+
+            if ($lockedExercise->max_attempts !== null) {
+                $completedCount = ExerciseAttempt::query()->where('center_id', $center->id)->where('student_profile_id', $lockedStudent->id)
+                    ->where('exercise_id', $lockedExercise->id)->whereIn('status', [ExerciseAttempt::STATUS_SUBMITTED, ExerciseAttempt::STATUS_GRADED])->count();
+                if ($completedCount >= (int) $lockedExercise->max_attempts) {
+                    throw ValidationException::withMessages(['attempt' => ['Maximum number of attempts reached for this final exam.']]);
+                }
+            }
+
+            $lastAttemptNumber = ExerciseAttempt::query()->where('center_id', $center->id)->where('student_profile_id', $lockedStudent->id)
+                ->where('exercise_id', $lockedExercise->id)->lockForUpdate()->max('attempt_number');
+            $questions = $lockedExercise->questions()->with('options')->get();
+            if ($questions->isEmpty()) {
+                throw ValidationException::withMessages(['exam' => ['The final exam has no questions.']]);
+            }
+
+            $maxScoreMinor = 0;
+            foreach ($questions as $question) {
+                if ($question->optionConfigurationErrors() !== []) {
+                    throw ValidationException::withMessages(['exam' => ['The published final exam is not configured correctly.']]);
+                }
+                if ($question->question_type === Question::TYPE_SHORT_ANSWER && $this->answerGrader->configurationErrors($question->answer_config, true) !== []) {
+                    throw ValidationException::withMessages(['exam' => ['The published final exam is not configured correctly.']]);
+                }
+                if ($question->question_type === Question::TYPE_FILL_IN_THE_BLANKS
+                    && ($this->answerGrader->blankConfigurationErrors($question->answer_config, true) !== []
+                        || $this->answerGrader->promptPlaceholderErrors((string) $question->prompt, $question->answer_config) !== [])) {
+                    throw ValidationException::withMessages(['exam' => ['The published final exam is not configured correctly.']]);
+                }
+                $maxScoreMinor += $this->decimalToMinorUnits($question->points);
+            }
+
+            $settings = $lockedExercise->resolvedResultSettings();
+            $attempt = ExerciseAttempt::query()->create([
+                'center_id' => $center->id,
+                'exercise_id' => $lockedExercise->id,
+                'student_profile_id' => $lockedStudent->id,
+                'attempt_number' => $lastAttemptNumber === null ? 1 : (int) $lastAttemptNumber + 1,
+                'status' => ExerciseAttempt::STATUS_IN_PROGRESS,
+                'passing_score_snapshot' => $lockedExercise->passing_score,
+                'max_attempts_snapshot' => $lockedExercise->max_attempts,
+                'show_correct_answers_after_submission_snapshot' => (bool) $settings['show_correct_answers'],
+                'result_settings_snapshot' => $settings,
+                'score' => null,
+                'max_score' => $this->minorUnitsToDecimalString($maxScoreMinor),
+                'percentage' => null,
+                'passed' => null,
+                'started_at' => now(),
+            ]);
+
+            foreach ($questions as $question) {
+                $correctIds = $question->options->where('is_correct', true)->pluck('id')->map(fn ($id): int => (int) $id)->values()->all();
+                ExerciseAttemptAnswer::query()->create([
+                    'center_id' => $center->id,
+                    'exercise_id' => $lockedExercise->id,
+                    'exercise_attempt_id' => $attempt->id,
+                    'question_id' => $question->id,
+                    'selected_option_id' => null,
+                    'selected_option_ids' => null,
+                    'text_answer' => null,
+                    'correct_option_id_snapshot' => count($correctIds) === 1 ? $correctIds[0] : null,
+                    'correct_option_ids_snapshot' => $correctIds,
+                    'answer_config_snapshot' => in_array($question->question_type, [Question::TYPE_SHORT_ANSWER, Question::TYPE_FILL_IN_THE_BLANKS], true) ? $question->answer_config : null,
+                    'question_type_snapshot' => $question->question_type,
+                    'prompt_snapshot' => $question->prompt,
+                    'explanation_snapshot' => $question->explanation,
+                    'options_snapshot' => $question->options->map(fn ($option): array => [
+                        'id' => $option->id, 'option_text' => $option->option_text, 'sort_order' => $option->sort_order,
+                    ])->values()->all(),
+                    'points_possible' => $question->points,
+                    'is_correct' => null,
+                    'points_awarded' => null,
+                ]);
+            }
+
+            return $attempt->load('answers');
+        }, 3);
+    }
+
     /**
      * Save answers for an in-progress attempt.
      */
