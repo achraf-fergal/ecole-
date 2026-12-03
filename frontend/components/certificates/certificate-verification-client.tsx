@@ -1,9 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useReducer } from "react";
 import { authFetch } from "@/lib/auth";
-
-type Locale = "en" | "fr";
+import {
+  normalizeCertificateLocale,
+  type CertificateLocale,
+} from "@/lib/certificate-locale.mjs";
+import {
+  certificateVerificationReducer,
+  createInitialCertificateVerificationState,
+} from "./certificate-verification-state.mjs";
 
 interface Verification {
   status: "issued" | "revoked";
@@ -17,24 +23,29 @@ interface Verification {
 
 export default function CertificateVerificationClient({
   token,
-  locale = "en",
+  locale: localeValue = "en",
 }: {
   token: string;
-  locale?: Locale;
+  locale?: CertificateLocale;
 }) {
+  const locale = normalizeCertificateLocale(localeValue);
   const french = locale === "fr";
+  const arabic = locale === "ar";
 
   const tr = useCallback(
-    (english: string, francais: string) => french ? francais : english,
-    [french]
+    (english: string, francais: string, arabe: string) =>
+      arabic ? arabe : french ? francais : english,
+    [arabic, french]
   );
 
-  const [data, setData] = useState<Verification | null>(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [verification, dispatch] = useReducer(
+    certificateVerificationReducer<Verification>,
+    createInitialCertificateVerificationState<Verification>()
+  );
 
   useEffect(() => {
     let active = true;
+    dispatch({ type: "start", token });
 
     void authFetch(
       `/api/public/certificates/${encodeURIComponent(token)}`
@@ -49,7 +60,8 @@ export default function CertificateVerificationClient({
           throw new Error(
             tr(
               "Certificate not found.",
-              "Certificat introuvable."
+              "Certificat introuvable.",
+              "الشهادة غير موجودة."
             )
           );
         }
@@ -58,29 +70,30 @@ export default function CertificateVerificationClient({
           throw new Error(
             tr(
               "Could not verify certificate.",
-              "Impossible de vérifier le certificat."
+              "Impossible de vérifier le certificat.",
+              "تعذّر التحقق من الشهادة."
             )
           );
         }
 
         if (active) {
-          setData(payload.data);
+          dispatch({ type: "success", token, data: payload.data });
         }
       })
       .catch((cause: unknown) => {
         if (!active) return;
 
-        setError(
-          cause instanceof Error
+        dispatch({
+          type: "error",
+          token,
+          error: cause instanceof Error
             ? cause.message
             : tr(
                 "Could not verify certificate.",
-                "Impossible de vérifier le certificat."
-              )
-        );
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+                "Impossible de vérifier le certificat.",
+                "تعذّر التحقق من الشهادة."
+              ),
+        });
       });
 
     return () => {
@@ -88,22 +101,26 @@ export default function CertificateVerificationClient({
     };
   }, [token, tr]);
 
+  const currentRequest = verification.token === token;
+  const loading = !currentRequest || verification.loading;
+  const data = currentRequest ? verification.data : null;
+  const error = currentRequest ? verification.error : "";
   const issueDate = data
-    ? new Date(`${data.issued_at}T00:00:00`).toLocaleDateString(
-        french ? "fr-FR" : "en-US"
-      )
+    ? new Date(`${data.issued_at}T00:00:00`).toLocaleDateString(locale)
     : "";
 
   return (
     <main
       lang={locale}
+      dir={arabic ? "rtl" : "ltr"}
       className="mx-auto flex min-h-screen max-w-3xl items-center px-4 py-10"
     >
       <section className="w-full rounded-3xl border border-slate-200 bg-white p-7 shadow-sm sm:p-10">
         <p className="text-xs font-extrabold uppercase tracking-widest text-teal-800">
           {tr(
             "Certificate verification",
-            "Vérification du certificat"
+            "Vérification du certificat",
+            "التحقق من الشهادة"
           )}
         </p>
 
@@ -111,7 +128,8 @@ export default function CertificateVerificationClient({
           <p className="mt-5 text-sm text-slate-500">
             {tr(
               "Verifying certificate…",
-              "Vérification du certificat…"
+              "Vérification du certificat…",
+              "جارٍ التحقق من الشهادة…"
             )}
           </p>
         )}
@@ -143,11 +161,13 @@ export default function CertificateVerificationClient({
                   {data.valid
                     ? tr(
                         "Valid certificate",
-                        "Certificat valide"
+                        "Certificat valide",
+                        "شهادة صالحة"
                       )
                     : tr(
                         "Revoked certificate",
-                        "Certificat révoqué"
+                        "Certificat révoqué",
+                        "شهادة ملغاة"
                       )}
                 </h1>
 
@@ -155,11 +175,13 @@ export default function CertificateVerificationClient({
                   {data.valid
                     ? tr(
                         "This certificate is authentic and currently valid.",
-                        "Ce certificat est authentique et actuellement valide."
+                        "Ce certificat est authentique et actuellement valide.",
+                        "هذه الشهادة أصلية وسارية المفعول حاليًا."
                       )
                     : tr(
                         "This certificate has been revoked and is no longer valid.",
-                        "Ce certificat a été révoqué et n'est plus valide."
+                        "Ce certificat a été révoqué et n'est plus valide.",
+                        "أُلغيت هذه الشهادة ولم تعد صالحة."
                       )}
                 </p>
               </div>
@@ -168,7 +190,7 @@ export default function CertificateVerificationClient({
             <dl className="mt-7 grid gap-5 sm:grid-cols-2">
               <div>
                 <dt className="text-xs font-bold text-slate-500">
-                  {tr("Student", "Étudiant")}
+                  {tr("Student", "Étudiant", "الطالب")}
                 </dt>
                 <dd className="mt-1 break-words text-sm font-semibold text-slate-900">
                   {data.student_name}
@@ -177,7 +199,7 @@ export default function CertificateVerificationClient({
 
               <div>
                 <dt className="text-xs font-bold text-slate-500">
-                  {tr("Course", "Formation")}
+                  {tr("Course", "Formation", "الدورة")}
                 </dt>
                 <dd className="mt-1 break-words text-sm font-semibold text-slate-900">
                   {data.course_title}
@@ -186,7 +208,7 @@ export default function CertificateVerificationClient({
 
               <div>
                 <dt className="text-xs font-bold text-slate-500">
-                  {tr("Issuing center", "Centre émetteur")}
+                  {tr("Issuing center", "Centre émetteur", "المركز المُصدر")}
                 </dt>
                 <dd className="mt-1 break-words text-sm font-semibold text-slate-900">
                   {data.center_name}
@@ -195,7 +217,7 @@ export default function CertificateVerificationClient({
 
               <div>
                 <dt className="text-xs font-bold text-slate-500">
-                  {tr("Issue date", "Date de délivrance")}
+                  {tr("Issue date", "Date de délivrance", "تاريخ الإصدار")}
                 </dt>
                 <dd className="mt-1 text-sm font-semibold text-slate-900">
                   {issueDate}
@@ -204,7 +226,7 @@ export default function CertificateVerificationClient({
 
               <div className="sm:col-span-2">
                 <dt className="text-xs font-bold text-slate-500">
-                  {tr("Certificate number", "Numéro du certificat")}
+                  {tr("Certificate number", "Numéro du certificat", "رقم الشهادة")}
                 </dt>
 
                 <dd className="mt-1 break-all font-mono text-sm text-slate-900">

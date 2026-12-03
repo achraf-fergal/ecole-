@@ -10,6 +10,7 @@ use App\Models\Enrollment;
 use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
 use App\Models\StudentProfile;
+use App\Support\CertificateLocale;
 use Illuminate\Support\Facades\DB;
 
 class CourseCertificateService
@@ -35,6 +36,8 @@ class CourseCertificateService
             $exam = Exercise::query()->where('center_id', $lockedCourse->center_id)
                 ->where('course_final_exam_course_id', $lockedCourse->id)
                 ->where('assessment_type', Exercise::TYPE_COURSE_FINAL)->lockForUpdate()->firstOrFail();
+            // Eligibility is intentionally tied to the currently published revision.
+            // A passed attempt on a superseded revision cannot issue a new certificate.
             $revision = $exam->publishedFinalExamRevision()
                 ->where('status', CourseFinalExamRevision::STATUS_PUBLISHED)->lockForUpdate()->first();
             if (! $revision || ! $exam->published_final_exam_revision_id) {
@@ -110,8 +113,6 @@ class CourseCertificateService
 
     private function certificateLocale(Course $course): string
     {
-        $code = strtolower((string) $course->language()->value('code'));
-
-        return str_starts_with($code, 'ar') ? 'ar' : (str_starts_with($code, 'fr') ? 'fr' : 'en');
+        return CertificateLocale::normalize((string) $course->language()->value('code'));
     }
 }

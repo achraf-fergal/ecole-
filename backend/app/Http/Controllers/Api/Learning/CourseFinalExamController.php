@@ -270,14 +270,25 @@ class CourseFinalExamController extends Controller
 
     public function verify(string $token): JsonResponse
     {
-        $certificate = Certificate::query()->where('verification_token', $token)->firstOrFail();
+        $notFound = static fn (): JsonResponse => response()->json([
+            'message' => 'Certificate not found.',
+        ], 404)->header('Cache-Control', 'no-store, private');
+
+        if (! preg_match('/\A[a-fA-F0-9]{64}\z/', $token)) {
+            return $notFound();
+        }
+
+        $certificate = Certificate::query()->where('verification_token', $token)->first();
+        if (! $certificate) {
+            return $notFound();
+        }
 
         return response()->json(['data' => [
             'status' => $certificate->status, 'valid' => $certificate->status === Certificate::STATUS_ISSUED,
             'student_name' => $certificate->student_name_snapshot, 'course_title' => $certificate->course_title_snapshot,
             'center_name' => $certificate->center_name_snapshot, 'issued_at' => $certificate->issued_at->toDateString(),
             'certificate_number' => $certificate->certificate_number,
-        ]]);
+        ]])->header('Cache-Control', 'no-store, private');
     }
 
     public function downloadCertificate(Request $request): mixed
@@ -524,7 +535,7 @@ class CourseFinalExamController extends Controller
         return [
             'status' => $certificate->status, 'certificate_number' => $certificate->certificate_number,
             'issued_at' => $certificate->issued_at->toDateString(),
-            'verification_url' => rtrim((string) config('app.frontend_url'), '/').'/certificates/verify/'.$certificate->verification_token,
+            'verification_url' => $this->certificatePdf->verificationUrl($certificate),
             'download_url' => route('api.centers.certificates.download', ['center' => $certificate->center_id, 'certificate' => $certificate->id]),
         ];
     }

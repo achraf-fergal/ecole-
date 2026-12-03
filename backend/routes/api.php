@@ -69,7 +69,6 @@ Route::get('/my-learning', StudentMyLearningController::class)
     ->name('api.student.my-learning');
 
 Route::get('/public/certificates/{token}', [CourseFinalExamController::class, 'verify'])
-    ->where('token', '[A-Fa-f0-9]{64}')
     ->middleware('throttle:30,1')
     ->name('api.public.certificates.verify');
 

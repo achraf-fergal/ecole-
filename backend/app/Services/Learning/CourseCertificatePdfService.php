@@ -3,6 +3,7 @@
 namespace App\Services\Learning;
 
 use App\Models\Certificate;
+use App\Support\CertificateLocale;
 use chillerlan\QRCode\Output\QROutputInterface;
 use chillerlan\QRCode\QRCode;
 use chillerlan\QRCode\QROptions;
@@ -64,8 +65,12 @@ class CourseCertificatePdfService
     {
         $legacyVersion = (string) config('certificates.legacy_template_version', 'v1');
         $version = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($certificate->template_version_snapshot ?: $legacyVersion)) ?: $legacyVersion;
+        $locale = CertificateLocale::normalize($certificate->locale_snapshot);
+        // Older cached French and Arabic PDFs may contain a QR URL without the
+        // matching locale. Keep legacy templates, but regenerate those artifacts.
+        $localePath = $locale === 'en' ? '' : 'qr-locale-v1/'.$locale.'/';
 
-        return 'certificates/'.$version.'/'.$certificate->id.'.pdf';
+        return 'certificates/'.$version.'/'.$localePath.$certificate->id.'.pdf';
     }
 
     public function disk(): FilesystemAdapter
@@ -73,16 +78,19 @@ class CourseCertificatePdfService
         return Storage::disk(config('filesystems.certificate_disk', 'private'));
     }
 
+    public function verificationUrl(Certificate $certificate): string
+    {
+        return CertificateLocale::verificationUrl(
+            (string) config('app.frontend_url'),
+            $certificate->verification_token,
+            $certificate->locale_snapshot,
+        );
+    }
+
     private function generate(Certificate $certificate): string
     {
-        $verificationLocale = $certificate->locale_snapshot === 'fr'
-            ? 'fr'
-            : 'en';
-
-        $verifyUrl = rtrim((string) config('app.frontend_url'), '/')
-            . '/certificates/verify/'
-            . $certificate->verification_token
-            . ($verificationLocale === 'fr' ? '?locale=fr' : '');
+        $locale = CertificateLocale::normalize($certificate->locale_snapshot);
+        $verifyUrl = $this->verificationUrl($certificate);
         $qrOptions = new QROptions([
             'outputType' => QROutputInterface::MARKUP_SVG,
             'outputBase64' => true,
@@ -90,7 +98,6 @@ class CourseCertificatePdfService
         ]);
         $qrCode = (new QRCode($qrOptions))->render($verifyUrl);
         $logo = $this->centerLogoDataUri($certificate->center_logo_url_snapshot);
-        $locale = $certificate->locale_snapshot ?? 'en';
         $arabic = $locale === 'ar';
         $labels = match ($locale) {
             'fr' => [

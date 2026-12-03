@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import CertificateVerificationClient from "@/components/certificates/certificate-verification-client";
+import { normalizeCertificateLocale } from "@/lib/certificate-locale.mjs";
 
 async function VerifyCertificateContent({
   params,
@@ -15,7 +16,7 @@ async function VerifyCertificateContent({
     notFound();
   }
 
-  const locale = query?.locale === "fr" ? "fr" : "en";
+  const locale = normalizeCertificateLocale(query?.locale);
 
   return (
     <CertificateVerificationClient
