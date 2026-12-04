@@ -473,6 +473,7 @@ class CenterAdminLeadManagementTest extends TestCase
     {
         [$center, $admin] = $this->createCenterWithRole('center_admin');
         $lead = Lead::factory()->create(['center_id' => $center->id]);
+        $tiedTimestamp = now();
 
         foreach (range(1, 55) as $number) {
             LeadActivity::query()->create([
@@ -481,7 +482,7 @@ class CenterAdminLeadManagementTest extends TestCase
                 'actor_user_id' => $admin->id,
                 'type' => LeadActivity::TYPE_NOTE,
                 'body' => "Timeline note {$number}",
-                'created_at' => now()->addSeconds($number),
+                'created_at' => $tiedTimestamp,
             ]);
         }
 

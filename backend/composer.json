@@ -35,6 +35,7 @@
     },
     "autoload-dev": {
         "psr-4": {
+            "Tests\\Fixtures\\": "tests/fixtures/",
             "Tests\\": "tests/"
         }
     },

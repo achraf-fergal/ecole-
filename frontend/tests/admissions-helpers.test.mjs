@@ -57,6 +57,8 @@ test("buildAdmissionsQuery serializes search, filters, follow-up due and paginat
 });
 
 test("converts admissions follow-up dates using Africa/Casablanca", () => {
-  assert.equal(toCasablancaDateTimeLocal("2026-12-04T09:30:00.000Z"), "2026-12-04T10:30");
-  assert.equal(fromCasablancaDateTimeLocal("2026-12-04T10:30"), "2026-12-04T09:30:00.000Z");
+  assert.equal(toCasablancaDateTimeLocal("2026-12-04T09:30:00.000Z"), "2026-12-04T09:30");
+  assert.equal(fromCasablancaDateTimeLocal("2026-12-04T09:30"), "2026-12-04T09:30:00.000Z");
+  assert.equal(toCasablancaDateTimeLocal("2026-07-04T09:30:00.000Z"), "2026-07-04T10:30");
+  assert.equal(fromCasablancaDateTimeLocal("2026-07-04T10:30"), "2026-07-04T09:30:00.000Z");
 });

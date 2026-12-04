@@ -417,6 +417,8 @@ class CenterAdminLeadController extends Controller
             'assignedTo:id,name,email',
             'activities' => fn ($query) => $query
                 ->with('actor:id,name,email')
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
                 ->limit(self::ACTIVITY_TIMELINE_LIMIT),
         ])->loadCount('activities');
     }
