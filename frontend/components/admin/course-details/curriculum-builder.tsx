@@ -24,10 +24,12 @@ import {
   type EffectiveLessonKind,
 } from "@/lib/admin-learning";
 import { getLessonAssetAccess } from "@/lib/learning";
+import { getAdminCourseChildRoutes } from "@/lib/admin-course-routes.mjs";
 
 interface CurriculumBuilderProps {
   centerSlug: string;
   courseSlug: string;
+  courseBaseHref: string;
   locale: "en" | "fr";
   modules: CurriculumModule[];
   onRefresh: () => Promise<void>;
@@ -305,6 +307,7 @@ function LessonThumbnail({
 export default function CurriculumBuilder({
   centerSlug,
   courseSlug,
+  courseBaseHref,
   locale,
   modules,
   onRefresh,
@@ -313,6 +316,7 @@ export default function CurriculumBuilder({
   onTogglePreview,
 }: CurriculumBuilderProps) {
   const t = (text: string) => builderText(locale, text);
+  const courseRoutes = getAdminCourseChildRoutes(courseBaseHref);
   const [searchQuery, setSearchQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | EffectiveLessonKind>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "draft" | "published" | "archived">("all");
@@ -652,7 +656,7 @@ export default function CurriculumBuilder({
           </span>
           <div className="flex items-center gap-2">
             <Link
-              href={`/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/lessons/${createdLessonNotice.id}`}
+              href={courseRoutes.lessonEditorHref(createdLessonNotice.id, locale)}
               className="rounded-lg bg-[#0e8988] px-3 py-1.5 font-extrabold text-white"
             >
               {t("Open Lesson Editor →")}
@@ -1034,7 +1038,7 @@ export default function CurriculumBuilder({
                       )}
                     </div>
                     <Link
-                      href={`/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/modules/${mod.id}/assessment?locale=${locale}`}
+                      href={courseRoutes.moduleAssessmentHref(mod.id, locale)}
                       aria-disabled={isModuleArchived}
                       className={`rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-800 ${isModuleArchived ? "pointer-events-none opacity-50" : ""}`}
                     >
@@ -1158,8 +1162,8 @@ export default function CurriculumBuilder({
                             const isPreviewOpen = Boolean(openPreviews[lesson.id]);
                             const isMenuOpen = openMenuLessonId === lesson.id;
                             const isLessonArchived = lesson.status === "archived";
-                            const editorHref = `/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/lessons/${lesson.id}?locale=${locale}`;
-                            const studentPreviewHref = `/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/lessons/${lesson.id}/preview?locale=${locale}`;
+                            const editorHref = courseRoutes.lessonEditorHref(lesson.id, locale);
+                            const studentPreviewHref = courseRoutes.lessonPreviewHref(lesson.id, locale);
                             const videoDur = formatVideoDuration(lesson.summary?.video_duration_seconds ?? null);
 
                             const moveDestinationLessons =

@@ -33,12 +33,13 @@ function toDraft(exam: CourseFinalExam | null): ExerciseDraft {
   };
 }
 
-export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role }: {
-  centerSlug: string; courseSlug: string; role: Role;
+export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role, returnHref }: {
+  centerSlug: string; courseSlug: string; role: Role; returnHref?: string;
 }) {
   const searchParams = useSearchParams();
   const french = searchParams.get("locale") === "fr";
   const localeSuffix = french ? "?locale=fr" : "";
+  const courseReturnHref = returnHref ?? `/${role === "admin" ? "admin/learning" : "teacher"}/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}`;
   const tr = useCallback((english: string, francais: string) => french ? francais : english, [french]);
   const [exam, setExam] = useState<CourseFinalExam | null>(null);
   const [courseMeta, setCourseMeta] = useState<{ title: string; center_name: string; center_logo_url: string | null }>({ title: "", center_name: "", center_logo_url: null });
@@ -187,7 +188,7 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role 
     ? `${exam.status === "published" ? tr("Published", "Publié") : tr("Unpublished", "Dépublié")}: Rev ${exam.published_version}`
     : tr("No published revision", "Aucune révision publiée");
   return <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-    <div className="mb-5"><Link href={`/${role === "admin" ? "admin/learning" : "teacher"}/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}${localeSuffix}`} onClick={(event) => { if ((dirty || certificateDirty) && !window.confirm(tr("You have unsaved changes. Leave this page?", "Des modifications ne sont pas enregistrées. Quitter cette page ?"))) event.preventDefault(); }} className="text-xs font-bold text-teal-800">← {tr("Back to course", "Retour au cours")}</Link></div>
+    <div className="mb-5"><Link href={`${courseReturnHref}${localeSuffix}`} onClick={(event) => { if ((dirty || certificateDirty) && !window.confirm(tr("You have unsaved changes. Leave this page?", "Des modifications ne sont pas enregistrées. Quitter cette page ?"))) event.preventDefault(); }} className="text-xs font-bold text-teal-800">← {tr("Back to course", "Retour au cours")}</Link></div>
     <header className="mb-6 flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5">
       <div><p className="text-xs font-bold uppercase tracking-wider text-teal-800">{tr("Course assessment", "Évaluation du cours")}</p><h1 className="mt-1 text-2xl font-black text-[#102b4c]">{tr("Final Exam", "Examen final")}</h1><p className="mt-1 text-sm text-slate-600">{tr("This exam belongs to the whole course and unlocks after required lessons and module assessments are complete.", "Cet examen concerne tout le cours et se déverrouille après les leçons et évaluations de module requises.")}</p></div>
       <div className="flex flex-wrap gap-2"><span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold">{statusLabel}</span>{exam?.draft_version && <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">{tr("Draft", "Brouillon")}: Rev {exam.draft_version}</span>}<span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold">{tr("Availability", "Disponibilité")}: {exam?.enabled ? tr("Enabled", "Activé") : tr("Disabled", "Désactivé")}</span></div>

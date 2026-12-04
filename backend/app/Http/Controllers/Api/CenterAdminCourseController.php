@@ -44,7 +44,8 @@ class CenterAdminCourseController extends Controller
             })
             ->when(! empty($validated['status']), fn ($query) => $query->where('status', $validated['status']))
             ->orderBy('sort_order')
-            ->orderBy('id')
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
             ->paginate($validated['per_page'] ?? 20)
             ->withQueryString();
 
@@ -59,9 +60,11 @@ class CenterAdminCourseController extends Controller
                 'default_locale' => $center->default_locale,
             ],
             'language_options' => $center->languages()
+                ->where('is_active', true)
                 ->orderBy('sort_order')->orderBy('id')
                 ->get(['id', 'code', 'name', 'native_name']),
             'level_options' => $center->levels()
+                ->where('is_active', true)
                 ->orderBy('sort_order')->orderBy('id')
                 ->get(['id', 'code', 'name']),
             'courses' => $courses,
@@ -88,11 +91,15 @@ class CenterAdminCourseController extends Controller
             ],
             'language_id' => [
                 'required', 'integer',
-                Rule::exists('languages', 'id')->where('center_id', $center->id),
+                Rule::exists('languages', 'id')->where(fn ($query) => $query
+                    ->where('center_id', $center->id)
+                    ->where('is_active', true)),
             ],
             'level_id' => [
                 'required', 'integer',
-                Rule::exists('levels', 'id')->where('center_id', $center->id),
+                Rule::exists('levels', 'id')->where(fn ($query) => $query
+                    ->where('center_id', $center->id)
+                    ->where('is_active', true)),
             ],
             'study_format' => ['required', Rule::in(['online', 'in_person', 'hybrid'])],
             'source_locale' => ['required', 'string', 'max:35'],

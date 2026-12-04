@@ -112,6 +112,16 @@ export interface CenterAdminCourseListResponse {
   courses: PaginatedResponse<CenterAdminCourse>;
 }
 
+export class CenterAdminCourseValidationError extends Error {
+  field: string;
+
+  constructor(field: string, message: string) {
+    super(message);
+    this.name = "CenterAdminCourseValidationError";
+    this.field = field;
+  }
+}
+
 export async function apiGetCenterAdminCourses(
   centerSlug: string,
   options: { search?: string; status?: string; page?: number; perPage?: number } = {}
@@ -147,10 +157,14 @@ export async function apiCreateCenterAdminCourse(
   );
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    const firstValidationError = data?.errors && Object.values(data.errors)[0];
+    const firstValidationEntry = data?.errors && Object.entries(data.errors)[0];
+    const field = firstValidationEntry?.[0];
+    const firstValidationError = firstValidationEntry?.[1];
+    if (field && Array.isArray(firstValidationError)) {
+      throw new CenterAdminCourseValidationError(field, String(firstValidationError[0]));
+    }
     throw new Error(
-      Array.isArray(firstValidationError) ? String(firstValidationError[0]) :
-        data?.message || "Failed to create course."
+      data?.message || "Failed to create course."
     );
   }
   return data.data as CenterAdminCourse;

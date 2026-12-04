@@ -29,12 +29,13 @@ function revisionDraft(revision: AdminModuleAssessmentRevision): ExerciseDraft {
   };
 }
 
-export default function ModuleAssessmentWorkspace({ centerSlug, courseSlug, moduleId, role }: {
-  centerSlug: string; courseSlug: string; moduleId: number; role: Role;
+export default function ModuleAssessmentWorkspace({ centerSlug, courseSlug, moduleId, role, returnHref }: {
+  centerSlug: string; courseSlug: string; moduleId: number; role: Role; returnHref?: string;
 }) {
   const searchParams = useSearchParams();
   const french = searchParams.get("locale") === "fr";
   const localeSuffix = searchParams.get("locale") ? `?locale=${encodeURIComponent(searchParams.get("locale")!)}` : "";
+  const courseReturnHref = returnHref ?? `/${role === "admin" ? "admin/learning" : "teacher"}/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}`;
   const tr = (en: string, fr: string) => french ? fr : en;
   const [assessment, setAssessment] = useState<AdminModuleAssessment | null>(null);
   const [draft, setDraft] = useState<ExerciseDraft | null>(null);
@@ -115,7 +116,7 @@ export default function ModuleAssessmentWorkspace({ centerSlug, courseSlug, modu
   const update = (patch: Partial<ExerciseDraft>) => setDraft((current) => current ? { ...current, ...patch } : current);
 
   return <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-    <div className="mb-5"><Link href={`/${role === "admin" ? "admin/learning" : "teacher"}/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}${localeSuffix}`} className="text-xs font-bold text-teal-800">← {tr("Back to course", "Retour au cours")}</Link></div>
+    <div className="mb-5"><Link href={`${courseReturnHref}${localeSuffix}`} className="text-xs font-bold text-teal-800">← {tr("Back to course", "Retour au cours")}</Link></div>
     <header className="mb-6 flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5">
       <div><p className="text-xs font-bold uppercase tracking-wider text-teal-800">{tr("Module workspace", "Espace du module")}</p><h1 className="mt-1 text-2xl font-black text-[#102b4c]">{tr("Module final assessment", "Évaluation finale du module")}</h1><p className="mt-1 text-sm text-slate-600">{tr("Build the assessment learners complete after finishing this module.", "Créez l’évaluation que les apprenants passent après ce module.")}</p></div>
       {assessment && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold capitalize">{assessment.status}</span>}

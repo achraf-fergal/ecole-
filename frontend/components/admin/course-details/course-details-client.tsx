@@ -32,6 +32,7 @@ import {
   type PlatformCourseDetails,
   type PlatformCourseStatus,
 } from "@/lib/admin";
+import { getAdminCourseRoutes } from "@/lib/admin-course-routes.mjs";
 import type { LessonBlock, TipTapDocument } from "@/lib/learning";
 
 interface CourseDetailsClientProps {
@@ -595,6 +596,11 @@ export default function CourseDetailsClient({
 
   const activeCourse = curriculum?.course ?? details?.course ?? null;
   const activeCenter = curriculum?.center ?? details?.center ?? null;
+  const courseRoutes = getAdminCourseRoutes(
+    centerSlug,
+    activeCourse?.slug ?? courseSlug,
+    courseListHref
+  );
   const activeStats = curriculum?.statistics ?? details?.statistics ?? null;
   const languageOptions = curriculum?.language_options ?? details?.language_options ?? [];
   const levelOptions = curriculum?.level_options ?? details?.level_options ?? [];
@@ -627,10 +633,7 @@ export default function CourseDetailsClient({
   }, [curriculum]);
 
   const studentPreviewHref = firstPreviewLesson
-    ? `/admin/learning/centers/${encodeURIComponent(centerSlug)}` +
-      `/courses/${encodeURIComponent(activeCourse?.slug ?? courseSlug)}` +
-      `/lessons/${firstPreviewLesson.id}/preview` +
-      `?locale=${encodeURIComponent(uiLocale)}`
+    ? courseRoutes.lessonPreviewHref(firstPreviewLesson.id, uiLocale)
     : null;
 
   const canOpenStudentPreview =
@@ -911,7 +914,7 @@ export default function CourseDetailsClient({
     }
 
     if (updated.slug !== courseSlug) {
-      router.replace(`/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(updated.slug)}`);
+      router.replace(getAdminCourseRoutes(centerSlug, updated.slug, courseListHref).courseHref);
     }
   }
 
@@ -1001,20 +1004,20 @@ export default function CourseDetailsClient({
           </p>
           {!user && (
             <Link
-              href={`/login?redirect=${encodeURIComponent(`/admin/learning/centers/${centerSlug}/courses/${courseSlug}`)}`}
+              href={`/login?redirect=${encodeURIComponent(courseRoutes.courseHref)}`}
               className="mt-5 inline-flex min-h-10 items-center rounded-xl border border-slate-200 px-4 text-xs font-bold text-[#102b4c]"
             >
               {t("Sign in")}
             </Link>
           )}
-          <Link href="/admin/learning" className="mt-5 inline-flex min-h-10 items-center rounded-xl bg-[#092443] px-4 text-xs font-bold text-white">{t("Return to learning centers")}</Link>
+          <Link href={courseListHref ?? "/admin/learning"} className="mt-5 inline-flex min-h-10 items-center rounded-xl bg-[#092443] px-4 text-xs font-bold text-white">{t(courseListHref ? "Back to courses" : "Return to learning centers")}</Link>
         </div>
       </main>
     );
   }
 
   const course = activeCourse;
-  const backToCoursesHref = courseListHref ?? `/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses`;
+  const backToCoursesHref = courseRoutes.collectionHref;
 
   return (
     <DashboardLayout user={user} activeCenterSlug={centerSlug} showCenterSwitcher={false}>
@@ -1198,7 +1201,7 @@ export default function CourseDetailsClient({
                     <h3 className="text-sm font-black text-[#102b4c]">{t("Final Exam & Certificate")}</h3>
                     <p className="mt-1 text-xs text-slate-600">{t("Configure the course-level final exam and optional certificate.")}</p>
                   </div>
-                  <Link href={`/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/final-exam${uiLocale === "fr" ? "?locale=fr" : ""}`} className="rounded-lg bg-[#0e8988] px-4 py-2.5 text-xs font-bold text-white">
+                  <Link href={courseRoutes.finalExamHref(uiLocale === "fr" ? "fr" : undefined)} className="rounded-lg bg-[#0e8988] px-4 py-2.5 text-xs font-bold text-white">
                     {t("Manage Final Exam")}
                   </Link>
                 </div>
@@ -1589,6 +1592,7 @@ export default function CourseDetailsClient({
               key={`${centerSlug}:${course.id}`}
               centerSlug={centerSlug}
               courseSlug={course.slug}
+              courseBaseHref={courseRoutes.courseHref}
               locale={uiLocale}
               modules={curriculum?.modules ?? []}
               onRefresh={refreshCurriculum}

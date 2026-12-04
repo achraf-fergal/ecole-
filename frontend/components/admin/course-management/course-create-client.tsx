@@ -9,6 +9,7 @@ import { hasCenterRole } from "@/components/dashboard/dashboard-navigation.mjs";
 import {
   apiCreateCenterAdminCourse,
   apiGetCenterAdminCourses,
+  CenterAdminCourseValidationError,
   type CenterAdminCourseListResponse,
 } from "@/lib/admin";
 import { apiGetMe, type AuthUser } from "@/lib/auth";
@@ -33,6 +34,7 @@ export default function CourseCreateClient({ centerSlug }: { centerSlug: string 
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
@@ -49,6 +51,15 @@ export default function CourseCreateClient({ centerSlug }: { centerSlug: string 
     "center_admin"
   ));
 
+  function clearFieldError(field: string) {
+    setFieldErrors((current) => {
+      if (!(field in current)) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  }
+
   useEffect(() => {
     if (!authResolved || !user || !canManage) {
       return;
@@ -59,8 +70,8 @@ export default function CourseCreateClient({ centerSlug }: { centerSlug: string 
         if (!active) return;
         setOptions(response);
         setSourceLocale(response.center.default_locale || "en");
-        setLanguageId(String(response.language_options[0]?.id ?? ""));
-        setLevelId(String(response.level_options[0]?.id ?? ""));
+        setLanguageId("");
+        setLevelId("");
       })
       .catch((reason: unknown) => {
         if (active) setError(reason instanceof Error ? reason.message : "Could not load this center’s course options.");
@@ -73,6 +84,7 @@ export default function CourseCreateClient({ centerSlug }: { centerSlug: string 
     event.preventDefault();
     if (isSubmitting) return;
     setError("");
+    setFieldErrors({});
     if (!languageId || !levelId) {
       setError("Add an active language and level to this center before creating a course.");
       return;
@@ -89,6 +101,9 @@ export default function CourseCreateClient({ centerSlug }: { centerSlug: string 
       });
       router.push(`/admin/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(course.slug)}`);
     } catch (reason: unknown) {
+      if (reason instanceof CenterAdminCourseValidationError) {
+        setFieldErrors({ [reason.field]: reason.message });
+      }
       setError(reason instanceof Error ? reason.message : "Failed to create course.");
       setIsSubmitting(false);
     }
@@ -120,39 +135,45 @@ export default function CourseCreateClient({ centerSlug }: { centerSlug: string 
             {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</div>}
             <div>
               <label htmlFor="course-title" className="mb-1.5 block text-sm font-bold text-slate-800">Course title</label>
-              <input id="course-title" required maxLength={255} value={title} onChange={(event) => { const value = event.target.value; setTitle(value); if (!slugEdited) setSlug(slugify(value)); }} className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-[#0e8988]" />
+              <input id="course-title" required maxLength={255} value={title} aria-invalid={Boolean(fieldErrors.title)} aria-describedby={fieldErrors.title ? "course-title-error" : undefined} onChange={(event) => { const value = event.target.value; setTitle(value); clearFieldError("title"); if (!slugEdited) setSlug(slugify(value)); }} className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-[#0e8988]" />
+              {fieldErrors.title && <p id="course-title-error" role="alert" className="mt-1 text-xs text-rose-700">{fieldErrors.title}</p>}
             </div>
             <div>
               <label htmlFor="course-slug" className="mb-1.5 block text-sm font-bold text-slate-800">Slug</label>
-              <input id="course-slug" required maxLength={150} pattern="[a-zA-Z0-9_-]+" value={slug} onChange={(event) => { setSlugEdited(true); setSlug(slugify(event.target.value)); }} className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-[#0e8988]" />
+              <input id="course-slug" required maxLength={150} pattern="[a-zA-Z0-9_-]+" value={slug} aria-invalid={Boolean(fieldErrors.slug)} aria-describedby={fieldErrors.slug ? "course-slug-error" : undefined} onChange={(event) => { setSlugEdited(true); setSlug(slugify(event.target.value)); clearFieldError("slug"); }} className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-[#0e8988]" />
+              {fieldErrors.slug && <p id="course-slug-error" role="alert" className="mt-1 text-xs text-rose-700">{fieldErrors.slug}</p>}
               <p className="mt-1 text-xs text-slate-500">Used in the course URL. Only letters, numbers and hyphens are accepted.</p>
             </div>
             <div className="grid gap-5 sm:grid-cols-2">
               <div>
                 <label htmlFor="course-language" className="mb-1.5 block text-sm font-bold text-slate-800">Language</label>
-                <select id="course-language" required value={languageId} onChange={(event) => setLanguageId(event.target.value)} className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm">
+                <select id="course-language" required value={languageId} aria-invalid={Boolean(fieldErrors.language_id)} aria-describedby={fieldErrors.language_id ? "course-language-error" : undefined} onChange={(event) => { setLanguageId(event.target.value); clearFieldError("language_id"); }} className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm">
                   <option value="">Choose a language</option>
                   {options.language_options.map((language) => <option key={language.id} value={language.id}>{language.name} ({language.code})</option>)}
                 </select>
+                {fieldErrors.language_id && <p id="course-language-error" role="alert" className="mt-1 text-xs text-rose-700">{fieldErrors.language_id}</p>}
               </div>
               <div>
                 <label htmlFor="course-level" className="mb-1.5 block text-sm font-bold text-slate-800">Level</label>
-                <select id="course-level" required value={levelId} onChange={(event) => setLevelId(event.target.value)} className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm">
+                <select id="course-level" required value={levelId} aria-invalid={Boolean(fieldErrors.level_id)} aria-describedby={fieldErrors.level_id ? "course-level-error" : undefined} onChange={(event) => { setLevelId(event.target.value); clearFieldError("level_id"); }} className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm">
                   <option value="">Choose a level</option>
                   {options.level_options.map((level) => <option key={level.id} value={level.id}>{level.name} ({level.code})</option>)}
                 </select>
+                {fieldErrors.level_id && <p id="course-level-error" role="alert" className="mt-1 text-xs text-rose-700">{fieldErrors.level_id}</p>}
               </div>
             </div>
             <div className="grid gap-5 sm:grid-cols-2">
               <div>
                 <label htmlFor="study-format" className="mb-1.5 block text-sm font-bold text-slate-800">Study format</label>
-                <select id="study-format" value={studyFormat} onChange={(event) => setStudyFormat(event.target.value as typeof studyFormat)} className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm">
+                <select id="study-format" value={studyFormat} aria-invalid={Boolean(fieldErrors.study_format)} aria-describedby={fieldErrors.study_format ? "study-format-error" : undefined} onChange={(event) => { setStudyFormat(event.target.value as typeof studyFormat); clearFieldError("study_format"); }} className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm">
                   <option value="online">Online</option><option value="in_person">In person</option><option value="hybrid">Hybrid</option>
                 </select>
+                {fieldErrors.study_format && <p id="study-format-error" role="alert" className="mt-1 text-xs text-rose-700">{fieldErrors.study_format}</p>}
               </div>
               <div>
                 <label htmlFor="source-locale" className="mb-1.5 block text-sm font-bold text-slate-800">Source locale</label>
-                <input id="source-locale" required maxLength={35} value={sourceLocale} onChange={(event) => setSourceLocale(event.target.value)} className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-[#0e8988]" />
+                <input id="source-locale" required maxLength={35} value={sourceLocale} aria-invalid={Boolean(fieldErrors.source_locale)} aria-describedby={fieldErrors.source_locale ? "source-locale-error" : undefined} onChange={(event) => { setSourceLocale(event.target.value); clearFieldError("source_locale"); }} className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-[#0e8988]" />
+                {fieldErrors.source_locale && <p id="source-locale-error" role="alert" className="mt-1 text-xs text-rose-700">{fieldErrors.source_locale}</p>}
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">

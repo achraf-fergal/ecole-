@@ -12,6 +12,8 @@ use App\Models\Role;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class CenterAdminCourseManagementTest extends TestCase
@@ -79,6 +81,101 @@ class CenterAdminCourseManagementTest extends TestCase
             ->assertJsonPath('courses.last_page', 2)
             ->assertJsonPath('courses.total', 3)
             ->assertJsonCount(1, 'courses.data');
+    }
+
+    public function test_course_list_orders_by_sort_order_then_updated_at_and_id_descending(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+        $oldest = $this->createCourse($center, $language, $level, ['slug' => 'oldest']);
+        $tieFirst = $this->createCourse($center, $language, $level, ['slug' => 'tie-first']);
+        $tieSecond = $this->createCourse($center, $language, $level, ['slug' => 'tie-second']);
+        $newest = $this->createCourse($center, $language, $level, ['slug' => 'newest']);
+        $higherSortOrder = $this->createCourse($center, $language, $level, [
+            'slug' => 'higher-sort-order', 'sort_order' => 1,
+        ]);
+
+        foreach ([
+            [$oldest, '2026-01-01 00:00:00'],
+            [$tieFirst, '2026-01-02 00:00:00'],
+            [$tieSecond, '2026-01-02 00:00:00'],
+            [$newest, '2026-01-03 00:00:00'],
+            [$higherSortOrder, '2030-01-01 00:00:00'],
+        ] as [$course, $updatedAt]) {
+            DB::table('courses')->where('id', $course->id)->update([
+                'updated_at' => Carbon::parse($updatedAt),
+            ]);
+        }
+
+        $response = $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/courses"));
+
+        $response->assertOk()->assertJsonPath('courses.data.0.slug', 'newest')
+            ->assertJsonPath('courses.data.1.slug', 'tie-second')
+            ->assertJsonPath('courses.data.2.slug', 'tie-first')
+            ->assertJsonPath('courses.data.3.slug', 'oldest')
+            ->assertJsonPath('courses.data.4.slug', 'higher-sort-order');
+    }
+
+    public function test_inactive_languages_and_levels_are_not_returned_as_course_options(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $activeLanguage = Language::factory()->for($center)->create();
+        Language::factory()->for($center)->inactive()->create(['code' => 'fr']);
+        $activeLevel = Level::factory()->for($center)->create();
+        Level::factory()->for($center)->inactive()->create();
+
+        $response = $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/courses"));
+
+        $response->assertOk()->assertJsonCount(1, 'language_options')
+            ->assertJsonPath('language_options.0.id', $activeLanguage->id)
+            ->assertJsonCount(1, 'level_options')
+            ->assertJsonPath('level_options.0.id', $activeLevel->id);
+    }
+
+    public function test_center_admin_cannot_create_course_with_inactive_language(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $language = Language::factory()->for($center)->inactive()->create();
+        $level = Level::factory()->for($center)->create();
+
+        $this->postJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/courses"), [
+            'title' => 'Inactive Language Course', 'slug' => 'inactive-language-course',
+            'language_id' => $language->id, 'level_id' => $level->id,
+            'study_format' => 'online', 'source_locale' => 'en',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['language_id']);
+    }
+
+    public function test_center_admin_cannot_create_course_with_inactive_level(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->inactive()->create();
+
+        $this->postJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/courses"), [
+            'title' => 'Inactive Level Course', 'slug' => 'inactive-level-course',
+            'language_id' => $language->id, 'level_id' => $level->id,
+            'study_format' => 'online', 'source_locale' => 'en',
+        ])->assertUnprocessable()->assertJsonValidationErrors(['level_id']);
+    }
+
+    public function test_existing_courses_remain_visible_after_language_and_level_are_deactivated(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+        $course = $this->createCourse($center, $language, $level, ['slug' => 'historical-course']);
+        $language->update(['is_active' => false]);
+        $level->update(['is_active' => false]);
+
+        $response = $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/courses"));
+
+        $response->assertOk()->assertJsonPath('courses.total', 1)
+            ->assertJsonPath('courses.data.0.id', $course->id)
+            ->assertJsonPath('courses.data.0.language.id', $language->id)
+            ->assertJsonPath('courses.data.0.level.id', $level->id)
+            ->assertJsonCount(0, 'language_options')
+            ->assertJsonCount(0, 'level_options');
     }
 
     public function test_center_admin_creates_a_draft_course_using_current_center_and_safe_defaults(): void
@@ -162,6 +259,19 @@ class CenterAdminCourseManagementTest extends TestCase
 
         $this->getJson($this->asUser($teacher, $url))->assertForbidden();
         $this->getJson($this->asUser($student, $url))->assertForbidden();
+    }
+
+    public function test_center_admin_can_open_tenant_curriculum_while_teacher_is_forbidden(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $teacher = $this->createCenterWithRole('teacher', $center)[1];
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+        $course = $this->createCourse($center, $language, $level, ['slug' => 'editor-course']);
+        $url = "/api/centers/{$center->slug}/admin/courses/{$course->slug}/curriculum";
+
+        $this->getJson($this->asUser($admin, $url))->assertOk();
+        $this->getJson($this->asUser($teacher, $url))->assertForbidden();
     }
 
     public function test_center_a_admin_cannot_list_or_create_courses_in_center_b(): void
