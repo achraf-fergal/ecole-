@@ -112,6 +112,12 @@ jobs:
         working-directory: frontend
         run: npm run lint
 
+      - name: Generate Next.js route types
+        working-directory: frontend
+        env:
+          LARAVEL_API_URL: https://api.example.test
+        run: npx next typegen
+
       - name: Check TypeScript
         working-directory: frontend
         run: npx tsc --noEmit
