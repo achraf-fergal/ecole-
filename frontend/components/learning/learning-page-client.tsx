@@ -600,7 +600,9 @@ export default function LearningPageClient({
                             params={routeParams}
                             accessMode={overview.access_mode}
                             stepId={isStudent ? activeMediaStep?.id : undefined}
-                            onStepViewed={(stepId, event) => void recordStepView(stepId, event)}
+                            onStepViewed={(stepId, event, trackingToken) =>
+                              void recordStepView(stepId, event, trackingToken)
+                            }
                           />
                         );
                       }
