@@ -157,7 +157,7 @@ function createMiniDom() {
     createTextNode(text) {
       return new MiniText(String(text), document);
     },
-    createComment(text) {
+    createComment() {
       return new MiniNode(8, "#comment");
     },
     getElementById(id) {
