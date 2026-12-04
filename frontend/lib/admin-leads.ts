@@ -55,10 +55,22 @@ export interface CenterAdminLeadSummary {
   assigned_to: LeadStaffMember | null;
 }
 
+export interface LeadStudentInvitationSummary {
+  id: number;
+  email: string;
+  status: "pending" | "accepted" | "expired" | "cancelled";
+  expires_at: string;
+  accepted_at: string | null;
+  cancelled_at: string | null;
+  created_at: string;
+}
+
 export interface CenterAdminLeadDetail extends CenterAdminLeadSummary {
   message: string | null;
   lost_reason: string | null;
+  converted_at: string | null;
   allowed_transitions: LeadStatus[];
+  latest_invitation: LeadStudentInvitationSummary | null;
   activities: LeadActivityItem[];
   activities_has_more: boolean;
 }
@@ -167,4 +179,57 @@ export async function apiCreateLeadActivity(
     throw new Error(await parseErrorMessage(response, "Failed to add internal note."));
   }
   return (await response.json()) as { activity: LeadActivityItem };
+}
+
+export async function apiCreateLeadStudentInvitation(
+  centerSlug: string,
+  leadId: string | number,
+  email?: string
+): Promise<{ invitation: LeadStudentInvitationSummary; email: string }> {
+  const response = await authFetch(
+    `/api/centers/${encodeURIComponent(centerSlug)}/admin/leads/${encodeURIComponent(String(leadId))}/student-invitations`,
+    {
+      method: "POST",
+      body: JSON.stringify(email ? { email } : {}),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, "Failed to send student invitation."));
+  }
+  return (await response.json()) as { invitation: LeadStudentInvitationSummary; email: string };
+}
+
+export async function apiResendLeadStudentInvitation(
+  centerSlug: string,
+  leadId: string | number,
+  email?: string
+): Promise<{ invitation: LeadStudentInvitationSummary; email: string }> {
+  const response = await authFetch(
+    `/api/centers/${encodeURIComponent(centerSlug)}/admin/leads/${encodeURIComponent(String(leadId))}/student-invitations/resend`,
+    {
+      method: "POST",
+      body: JSON.stringify(email ? { email } : {}),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, "Failed to resend student invitation."));
+  }
+  return (await response.json()) as { invitation: LeadStudentInvitationSummary; email: string };
+}
+
+export async function apiCancelLeadStudentInvitation(
+  centerSlug: string,
+  leadId: string | number
+): Promise<{ invitation: LeadStudentInvitationSummary }> {
+  const response = await authFetch(
+    `/api/centers/${encodeURIComponent(centerSlug)}/admin/leads/${encodeURIComponent(String(leadId))}/student-invitations/cancel`,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, "Failed to cancel student invitation."));
+  }
+  return (await response.json()) as { invitation: LeadStudentInvitationSummary };
 }

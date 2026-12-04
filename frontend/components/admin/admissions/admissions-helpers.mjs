@@ -92,6 +92,26 @@ export function buildAdmissionsQuery(filters = {}) {
   return query;
 }
 
+export const INVITATION_STATUS_META = {
+  pending: { label: "Invitation Pending", badgeClass: "bg-amber-50 text-amber-800 border-amber-200" },
+  accepted: { label: "Invitation Accepted", badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200" },
+  expired: { label: "Invitation Expired", badgeClass: "bg-rose-50 text-rose-800 border-rose-200" },
+  cancelled: { label: "Invitation Cancelled", badgeClass: "bg-slate-100 text-slate-600 border-slate-200" },
+};
+
+export function getInvitationStatusMeta(status) {
+  return (
+    INVITATION_STATUS_META[status] ?? {
+      label: String(status || "Unknown"),
+      badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+    }
+  );
+}
+
+export function isLeadEligibleForInvitation(leadStatus) {
+  return !CLOSED_LEAD_STATUSES.has(leadStatus);
+}
+
 export function toCasablancaDateTimeLocal(value) {
   if (!value) return "";
   const date = new Date(value);

@@ -7,6 +7,7 @@ use App\Models\Center;
 use App\Models\CenterUser;
 use App\Models\Lead;
 use App\Models\LeadActivity;
+use App\Models\LeadStudentInvitation;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -415,6 +416,7 @@ class CenterAdminLeadController extends Controller
         $lead->load([
             'course:id,center_id,title,slug,status',
             'assignedTo:id,name,email',
+            'studentInvitations',
             'activities' => fn ($query) => $query
                 ->with('actor:id,name,email')
                 ->orderByDesc('created_at')
@@ -512,11 +514,24 @@ class CenterAdminLeadController extends Controller
 
     private function leadDetailPayload(Lead $lead): array
     {
+        /** @var LeadStudentInvitation|null $latestInvitation */
+        $latestInvitation = $lead->studentInvitations->first();
+
         return [
             ...$this->leadSummaryPayload($lead),
             'message' => $lead->message,
             'lost_reason' => $lead->lost_reason,
+            'converted_at' => $lead->converted_at?->toIso8601String(),
             'allowed_transitions' => self::ALLOWED_TRANSITIONS[$lead->status] ?? [],
+            'latest_invitation' => $latestInvitation ? [
+                'id' => $latestInvitation->id,
+                'email' => $latestInvitation->email,
+                'status' => $latestInvitation->computedStatus(),
+                'expires_at' => $latestInvitation->expires_at?->toIso8601String(),
+                'accepted_at' => $latestInvitation->accepted_at?->toIso8601String(),
+                'cancelled_at' => $latestInvitation->cancelled_at?->toIso8601String(),
+                'created_at' => $latestInvitation->created_at?->toIso8601String(),
+            ] : null,
             'activities' => $lead->activities
                 ->map(fn (LeadActivity $activity): array => $this->activityPayload($activity))
                 ->values()

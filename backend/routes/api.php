@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\Auth\GoogleAuthController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Api\CenterAdminCourseController;
 use App\Http\Controllers\Api\CenterAdminLeadController;
+use App\Http\Controllers\Api\LeadStudentInvitationController;
 use App\Http\Controllers\Api\Learning\AdminCurriculumController;
 use App\Http\Controllers\Api\Learning\AdminExerciseController;
 use App\Http\Controllers\Api\Learning\CloudflareStreamWebhookController;
@@ -151,6 +152,15 @@ Route::prefix('auth')->group(function () {
 |--------------------------------------------------------------------------
 */
 
+Route::get('/student-invitations/{token}', [LeadStudentInvitationController::class, 'show'])
+    ->where('token', '[A-Za-z0-9_-]{16,128}')
+    ->name('api.student-invitations.show');
+
+Route::post('/student-invitations/{token}/accept', [LeadStudentInvitationController::class, 'accept'])
+    ->where('token', '[A-Za-z0-9_-]{16,128}')
+    ->middleware(['auth.jwt', 'verified.api', 'csrf.api'])
+    ->name('api.student-invitations.accept');
+
 Route::prefix('centers/{center}')
     ->middleware(['auth.jwt', 'verified.api', 'tenant'])
     ->group(function () {
@@ -186,6 +196,19 @@ Route::prefix('centers/{center}')
                     ->whereNumber('lead')
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.leads.activities.store');
+
+                Route::post('/leads/{lead}/student-invitations', [LeadStudentInvitationController::class, 'store'])
+                    ->whereNumber('lead')
+                    ->middleware(['csrf.api', 'throttle:20,1'])
+                    ->name('api.centers.admin.leads.invitations.store');
+                Route::post('/leads/{lead}/student-invitations/resend', [LeadStudentInvitationController::class, 'resend'])
+                    ->whereNumber('lead')
+                    ->middleware(['csrf.api', 'throttle:20,1'])
+                    ->name('api.centers.admin.leads.invitations.resend');
+                Route::post('/leads/{lead}/student-invitations/cancel', [LeadStudentInvitationController::class, 'cancel'])
+                    ->whereNumber('lead')
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.leads.invitations.cancel');
 
                 Route::get('/dashboard', function (Request $request) {
                     return response()->json([

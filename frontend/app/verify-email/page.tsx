@@ -5,11 +5,17 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 
 import AuthCard from "@/components/auth/auth-card";
+import { readPendingInvitationRedirect } from "@/components/auth/student-invitation-helpers.mjs";
 import { apiResendVerification } from "@/lib/auth";
 
 function VerifyEmailContent() {
   const searchParams = useSearchParams();
   const status = searchParams.get("status");
+  const pendingInvitationRedirect =
+    typeof window !== "undefined" ? readPendingInvitationRedirect(window.sessionStorage) : null;
+  const loginHref = pendingInvitationRedirect
+    ? `/login?redirect=${encodeURIComponent(pendingInvitationRedirect)}`
+    : "/login";
 
   const [isResending, setIsResending] = useState(false);
   const [resendMessage, setResendMessage] = useState("");
@@ -73,10 +79,10 @@ function VerifyEmailContent() {
             </Link>
 
             <Link
-              href="/login"
+              href={pendingInvitationRedirect ?? loginHref}
               className="flex min-h-12 w-full items-center justify-center rounded-xl bg-[#092443] px-6 py-3 text-sm font-bold text-white transition hover:bg-[#123b64]"
             >
-              Sign In to Dashboard
+              {pendingInvitationRedirect ? "Return to Student Invitation" : "Sign In to Dashboard"}
             </Link>
           </div>
         </div>

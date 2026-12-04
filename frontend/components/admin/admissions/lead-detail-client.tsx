@@ -7,8 +7,11 @@ import { useCallback, useEffect, useState } from "react";
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
 import { hasCenterRole } from "@/components/dashboard/dashboard-navigation.mjs";
 import {
+  apiCancelLeadStudentInvitation,
   apiCreateLeadActivity,
+  apiCreateLeadStudentInvitation,
   apiGetCenterAdminLead,
+  apiResendLeadStudentInvitation,
   apiUpdateCenterAdminLead,
   type CenterAdminLeadDetailResponse,
   type LeadStatus,
@@ -16,9 +19,11 @@ import {
 import { apiGetMe, type AuthUser } from "@/lib/auth";
 import {
   fromCasablancaDateTimeLocal,
+  getInvitationStatusMeta,
   getLeadSourceLabel,
   getLeadStatusMeta,
   isFollowUpDue,
+  isLeadEligibleForInvitation,
   toCasablancaDateTimeLocal,
 } from "./admissions-helpers.mjs";
 import LeadStatusBadge from "./lead-status-badge";
@@ -50,6 +55,11 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
   const [savingNote, setSavingNote] = useState(false);
   const [noteError, setNoteError] = useState("");
 
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteMessage, setInviteMessage] = useState("");
+  const [inviteError, setInviteError] = useState("");
+
   useEffect(() => {
     let active = true;
     void apiGetMe()
@@ -77,6 +87,7 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
     setAssignedToUserId(payload.lead.assigned_to ? String(payload.lead.assigned_to.id) : "");
     setNextFollowUpAt(toCasablancaDateTimeLocal(payload.lead.next_follow_up_at));
     setLostReason(payload.lead.lost_reason ?? "");
+    setInviteEmail(payload.lead.latest_invitation?.email ?? payload.lead.email ?? "");
   }, []);
 
   const loadDetail = useCallback(async () => {
@@ -167,6 +178,29 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
       setNoteError(reason instanceof Error ? reason.message : "Could not add internal note.");
     } finally {
       setSavingNote(false);
+    }
+  }
+
+  async function handleInviteAction(action: "create" | "resend" | "cancel") {
+    setInviteBusy(true);
+    setInviteError("");
+    setInviteMessage("");
+    try {
+      if (action === "create") {
+        await apiCreateLeadStudentInvitation(centerSlug, leadId, inviteEmail.trim() || undefined);
+        setInviteMessage("Student invitation sent.");
+      } else if (action === "resend") {
+        await apiResendLeadStudentInvitation(centerSlug, leadId, inviteEmail.trim() || undefined);
+        setInviteMessage("Student invitation resent. Previous pending link invalidated.");
+      } else {
+        await apiCancelLeadStudentInvitation(centerSlug, leadId);
+        setInviteMessage("Student invitation cancelled.");
+      }
+      await loadDetail();
+    } catch (reason: unknown) {
+      setInviteError(reason instanceof Error ? reason.message : "Could not process student invitation.");
+    } finally {
+      setInviteBusy(false);
     }
   }
 
@@ -332,8 +366,105 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
               </section>
             </div>
 
-            {/* Right column: Workflow controls */}
+            {/* Right column: Student Invitation + Workflow controls */}
             <aside className="space-y-6">
+              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-black text-[#102b4c]">Student Invitation</h2>
+                  {lead.latest_invitation && (
+                    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getInvitationStatusMeta(lead.latest_invitation.status).badgeClass}`}>
+                      {getInvitationStatusMeta(lead.latest_invitation.status).label}
+                    </span>
+                  )}
+                </div>
+
+                {lead.status === "converted" ? (
+                  <div className="mt-3 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
+                    <p className="font-bold">Student identity converted</p>
+                    <p>
+                      {lead.latest_invitation?.accepted_at
+                        ? `Accepted on ${formatDateTime(lead.latest_invitation.accepted_at)}.`
+                        : "Lead has been converted to a student profile."}
+                    </p>
+                    <p className="text-emerald-800/80">
+                      Course enrollment is not activated automatically during identity conversion.
+                    </p>
+                  </div>
+                ) : !isLeadEligibleForInvitation(lead.status) ? (
+                  <p className="mt-3 text-xs text-slate-500">
+                    Leads marked as {getLeadStatusMeta(lead.status).label.toLowerCase()} cannot be invited until reopened.
+                  </p>
+                ) : (
+                  <div className="mt-4 space-y-3">
+                    {lead.latest_invitation && (
+                      <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
+                        <p>
+                          Invited email: <span className="font-bold text-slate-800">{lead.latest_invitation.email}</span>
+                        </p>
+                        <p className="mt-1">
+                          {lead.latest_invitation.status === "pending"
+                            ? `Expires ${formatDateTime(lead.latest_invitation.expires_at)}`
+                            : lead.latest_invitation.status === "cancelled"
+                              ? `Cancelled ${formatDateTime(lead.latest_invitation.cancelled_at)}`
+                              : `Expired ${formatDateTime(lead.latest_invitation.expires_at)}`}
+                        </p>
+                      </div>
+                    )}
+
+                    <div>
+                      <label htmlFor="invite-email" className="block text-xs font-bold text-slate-600">
+                        Invitation email {!lead.email && <span className="text-rose-600">*</span>}
+                      </label>
+                      <input
+                        id="invite-email"
+                        type="email"
+                        value={inviteEmail}
+                        onChange={(event) => setInviteEmail(event.target.value)}
+                        placeholder="student@example.com"
+                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#0e8988] focus:outline-none"
+                      />
+                    </div>
+
+                    {inviteError && <p role="alert" className="text-xs font-semibold text-rose-700">{inviteError}</p>}
+                    {inviteMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{inviteMessage}</p>}
+
+                    <div className="flex flex-wrap gap-2">
+                      {(!lead.latest_invitation || lead.latest_invitation.status !== "pending") && (
+                        <button
+                          type="button"
+                          disabled={inviteBusy}
+                          onClick={() => void handleInviteAction(lead.latest_invitation ? "resend" : "create")}
+                          className="rounded-xl bg-[#0e8988] px-4 py-2 text-xs font-bold text-white hover:bg-[#0b7271] disabled:opacity-50"
+                        >
+                          {inviteBusy ? "Sending…" : lead.latest_invitation ? "Resend" : "Invite Student"}
+                        </button>
+                      )}
+
+                      {lead.latest_invitation?.status === "pending" && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={inviteBusy}
+                            onClick={() => void handleInviteAction("resend")}
+                            className="rounded-xl bg-[#092443] px-4 py-2 text-xs font-bold text-white hover:bg-[#123b64] disabled:opacity-50"
+                          >
+                            {inviteBusy ? "Working…" : "Resend"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={inviteBusy}
+                            onClick={() => void handleInviteAction("cancel")}
+                            className="rounded-xl border border-rose-200 px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+
               <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
                 <h2 className="text-base font-black text-[#102b4c]">Lead Management</h2>
                 <form onSubmit={(event) => void handleSaveUpdate(event)} className="mt-4 space-y-4">

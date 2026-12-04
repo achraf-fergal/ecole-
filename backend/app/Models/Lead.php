@@ -196,6 +196,16 @@ class Lead extends Model
             ->orderByDesc('id');
     }
 
+    /**
+     * Student conversion invitations issued for this lead.
+     */
+    public function studentInvitations(): HasMany
+    {
+        return $this->hasMany(LeadStudentInvitation::class)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+    }
+
     /*
     |--------------------------------------------------------------------------
     | Query Scopes
