@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { getCourseFinalExamStatus, startCourseFinalExam, getLearningOverview, getTeacherCourseWorkspace, LearningApiError, type CourseFinalExamStatus, type LearningAccessMode, type LearningOverview, type TeacherCourseWorkspace } from "@/lib/learning";
@@ -104,7 +105,17 @@ export default function LearningCourseOverviewClient({ centerSlug, courseSlug, a
       <Link href="/courses" className="text-teal-800 underline">Course catalogue</Link>
     </nav>
     <header className="overflow-hidden rounded-3xl border border-slate-200 bg-white">
-      {course.cover_image_url && <img src={course.cover_image_url} alt="" className="max-h-72 w-full object-cover" />}
+      {course.cover_image_url && (
+        <div className="relative h-72 w-full">
+          <Image
+            src={course.cover_image_url}
+            alt=""
+            fill
+            sizes="100vw"
+            className="object-cover"
+          />
+        </div>
+      )}
       <div className="p-6 sm:p-8">
         <p className="text-xs font-extrabold uppercase tracking-widest text-teal-800">{isTeacher ? "Teacher workspace · read-only lessons" : "Course overview"}</p>
         <h1 className="mt-2 text-3xl font-black text-[#102b4c]">{course.title}</h1>

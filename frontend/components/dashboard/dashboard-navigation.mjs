@@ -7,16 +7,19 @@ export function hasCenterRole(center, roleKey) {
 }
 
 export function resolveActiveCenter(user, activeCenterSlug) {
-  const centers = Array.isArray(user?.centers) ? user.centers : [];
+  const centers = Array.isArray(user?.centers)
+    ? user.centers
+    : [];
+
   if (centers.length === 0) {
     return null;
   }
 
   if (activeCenterSlug) {
-    const matched = centers.find((center) => center.slug === activeCenterSlug);
-    if (matched) {
-      return matched;
-    }
+    return (
+      centers.find((center) => center.slug === activeCenterSlug) ??
+      null
+    );
   }
 
   return centers[0];

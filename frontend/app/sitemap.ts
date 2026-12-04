@@ -1,6 +1,5 @@
 import type { MetadataRoute } from "next";
 import { connection } from "next/server";
-
 import {
   getCourseSitemapItems,
   type Locale,
