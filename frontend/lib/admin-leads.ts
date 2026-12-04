@@ -59,6 +59,9 @@ export interface LeadStudentInvitationSummary {
   id: number;
   email: string;
   status: "pending" | "accepted" | "expired" | "cancelled";
+  delivery_status?: "sent" | "failed" | "pending";
+  email_sent_at?: string | null;
+  email_error?: string | null;
   expires_at: string;
   accepted_at: string | null;
   cancelled_at: string | null;
@@ -185,7 +188,12 @@ export async function apiCreateLeadStudentInvitation(
   centerSlug: string,
   leadId: string | number,
   email?: string
-): Promise<{ invitation: LeadStudentInvitationSummary; email: string }> {
+): Promise<{
+  invitation: LeadStudentInvitationSummary;
+  email: string;
+  delivery_status: "sent" | "failed";
+  delivery_error: string | null;
+}> {
   const response = await authFetch(
     `/api/centers/${encodeURIComponent(centerSlug)}/admin/leads/${encodeURIComponent(String(leadId))}/student-invitations`,
     {
@@ -196,14 +204,24 @@ export async function apiCreateLeadStudentInvitation(
   if (!response.ok) {
     throw new Error(await parseErrorMessage(response, "Failed to send student invitation."));
   }
-  return (await response.json()) as { invitation: LeadStudentInvitationSummary; email: string };
+  return (await response.json()) as {
+    invitation: LeadStudentInvitationSummary;
+    email: string;
+    delivery_status: "sent" | "failed";
+    delivery_error: string | null;
+  };
 }
 
 export async function apiResendLeadStudentInvitation(
   centerSlug: string,
   leadId: string | number,
   email?: string
-): Promise<{ invitation: LeadStudentInvitationSummary; email: string }> {
+): Promise<{
+  invitation: LeadStudentInvitationSummary;
+  email: string;
+  delivery_status: "sent" | "failed";
+  delivery_error: string | null;
+}> {
   const response = await authFetch(
     `/api/centers/${encodeURIComponent(centerSlug)}/admin/leads/${encodeURIComponent(String(leadId))}/student-invitations/resend`,
     {
@@ -214,7 +232,12 @@ export async function apiResendLeadStudentInvitation(
   if (!response.ok) {
     throw new Error(await parseErrorMessage(response, "Failed to resend student invitation."));
   }
-  return (await response.json()) as { invitation: LeadStudentInvitationSummary; email: string };
+  return (await response.json()) as {
+    invitation: LeadStudentInvitationSummary;
+    email: string;
+    delivery_status: "sent" | "failed";
+    delivery_error: string | null;
+  };
 }
 
 export async function apiCancelLeadStudentInvitation(

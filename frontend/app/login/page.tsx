@@ -6,6 +6,7 @@ import { Suspense, useState, type FormEvent } from "react";
 
 import AuthCard from "@/components/auth/auth-card";
 import GoogleAuthButton from "@/components/auth/google-button";
+import { sanitizeInvitationRedirect } from "@/components/auth/student-invitation-helpers.mjs";
 import { apiLogin, apiResendVerification, sanitizeRedirect } from "@/lib/auth";
 
 function LoginForm() {
@@ -118,7 +119,7 @@ function LoginForm() {
       }
     >
       <div className="mb-6 space-y-4">
-        <GoogleAuthButton mode="signin" label="Sign in with Google" />
+        <GoogleAuthButton mode="signin" label="Sign in with Google" redirectPath={sanitizeInvitationRedirect(rawRedirect)} />
 
         <div className="relative flex items-center justify-center">
           <div className="w-full border-t border-slate-200" />

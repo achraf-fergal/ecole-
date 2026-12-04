@@ -20,6 +20,8 @@ class LeadStudentInvitation extends Model
         'accepted_at',
         'accepted_user_id',
         'cancelled_at',
+        'email_sent_at',
+        'email_error',
         'created_at',
     ];
 
@@ -33,6 +35,7 @@ class LeadStudentInvitation extends Model
             'expires_at' => 'datetime',
             'accepted_at' => 'datetime',
             'cancelled_at' => 'datetime',
+            'email_sent_at' => 'datetime',
             'created_at' => 'datetime',
         ];
     }

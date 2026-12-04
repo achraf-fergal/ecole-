@@ -6,11 +6,13 @@ import { getGoogleAuthUrl } from "@/lib/auth";
 interface GoogleAuthButtonProps {
   label?: string;
   mode?: "signin" | "signup";
+  redirectPath?: string | null;
 }
 
 export default function GoogleAuthButton({
   label,
   mode = "signup",
+  redirectPath = null,
 }: GoogleAuthButtonProps) {
   const [isRedirecting, setIsRedirecting] = useState(false);
 
@@ -21,7 +23,7 @@ export default function GoogleAuthButton({
 
   function handleClick() {
     setIsRedirecting(true);
-    window.location.href = getGoogleAuthUrl();
+    window.location.href = getGoogleAuthUrl(redirectPath);
   }
 
   return (

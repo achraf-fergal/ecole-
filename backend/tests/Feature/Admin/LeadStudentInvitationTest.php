@@ -336,6 +336,87 @@ class LeadStudentInvitationTest extends TestCase
             ->assertJsonValidationErrors(['lead']);
     }
 
+    public function test_inactive_center_rejects_acceptance_without_creating_membership_or_profile(): void
+    {
+        $inactiveCenter = Center::factory()->inactive()->create();
+        [, $admin] = $this->createCenterWithRole('center_admin', $inactiveCenter);
+        $lead = Lead::factory()->create(['center_id' => $inactiveCenter->id, 'email' => 'inactive-center@example.com']);
+
+        $this->postJson($this->asUser($admin, "/api/centers/{$inactiveCenter->slug}/admin/leads/{$lead->id}/student-invitations"))
+            ->assertCreated();
+        $rawToken = $this->extractLatestRawTokenFor('inactive-center@example.com');
+
+        $user = User::factory()->create(['email' => 'inactive-center@example.com', 'email_verified_at' => now()]);
+
+        $this->postJson($this->asUser($user, "/api/student-invitations/{$rawToken}/accept"))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['center']);
+
+        $this->assertSame(Lead::STATUS_NEW, $lead->fresh()->status);
+        $this->assertNull($lead->fresh()->converted_student_profile_id);
+        $this->assertDatabaseCount('student_profiles', 0);
+        $this->assertDatabaseMissing('center_user', ['center_id' => $inactiveCenter->id, 'user_id' => $user->id]);
+    }
+
+    public function test_center_deactivated_after_invitation_creation_rejects_acceptance(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $lead = Lead::factory()->create(['center_id' => $center->id, 'email' => 'deactivated@example.com']);
+
+        $this->postJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads/{$lead->id}/student-invitations"))
+            ->assertCreated();
+        $rawToken = $this->extractLatestRawTokenFor('deactivated@example.com');
+
+        $center->update(['status' => 'inactive']);
+        $user = User::factory()->create(['email' => 'deactivated@example.com', 'email_verified_at' => now()]);
+
+        $this->postJson($this->asUser($user, "/api/student-invitations/{$rawToken}/accept"))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['center']);
+
+        $this->assertSame(Lead::STATUS_NEW, $lead->fresh()->status);
+        $this->assertDatabaseCount('student_profiles', 0);
+        $this->assertDatabaseMissing('center_user', ['center_id' => $center->id, 'user_id' => $user->id]);
+    }
+
+    public function test_mail_transport_failure_is_observable_preserves_token_and_allows_clean_resend(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $lead = Lead::factory()->create(['center_id' => $center->id, 'email' => 'mailfail@example.com']);
+
+        Notification::swap(new class {
+            public function route(string $channel, mixed $route): object
+            {
+                return new class {
+                    public function notify(object $notification): void
+                    {
+                        throw new \RuntimeException('SMTP connection refused');
+                    }
+                };
+            }
+        });
+
+        $failedResponse = $this->postJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads/{$lead->id}/student-invitations"));
+
+        $failedResponse->assertCreated()
+            ->assertJsonPath('delivery_status', 'failed')
+            ->assertJsonPath('invitation.delivery_status', 'failed')
+            ->assertJsonMissingPath('invitation.token_hash');
+
+        $this->assertDatabaseCount('lead_student_invitations', 1);
+        $saved = LeadStudentInvitation::query()->firstOrFail();
+        $this->assertNull($saved->email_sent_at);
+        $this->assertNotNull($saved->email_error);
+        $this->assertNotEmpty($saved->token_hash);
+
+        // Now reset Notification fake and verify resend succeeds cleanly
+        Notification::fake();
+        $resendResponse = $this->postJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads/{$lead->id}/student-invitations/resend"));
+        $resendResponse->assertOk()
+            ->assertJsonPath('delivery_status', 'sent')
+            ->assertJsonPath('invitation.delivery_status', 'sent');
+    }
+
     private function extractRawTokenFor(string $email): string
     {
         $sent = Notification::sent(new AnonymousNotifiable, LeadStudentInvitationNotification::class);

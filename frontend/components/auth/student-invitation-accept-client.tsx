@@ -200,7 +200,7 @@ export default function StudentInvitationAcceptClient({ token }: { token: string
               Sign in to accept
             </Link>
             <Link
-              href={`/register?redirect=${encodeURIComponent(redirectPath)}`}
+              href={`/register?redirect=${encodeURIComponent(redirectPath)}${invitation?.email ? `&email=${encodeURIComponent(invitation.email)}` : ""}`}
               className="inline-flex w-full items-center justify-center rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-[#102b4c]"
             >
               Create account

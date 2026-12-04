@@ -9,6 +9,8 @@ use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Str;
 use Laravel\Socialite\Facades\Socialite;
 use PHPOpenSourceSaver\JWTAuth\JWTGuard;
 
@@ -23,7 +25,20 @@ class GoogleAuthController extends Controller
      */
     public function redirect(Request $request): JsonResponse|RedirectResponse
     {
-        $targetUrl = Socialite::driver('google')->stateless()->redirect()->getTargetUrl();
+        $driver = Socialite::driver('google')->stateless();
+        $invitationRedirect = $this->sanitizeInvitationRedirect($request->query('redirect'));
+
+        if ($invitationRedirect !== null) {
+            $state = Crypt::encryptString(json_encode([
+                'redirect' => $invitationRedirect,
+                'nonce' => Str::random(16),
+                'exp' => now()->addMinutes(15)->timestamp,
+            ], JSON_THROW_ON_ERROR));
+
+            $targetUrl = $driver->with(['state' => $state])->redirect()->getTargetUrl();
+        } else {
+            $targetUrl = $driver->redirect()->getTargetUrl();
+        }
 
         if ($request->wantsJson()) {
             return response()->json([
@@ -104,6 +119,49 @@ class GoogleAuthController extends Controller
             $redirectPath = rtrim($frontendUrl, '/').'/admin/users';
         }
 
+        $oauthInvitationRedirect = $this->extractInvitationRedirectFromState($request->input('state'));
+        if ($oauthInvitationRedirect !== null) {
+            $redirectPath = rtrim($frontendUrl, '/').$oauthInvitationRedirect;
+        }
+
         return redirect()->to($redirectPath)->withCookie($cookie);
+    }
+
+    private function sanitizeInvitationRedirect(mixed $raw): ?string
+    {
+        if (! is_string($raw)) {
+            return null;
+        }
+
+        $trimmed = trim($raw);
+        if (! preg_match('#^/student-invitations/[A-Za-z0-9_-]{16,128}$#', $trimmed)) {
+            return null;
+        }
+
+        return $trimmed;
+    }
+
+    private function extractInvitationRedirectFromState(mixed $rawState): ?string
+    {
+        if (! is_string($rawState) || $rawState === '') {
+            return null;
+        }
+
+        try {
+            $decoded = json_decode(Crypt::decryptString($rawState), true, 512, JSON_THROW_ON_ERROR);
+        } catch (Exception) {
+            return null;
+        }
+
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        $exp = $decoded['exp'] ?? null;
+        if (! is_int($exp) || $exp < now()->timestamp) {
+            return null;
+        }
+
+        return $this->sanitizeInvitationRedirect($decoded['redirect'] ?? null);
     }
 }

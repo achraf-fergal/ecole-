@@ -187,11 +187,19 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
     setInviteMessage("");
     try {
       if (action === "create") {
-        await apiCreateLeadStudentInvitation(centerSlug, leadId, inviteEmail.trim() || undefined);
-        setInviteMessage("Student invitation sent.");
+        const res = await apiCreateLeadStudentInvitation(centerSlug, leadId, inviteEmail.trim() || undefined);
+        if (res.delivery_status === "failed") {
+          setInviteError(res.delivery_error ?? "Invitation saved, but email delivery failed. Use Resend to try again.");
+        } else {
+          setInviteMessage("Student invitation sent.");
+        }
       } else if (action === "resend") {
-        await apiResendLeadStudentInvitation(centerSlug, leadId, inviteEmail.trim() || undefined);
-        setInviteMessage("Student invitation resent. Previous pending link invalidated.");
+        const res = await apiResendLeadStudentInvitation(centerSlug, leadId, inviteEmail.trim() || undefined);
+        if (res.delivery_status === "failed") {
+          setInviteError(res.delivery_error ?? "Invitation saved, but email delivery failed. Use Resend to try again.");
+        } else {
+          setInviteMessage("Student invitation resent. Previous pending link invalidated.");
+        }
       } else {
         await apiCancelLeadStudentInvitation(centerSlug, leadId);
         setInviteMessage("Student invitation cancelled.");
@@ -199,6 +207,7 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
       await loadDetail();
     } catch (reason: unknown) {
       setInviteError(reason instanceof Error ? reason.message : "Could not process student invitation.");
+      await loadDetail().catch(() => undefined);
     } finally {
       setInviteBusy(false);
     }
@@ -408,6 +417,11 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
                               ? `Cancelled ${formatDateTime(lead.latest_invitation.cancelled_at)}`
                               : `Expired ${formatDateTime(lead.latest_invitation.expires_at)}`}
                         </p>
+                        {lead.latest_invitation.delivery_status === "failed" && (
+                          <p className="mt-1.5 font-semibold text-rose-700">
+                            Email delivery failed: {lead.latest_invitation.email_error || "Use Resend to try again."}
+                          </p>
+                        )}
                       </div>
                     )}
 

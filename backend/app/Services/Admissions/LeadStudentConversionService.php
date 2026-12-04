@@ -12,9 +12,11 @@ use App\Models\StudentProfile;
 use App\Models\User;
 use App\Notifications\LeadStudentInvitationNotification;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class LeadStudentConversionService
 {
@@ -89,11 +91,16 @@ class LeadStudentConversionService
                 'invitation' => $invitation,
                 'lead' => $lockedLead,
             ];
-        });
+        }, 3);
 
-        $this->sendInvitationNotification($center, $result['lead'], $result['invitation'], (string) $rawToken, $courseTitle);
+        $delivery = $this->sendInvitationNotification($center, $result['lead'], $result['invitation'], (string) $rawToken, $courseTitle);
 
-        return $result;
+        return [
+            'invitation' => $result['invitation']->fresh(),
+            'lead' => $result['lead'],
+            'delivery_status' => $delivery['delivery_status'],
+            'delivery_error' => $delivery['delivery_error'],
+        ];
     }
 
     /**
@@ -173,11 +180,16 @@ class LeadStudentConversionService
                 'invitation' => $invitation,
                 'lead' => $lockedLead,
             ];
-        });
+        }, 3);
 
-        $this->sendInvitationNotification($center, $result['lead'], $result['invitation'], (string) $rawToken, $courseTitle);
+        $delivery = $this->sendInvitationNotification($center, $result['lead'], $result['invitation'], (string) $rawToken, $courseTitle);
 
-        return $result;
+        return [
+            'invitation' => $result['invitation']->fresh(),
+            'lead' => $result['lead'],
+            'delivery_status' => $delivery['delivery_status'],
+            'delivery_error' => $delivery['delivery_error'],
+        ];
     }
 
     public function cancelInvitation(Center $center, Lead $lead, User $actor): LeadStudentInvitation
@@ -242,8 +254,26 @@ class LeadStudentConversionService
 
         $tokenHash = LeadStudentInvitation::hashToken($rawToken);
 
-        return DB::transaction(function () use ($tokenHash, $user): array {
+        $lookup = LeadStudentInvitation::query()
+            ->where('token_hash', $tokenHash)
+            ->first(['id', 'center_id', 'lead_id']);
+
+        abort_unless($lookup instanceof LeadStudentInvitation, 404, 'Student invitation not found.');
+
+        return DB::transaction(function () use ($lookup, $tokenHash, $user): array {
+            // Consistent lock ordering across all endpoints: Lead -> Invitation.
+            $lead = Lead::query()
+                ->where('center_id', $lookup->center_id)
+                ->whereKey($lookup->lead_id)
+                ->lockForUpdate()
+                ->first();
+
+            abort_unless($lead instanceof Lead, 404, 'Associated lead not found.');
+
             $invitation = LeadStudentInvitation::query()
+                ->where('center_id', $lookup->center_id)
+                ->where('lead_id', $lookup->lead_id)
+                ->whereKey($lookup->id)
                 ->where('token_hash', $tokenHash)
                 ->with(['center:id,name,slug,status'])
                 ->lockForUpdate()
@@ -251,13 +281,12 @@ class LeadStudentConversionService
 
             abort_unless($invitation instanceof LeadStudentInvitation, 404, 'Student invitation not found.');
 
-            $lead = Lead::query()
-                ->where('center_id', $invitation->center_id)
-                ->whereKey($invitation->lead_id)
-                ->lockForUpdate()
-                ->first();
-
-            abort_unless($lead instanceof Lead, 404, 'Associated lead not found.');
+            $center = $invitation->center;
+            if (! $center instanceof Center || ! $center->isActive()) {
+                throw ValidationException::withMessages([
+                    'center' => ['This learning center is currently inactive and cannot accept student invitations.'],
+                ]);
+            }
 
             // Idempotent repeat acceptance by the same user after conversion.
             if ($invitation->isAccepted()) {
@@ -319,15 +348,36 @@ class LeadStudentConversionService
             }
 
             if (! $membership) {
-                $membership = CenterUser::query()->create([
+                $now = now();
+                DB::table('center_user')->insertOrIgnore([
                     'center_id' => $invitation->center_id,
                     'user_id' => $user->id,
                     'status' => 'active',
+                    'created_at' => $now,
+                    'updated_at' => $now,
                 ]);
+
+                $membership = CenterUser::query()
+                    ->where('center_id', $invitation->center_id)
+                    ->where('user_id', $user->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if (! $membership->isActive()) {
+                    throw ValidationException::withMessages([
+                        'membership' => ['Your membership in this center is inactive. Contact a center administrator to reactivate it.'],
+                    ]);
+                }
             }
 
             $studentRole = Role::query()->where('key', 'student')->firstOrFail();
-            $membership->roles()->syncWithoutDetaching([$studentRole->id]);
+            $roleNow = now();
+            DB::table('center_user_role')->insertOrIgnore([
+                'center_user_id' => $membership->id,
+                'role_id' => $studentRole->id,
+                'created_at' => $roleNow,
+                'updated_at' => $roleNow,
+            ]);
 
             $profile = StudentProfile::query()
                 ->forCenter($invitation->center_id)
@@ -335,19 +385,28 @@ class LeadStudentConversionService
                 ->lockForUpdate()
                 ->first();
 
-            if ($profile) {
-                if (! $profile->isActive()) {
-                    throw ValidationException::withMessages([
-                        'student_profile' => ['Your student profile in this center is suspended or archived. Contact a center administrator.'],
-                    ]);
-                }
-            } else {
-                $profile = StudentProfile::query()->create([
+            if (! $profile) {
+                $profileNow = now();
+                DB::table('student_profiles')->insertOrIgnore([
                     'center_id' => $invitation->center_id,
                     'user_id' => $user->id,
                     'student_code' => 'STU-' . Str::upper((string) Str::ulid()),
                     'phone' => $lead->phone,
                     'status' => StudentProfile::STATUS_ACTIVE,
+                    'created_at' => $profileNow,
+                    'updated_at' => $profileNow,
+                ]);
+
+                $profile = StudentProfile::query()
+                    ->forCenter($invitation->center_id)
+                    ->where('user_id', $user->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+            }
+
+            if (! $profile->isActive()) {
+                throw ValidationException::withMessages([
+                    'student_profile' => ['Your student profile in this center is suspended or archived. Contact a center administrator.'],
                 ]);
             }
 
@@ -383,7 +442,7 @@ class LeadStudentConversionService
                 'student_profile' => $profile,
                 'lead' => $lead,
             ];
-        });
+        }, 3);
     }
 
     private function assertLeadEligibleForInvitation(Lead $lead): void
@@ -436,21 +495,55 @@ class LeadStudentConversionService
         return $candidate;
     }
 
+    /**
+     * @return array{delivery_status: 'sent'|'failed', delivery_error: string|null}
+     */
     private function sendInvitationNotification(
         Center $center,
         Lead $lead,
         LeadStudentInvitation $invitation,
         string $rawToken,
         ?string $courseTitle
-    ): void {
-        Notification::route('mail', $invitation->email)->notify(
-            new LeadStudentInvitationNotification(
-                centerName: $center->name,
-                courseTitle: $courseTitle,
-                leadName: $lead->name,
-                rawToken: $rawToken,
-                expiresAtIso: $invitation->expires_at->toDayDateTimeString(),
-            )
-        );
+    ): array {
+        try {
+            Notification::route('mail', $invitation->email)->notify(
+                new LeadStudentInvitationNotification(
+                    centerName: $center->name,
+                    courseTitle: $courseTitle,
+                    leadName: $lead->name,
+                    rawToken: $rawToken,
+                    expiresAtIso: $invitation->expires_at->toDayDateTimeString(),
+                )
+            );
+
+            $invitation->forceFill([
+                'email_sent_at' => now(),
+                'email_error' => null,
+            ])->save();
+
+            return [
+                'delivery_status' => 'sent',
+                'delivery_error' => null,
+            ];
+        } catch (Throwable $exception) {
+            $errorMessage = Str::limit($exception->getMessage() ?: 'Mail transport failed.', 500);
+
+            Log::warning('Failed to deliver student invitation email.', [
+                'center_id' => $center->id,
+                'lead_id' => $lead->id,
+                'invitation_id' => $invitation->id,
+                'error' => $errorMessage,
+            ]);
+
+            $invitation->forceFill([
+                'email_sent_at' => null,
+                'email_error' => $errorMessage,
+            ])->save();
+
+            return [
+                'delivery_status' => 'failed',
+                'delivery_error' => 'Invitation was saved, but the email could not be delivered. Use Resend to try again.',
+            ];
+        }
     }
 }

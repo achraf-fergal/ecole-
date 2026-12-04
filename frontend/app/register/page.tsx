@@ -14,11 +14,12 @@ function RegisterForm() {
   const searchParams = useSearchParams();
   const rawRedirect = searchParams.get("redirect");
   const invitationRedirect = sanitizeInvitationRedirect(rawRedirect);
+  const invitedEmail = searchParams.get("email")?.trim() ?? "";
   const loginHref = invitationRedirect
     ? `/login?redirect=${encodeURIComponent(invitationRedirect)}`
     : "/login";
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => invitedEmail);
   const [password, setPassword] = useState("");
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
   const [terms, setTerms] = useState(false);
@@ -140,7 +141,13 @@ function RegisterForm() {
       }
     >
       <div className="mb-6 space-y-4">
-        <GoogleAuthButton mode="signup" label="Sign up with Google" />
+        {invitationRedirect && (
+          <div className="rounded-xl border border-teal-200 bg-teal-50 p-3 text-xs leading-5 text-teal-900">
+            Register with the invited email address and verify your email. You will be returned to accept your student invitation.
+          </div>
+        )}
+
+        <GoogleAuthButton mode="signup" label="Sign up with Google" redirectPath={invitationRedirect} />
 
         <div className="relative flex items-center justify-center">
           <div className="w-full border-t border-slate-200" />

@@ -38,6 +38,8 @@ class LeadStudentInvitationController extends Controller
         return response()->json([
             'invitation' => $this->adminInvitationPayload($result['invitation']),
             'email' => $result['lead']->email,
+            'delivery_status' => $result['delivery_status'],
+            'delivery_error' => $result['delivery_error'],
         ], 201);
     }
 
@@ -62,6 +64,8 @@ class LeadStudentInvitationController extends Controller
         return response()->json([
             'invitation' => $this->adminInvitationPayload($result['invitation']),
             'email' => $result['lead']->email,
+            'delivery_status' => $result['delivery_status'],
+            'delivery_error' => $result['delivery_error'],
         ]);
     }
 
@@ -162,6 +166,9 @@ class LeadStudentInvitationController extends Controller
             'id' => $invitation->id,
             'email' => $invitation->email,
             'status' => $invitation->computedStatus(),
+            'delivery_status' => $invitation->email_sent_at ? 'sent' : ($invitation->email_error ? 'failed' : 'pending'),
+            'email_sent_at' => $invitation->email_sent_at?->toIso8601String(),
+            'email_error' => $invitation->email_error,
             'expires_at' => $invitation->expires_at?->toIso8601String(),
             'accepted_at' => $invitation->accepted_at?->toIso8601String(),
             'cancelled_at' => $invitation->cancelled_at?->toIso8601String(),

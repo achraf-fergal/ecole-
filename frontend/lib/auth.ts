@@ -72,8 +72,12 @@ function getApiBaseUrl(): string {
   throw new Error("LARAVEL_API_URL must be configured for server-side API requests.");
 }
 
-export function getGoogleAuthUrl(): string {
-  return `${getApiBaseUrl()}/api/auth/google/redirect`;
+export function getGoogleAuthUrl(redirectPath?: string | null): string {
+  const base = `${getApiBaseUrl()}/api/auth/google/redirect`;
+  if (typeof redirectPath === "string" && /^\/student-invitations\/[A-Za-z0-9_-]{16,128}$/.test(redirectPath)) {
+    return `${base}?redirect=${encodeURIComponent(redirectPath)}`;
+  }
+  return base;
 }
 
 /**
