@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 
 import {
   buildAdmissionsQuery,
+  fromCasablancaDateTimeLocal,
   getLeadSourceLabel,
   getLeadStatusMeta,
   isFollowUpDue,
+  toCasablancaDateTimeLocal,
 } from "../components/admin/admissions/admissions-helpers.mjs";
 
 test("lead status metadata handles all pipeline statuses and unknown fallback", () => {
@@ -52,4 +54,9 @@ test("buildAdmissionsQuery serializes search, filters, follow-up due and paginat
   assert.equal(query.get("follow_up_due"), "1");
   assert.equal(query.get("page"), "2");
   assert.equal(query.get("per_page"), "15");
+});
+
+test("converts admissions follow-up dates using Africa/Casablanca", () => {
+  assert.equal(toCasablancaDateTimeLocal("2026-12-04T09:30:00.000Z"), "2026-12-04T10:30");
+  assert.equal(fromCasablancaDateTimeLocal("2026-12-04T10:30"), "2026-12-04T09:30:00.000Z");
 });

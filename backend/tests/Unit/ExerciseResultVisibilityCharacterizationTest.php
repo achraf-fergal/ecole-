@@ -2,17 +2,51 @@
 
 namespace Tests\Unit;
 
+use App\Models\Center;
+use App\Models\Course;
+use App\Models\CourseModule;
 use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
 use App\Models\ExerciseAttemptAnswer;
+use App\Models\Lesson;
 use App\Models\Question;
+use App\Models\StudentProfile;
 use App\Services\Learning\ExerciseAttemptService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class ExerciseResultVisibilityCharacterizationTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_legacy_result_visibility_flags_are_preserved_for_both_release_timings(): void
     {
+        $center = Center::factory()->create();
+        $course = Course::factory()->forCenter($center)->create();
+        $module = CourseModule::factory()->forCourse($course)->create();
+        $lesson = Lesson::factory()->forModule($module)->create();
+        $exercise = Exercise::factory()->forLesson($lesson)->create();
+        $studentProfile = StudentProfile::factory()->create(['center_id' => $center->id]);
+
+        ExerciseAttempt::query()->create([
+            'center_id' => $center->id,
+            'exercise_id' => $exercise->id,
+            'student_profile_id' => $studentProfile->id,
+            'attempt_number' => 1,
+            'status' => ExerciseAttempt::STATUS_GRADED,
+            'passing_score_snapshot' => 60,
+            'max_attempts_snapshot' => 1,
+            'show_correct_answers_after_submission_snapshot' => true,
+            'result_settings_snapshot' => Exercise::defaultResultSettings(true),
+            'score' => 7,
+            'max_score' => 10,
+            'percentage' => 70,
+            'passed' => true,
+            'started_at' => now()->subMinutes(5),
+            'submitted_at' => now(),
+            'graded_at' => now(),
+        ]);
+
         $service = app(ExerciseAttemptService::class);
         $flagNames = [
             'show_score',
@@ -38,7 +72,7 @@ class ExerciseResultVisibilityCharacterizationTest extends TestCase
                         true
                     );
                     $payload = $service->formatAttemptPayload(
-                        $this->completedAttempt($expectedSettings)
+                        $this->completedAttempt($expectedSettings, $center->id, $exercise->id, $studentProfile->id)
                     );
                     $context = sprintf(
                         'release_timing=%s, %s=%s',
@@ -113,12 +147,12 @@ class ExerciseResultVisibilityCharacterizationTest extends TestCase
         }
     }
 
-    private function completedAttempt(array $settings): ExerciseAttempt
+    private function completedAttempt(array $settings, int $centerId, int $exerciseId, int $studentProfileId): ExerciseAttempt
     {
         $attempt = new ExerciseAttempt([
-            'center_id' => 1,
-            'exercise_id' => 2,
-            'student_profile_id' => 3,
+            'center_id' => $centerId,
+            'exercise_id' => $exerciseId,
+            'student_profile_id' => $studentProfileId,
             'attempt_number' => 1,
             'status' => ExerciseAttempt::STATUS_GRADED,
             'passing_score_snapshot' => 60,

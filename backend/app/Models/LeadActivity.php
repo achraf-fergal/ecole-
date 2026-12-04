@@ -12,15 +12,21 @@ class LeadActivity extends Model
     public const UPDATED_AT = null;
 
     public const TYPE_NOTE = 'note';
+
     public const TYPE_STATUS_CHANGED = 'status_changed';
+
     public const TYPE_ASSIGNED = 'assigned';
+
     public const TYPE_FOLLOW_UP_SCHEDULED = 'follow_up_scheduled';
+
+    public const TYPE_FOLLOW_UP_CANCELLED = 'follow_up_cancelled';
 
     public const TYPES = [
         self::TYPE_NOTE,
         self::TYPE_STATUS_CHANGED,
         self::TYPE_ASSIGNED,
         self::TYPE_FOLLOW_UP_SCHEDULED,
+        self::TYPE_FOLLOW_UP_CANCELLED,
     ];
 
     protected $fillable = [

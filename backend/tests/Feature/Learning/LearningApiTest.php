@@ -14,6 +14,7 @@ use App\Models\LessonAsset;
 use App\Models\LessonBlock;
 use App\Models\LessonProgress;
 use App\Models\LessonRevision;
+use App\Models\LessonRevisionStep;
 use App\Models\Question;
 use App\Models\QuestionOption;
 use App\Models\Role;
@@ -89,6 +90,27 @@ class LearningApiTest extends TestCase
         ])->save();
 
         return $revision;
+    }
+
+    private function createRequiredTextStep(Lesson $lesson): LessonRevisionStep
+    {
+        $block = LessonBlock::query()
+            ->where('lesson_id', $lesson->id)
+            ->where('lesson_revision_id', $lesson->published_revision_id)
+            ->where('block_type', LessonBlock::TYPE_TEXT)
+            ->firstOrFail();
+
+        return LessonRevisionStep::query()->create([
+            'center_id' => $lesson->center_id,
+            'course_id' => CourseModule::query()->whereKey($lesson->course_module_id)->value('course_id'),
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_block_id' => $block->id,
+            'step_type' => 'text',
+            'node_index' => 0,
+            'sort_order' => 1,
+            'is_required' => true,
+        ]);
     }
 
     /**
@@ -501,12 +523,12 @@ class LearningApiTest extends TestCase
             'last_position_seconds' => 45,
         ]);
 
-        // Explicit learner completion must not reset the saved video position.
+        $step = $this->createRequiredTextStep($lesson);
         $completionResponse = $this->withHeader(
             'Authorization',
             "Bearer {$token}"
-        )->patchJson($url, [
-            'completed' => true,
+        )->postJson("/api/centers/{$center->slug}/courses/{$course->slug}/learn/lessons/{$lesson->id}/steps/{$step->id}/complete", [
+            'event' => 'text_viewed',
         ]);
 
         $completionResponse->assertOk();
@@ -1047,6 +1069,7 @@ class LearningApiTest extends TestCase
         [
             'center' => $center,
             'user' => $student,
+            'studentProfile' => $studentProfile,
             'course' => $course,
             'lesson' => $lesson,
         ] = $this->createLearningContext();
@@ -1122,6 +1145,7 @@ class LearningApiTest extends TestCase
         [
             'center' => $center,
             'user' => $student,
+            'studentProfile' => $studentProfile,
             'course' => $course,
             'lesson' => $lesson,
         ] = $this->createLearningContext();
@@ -1137,12 +1161,24 @@ class LearningApiTest extends TestCase
             ]),
             [
                 'last_position_seconds' => 145,
-                'completed' => true,
             ]
         );
         $progressRes->assertOk();
-        $progressRes->assertJsonPath('data.status', LessonProgress::STATUS_COMPLETED);
-        $progressRes->assertJsonPath('data.last_position_seconds', 145);
+        $progressRes->assertJsonPath('data.status', LessonProgress::STATUS_IN_PROGRESS);
+        $step = $this->createRequiredTextStep($lesson);
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("/api/centers/{$center->slug}/courses/{$course->slug}/learn/lessons/{$lesson->id}/steps/{$step->id}/complete", [
+                'event' => 'text_viewed',
+            ])
+            ->assertOk();
+
+        $this->assertDatabaseHas('lesson_progresses', [
+            'center_id' => $center->id,
+            'student_profile_id' => $studentProfile->id,
+            'lesson_id' => $lesson->id,
+            'status' => LessonProgress::STATUS_COMPLETED,
+            'last_position_seconds' => 145,
+        ]);
 
         // Admin publishes a new revision v2
         $adminUser = User::factory()->create(['email_verified_at' => now()]);

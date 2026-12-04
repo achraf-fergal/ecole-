@@ -25,6 +25,17 @@ export const CLOSED_LEAD_STATUSES = new Set([
   "duplicate",
 ]);
 
+const ADMISSIONS_TIME_ZONE = "Africa/Casablanca";
+const CASABLANCA_DATE_TIME_FORMAT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: ADMISSIONS_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
 export function getLeadStatusMeta(status) {
   return (
     LEAD_STATUS_META[status] ?? {
@@ -79,4 +90,38 @@ export function buildAdmissionsQuery(filters = {}) {
   }
 
   return query;
+}
+
+export function toCasablancaDateTimeLocal(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  const parts = Object.fromEntries(
+    CASABLANCA_DATE_TIME_FORMAT.formatToParts(date).map(({ type, value: partValue }) => [type, partValue])
+  );
+
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
+export function fromCasablancaDateTimeLocal(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return null;
+
+  const [, year, month, day, hour, minute] = match;
+  const desiredUtc = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute));
+  let timestamp = desiredUtc;
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const parts = Object.fromEntries(
+      CASABLANCA_DATE_TIME_FORMAT.formatToParts(new Date(timestamp))
+        .map(({ type, value: partValue }) => [type, Number(partValue)])
+    );
+    const representedUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+    const adjustment = desiredUtc - representedUtc;
+    timestamp += adjustment;
+    if (adjustment === 0) break;
+  }
+
+  return new Date(timestamp).toISOString();
 }

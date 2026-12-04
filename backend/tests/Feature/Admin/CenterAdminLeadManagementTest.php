@@ -12,7 +12,9 @@ use App\Models\Level;
 use App\Models\Role;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class CenterAdminLeadManagementTest extends TestCase
@@ -167,6 +169,17 @@ class CenterAdminLeadManagementTest extends TestCase
         $this->patchJson($this->asUser($adminA, "/api/centers/{$centerA->slug}/admin/leads/{$leadB->id}"), [
             'status' => Lead::STATUS_CONTACTED,
         ])->assertNotFound();
+        $this->getJson($this->asUser($adminA, "/api/centers/{$centerB->slug}/admin/leads"))->assertForbidden();
+        $this->patchJson($this->asUser($adminA, "/api/centers/{$centerB->slug}/admin/leads/{$leadB->id}"), [
+            'status' => Lead::STATUS_CONTACTED,
+        ])->assertForbidden();
+
+        $this->postJson($this->asUser($adminA, "/api/centers/{$centerA->slug}/admin/leads/{$leadB->id}/activities"), [
+            'body' => 'Unauthorized activity',
+        ])->assertNotFound();
+
+        $this->assertSame(Lead::STATUS_NEW, $leadB->fresh()->status);
+        $this->assertDatabaseMissing('lead_activities', ['lead_id' => $leadB->id]);
     }
 
     public function test_teacher_cannot_access_admissions(): void
@@ -191,6 +204,38 @@ class CenterAdminLeadManagementTest extends TestCase
 
         $this->getJson($this->asUser($student, "/api/centers/{$center->slug}/admin/leads"))->assertForbidden();
         $this->getJson($this->asUser($student, "/api/centers/{$center->slug}/admin/leads/{$lead->id}"))->assertForbidden();
+        $this->patchJson($this->asUser($student, "/api/centers/{$center->slug}/admin/leads/{$lead->id}"), [
+            'status' => Lead::STATUS_CONTACTED,
+        ])->assertForbidden();
+        $this->postJson($this->asUser($student, "/api/centers/{$center->slug}/admin/leads/{$lead->id}/activities"), [
+            'body' => 'Student note attempt',
+        ])->assertForbidden();
+
+        $this->assertSame(Lead::STATUS_NEW, $lead->fresh()->status);
+        $this->assertDatabaseMissing('lead_activities', ['lead_id' => $lead->id]);
+    }
+
+    public function test_inactive_center_admin_membership_cannot_access_admissions(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $membership = CenterUser::query()
+            ->where('center_id', $center->id)
+            ->where('user_id', $admin->id)
+            ->firstOrFail();
+        $membership->update(['status' => 'inactive']);
+        $lead = Lead::factory()->create(['center_id' => $center->id]);
+
+        $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads"))->assertForbidden();
+        $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads/{$lead->id}"))->assertForbidden();
+        $this->patchJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads/{$lead->id}"), [
+            'status' => Lead::STATUS_CONTACTED,
+        ])->assertForbidden();
+        $this->postJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads/{$lead->id}/activities"), [
+            'body' => 'Inactive member note',
+        ])->assertForbidden();
+
+        $this->assertSame(Lead::STATUS_NEW, $lead->fresh()->status);
+        $this->assertDatabaseMissing('lead_activities', ['lead_id' => $lead->id]);
     }
 
     public function test_assigning_a_user_outside_the_center_is_rejected(): void
@@ -236,6 +281,9 @@ class CenterAdminLeadManagementTest extends TestCase
             'status' => Lead::STATUS_AWAITING_PAYMENT,
         ])->assertUnprocessable()
             ->assertJsonValidationErrors(['status']);
+
+        $this->assertSame(Lead::STATUS_NEW, $lead->fresh()->status);
+        $this->assertDatabaseMissing('lead_activities', ['lead_id' => $lead->id]);
     }
 
     public function test_lost_status_requires_a_lost_reason(): void
@@ -346,6 +394,139 @@ class CenterAdminLeadManagementTest extends TestCase
             ->assertJsonPath('lead.activities.0.metadata.to_user_id', $staff->id);
     }
 
+    public function test_leaving_follow_up_clears_the_date_and_records_its_cancellation(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $followUpAt = now()->addDay()->startOfMinute();
+        $lead = Lead::factory()->create([
+            'center_id' => $center->id,
+            'status' => Lead::STATUS_FOLLOW_UP,
+            'next_follow_up_at' => $followUpAt,
+        ]);
+
+        $response = $this->patchJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads/{$lead->id}"), [
+            'status' => Lead::STATUS_CONTACTED,
+        ])->assertOk();
+
+        $this->assertSame(Lead::STATUS_CONTACTED, $lead->fresh()->status);
+        $this->assertNull($lead->fresh()->next_follow_up_at);
+        $this->assertDatabaseHas('lead_activities', [
+            'center_id' => $center->id,
+            'lead_id' => $lead->id,
+            'actor_user_id' => $admin->id,
+            'type' => LeadActivity::TYPE_FOLLOW_UP_CANCELLED,
+            'body' => 'Cancelled scheduled follow-up.',
+        ]);
+        $this->assertSame($followUpAt->toIso8601String(), $response->json('lead.activities.0.metadata.from'));
+    }
+
+    public function test_reopening_lost_lead_clears_reason_and_preserves_it_in_history(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $lead = Lead::factory()->create([
+            'center_id' => $center->id,
+            'status' => Lead::STATUS_LOST,
+            'lost_reason' => 'Could not attend weekdays',
+        ]);
+
+        $response = $this->patchJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads/{$lead->id}"), [
+            'status' => Lead::STATUS_CONTACTED,
+        ])->assertOk();
+
+        $this->assertSame(Lead::STATUS_CONTACTED, $lead->fresh()->status);
+        $this->assertNull($lead->fresh()->lost_reason);
+        $this->assertSame('Could not attend weekdays', $response->json('lead.activities.0.metadata.previous_lost_reason'));
+        $this->assertTrue($response->json('lead.activities.0.metadata.lost_reason_cleared'));
+        $this->assertDatabaseHas('lead_activities', [
+            'center_id' => $center->id,
+            'lead_id' => $lead->id,
+            'actor_user_id' => $admin->id,
+            'type' => LeadActivity::TYPE_STATUS_CHANGED,
+        ]);
+    }
+
+    public function test_clearing_a_scheduled_follow_up_records_the_cancellation(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $followUpAt = now()->addDay()->startOfMinute();
+        $lead = Lead::factory()->create([
+            'center_id' => $center->id,
+            'status' => Lead::STATUS_CONTACTED,
+            'next_follow_up_at' => $followUpAt,
+        ]);
+
+        $this->patchJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads/{$lead->id}"), [
+            'next_follow_up_at' => null,
+        ])->assertOk();
+
+        $this->assertNull($lead->fresh()->next_follow_up_at);
+        $this->assertDatabaseHas('lead_activities', [
+            'center_id' => $center->id,
+            'lead_id' => $lead->id,
+            'actor_user_id' => $admin->id,
+            'type' => LeadActivity::TYPE_FOLLOW_UP_CANCELLED,
+            'metadata->from' => $followUpAt->toIso8601String(),
+        ]);
+    }
+
+    public function test_activity_timeline_is_bounded_to_the_latest_fifty_entries(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $lead = Lead::factory()->create(['center_id' => $center->id]);
+
+        foreach (range(1, 55) as $number) {
+            LeadActivity::query()->create([
+                'center_id' => $center->id,
+                'lead_id' => $lead->id,
+                'actor_user_id' => $admin->id,
+                'type' => LeadActivity::TYPE_NOTE,
+                'body' => "Timeline note {$number}",
+                'created_at' => now()->addSeconds($number),
+            ]);
+        }
+
+        $response = $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads/{$lead->id}"))
+            ->assertOk()
+            ->assertJsonCount(50, 'lead.activities')
+            ->assertJsonPath('lead.activities_has_more', true);
+
+        $this->assertSame('Timeline note 55', $response->json('lead.activities.0.body'));
+    }
+
+    public function test_audit_foreign_keys_restrict_lead_membership_and_center_deletion(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $lead = Lead::factory()->create(['center_id' => $center->id]);
+        LeadActivity::query()->create([
+            'center_id' => $center->id,
+            'lead_id' => $lead->id,
+            'actor_user_id' => $admin->id,
+            'type' => LeadActivity::TYPE_NOTE,
+            'body' => 'Retained audit record',
+        ]);
+
+        try {
+            $lead->delete();
+            self::fail('A lead with audit history must not be deletable.');
+        } catch (QueryException) {
+            $this->assertModelExists($lead);
+        }
+
+        try {
+            DB::table('center_user')->where('center_id', $center->id)->where('user_id', $admin->id)->delete();
+            self::fail('A center membership referenced by the audit actor must not be deletable.');
+        } catch (QueryException) {
+            $this->assertDatabaseHas('center_user', ['center_id' => $center->id, 'user_id' => $admin->id]);
+        }
+
+        try {
+            $center->delete();
+            self::fail('A center with retained leads and audit history must not be deletable.');
+        } catch (QueryException) {
+            $this->assertModelExists($center);
+        }
+    }
+
     public function test_public_lead_submission_remains_unaffected_and_does_not_expose_internal_notes(): void
     {
         $center = Center::factory()->create();
@@ -401,7 +582,7 @@ class CenterAdminLeadManagementTest extends TestCase
             'level_id' => $level->id,
             'source_locale' => $center->default_locale,
             'title' => 'Course Title',
-            'slug' => 'course-title-' . uniqid(),
+            'slug' => 'course-title-'.uniqid(),
             'status' => 'draft',
         ], $attributes));
     }

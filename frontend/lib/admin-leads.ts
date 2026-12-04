@@ -31,7 +31,7 @@ export interface LeadCourseSummary {
 
 export interface LeadActivityItem {
   id: number;
-  type: "note" | "status_changed" | "assigned" | "follow_up_scheduled";
+  type: "note" | "status_changed" | "assigned" | "follow_up_scheduled" | "follow_up_cancelled";
   body: string | null;
   metadata: Record<string, unknown> | null;
   created_at: string;
@@ -60,6 +60,7 @@ export interface CenterAdminLeadDetail extends CenterAdminLeadSummary {
   lost_reason: string | null;
   allowed_transitions: LeadStatus[];
   activities: LeadActivityItem[];
+  activities_has_more: boolean;
 }
 
 export interface CenterAdminLeadListResponse {

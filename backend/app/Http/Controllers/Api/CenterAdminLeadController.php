@@ -16,6 +16,8 @@ use Illuminate\Validation\ValidationException;
 
 class CenterAdminLeadController extends Controller
 {
+    private const ACTIVITY_TIMELINE_LIMIT = 50;
+
     /**
      * Explicit CRM state transition map (PR05.1 excludes conversion).
      *
@@ -189,11 +191,7 @@ class CenterAdminLeadController extends Controller
         $center = $this->currentCenter($request);
         $lead = $this->resolveCenterLead($center, (string) $request->route('lead'));
 
-        $lead->load([
-            'course:id,center_id,title,slug,status',
-            'assignedTo:id,name,email',
-            'activities.actor:id,name,email',
-        ]);
+        $this->loadLeadDetailRelations($lead);
 
         return response()->json([
             'lead' => $this->leadDetailPayload($lead),
@@ -249,6 +247,10 @@ class CenterAdminLeadController extends Controller
                 ? $validated['next_follow_up_at']
                 : $lead->next_follow_up_at;
 
+            if ($oldStatus === Lead::STATUS_FOLLOW_UP && $newStatus !== Lead::STATUS_FOLLOW_UP) {
+                $nextFollowUpAt = null;
+            }
+
             if ($newStatus === Lead::STATUS_FOLLOW_UP && $nextFollowUpAt === null) {
                 throw ValidationException::withMessages([
                     'next_follow_up_at' => ['A follow-up date is required when setting status to follow_up.'],
@@ -267,11 +269,16 @@ class CenterAdminLeadController extends Controller
             }
 
             $oldFollowUpIso = $lead->next_follow_up_at?->toIso8601String();
+            $previousLostReason = $oldStatus === Lead::STATUS_LOST && $newStatus !== Lead::STATUS_LOST
+                ? $lead->lost_reason
+                : null;
 
             $lead->status = $newStatus;
             $lead->assigned_to_user_id = $newAssigneeId;
             $lead->next_follow_up_at = $nextFollowUpAt;
-            $lead->lost_reason = $newStatus === Lead::STATUS_LOST ? $lostReason : ($validated['lost_reason'] ?? $lead->lost_reason);
+            $lead->lost_reason = $newStatus === Lead::STATUS_LOST
+                ? $lostReason
+                : ($previousLostReason !== null ? null : ($validated['lost_reason'] ?? $lead->lost_reason));
             $lead->save();
 
             $newFollowUpIso = $lead->next_follow_up_at?->toIso8601String();
@@ -287,6 +294,13 @@ class CenterAdminLeadController extends Controller
                         'from' => $oldStatus,
                         'to' => $newStatus,
                         ...($newStatus === Lead::STATUS_LOST && $lostReason ? ['lost_reason' => $lostReason] : []),
+                        ...($previousLostReason !== null ? [
+                            'previous_lost_reason' => $previousLostReason,
+                            'lost_reason_cleared' => true,
+                        ] : []),
+                        ...($oldStatus === Lead::STATUS_FOLLOW_UP && $newStatus !== Lead::STATUS_FOLLOW_UP && $oldFollowUpIso !== null ? [
+                            'cancelled_follow_up_at' => $oldFollowUpIso,
+                        ] : []),
                     ],
                 ]);
             }
@@ -320,16 +334,24 @@ class CenterAdminLeadController extends Controller
                         'to' => $newFollowUpIso,
                     ],
                 ]);
+            } elseif ($oldFollowUpIso !== null && $newFollowUpIso === null) {
+                LeadActivity::query()->create([
+                    'center_id' => $center->id,
+                    'lead_id' => $lead->id,
+                    'actor_user_id' => $actor->id,
+                    'type' => LeadActivity::TYPE_FOLLOW_UP_CANCELLED,
+                    'body' => 'Cancelled scheduled follow-up.',
+                    'metadata' => [
+                        'from' => $oldFollowUpIso,
+                        'to' => null,
+                    ],
+                ]);
             }
 
             return $lead;
         });
 
-        $updatedLead->load([
-            'course:id,center_id,title,slug,status',
-            'assignedTo:id,name,email',
-            'activities.actor:id,name,email',
-        ]);
+        $this->loadLeadDetailRelations($updatedLead);
 
         return response()->json([
             'lead' => $this->leadDetailPayload($updatedLead),
@@ -386,6 +408,17 @@ class CenterAdminLeadController extends Controller
         abort_unless($center instanceof Center, 404, 'Center context missing.');
 
         return $center;
+    }
+
+    private function loadLeadDetailRelations(Lead $lead): void
+    {
+        $lead->load([
+            'course:id,center_id,title,slug,status',
+            'assignedTo:id,name,email',
+            'activities' => fn ($query) => $query
+                ->with('actor:id,name,email')
+                ->limit(self::ACTIVITY_TIMELINE_LIMIT),
+        ])->loadCount('activities');
     }
 
     private function resolveCenterLead(Center $center, string $leadId, bool $lockForUpdate = false): Lead
@@ -486,6 +519,7 @@ class CenterAdminLeadController extends Controller
                 ->map(fn (LeadActivity $activity): array => $this->activityPayload($activity))
                 ->values()
                 ->all(),
+            'activities_has_more' => (int) ($lead->activities_count ?? 0) > $lead->activities->count(),
         ];
     }
 

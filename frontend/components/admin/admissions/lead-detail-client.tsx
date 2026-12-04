@@ -14,16 +14,14 @@ import {
   type LeadStatus,
 } from "@/lib/admin-leads";
 import { apiGetMe, type AuthUser } from "@/lib/auth";
-import { getLeadSourceLabel, getLeadStatusMeta, isFollowUpDue } from "./admissions-helpers.mjs";
+import {
+  fromCasablancaDateTimeLocal,
+  getLeadSourceLabel,
+  getLeadStatusMeta,
+  isFollowUpDue,
+  toCasablancaDateTimeLocal,
+} from "./admissions-helpers.mjs";
 import LeadStatusBadge from "./lead-status-badge";
-
-function toDateTimeLocal(value: string | null): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
 function formatDateTime(value: string | null): string {
   if (!value) return "—";
@@ -77,7 +75,7 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
     setDetail(payload);
     setStatus(payload.lead.status);
     setAssignedToUserId(payload.lead.assigned_to ? String(payload.lead.assigned_to.id) : "");
-    setNextFollowUpAt(toDateTimeLocal(payload.lead.next_follow_up_at));
+    setNextFollowUpAt(toCasablancaDateTimeLocal(payload.lead.next_follow_up_at));
     setLostReason(payload.lead.lost_reason ?? "");
   }, []);
 
@@ -110,12 +108,27 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
     setSaveError("");
     setSaveMessage("");
     try {
-      const response = await apiUpdateCenterAdminLead(centerSlug, leadId, {
-        status,
-        assigned_to_user_id: assignedToUserId ? Number(assignedToUserId) : null,
-        next_follow_up_at: nextFollowUpAt ? new Date(nextFollowUpAt).toISOString() : null,
-        lost_reason: status === "lost" ? lostReason.trim() : lostReason.trim() || null,
-      });
+      const original = detail?.lead;
+      if (!original) return;
+
+      const payload: Parameters<typeof apiUpdateCenterAdminLead>[2] = {};
+      const nextAssignee = assignedToUserId ? Number(assignedToUserId) : null;
+      const originalAssignee = original.assigned_to?.id ?? null;
+      const nextLostReason = status === "lost" ? lostReason.trim() || null : null;
+
+      if (status !== original.status) payload.status = status;
+      if (nextAssignee !== originalAssignee) payload.assigned_to_user_id = nextAssignee;
+      if (nextFollowUpAt !== toCasablancaDateTimeLocal(original.next_follow_up_at)) {
+        payload.next_follow_up_at = nextFollowUpAt ? fromCasablancaDateTimeLocal(nextFollowUpAt) : null;
+      }
+      if (nextLostReason !== original.lost_reason) payload.lost_reason = nextLostReason;
+
+      if (Object.keys(payload).length === 0) {
+        setSaveMessage("No changes to save.");
+        return;
+      }
+
+      const response = await apiUpdateCenterAdminLead(centerSlug, leadId, payload);
       syncForm(response);
       setSaveMessage("Lead updated.");
     } catch (reason: unknown) {
@@ -143,7 +156,8 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
               ...prev,
               lead: {
                 ...prev.lead,
-                activities: [activity, ...prev.lead.activities],
+                activities: [activity, ...prev.lead.activities].slice(0, 50),
+                activities_has_more: prev.lead.activities_has_more || prev.lead.activities.length >= 50,
                 activities_count: prev.lead.activities_count + 1,
               },
             }
@@ -311,6 +325,9 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
                       </li>
                     ))}
                   </ol>
+                )}
+                {lead.activities_has_more && (
+                  <p className="mt-4 text-xs text-slate-500">Showing the 50 most recent activities.</p>
                 )}
               </section>
             </div>

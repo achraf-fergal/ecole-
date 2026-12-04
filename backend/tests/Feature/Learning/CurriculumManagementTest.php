@@ -500,13 +500,12 @@ class CurriculumManagementTest extends TestCase
         [$center, $admin, $course] = $this->createCenterAdminCourse();
         $token = $this->tokenFor($admin);
         $base = "/api/centers/{$center->slug}/admin/courses/{$course->slug}";
-
         $saved = $this->withHeader('Authorization', "Bearer {$token}")
             ->post("{$base}/settings", [
                 '_method' => 'PATCH',
                 'cover_image_file' => UploadedFile::fake()->createWithContent(
                     'course-cover.png',
-                    file_get_contents(base_path('tests/Fixtures/course-cover.png'))
+                    file_get_contents(base_path('tests/fixtures/course-cover.png'))
                 ),
                 'cover_image_alt' => 'Students in a classroom',
             ])
