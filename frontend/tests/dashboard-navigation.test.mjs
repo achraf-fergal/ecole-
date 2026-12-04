@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  resolveDashboardNavModel,
+  resolveInitialAdminCenterSlug,
+} from "../components/dashboard/dashboard-navigation.mjs";
+
+function makeCenter(slug, roleKeys) {
+  return {
+    id: slug === "center-a" ? 1 : 2,
+    name: slug,
+    slug,
+    status: "active",
+    roles: roleKeys.map((key) => ({ key, name: key })),
+  };
+}
+
+test("center admin in center A and student in center B scopes navigation to active center", () => {
+  const user = {
+    id: 10,
+    name: "Multi Center User",
+    email: "multi@example.com",
+    status: "active",
+    email_verified: true,
+    is_platform_admin: false,
+    centers: [
+      makeCenter("center-b", ["student"]),
+      makeCenter("center-a", ["center_admin"]),
+    ],
+  };
+
+  // Initial admin center must skip student-only center-b and select center-a.
+  assert.equal(resolveInitialAdminCenterSlug(user), "center-a");
+
+  // When center-a is active: Center Admin tools are visible, My Learning and Platform Admin are hidden.
+  const navA = resolveDashboardNavModel(user, "center-a");
+  assert.equal(navA.activeCenter?.slug, "center-a");
+  assert.equal(navA.showCenterAdminTools, true);
+  assert.equal(navA.showMyLearning, false);
+  assert.equal(navA.showTeachingCourses, false);
+  assert.equal(navA.showPlatformAdminNav, false);
+
+  // Switching to center-b: My Learning is visible, Center Admin tools are hidden.
+  const navB = resolveDashboardNavModel(user, "center-b");
+  assert.equal(navB.activeCenter?.slug, "center-b");
+  assert.equal(navB.showCenterAdminTools, false);
+  assert.equal(navB.showMyLearning, true);
+  assert.equal(navB.showTeachingCourses, false);
+  assert.equal(navB.showPlatformAdminNav, false);
+});
+
+test("teacher without center_admin role sees Teaching Courses only", () => {
+  const user = {
+    id: 11,
+    name: "Teacher Only",
+    email: "teacher@example.com",
+    status: "active",
+    email_verified: true,
+    is_platform_admin: false,
+    centers: [makeCenter("center-a", ["teacher"])],
+  };
+
+  assert.equal(resolveInitialAdminCenterSlug(user), "");
+
+  const nav = resolveDashboardNavModel(user, "center-a");
+  assert.equal(nav.showTeachingCourses, true);
+  assert.equal(nav.teachingCoursesHref, "/teacher/centers/center-a/courses");
+  assert.equal(nav.showCenterAdminTools, false);
+  assert.equal(nav.showMyLearning, false);
+  assert.equal(nav.showPlatformAdminNav, false);
+});
+
+test("student without center_admin role sees My Learning only", () => {
+  const user = {
+    id: 12,
+    name: "Student Only",
+    email: "student@example.com",
+    status: "active",
+    email_verified: true,
+    is_platform_admin: false,
+    centers: [makeCenter("center-a", ["student"])],
+  };
+
+  assert.equal(resolveInitialAdminCenterSlug(user), "");
+
+  const nav = resolveDashboardNavModel(user, "center-a");
+  assert.equal(nav.showMyLearning, true);
+  assert.equal(nav.showTeachingCourses, false);
+  assert.equal(nav.showCenterAdminTools, false);
+  assert.equal(nav.showPlatformAdminNav, false);
+});
+
+test("platform super admin without any center membership sees platform navigation only", () => {
+  const user = {
+    id: 1,
+    name: "Super Admin",
+    email: "super@example.com",
+    status: "active",
+    email_verified: true,
+    is_platform_admin: true,
+    centers: [],
+  };
+
+  assert.equal(resolveInitialAdminCenterSlug(user), "");
+
+  const nav = resolveDashboardNavModel(user);
+  assert.equal(nav.activeCenter, null);
+  assert.equal(nav.showPlatformAdminNav, true);
+  assert.equal(nav.platformAdminHref, "/admin/learning");
+  assert.equal(nav.platformAdminLabel, "Platform: Learning Centers");
+  assert.equal(nav.showCenterAdminTools, false);
+  assert.equal(nav.showMyLearning, false);
+  assert.equal(nav.showTeachingCourses, false);
+});
+
+test("user with multiple valid roles in selected center preserves access to all matching tools", () => {
+  const user = {
+    id: 13,
+    name: "Hybrid Lead",
+    email: "hybrid@example.com",
+    status: "active",
+    email_verified: true,
+    is_platform_admin: false,
+    centers: [makeCenter("center-a", ["center_admin", "teacher", "student"])],
+  };
+
+  assert.equal(resolveInitialAdminCenterSlug(user), "center-a");
+
+  const nav = resolveDashboardNavModel(user, "center-a");
+  assert.equal(nav.showCenterAdminTools, true);
+  assert.equal(nav.showTeachingCourses, true);
+  assert.equal(nav.showMyLearning, true);
+  assert.equal(nav.showPlatformAdminNav, false);
+});

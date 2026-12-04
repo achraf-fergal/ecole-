@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
+import { hasCenterRole, resolveActiveCenter, resolveInitialAdminCenterSlug } from "@/components/dashboard/dashboard-navigation.mjs";
 import {
   apiAddUserToCenter,
   apiGetAvailableRoles,
@@ -56,9 +57,11 @@ export default function UsersManagementPage() {
 
         setCurrentUser(user);
 
-        const initialSlug =
-          user.centers[0]?.slug || process.env.CENTER_SLUG || "demo-center";
+        const initialSlug = resolveInitialAdminCenterSlug(user);
         setActiveCenterSlug(initialSlug);
+        if (!initialSlug) {
+          setIsLoading(false);
+        }
       } catch (err: unknown) {
         setError(
           err instanceof Error ? err.message : "Authentication required."
@@ -72,7 +75,11 @@ export default function UsersManagementPage() {
 
   // Load Center Members & Roles when activeCenterSlug changes
   useEffect(() => {
-    if (!activeCenterSlug) return;
+    if (!activeCenterSlug || !currentUser) return;
+    const selectedCenter = resolveActiveCenter(currentUser, activeCenterSlug);
+    if (!currentUser.is_platform_admin && !hasCenterRole(selectedCenter, "center_admin")) {
+      return;
+    }
 
     let isMounted = true;
 
@@ -111,7 +118,7 @@ export default function UsersManagementPage() {
     return () => {
       isMounted = false;
     };
-  }, [activeCenterSlug, search, roleFilter]);
+  }, [activeCenterSlug, currentUser, search, roleFilter]);
 
   // Handle Role Update Submission
   async function handleSaveRoles() {
@@ -300,12 +307,35 @@ export default function UsersManagementPage() {
     );
   }
 
+  const selectedCenter = resolveActiveCenter(currentUser, activeCenterSlug);
+  const canManageSelectedCenter = Boolean(
+    activeCenterSlug &&
+      (currentUser.is_platform_admin || hasCenterRole(selectedCenter, "center_admin"))
+  );
+
   return (
     <DashboardLayout
       user={currentUser}
       activeCenterSlug={activeCenterSlug}
       onCenterChange={(slug) => setActiveCenterSlug(slug)}
     >
+      {!activeCenterSlug ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
+          <h1 className="text-xl font-black text-[#092443]">User & Role Management</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            No center membership is available for user management.
+            {currentUser.is_platform_admin ? " Use Platform: Learning Centers to browse centers." : ""}
+          </p>
+        </div>
+      ) : !canManageSelectedCenter ? (
+        <div className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
+          <h1 className="text-xl font-black text-[#092443]">Center Admin Access Required</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            You do not have Center Admin permissions for this center. Select an administrable center from the switcher.
+          </p>
+        </div>
+      ) : (
+      <>
       <div className="space-y-6">
         {/* Header Title & Actions */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -708,6 +738,8 @@ export default function UsersManagementPage() {
             </form>
           </div>
         </div>
+      )}
+      </>
       )}
     </DashboardLayout>
   );

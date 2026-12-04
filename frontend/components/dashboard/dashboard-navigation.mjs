@@ -1,0 +1,59 @@
+export function hasCenterRole(center, roleKey) {
+  if (!center || !Array.isArray(center.roles)) {
+    return false;
+  }
+
+  return center.roles.some((role) => role.key === roleKey);
+}
+
+export function resolveActiveCenter(user, activeCenterSlug) {
+  const centers = Array.isArray(user?.centers) ? user.centers : [];
+  if (centers.length === 0) {
+    return null;
+  }
+
+  if (activeCenterSlug) {
+    const matched = centers.find((center) => center.slug === activeCenterSlug);
+    if (matched) {
+      return matched;
+    }
+  }
+
+  return centers[0];
+}
+
+export function resolveInitialAdminCenterSlug(user) {
+  const centers = Array.isArray(user?.centers) ? user.centers : [];
+  const adminCenter = centers.find((center) => hasCenterRole(center, "center_admin"));
+  if (adminCenter) {
+    return adminCenter.slug;
+  }
+
+  if (user?.is_platform_admin) {
+    return centers[0]?.slug ?? "";
+  }
+
+  return "";
+}
+
+export function resolveDashboardNavModel(user, activeCenterSlug) {
+  const activeCenter = resolveActiveCenter(user, activeCenterSlug);
+  const showMyLearning = hasCenterRole(activeCenter, "student");
+  const showTeachingCourses = hasCenterRole(activeCenter, "teacher");
+  const showCenterAdminTools = hasCenterRole(activeCenter, "center_admin");
+  const showPlatformAdminNav = user?.is_platform_admin === true;
+
+  return {
+    activeCenter,
+    showMyLearning,
+    showTeachingCourses,
+    teachingCoursesHref:
+      showTeachingCourses && activeCenter
+        ? `/teacher/centers/${encodeURIComponent(activeCenter.slug)}/courses`
+        : null,
+    showCenterAdminTools,
+    showPlatformAdminNav,
+    platformAdminLabel: "Platform: Learning Centers",
+    platformAdminHref: "/admin/learning",
+  };
+}

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 
 import { apiLogout, type AuthUser } from "@/lib/auth";
+import { resolveDashboardNavModel } from "./dashboard-navigation.mjs";
 
 interface DashboardLayoutProps {
   user: AuthUser;
@@ -25,10 +26,8 @@ export default function DashboardLayout({
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const activeCenter =
-    user.centers.find((c) => c.slug === activeCenterSlug) || user.centers[0];
-  const teacherCenter = user.centers.find((center) => center.slug === activeCenter?.slug && center.roles.some((role) => role.key === "teacher"))
-    ?? user.centers.find((center) => center.roles.some((role) => role.key === "teacher"));
+  const navModel = resolveDashboardNavModel(user, activeCenterSlug);
+  const activeCenter = navModel.activeCenter;
 
   async function handleLogout() {
     setIsLoggingOut(true);
@@ -44,50 +43,54 @@ export default function DashboardLayout({
   }
 
   const navItems = [
-    ...(user.centers.some((center) => center.roles.some((role) => role.key === "student"))
+    ...(navModel.showMyLearning
       ? [{ label: "My Learning", href: "/my-learning", icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: false }]
       : []),
-    ...(user.centers.some((center) => center.roles.some((role) => role.key === "teacher"))
-      ? [{ label: "Teaching Courses", href: `/teacher/centers/${encodeURIComponent(teacherCenter?.slug ?? "")}/courses`, icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: false }]
+    ...(navModel.showTeachingCourses && navModel.teachingCoursesHref
+      ? [{ label: "Teaching Courses", href: navModel.teachingCoursesHref, icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: false }]
       : []),
-    {
-      label: "Users & Roles",
-      href: "/admin/users",
-      icon: (
-        <svg
-          className="h-5 w-5"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-          <circle cx="9" cy="7" r="4" />
-          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-        </svg>
-      ),
-      active: true,
-    },
-    {
-      label: "Training Assignments",
-      href: "/admin/training-assignments",
-      icon: (
-        <svg
-          className="h-5 w-5"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z" />
-          <path d="M8 8h8M8 12h4" />
-          <circle cx="17" cy="16" r="3" />
-          <path d="M17 14.5v3M15.5 16h3" />
-        </svg>
-      ),
-      active: false,
-    },
+    ...(navModel.showCenterAdminTools
+      ? [
+          {
+            label: "Users & Roles",
+            href: "/admin/users",
+            icon: (
+              <svg
+                className="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+            ),
+            active: true,
+          },
+          {
+            label: "Training Assignments",
+            href: "/admin/training-assignments",
+            icon: (
+              <svg
+                className="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z" />
+                <path d="M8 8h8M8 12h4" />
+                <circle cx="17" cy="16" r="3" />
+                <path d="M17 14.5v3M15.5 16h3" />
+              </svg>
+            ),
+            active: false,
+          },
+        ]
+      : []),
     {
       label: "Courses",
       href: "/courses",
@@ -106,11 +109,11 @@ export default function DashboardLayout({
       ),
       active: false,
     },
-    ...(user.is_platform_admin
+    ...(navModel.showPlatformAdminNav
       ? [
           {
-            label: "Learning Centers",
-            href: "/admin/learning",
+            label: navModel.platformAdminLabel,
+            href: navModel.platformAdminHref,
             icon: (
               <svg
                 className="h-5 w-5"
@@ -153,7 +156,7 @@ export default function DashboardLayout({
               Language SaaS
             </span>
             <span className="block text-xs font-semibold text-slate-600">
-              Admin Portal
+              {user.is_platform_admin ? "Platform Admin" : "Center Portal"}
             </span>
           </div>
         </div>
@@ -215,9 +218,9 @@ export default function DashboardLayout({
                     Super Admin
                   </span>
                 )}
-                {!user.is_platform_admin && activeCenter && (
+                {!user.is_platform_admin && activeCenter && activeCenter.roles[0]?.name && (
                   <span className="inline-block rounded-md bg-blue-100 px-1.5 py-0.5 text-[10px] font-black tracking-wider text-blue-800 uppercase">
-                    {activeCenter.roles[0]?.name || "Admin"}
+                    {activeCenter.roles[0].name}
                   </span>
                 )}
               </div>
