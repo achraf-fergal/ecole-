@@ -37,6 +37,7 @@ import type { LessonBlock, TipTapDocument } from "@/lib/learning";
 interface CourseDetailsClientProps {
   centerSlug: string;
   courseSlug: string;
+  courseListHref?: string;
 }
 
 interface CourseForm {
@@ -555,6 +556,7 @@ function LessonBlocksPreview({
 export default function CourseDetailsClient({
   centerSlug,
   courseSlug,
+  courseListHref,
 }: CourseDetailsClientProps) {
   const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -1012,13 +1014,13 @@ export default function CourseDetailsClient({
   }
 
   const course = activeCourse;
-  const courseListHref = `/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses`;
+  const backToCoursesHref = courseListHref ?? `/admin/learning/centers/${encodeURIComponent(centerSlug)}/courses`;
 
   return (
-    <DashboardLayout user={user} showCenterSwitcher={false}>
+    <DashboardLayout user={user} activeCenterSlug={centerSlug} showCenterSwitcher={false}>
       <div className="mx-auto max-w-7xl space-y-6 pb-12">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link href={courseListHref} className="inline-flex min-h-10 items-center gap-2 text-xs font-bold text-[#0e8988] hover:underline">
+          <Link href={backToCoursesHref} className="inline-flex min-h-10 items-center gap-2 text-xs font-bold text-[#0e8988] hover:underline">
             <span aria-hidden="true">←</span> {activeCenter?.name ?? "Courses"}
           </Link>
           <div className="flex items-center gap-2">
@@ -1062,7 +1064,7 @@ export default function CourseDetailsClient({
           <section className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
             <h1 className="text-lg font-black text-[#102b4c]">{t("Course details unavailable")}</h1>
             <p className="mt-2 text-sm text-slate-600">{t(pageError) || t("This course may have been removed.")}</p>
-            <Link href={courseListHref} className="mt-5 inline-flex min-h-10 items-center rounded-xl bg-[#092443] px-4 text-xs font-bold text-white">{t("Back to courses")}</Link>
+            <Link href={backToCoursesHref} className="mt-5 inline-flex min-h-10 items-center rounded-xl bg-[#092443] px-4 text-xs font-bold text-white">{t("Back to courses")}</Link>
           </section>
         ) : (
           <>

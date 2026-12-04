@@ -44,6 +44,7 @@ export function resolveDashboardNavModel(user, activeCenterSlug) {
   const showMyLearning = hasCenterRole(activeCenter, "student");
   const showTeachingCourses = hasCenterRole(activeCenter, "teacher");
   const showCenterAdminTools = hasCenterRole(activeCenter, "center_admin");
+  const showManageCourses = showCenterAdminTools && Boolean(activeCenter);
   const showPlatformAdminNav = user?.is_platform_admin === true;
 
   return {
@@ -55,6 +56,10 @@ export function resolveDashboardNavModel(user, activeCenterSlug) {
         ? `/teacher/centers/${encodeURIComponent(activeCenter.slug)}/courses`
         : null,
     showCenterAdminTools,
+    showManageCourses,
+    manageCoursesHref: showManageCourses
+      ? `/admin/centers/${encodeURIComponent(activeCenter.slug)}/courses`
+      : null,
     showPlatformAdminNav,
     platformAdminLabel: "Platform: Learning Centers",
     platformAdminHref: "/admin/learning",

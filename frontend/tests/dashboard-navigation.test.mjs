@@ -37,6 +37,8 @@ test("center admin in center A and student in center B scopes navigation to acti
   const navA = resolveDashboardNavModel(user, "center-a");
   assert.equal(navA.activeCenter?.slug, "center-a");
   assert.equal(navA.showCenterAdminTools, true);
+  assert.equal(navA.showManageCourses, true);
+  assert.equal(navA.manageCoursesHref, "/admin/centers/center-a/courses");
   assert.equal(navA.showMyLearning, false);
   assert.equal(navA.showTeachingCourses, false);
   assert.equal(navA.showPlatformAdminNav, false);
@@ -45,6 +47,8 @@ test("center admin in center A and student in center B scopes navigation to acti
   const navB = resolveDashboardNavModel(user, "center-b");
   assert.equal(navB.activeCenter?.slug, "center-b");
   assert.equal(navB.showCenterAdminTools, false);
+  assert.equal(navB.showManageCourses, false);
+  assert.equal(navB.manageCoursesHref, null);
   assert.equal(navB.showMyLearning, true);
   assert.equal(navB.showTeachingCourses, false);
   assert.equal(navB.showPlatformAdminNav, false);
@@ -67,6 +71,7 @@ test("teacher without center_admin role sees Teaching Courses only", () => {
   assert.equal(nav.showTeachingCourses, true);
   assert.equal(nav.teachingCoursesHref, "/teacher/centers/center-a/courses");
   assert.equal(nav.showCenterAdminTools, false);
+  assert.equal(nav.showManageCourses, false);
   assert.equal(nav.showMyLearning, false);
   assert.equal(nav.showPlatformAdminNav, false);
 });
@@ -88,6 +93,7 @@ test("student without center_admin role sees My Learning only", () => {
   assert.equal(nav.showMyLearning, true);
   assert.equal(nav.showTeachingCourses, false);
   assert.equal(nav.showCenterAdminTools, false);
+  assert.equal(nav.showManageCourses, false);
   assert.equal(nav.showPlatformAdminNav, false);
 });
 
@@ -129,6 +135,7 @@ test("user with multiple valid roles in selected center preserves access to all 
 
   const nav = resolveDashboardNavModel(user, "center-a");
   assert.equal(nav.showCenterAdminTools, true);
+  assert.equal(nav.showManageCourses, true);
   assert.equal(nav.showTeachingCourses, true);
   assert.equal(nav.showMyLearning, true);
   assert.equal(nav.showPlatformAdminNav, false);
@@ -155,5 +162,6 @@ test("PR03 unknown active center does not fall back or expose center-specific to
   assert.equal(nav.showTeachingCourses, false);
   assert.equal(nav.teachingCoursesHref, null);
   assert.equal(nav.showCenterAdminTools, false);
+  assert.equal(nav.showManageCourses, false);
   assert.equal(nav.showPlatformAdminNav, false);
 });

@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\Auth\AuthController;
 use App\Http\Controllers\Api\Auth\EmailVerificationController;
 use App\Http\Controllers\Api\Auth\GoogleAuthController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
+use App\Http\Controllers\Api\CenterAdminCourseController;
 use App\Http\Controllers\Api\Learning\AdminCurriculumController;
 use App\Http\Controllers\Api\Learning\AdminExerciseController;
 use App\Http\Controllers\Api\Learning\CloudflareStreamWebhookController;
@@ -164,6 +165,13 @@ Route::prefix('centers/{center}')
         Route::prefix('admin')
             ->middleware('role:center_admin')
             ->group(function () {
+                Route::get('/courses', [CenterAdminCourseController::class, 'index'])
+                    ->name('api.centers.admin.courses.index');
+
+                Route::post('/courses', [CenterAdminCourseController::class, 'store'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.courses.store');
+
                 Route::get('/dashboard', function (Request $request) {
                     return response()->json([
                         'message' => 'Center admin access granted.',

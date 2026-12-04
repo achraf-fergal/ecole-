@@ -79,6 +79,83 @@ export interface TrainingAssignmentData {
   courses: TrainingAssignmentCourse[];
 }
 
+export interface CenterAdminCourse {
+  id: number;
+  title: string;
+  slug: string;
+  short_description: string | null;
+  cover_image_url: string | null;
+  source_locale: string;
+  study_format: "online" | "in_person" | "hybrid";
+  enrollment_mode: "individual" | "cohort_based";
+  duration_hours: number | null;
+  status: "draft" | "published" | "archived";
+  published_at: string | null;
+  updated_at: string | null;
+  modules_count: number;
+  enrollments_count: number;
+  language: { id: number; code: string; name: string; native_name: string | null } | null;
+  level: { id: number; code: string; name: string } | null;
+}
+
+export interface CenterAdminCourseOptions {
+  id: number;
+  code: string;
+  name: string;
+  native_name?: string | null;
+}
+
+export interface CenterAdminCourseListResponse {
+  center: { id: number; name: string; slug: string; status: string; default_locale: string };
+  language_options: CenterAdminCourseOptions[];
+  level_options: CenterAdminCourseOptions[];
+  courses: PaginatedResponse<CenterAdminCourse>;
+}
+
+export async function apiGetCenterAdminCourses(
+  centerSlug: string,
+  options: { search?: string; status?: string; page?: number; perPage?: number } = {}
+): Promise<CenterAdminCourseListResponse> {
+  const query = new URLSearchParams();
+  if (options.search?.trim()) query.set("search", options.search.trim());
+  if (options.status) query.set("status", options.status);
+  if (options.page) query.set("page", String(options.page));
+  if (options.perPage) query.set("per_page", String(options.perPage));
+  const suffix = query.size ? `?${query.toString()}` : "";
+  const response = await authFetch(
+    `/api/centers/${encodeURIComponent(centerSlug)}/admin/courses${suffix}`
+  );
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Failed to load courses.");
+  return data as CenterAdminCourseListResponse;
+}
+
+export async function apiCreateCenterAdminCourse(
+  centerSlug: string,
+  payload: {
+    title: string;
+    slug: string;
+    language_id: number;
+    level_id: number;
+    study_format: "online" | "in_person" | "hybrid";
+    source_locale: string;
+  }
+): Promise<CenterAdminCourse> {
+  const response = await authFetch(
+    `/api/centers/${encodeURIComponent(centerSlug)}/admin/courses`,
+    { method: "POST", body: JSON.stringify(payload) }
+  );
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const firstValidationError = data?.errors && Object.values(data.errors)[0];
+    throw new Error(
+      Array.isArray(firstValidationError) ? String(firstValidationError[0]) :
+        data?.message || "Failed to create course."
+    );
+  }
+  return data.data as CenterAdminCourse;
+}
+
 export async function apiGetTrainingAssignments(centerSlug: string): Promise<TrainingAssignmentData> {
   const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/training-assignments`);
   const data = await response.json().catch(() => null);
