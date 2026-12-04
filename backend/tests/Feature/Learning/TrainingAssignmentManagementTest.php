@@ -44,7 +44,7 @@ class TrainingAssignmentManagementTest extends TestCase
         $admin = $this->member($center, 'center_admin');
         $student = $this->member($center, 'student');
         $teacher = $this->member($center, 'teacher');
-        $course = Course::factory()->forCenter($center)->published()->create();
+        $course = Course::factory()->forCenter($center)->published()->create(['pricing_mode' => Course::PRICING_FREE]);
         $cohort = Cohort::factory()->forCourse($course)->inProgress()->create();
         $token = auth('api')->login($admin);
 
@@ -67,6 +67,9 @@ class TrainingAssignmentManagementTest extends TestCase
             'student_profile_id' => $profile->id,
             'cohort_id' => $cohort->id,
             'status' => Enrollment::STATUS_ACTIVE,
+            'financial_confirmed_at' => null,
+            'financial_confirmed_by_user_id' => null,
+            'financial_authorization_note' => null,
         ]);
 
         $this->withHeader('Authorization', "Bearer {$token}")
@@ -85,6 +88,7 @@ class TrainingAssignmentManagementTest extends TestCase
         $course = Course::factory()->forCenter($center)->published()->create([
             'study_format' => 'online',
             'enrollment_mode' => 'individual',
+            'pricing_mode' => Course::PRICING_FREE,
         ]);
         $token = auth('api')->login($admin);
         $base = "/api/centers/{$center->slug}/admin";
@@ -114,6 +118,7 @@ class TrainingAssignmentManagementTest extends TestCase
         $course = Course::factory()->forCenter($center)->published()->create([
             'study_format' => 'online',
             'enrollment_mode' => 'individual',
+            'pricing_mode' => Course::PRICING_FREE,
         ]);
         $token = auth('api')->login($admin);
         $url = "/api/centers/{$center->slug}/admin/courses/{$course->slug}/teachers";
@@ -141,6 +146,7 @@ class TrainingAssignmentManagementTest extends TestCase
         $course = Course::factory()->forCenter($center)->published()->create([
             'study_format' => 'online',
             'enrollment_mode' => 'individual',
+            'pricing_mode' => Course::PRICING_FREE,
         ]);
         $platformAdmin = User::factory()->create(['email_verified_at' => now()]);
         PlatformAdmin::query()->create(['user_id' => $platformAdmin->id]);
@@ -162,7 +168,7 @@ class TrainingAssignmentManagementTest extends TestCase
         $center = Center::factory()->create();
         $admin = $this->member($center, 'center_admin');
         $other = User::factory()->create(['email_verified_at' => now()]);
-        $course = Course::factory()->forCenter($center)->published()->create();
+        $course = Course::factory()->forCenter($center)->published()->create(['pricing_mode' => Course::PRICING_FREE]);
         $cohort = Cohort::factory()->forCourse($course)->openForEnrollment()->create();
         $token = auth('api')->login($admin);
 
@@ -177,7 +183,7 @@ class TrainingAssignmentManagementTest extends TestCase
         $center = Center::factory()->create();
         $admin = $this->member($center, 'center_admin');
         $user = $this->member($center, 'center_admin');
-        $course = Course::factory()->forCenter($center)->published()->create();
+        $course = Course::factory()->forCenter($center)->published()->create(['pricing_mode' => Course::PRICING_FREE]);
         $cohort = Cohort::factory()->forCourse($course)->openForEnrollment()->create();
         $token = auth('api')->login($admin);
 
@@ -187,5 +193,84 @@ class TrainingAssignmentManagementTest extends TestCase
 
         $this->assertTrue($user->hasRoleInCenter($center, 'student'));
         $this->assertDatabaseHas('student_profiles', ['center_id' => $center->id, 'user_id' => $user->id]);
+    }
+
+    public function test_legacy_enrollment_path_requires_center_admin_financial_authorization_for_paid_courses(): void
+    {
+        $center = Center::factory()->create();
+        $admin = $this->member($center, 'center_admin');
+        $student = $this->member($center, 'student');
+        $course = Course::factory()->forCenter($center)->published()->create([
+            'study_format' => 'online', 'enrollment_mode' => 'individual', 'pricing_mode' => Course::PRICING_FIXED,
+        ]);
+        $token = auth('api')->login($admin);
+        $url = "/api/centers/{$center->slug}/admin/courses/{$course->slug}/enrollments";
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson($url, ['user_id' => $student->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('financial_confirmation');
+        $this->assertDatabaseCount('enrollments', 0);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson($url, [
+                'user_id' => $student->id,
+                'financial_confirmed' => true,
+                'financial_authorization_note' => 'Receipt 2026-0042',
+            ])
+            ->assertCreated();
+
+        $this->assertDatabaseHas('enrollments', [
+            'center_id' => $center->id, 'course_id' => $course->id,
+            'financial_confirmed_by_user_id' => $admin->id,
+            'financial_authorization_note' => 'Receipt 2026-0042',
+        ]);
+    }
+
+    public function test_capacity_reduction_and_cohort_closure_are_rejected_while_roster_is_active(): void
+    {
+        $center = Center::factory()->create();
+        $admin = $this->member($center, 'center_admin');
+        $firstStudent = $this->member($center, 'student');
+        $secondStudent = $this->member($center, 'student');
+        $course = Course::factory()->forCenter($center)->published()->create([
+            'pricing_mode' => Course::PRICING_FREE, 'enrollment_mode' => 'cohort_based',
+        ]);
+        $cohort = Cohort::factory()->forCourse($course)->openForEnrollment()->create(['capacity' => 2]);
+        $token = auth('api')->login($admin);
+        $base = "/api/centers/{$center->slug}/admin";
+        foreach ([$firstStudent, $secondStudent] as $student) {
+            $this->withHeader('Authorization', "Bearer {$token}")
+                ->postJson("{$base}/cohorts/{$cohort->id}/students", ['user_id' => $student->id])
+                ->assertCreated();
+        }
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->patchJson("{$base}/cohorts/{$cohort->id}", ['capacity' => 1])
+            ->assertUnprocessable()->assertJsonValidationErrors('capacity');
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->patchJson("{$base}/cohorts/{$cohort->id}", ['status' => Cohort::STATUS_CANCELLED])
+            ->assertUnprocessable()->assertJsonValidationErrors('status');
+        $this->assertDatabaseHas('cohorts', ['id' => $cohort->id, 'capacity' => 2, 'status' => Cohort::STATUS_OPEN]);
+    }
+
+    public function test_platform_admin_cannot_authorize_paid_enrollment_without_active_center_admin_membership(): void
+    {
+        $center = Center::factory()->create();
+        $student = $this->member($center, 'student');
+        $course = Course::factory()->forCenter($center)->published()->create([
+            'study_format' => 'online', 'enrollment_mode' => 'individual', 'pricing_mode' => Course::PRICING_FIXED,
+        ]);
+        $platformAdmin = User::factory()->create(['email_verified_at' => now()]);
+        PlatformAdmin::query()->create(['user_id' => $platformAdmin->id]);
+        $token = auth('api')->login($platformAdmin);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/enrollments", [
+                'user_id' => $student->id,
+                'financial_confirmed' => true,
+                'financial_authorization_note' => 'Confirmed externally',
+            ])
+            ->assertUnprocessable()->assertJsonValidationErrors('financial_confirmation');
+        $this->assertDatabaseCount('enrollments', 0);
     }
 }

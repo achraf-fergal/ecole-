@@ -164,6 +164,144 @@ class StudentEnrollmentMySqlConcurrencyTest extends TestCase
         $this->assertSame(1, Enrollment::query()->where('center_id', $center->id)->where('course_id', $course->id)->where('student_profile_id', $profile->id)->count());
     }
 
+    public function test_legacy_and_handoff_enrollment_paths_serialize_for_the_same_student(): void
+    {
+        $center = Center::factory()->create();
+        $this->trackedCenterIds[] = $center->id;
+        $admin = $this->createMember($center, 'center_admin');
+        [, $profile] = $this->createStudent($center);
+        $course = $this->createPublishedCourse($center, 'individual');
+
+        [$handoff, $legacy] = $this->runWorkers([
+            [$center->id, $profile->id, $course->id, $admin->id, 'null'],
+            [$center->id, $profile->id, $course->id, $admin->id, 'null', 'legacy'],
+        ]);
+
+        $this->assertSame('ok', $handoff['status'] ?? null, json_encode($handoff));
+        $this->assertSame('ok', $legacy['status'] ?? null, json_encode($legacy));
+        $this->assertSame($handoff['enrollment_id'], $legacy['enrollment_id'], json_encode([$handoff, $legacy]));
+        $this->assertSame(1, Enrollment::query()->where('center_id', $center->id)->where('course_id', $course->id)->count());
+    }
+
+    public function test_capacity_reduction_serializes_with_a_new_enrollment(): void
+    {
+        $center = Center::factory()->create();
+        $this->trackedCenterIds[] = $center->id;
+        $admin = $this->createMember($center, 'center_admin');
+        [, $existingProfile] = $this->createStudent($center);
+        [, $newProfile] = $this->createStudent($center);
+        $course = $this->createPublishedCourse($center, 'cohort_based');
+        $cohort = Cohort::factory()->forCourse($course)->create(['status' => Cohort::STATUS_OPEN, 'capacity' => 2]);
+        app(\App\Services\Admissions\StudentEnrollmentHandoffService::class)->enrollStudent($center, $existingProfile, $course, $admin, $cohort->id);
+
+        [$enrollment, $capacity] = $this->runWorkers([
+            [$center->id, $newProfile->id, $course->id, $admin->id, $cohort->id],
+            [$center->id, $existingProfile->id, $course->id, $admin->id, $cohort->id, 'capacity', 1],
+        ]);
+
+        $this->assertContains($enrollment['status'] ?? null, ['ok', 'validation_error'], json_encode($enrollment));
+        $this->assertContains($capacity['status'] ?? null, ['ok', 'validation_error'], json_encode($capacity));
+        $this->assertLessThanOrEqual((int) $cohort->fresh()->capacity, Enrollment::query()->where('cohort_id', $cohort->id)->activeAt()->count());
+    }
+
+    public function test_cohort_cancellation_serializes_with_enrollment(): void
+    {
+        $center = Center::factory()->create();
+        $this->trackedCenterIds[] = $center->id;
+        $admin = $this->createMember($center, 'center_admin');
+        [, $profile] = $this->createStudent($center);
+        $course = $this->createPublishedCourse($center, 'cohort_based');
+        $cohort = Cohort::factory()->forCourse($course)->create(['status' => Cohort::STATUS_OPEN, 'capacity' => 2]);
+
+        [$enrollment, $cancel] = $this->runWorkers([
+            [$center->id, $profile->id, $course->id, $admin->id, $cohort->id],
+            [$center->id, $profile->id, $course->id, $admin->id, $cohort->id, 'cancel_cohort'],
+        ]);
+
+        $this->assertContains($enrollment['status'] ?? null, ['ok', 'validation_error'], json_encode($enrollment));
+        $this->assertContains($cancel['status'] ?? null, ['ok', 'validation_error'], json_encode($cancel));
+        $this->assertFalse($cohort->fresh()->status === Cohort::STATUS_CANCELLED && Enrollment::query()->where('cohort_id', $cohort->id)->activeAt()->exists());
+    }
+
+    public function test_course_unpublishing_serializes_with_enrollment(): void
+    {
+        $center = Center::factory()->create();
+        $this->trackedCenterIds[] = $center->id;
+        $admin = $this->createMember($center, 'center_admin');
+        [, $profile] = $this->createStudent($center);
+        $course = $this->createPublishedCourse($center, 'individual');
+
+        [$enrollment, $unpublish] = $this->runWorkers([
+            [$center->id, $profile->id, $course->id, $admin->id, 'null'],
+            [$center->id, $profile->id, $course->id, $admin->id, 'null', 'unpublish_course'],
+        ]);
+
+        $this->assertContains($enrollment['status'] ?? null, ['ok', 'validation_error'], json_encode($enrollment));
+        $this->assertSame('ok', $unpublish['status'] ?? null, json_encode($unpublish));
+        if (($enrollment['status'] ?? null) === 'validation_error') {
+            $this->assertSame(0, Enrollment::query()->where('course_id', $course->id)->activeAt()->count());
+        }
+    }
+
+    public function test_center_suspension_serializes_with_enrollment(): void
+    {
+        $center = Center::factory()->create();
+        $this->trackedCenterIds[] = $center->id;
+        $admin = $this->createMember($center, 'center_admin');
+        [, $profile] = $this->createStudent($center);
+        $course = $this->createPublishedCourse($center, 'individual');
+
+        [$enrollment, $suspension] = $this->runWorkers([
+            [$center->id, $profile->id, $course->id, $admin->id, 'null'],
+            [$center->id, $profile->id, $course->id, $admin->id, 'null', 'suspend_center'],
+        ]);
+
+        $this->assertContains($enrollment['status'] ?? null, ['ok', 'validation_error'], json_encode($enrollment));
+        $this->assertSame('ok', $suspension['status'] ?? null, json_encode($suspension));
+        $this->assertSame('suspended', $center->fresh()->status);
+        if (($enrollment['status'] ?? null) === 'validation_error') {
+            $this->assertSame(0, Enrollment::query()->where('course_id', $course->id)->activeAt()->count());
+        }
+    }
+
+    public function test_cohort_move_serializes_with_a_concurrent_handoff(): void
+    {
+        $center = Center::factory()->create();
+        $this->trackedCenterIds[] = $center->id;
+        $admin = $this->createMember($center, 'center_admin');
+        [, $profile] = $this->createStudent($center);
+        $course = $this->createPublishedCourse($center, 'cohort_based');
+        $source = Cohort::factory()->forCourse($course)->create(['status' => Cohort::STATUS_OPEN, 'capacity' => 3]);
+        $target = Cohort::factory()->forCourse($course)->create(['status' => Cohort::STATUS_OPEN, 'capacity' => 3]);
+        $existing = app(\App\Services\Admissions\StudentEnrollmentHandoffService::class)->enrollStudent($center, $profile, $course, $admin, $source->id)['enrollment'];
+
+        [$move, $handoff] = $this->runWorkers([
+            [$center->id, $profile->id, $course->id, $admin->id, $target->id, 'move', $existing->id],
+            [$center->id, $profile->id, $course->id, $admin->id, $source->id],
+        ]);
+
+        $this->assertContains($move['status'] ?? null, ['ok', 'validation_error'], json_encode($move));
+        $this->assertContains($handoff['status'] ?? null, ['ok', 'validation_error'], json_encode($handoff));
+        $this->assertSame(1, Enrollment::query()->where('center_id', $center->id)->where('course_id', $course->id)->activeAt()->count());
+    }
+
+    private function createPublishedCourse(Center $center, string $enrollmentMode): Course
+    {
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+
+        return Course::factory()->create([
+            'center_id' => $center->id,
+            'language_id' => $language->id,
+            'level_id' => $level->id,
+            'source_locale' => $center->default_locale,
+            'status' => 'published',
+            'published_at' => now(),
+            'pricing_mode' => Course::PRICING_FREE,
+            'enrollment_mode' => $enrollmentMode,
+        ]);
+    }
+
     private function createMember(Center $center, string $roleKey): User
     {
         $user = User::factory()->create(['email_verified_at' => now()]);

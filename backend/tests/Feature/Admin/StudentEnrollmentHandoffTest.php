@@ -7,6 +7,7 @@ use App\Models\CenterUser;
 use App\Models\Cohort;
 use App\Models\Course;
 use App\Models\Enrollment;
+use App\Models\EnrollmentFinancialAuthorization;
 use App\Models\Language;
 use App\Models\Lead;
 use App\Models\LeadActivity;
@@ -252,6 +253,36 @@ class StudentEnrollmentHandoffTest extends TestCase
             ->assertOk()
             ->assertJsonPath('lead.enrollment_handoff.state', 'active_enrollment')
             ->assertJsonPath('lead.enrollment_handoff.learning_access_active', true);
+    }
+
+    public function test_financial_authorizations_are_append_only_across_reactivation(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        [, , $profile] = $this->createActiveStudent($center);
+        $course = $this->createCourse($center, [
+            'status' => 'published', 'published_at' => now(), 'pricing_mode' => Course::PRICING_FIXED,
+            'enrollment_mode' => 'individual',
+        ]);
+        $enrollUrl = "/api/centers/{$center->slug}/admin/students/{$profile->id}/enrollments";
+        $first = $this->postJson($this->asUser($admin, $enrollUrl), [
+            'course_id' => $course->id, 'financial_confirmed' => true,
+            'financial_authorization_note' => 'Receipt A-100',
+        ])->assertCreated();
+        $enrollmentId = $first->json('enrollment.id');
+
+        $this->patchJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/enrollments/{$enrollmentId}"), [
+            'status' => Enrollment::STATUS_CANCELLED,
+        ])->assertOk();
+        $this->postJson($this->asUser($admin, $enrollUrl), [
+            'course_id' => $course->id, 'financial_confirmed' => true,
+            'financial_authorization_note' => 'Receipt A-101',
+        ])->assertCreated();
+
+        $evidence = EnrollmentFinancialAuthorization::query()->where('enrollment_id', $enrollmentId)->orderBy('id')->get();
+        $this->assertCount(2, $evidence);
+        $this->assertSame(['Receipt A-100', 'Receipt A-101'], $evidence->pluck('authorization_note')->all());
+        $this->expectException(\LogicException::class);
+        $evidence->first()->update(['authorization_note' => 'rewritten']);
     }
 
     /** @return array{Center, User} */

@@ -63,6 +63,7 @@ export interface TrainingAssignmentCourse {
   slug: string;
   study_format: "online" | "in_person" | "hybrid";
   enrollment_mode: "individual" | "cohort_based";
+  pricing_mode: "free" | "fixed" | "from" | "upon_request";
   active_student_count: number;
   teachers: { id: number; name: string; email: string }[];
   cohorts: TrainingAssignmentCohort[];
@@ -191,9 +192,9 @@ export async function apiGetCourseEnrollments(centerSlug: string, courseSlug: st
   return (data?.data ?? []) as CourseEnrollmentRow[];
 }
 
-export async function apiAddCourseEnrollment(centerSlug: string, courseSlug: string, userId: number, cohortId?: number): Promise<{ message: string }> {
+export async function apiAddCourseEnrollment(centerSlug: string, courseSlug: string, userId: number, cohortId?: number, financialAuthorization?: { confirmed: boolean; note: string }): Promise<{ message: string }> {
   const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/enrollments`, {
-    method: "POST", body: JSON.stringify({ user_id: userId, ...(cohortId ? { cohort_id: cohortId } : {}) }),
+    method: "POST", body: JSON.stringify({ user_id: userId, ...(cohortId ? { cohort_id: cohortId } : {}), ...(financialAuthorization ? { financial_confirmed: financialAuthorization.confirmed, financial_authorization_note: financialAuthorization.note } : {}) }),
   });
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(data?.errors?.user_id?.[0] || data?.errors?.cohort_id?.[0] || data?.message || "Could not enroll student.");
@@ -251,9 +252,9 @@ export async function apiSaveCohortSchedules(centerSlug: string, cohortId: numbe
   return { message: "Weekly schedule saved." };
 }
 
-export async function apiEnrollStudentInCohort(centerSlug: string, cohortId: number, userId: number): Promise<{ message: string }> {
+export async function apiEnrollStudentInCohort(centerSlug: string, cohortId: number, userId: number, financialAuthorization?: { confirmed: boolean; note: string }): Promise<{ message: string }> {
   const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/cohorts/${cohortId}/students`, {
-    method: "POST", body: JSON.stringify({ user_id: userId }),
+    method: "POST", body: JSON.stringify({ user_id: userId, ...(financialAuthorization ? { financial_confirmed: financialAuthorization.confirmed, financial_authorization_note: financialAuthorization.note } : {}) }),
   });
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(data?.errors?.user_id?.[0] || data?.errors?.cohort_id?.[0] || data?.message || "Could not link student to the training group.");

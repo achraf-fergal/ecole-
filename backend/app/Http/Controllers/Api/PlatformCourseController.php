@@ -213,19 +213,26 @@ class PlatformCourseController extends Controller
         }
         unset($validated['cover_image_file']);
 
-        if (array_key_exists('status', $validated)) {
-            if ($validated['status'] === 'published') {
-                $validated['published_at'] = $course->status === 'published'
-                    ? ($course->published_at ?? now())
-                    : now();
-            } else {
-                $validated['published_at'] = null;
-            }
-        }
-
         try {
-            DB::transaction(function () use ($course, $validated): void {
-                $course->fill($validated)->save();
+            DB::transaction(function () use ($center, $course, $validated): void {
+                $lockedCourse = Course::query()->forCenter((int) $center->id)
+                    ->whereKey($course->id)->lockForUpdate()->firstOrFail();
+                $lockedTargetFormat = $validated['study_format'] ?? $lockedCourse->study_format;
+                $lockedTargetEnrollmentMode = $validated['enrollment_mode'] ?? $lockedCourse->enrollment_mode;
+                if ($lockedTargetFormat !== 'online' && $lockedTargetEnrollmentMode !== 'cohort_based') {
+                    throw ValidationException::withMessages(['enrollment_mode' => ['In-person and hybrid courses require scheduled class groups.']]);
+                }
+                if ($lockedTargetEnrollmentMode !== $lockedCourse->enrollment_mode && $lockedCourse->enrollments()->exists()) {
+                    throw ValidationException::withMessages(['enrollment_mode' => ['Enrollment mode cannot be changed while student enrollment history exists.']]);
+                }
+
+                $courseData = $validated;
+                if (array_key_exists('status', $courseData)) {
+                    $courseData['published_at'] = $courseData['status'] === 'published'
+                        ? ($lockedCourse->status === 'published' ? ($lockedCourse->published_at ?? now()) : now())
+                        : null;
+                }
+                $lockedCourse->fill($courseData)->save();
             });
         } catch (Throwable $exception) {
             if ($storedCover !== null) {

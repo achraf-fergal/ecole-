@@ -9,17 +9,18 @@ use App\Models\Cohort;
 use App\Models\CohortSchedule;
 use App\Models\Course;
 use App\Models\Enrollment;
-use App\Models\Role;
-use App\Models\StudentProfile;
 use App\Models\User;
+use App\Services\Admissions\StudentEnrollmentHandoffService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class TenantLearningAssignmentController extends Controller
 {
+    public function __construct(private StudentEnrollmentHandoffService $enrollmentHandoff) {}
+
     public function index(Request $request): JsonResponse
     {
         /** @var Center $center */
@@ -34,13 +35,14 @@ class TenantLearningAssignmentController extends Controller
             }])
             ->withCount(['enrollments as active_student_count' => fn ($enrollments) => $enrollments->activeAt()])
             ->orderBy('title')
-            ->get(['id', 'center_id', 'title', 'slug', 'study_format', 'enrollment_mode'])
+            ->get(['id', 'center_id', 'title', 'slug', 'study_format', 'enrollment_mode', 'pricing_mode'])
             ->map(fn (Course $course) => [
                 'id' => $course->id,
                 'title' => $course->title,
                 'slug' => $course->slug,
                 'study_format' => $course->study_format,
                 'enrollment_mode' => $course->enrollment_mode,
+                'pricing_mode' => $course->pricing_mode ?? Course::PRICING_UPON_REQUEST,
                 'active_student_count' => $course->active_student_count,
                 'teachers' => $course->teachers->map(fn (User $teacher) => ['id' => $teacher->id, 'name' => $teacher->name, 'email' => $teacher->email])->values(),
                 'cohorts' => $course->cohorts->map(fn (Cohort $cohort) => [
@@ -70,50 +72,20 @@ class TenantLearningAssignmentController extends Controller
         $centerModel = $request->attributes->get('current_center');
         abort_unless($centerModel instanceof Center, 404);
         $group = Cohort::query()->forCenter($centerModel->id)->whereKey($cohort)->firstOrFail();
-        abort_if(in_array($group->status, [Cohort::STATUS_DRAFT, Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED], true), 422, 'This group is not accepting student assignments.');
-
-        $validated = $request->validate(['user_id' => ['required', 'integer', 'exists:users,id']]);
+        $validated = $request->validate([
+            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'financial_confirmed' => ['sometimes', 'boolean'],
+            'financial_authorization_note' => ['nullable', 'string', 'max:500'],
+        ]);
         $student = User::query()->whereKey($validated['user_id'])->where('status', User::STATUS_ACTIVE)->firstOrFail();
-
-        $enrollment = DB::transaction(function () use ($centerModel, $group, $student, $request): Enrollment {
-            $membership = CenterUser::query()
-                ->where('center_id', $centerModel->id)
-                ->where('user_id', $student->id)
-                ->where('status', 'active')
-                ->first();
-            if (! $membership) {
-                throw ValidationException::withMessages(['user_id' => ['Select an active member of this center.']]);
-            }
-            $studentRole = Role::query()->where('key', 'student')->firstOrFail();
-            $membership->roles()->syncWithoutDetaching([$studentRole->id]);
-
-            $profile = StudentProfile::query()->firstOrCreate(
-                ['center_id' => $centerModel->id, 'user_id' => $student->id],
-                ['student_code' => 'STU-'.Str::upper((string) Str::ulid()), 'status' => StudentProfile::STATUS_ACTIVE]
-            );
-            if (! $profile->isActive()) {
-                throw ValidationException::withMessages(['user_id' => ['This user has an inactive student profile in this center.']]);
-            }
-
-            $enrollment = Enrollment::query()->firstOrNew([
-                'center_id' => $centerModel->id,
-                'course_id' => $group->course_id,
-                'student_profile_id' => $profile->id,
-                'cohort_id' => $group->id,
-            ]);
-            if ((! $enrollment->exists || ! $enrollment->isActiveAt()) && $group->enrollments()->activeAt()->count() >= $group->capacity) {
-                throw ValidationException::withMessages(['cohort_id' => ['This group has reached its capacity.']]);
-            }
-
-            $enrollment->fill([
-                'granted_by_user_id' => $this->grantorUserId($centerModel, $request),
-                'status' => Enrollment::STATUS_ACTIVE,
-                'start_at' => now(),
-                'end_at' => null,
-            ])->save();
-
-            return $enrollment;
-        });
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401, 'Authentication required.');
+        $courseModel = Course::query()->forCenter($centerModel->id)->whereKey($group->course_id)->firstOrFail();
+        $result = $this->enrollmentHandoff->enrollMember(
+            $centerModel, $courseModel, $student, $actor, $group->id,
+            (bool) ($validated['financial_confirmed'] ?? false), $validated['financial_authorization_note'] ?? null,
+        );
+        $enrollment = $result['enrollment'];
 
         return response()->json([
             'message' => 'Student linked to the training group successfully.',
@@ -139,43 +111,20 @@ class TenantLearningAssignmentController extends Controller
                 'cohort' => $enrollment->cohort ? ['id' => $enrollment->cohort->id, 'name' => $enrollment->cohort->name, 'status' => $enrollment->cohort->status] : null,
             ]));
         }
-        $validated = $request->validate(['user_id' => ['required', 'integer', 'exists:users,id'], 'cohort_id' => ['nullable', 'integer']]);
-        if ($courseModel->enrollment_mode === 'cohort_based' && empty($validated['cohort_id'])) {
-            throw ValidationException::withMessages(['cohort_id' => ['Choose a class group for this course.']]);
-        }
-        if ($courseModel->enrollment_mode === 'individual' && ! empty($validated['cohort_id'])) {
-            throw ValidationException::withMessages(['cohort_id' => ['This course uses individual enrollment.']]);
-        }
+        $validated = $request->validate([
+            'user_id' => ['required', 'integer', 'exists:users,id'], 'cohort_id' => ['nullable', 'integer'],
+            'financial_confirmed' => ['sometimes', 'boolean'],
+            'financial_authorization_note' => ['nullable', 'string', 'max:500'],
+        ]);
         $student = User::query()->whereKey($validated['user_id'])->where('status', User::STATUS_ACTIVE)->firstOrFail();
-        $enrollment = DB::transaction(function () use ($centerModel, $courseModel, $validated, $student, $request): Enrollment {
-            $membership = CenterUser::query()->where('center_id', $centerModel->id)->where('user_id', $student->id)->where('status', 'active')->first();
-            if (! $membership) {
-                throw ValidationException::withMessages(['user_id' => ['Select an active member of this center.']]);
-            }
-            $membership->roles()->syncWithoutDetaching([Role::query()->where('key', 'student')->firstOrFail()->id]);
-            $profile = StudentProfile::query()->firstOrCreate(
-                ['center_id' => $centerModel->id, 'user_id' => $student->id],
-                ['student_code' => 'STU-'.Str::upper((string) Str::ulid()), 'status' => StudentProfile::STATUS_ACTIVE]
-            );
-            if (! $profile->isActive()) {
-                throw ValidationException::withMessages(['user_id' => ['This user has an inactive student profile in this center.']]);
-            }
-            $group = null;
-            if (! empty($validated['cohort_id'])) {
-                $group = Cohort::query()->forCenter($centerModel->id)->where('course_id', $courseModel->id)->whereKey($validated['cohort_id'])->lockForUpdate()->firstOrFail();
-                abort_unless(in_array($group->status, [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS], true), 422, 'This class group is not accepting students.');
-                if ($group->enrollments()->activeAt()->count() >= $group->capacity) {
-                    throw ValidationException::withMessages(['cohort_id' => ['This group has reached its capacity.']]);
-                }
-            }
-            $enrollment = Enrollment::query()->firstOrNew([
-                'center_id' => $centerModel->id, 'course_id' => $courseModel->id,
-                'student_profile_id' => $profile->id, 'cohort_id' => $group?->id,
-            ]);
-            $enrollment->fill(['granted_by_user_id' => $this->grantorUserId($centerModel, $request), 'status' => Enrollment::STATUS_ACTIVE, 'start_at' => now(), 'end_at' => null])->save();
-
-            return $enrollment;
-        });
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401, 'Authentication required.');
+        $result = $this->enrollmentHandoff->enrollMember(
+            $centerModel, $courseModel, $student, $actor,
+            isset($validated['cohort_id']) ? (int) $validated['cohort_id'] : null,
+            (bool) ($validated['financial_confirmed'] ?? false), $validated['financial_authorization_note'] ?? null,
+        );
+        $enrollment = $result['enrollment'];
 
         return response()->json(['message' => 'Student enrolled successfully.', 'enrollment' => ['id' => $enrollment->id, 'status' => $enrollment->status]], 201);
     }
@@ -199,56 +148,16 @@ class TenantLearningAssignmentController extends Controller
     {
         $centerModel = $request->attributes->get('current_center');
         $validated = $request->validate(['status' => ['required', Rule::in(Enrollment::STATUSES)], 'cohort_id' => ['sometimes', 'nullable', 'integer']]);
-        $row = DB::transaction(function () use ($centerModel, $enrollment, $validated, $request): Enrollment {
-            $row = Enrollment::query()->forCenter($centerModel->id)->whereKey($enrollment)->lockForUpdate()->firstOrFail();
-            if (array_key_exists('cohort_id', $validated) && (int) $validated['cohort_id'] !== (int) $row->cohort_id) {
-                abort_unless($validated['status'] === Enrollment::STATUS_ACTIVE, 422, 'A group move must keep the enrollment active.');
-                $course = Course::query()->forCenter($centerModel->id)->whereKey($row->course_id)->firstOrFail();
-                abort_unless($course->enrollment_mode === 'cohort_based' && $validated['cohort_id'] !== null, 422, 'This course requires a class group to move the student.');
-                $targetGroup = Cohort::query()->forCenter($centerModel->id)->where('course_id', $course->id)->whereKey($validated['cohort_id'])->lockForUpdate()->firstOrFail();
-                abort_unless(in_array($targetGroup->status, [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS], true), 422, 'The target class group is not accepting students.');
-                $alreadyInTarget = Enrollment::query()->where('center_id', $centerModel->id)->where('course_id', $course->id)
-                    ->where('student_profile_id', $row->student_profile_id)->where('cohort_id', $targetGroup->id)->activeAt()->exists();
-                if ($alreadyInTarget) {
-                    throw ValidationException::withMessages(['cohort_id' => ['The student already has an active enrollment in this class group.']]);
-                }
-                if ($targetGroup->enrollments()->activeAt()->count() >= $targetGroup->capacity) {
-                    throw ValidationException::withMessages(['cohort_id' => ['The target class group has reached its capacity.']]);
-                }
-                if ($row->status === Enrollment::STATUS_ACTIVE) {
-                    $row->update(['status' => Enrollment::STATUS_CANCELLED, 'end_at' => now()]);
-                }
-                $target = Enrollment::query()->firstOrNew([
-                    'center_id' => $centerModel->id,
-                    'course_id' => $course->id,
-                    'student_profile_id' => $row->student_profile_id,
-                    'cohort_id' => $targetGroup->id,
-                ]);
-                $target->fill([
-                    'granted_by_user_id' => $this->grantorUserId($centerModel, $request),
-                    'status' => Enrollment::STATUS_ACTIVE,
-                    'start_at' => now(),
-                    'end_at' => null,
-                ])->save();
-
-                return $target;
-            }
-            if ($validated['status'] === Enrollment::STATUS_ACTIVE && ! $row->isActiveAt() && $row->cohort_id !== null) {
-                $group = Cohort::query()->forCenter($centerModel->id)->where('course_id', $row->course_id)->whereKey($row->cohort_id)->lockForUpdate()->firstOrFail();
-                abort_unless(in_array($group->status, [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS], true), 422, 'This class group is not accepting reactivated enrollments.');
-                if ($group->enrollments()->activeAt()->count() >= $group->capacity) {
-                    throw ValidationException::withMessages(['status' => ['The class group has reached its capacity.']]);
-                }
-            }
-            $changes = ['status' => $validated['status']];
-            if ($validated['status'] === Enrollment::STATUS_ACTIVE && ! $row->isActiveAt()) {
-                $changes['start_at'] = now();
-                $changes['end_at'] = null;
-            }
-            $row->update($changes);
-
-            return $row;
-        });
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401, 'Authentication required.');
+        $row = $this->enrollmentHandoff->updateEnrollment(
+            $centerModel,
+            $enrollment,
+            $actor,
+            $validated['status'],
+            array_key_exists('cohort_id', $validated) ? ($validated['cohort_id'] === null ? null : (int) $validated['cohort_id']) : null,
+            array_key_exists('cohort_id', $validated),
+        );
 
         return response()->json(['message' => 'Enrollment status updated.', 'enrollment' => ['id' => $row->id, 'status' => $row->status]]);
     }
@@ -276,7 +185,7 @@ class TenantLearningAssignmentController extends Controller
     public function updateCohort(Request $request, string $center, int $cohort): JsonResponse
     {
         $centerModel = $request->attributes->get('current_center');
-        $group = Cohort::query()->forCenter($centerModel->id)->whereKey($cohort)->firstOrFail();
+        Cohort::query()->forCenter($centerModel->id)->whereKey($cohort)->firstOrFail();
         $validated = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:150'], 'code' => ['sometimes', 'nullable', 'string', 'max:50'],
             'starts_at' => ['sometimes', 'nullable', 'date'], 'ends_at' => ['sometimes', 'nullable', 'date', 'after_or_equal:starts_at'],
@@ -287,20 +196,7 @@ class TenantLearningAssignmentController extends Controller
             $teacher = User::query()->whereKey($validated['teacher_user_id'])->where('status', User::STATUS_ACTIVE)->firstOrFail();
             $this->assertCenterRole($centerModel, $teacher, 'teacher');
         }
-        if (isset($validated['status']) && $validated['status'] !== $group->status) {
-            $allowed = [
-                Cohort::STATUS_DRAFT => [Cohort::STATUS_OPEN, Cohort::STATUS_CANCELLED],
-                Cohort::STATUS_OPEN => [Cohort::STATUS_IN_PROGRESS, Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED],
-                Cohort::STATUS_IN_PROGRESS => [Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED],
-                Cohort::STATUS_COMPLETED => [],
-                Cohort::STATUS_CANCELLED => [],
-            ];
-            abort_unless(in_array($validated['status'], $allowed[$group->status] ?? [], true), 422, 'This class group status transition is not allowed.');
-        }
-        if (isset($validated['capacity']) && $validated['capacity'] < $group->enrollments()->activeAt()->count()) {
-            throw ValidationException::withMessages(['capacity' => ['Capacity cannot be lower than the active roster.']]);
-        }
-        $group->update($validated);
+        $group = $this->enrollmentHandoff->updateCohort($centerModel, $cohort, $validated);
 
         return response()->json(['cohort' => $group->fresh()]);
     }
@@ -356,18 +252,4 @@ class TenantLearningAssignmentController extends Controller
         }
     }
 
-    private function grantorUserId(Center $center, Request $request): ?int
-    {
-        $userId = $request->user()?->id;
-        if ($userId === null) {
-            return null;
-        }
-
-        $isCenterMember = CenterUser::query()
-            ->where('center_id', $center->id)
-            ->where('user_id', $userId)
-            ->exists();
-
-        return $isCenterMember ? (int) $userId : null;
-    }
 }

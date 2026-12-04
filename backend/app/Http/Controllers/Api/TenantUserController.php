@@ -9,6 +9,7 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class TenantUserController extends Controller
@@ -240,12 +241,16 @@ class TenantUserController extends Controller
             'status' => ['required', 'string', 'in:active,suspended'],
         ]);
 
-        $centerUser = CenterUser::where('center_id', $center->id)
-            ->where('user_id', $user->id)
-            ->firstOrFail();
+        $centerUser = DB::transaction(function () use ($center, $user, $validated): CenterUser {
+            $centerUser = CenterUser::where('center_id', $center->id)
+                ->where('user_id', $user->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $centerUser->status = $validated['status'];
+            $centerUser->save();
 
-        $centerUser->status = $validated['status'];
-        $centerUser->save();
+            return $centerUser;
+        }, 3);
 
         return response()->json([
             'message' => 'Membership status updated successfully.',

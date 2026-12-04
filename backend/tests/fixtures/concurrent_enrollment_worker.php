@@ -4,6 +4,8 @@ require_once __DIR__.'/../../vendor/autoload.php';
 
 use App\Models\Center;
 use App\Models\Course;
+use App\Models\Cohort;
+use App\Models\Enrollment;
 use App\Models\StudentProfile;
 use App\Models\User;
 use App\Services\Admissions\StudentEnrollmentHandoffService;
@@ -52,6 +54,8 @@ $profileId = (int) ($argv[2] ?? 0);
 $courseId = (int) ($argv[3] ?? 0);
 $actorId = (int) ($argv[4] ?? 0);
 $cohortId = isset($argv[5]) && $argv[5] !== 'null' ? (int) $argv[5] : null;
+$operation = $argv[6] ?? 'enroll';
+$operationValue = $argv[7] ?? null;
 
 /** @var StudentEnrollmentHandoffService $service */
 $service = $app->make(StudentEnrollmentHandoffService::class);
@@ -62,20 +66,46 @@ try {
     $course = Course::query()->findOrFail($courseId);
     $actor = User::query()->findOrFail($actorId);
 
-    $result = $service->enrollStudent(
-        center: $center,
-        studentProfile: $profile,
-        course: $course,
-        actor: $actor,
-        cohortId: $cohortId,
-        financialConfirmed: false,
-        financialNote: null,
-    );
+    if ($operation === 'legacy') {
+        $result = $service->enrollMember($center, $course, $profile->user, $actor, $cohortId);
+    } elseif ($operation === 'move') {
+        $result = ['enrollment' => $service->updateEnrollment($center, (int) $operationValue, $actor, Enrollment::STATUS_ACTIVE, $cohortId, true)];
+    } elseif ($operation === 'capacity') {
+        $service->updateCohort($center, (int) $cohortId, ['capacity' => (int) $operationValue]);
+        $result = [];
+    } elseif ($operation === 'cancel_cohort') {
+        $service->updateCohort($center, (int) $cohortId, ['status' => Cohort::STATUS_CANCELLED]);
+        $result = [];
+    } elseif ($operation === 'unpublish_course') {
+        DB::transaction(function () use ($center, $course): void {
+            Center::query()->whereKey($center->id)->lockForUpdate()->firstOrFail();
+            $lockedCourse = Course::query()->forCenter($center->id)->whereKey($course->id)->lockForUpdate()->firstOrFail();
+            $lockedCourse->update(['status' => 'draft', 'published_at' => null]);
+        }, 3);
+        $result = [];
+    } elseif ($operation === 'suspend_center') {
+        DB::transaction(function () use ($center): void {
+            Center::query()->whereKey($center->id)->lockForUpdate()->firstOrFail()->update(['status' => 'suspended']);
+        }, 3);
+        $result = [];
+    } else {
+        $result = $service->enrollStudent(
+            center: $center,
+            studentProfile: $profile,
+            course: $course,
+            actor: $actor,
+            cohortId: $cohortId,
+            financialConfirmed: false,
+            financialNote: null,
+        );
+    }
+
+    $enrollment = $result['enrollment'] ?? null;
 
     echo json_encode([
         'status' => 'ok',
-        'already_enrolled' => $result['already_enrolled'],
-        'enrollment_id' => $result['enrollment']->id,
+        'already_enrolled' => $result['already_enrolled'] ?? null,
+        'enrollment_id' => $enrollment?->id,
     ]);
     exit(0);
 } catch (ValidationException $e) {

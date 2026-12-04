@@ -573,10 +573,21 @@ class AdminCurriculumController extends Controller
 
         try {
             DB::transaction(function () use ($center, $course, $validated): void {
+                $lockedCourse = Course::query()->forCenter((int) $center->id)
+                    ->whereKey($course->id)->lockForUpdate()->firstOrFail();
+                $lockedTargetFormat = $validated['study_format'] ?? $lockedCourse->study_format;
+                $lockedTargetEnrollmentMode = $validated['enrollment_mode'] ?? $lockedCourse->enrollment_mode;
+                if ($lockedTargetFormat !== 'online' && $lockedTargetEnrollmentMode !== 'cohort_based') {
+                    throw ValidationException::withMessages(['enrollment_mode' => ['In-person and hybrid courses require scheduled class groups.']]);
+                }
+                if ($lockedTargetEnrollmentMode !== $lockedCourse->enrollment_mode && $lockedCourse->enrollments()->exists()) {
+                    throw ValidationException::withMessages(['enrollment_mode' => ['Enrollment mode cannot be changed while student enrollment history exists.']]);
+                }
+
                 $courseData = $validated;
                 unset($courseData['outcomes'], $courseData['outcomes_locale']);
 
-                $course->fill($courseData)->save();
+                $lockedCourse->fill($courseData)->save();
 
                 if (array_key_exists('outcomes', $validated)) {
                     $targetLocale = (string) $validated['outcomes_locale'];
