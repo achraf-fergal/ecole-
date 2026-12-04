@@ -1,0 +1,408 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+
+import DashboardLayout from "@/components/dashboard/dashboard-layout";
+import { hasCenterRole } from "@/components/dashboard/dashboard-navigation.mjs";
+import {
+  apiCreateLeadActivity,
+  apiGetCenterAdminLead,
+  apiUpdateCenterAdminLead,
+  type CenterAdminLeadDetailResponse,
+  type LeadStatus,
+} from "@/lib/admin-leads";
+import { apiGetMe, type AuthUser } from "@/lib/auth";
+import { getLeadSourceLabel, getLeadStatusMeta, isFollowUpDue } from "./admissions-helpers.mjs";
+import LeadStatusBadge from "./lead-status-badge";
+
+function toDateTimeLocal(value: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatDateTime(value: string | null): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: string; leadId: string }) {
+  const router = useRouter();
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authResolved, setAuthResolved] = useState(false);
+  const [detail, setDetail] = useState<CenterAdminLeadDetailResponse | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const [status, setStatus] = useState<LeadStatus>("new");
+  const [assignedToUserId, setAssignedToUserId] = useState<string>("");
+  const [nextFollowUpAt, setNextFollowUpAt] = useState<string>("");
+  const [lostReason, setLostReason] = useState<string>("");
+  const [savingUpdate, setSavingUpdate] = useState(false);
+  const [saveMessage, setSaveMessage] = useState("");
+  const [saveError, setSaveError] = useState("");
+
+  const [noteBody, setNoteBody] = useState("");
+  const [savingNote, setSavingNote] = useState(false);
+  const [noteError, setNoteError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void apiGetMe()
+      .then((currentUser) => {
+        if (active) setUser(currentUser);
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : "Authentication required.");
+      })
+      .finally(() => {
+        if (active) setAuthResolved(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const canManage = Boolean(
+    user && hasCenterRole(user.centers.find((center) => center.slug === centerSlug), "center_admin")
+  );
+
+  const syncForm = useCallback((payload: CenterAdminLeadDetailResponse) => {
+    setDetail(payload);
+    setStatus(payload.lead.status);
+    setAssignedToUserId(payload.lead.assigned_to ? String(payload.lead.assigned_to.id) : "");
+    setNextFollowUpAt(toDateTimeLocal(payload.lead.next_follow_up_at));
+    setLostReason(payload.lead.lost_reason ?? "");
+  }, []);
+
+  const loadDetail = useCallback(async () => {
+    setIsLoading(true);
+    setError("");
+    try {
+      const response = await apiGetCenterAdminLead(centerSlug, leadId);
+      syncForm(response);
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : "Failed to load lead details.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [centerSlug, leadId, syncForm]);
+
+  useEffect(() => {
+    if (!authResolved || !user || !canManage) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void loadDetail();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [authResolved, canManage, loadDetail, user]);
+
+  async function handleSaveUpdate(event: React.FormEvent) {
+    event.preventDefault();
+    setSavingUpdate(true);
+    setSaveError("");
+    setSaveMessage("");
+    try {
+      const response = await apiUpdateCenterAdminLead(centerSlug, leadId, {
+        status,
+        assigned_to_user_id: assignedToUserId ? Number(assignedToUserId) : null,
+        next_follow_up_at: nextFollowUpAt ? new Date(nextFollowUpAt).toISOString() : null,
+        lost_reason: status === "lost" ? lostReason.trim() : lostReason.trim() || null,
+      });
+      syncForm(response);
+      setSaveMessage("Lead updated.");
+    } catch (reason: unknown) {
+      setSaveError(reason instanceof Error ? reason.message : "Could not update lead.");
+    } finally {
+      setSavingUpdate(false);
+    }
+  }
+
+  async function handleAddNote(event: React.FormEvent) {
+    event.preventDefault();
+    const trimmed = noteBody.trim();
+    if (!trimmed) {
+      setNoteError("Please enter a note.");
+      return;
+    }
+    setSavingNote(true);
+    setNoteError("");
+    try {
+      const { activity } = await apiCreateLeadActivity(centerSlug, leadId, trimmed);
+      setNoteBody("");
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              lead: {
+                ...prev.lead,
+                activities: [activity, ...prev.lead.activities],
+                activities_count: prev.lead.activities_count + 1,
+              },
+            }
+          : prev
+      );
+    } catch (reason: unknown) {
+      setNoteError(reason instanceof Error ? reason.message : "Could not add internal note.");
+    } finally {
+      setSavingNote(false);
+    }
+  }
+
+  if (!authResolved) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm font-semibold text-slate-500">
+        Loading lead details…
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
+        <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <h1 className="text-lg font-black text-[#102b4c]">Sign in required</h1>
+          <Link href="/login" className="mt-5 inline-flex rounded-xl bg-[#092443] px-5 py-2.5 text-sm font-bold text-white">
+            Go to login
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
+  const lead = detail?.lead ?? null;
+  const selectableStatuses = lead
+    ? Array.from(new Set([lead.status, ...lead.allowed_transitions])).filter((item) => item !== "converted" || item === lead.status)
+    : [];
+
+  return (
+    <DashboardLayout
+      user={user}
+      activeCenterSlug={centerSlug}
+      onCenterChange={(slug) => router.push(`/admin/centers/${encodeURIComponent(slug)}/admissions`)}
+    >
+      {!canManage ? (
+        <section className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
+          <h1 className="text-xl font-black text-[#102b4c]">Admissions access restricted</h1>
+          <p className="mt-2 text-sm text-slate-600">Only active center administrators can view lead details.</p>
+        </section>
+      ) : isLoading ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+          Loading lead details…
+        </div>
+      ) : error || !lead ? (
+        <section role="alert" className="rounded-2xl border border-rose-200 bg-white p-6 text-sm text-rose-800">
+          <p>{error || "Lead not found."}</p>
+          <div className="mt-4 flex gap-3">
+            <button type="button" onClick={() => void loadDetail()} className="rounded-xl bg-[#092443] px-4 py-2 text-xs font-bold text-white">
+              Retry
+            </button>
+            <Link href={`/admin/centers/${encodeURIComponent(centerSlug)}/admissions`} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700">
+              Back to Admissions
+            </Link>
+          </div>
+        </section>
+      ) : (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Link
+              href={`/admin/centers/${encodeURIComponent(centerSlug)}/admissions`}
+              className="text-sm font-bold text-[#0e8988] hover:underline"
+            >
+              ← Back to Admissions Inbox
+            </Link>
+            <LeadStatusBadge status={lead.status} />
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-3">
+            {/* Left column: Lead summary + original message + timeline */}
+            <div className="space-y-6 lg:col-span-2">
+              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-extrabold uppercase tracking-widest text-[#0e8988]">
+                      Lead #{lead.id} · {getLeadSourceLabel(lead.source)}
+                    </p>
+                    <h1 className="mt-1 text-2xl font-black text-[#102b4c]">{lead.name}</h1>
+                    <p className="mt-1 text-xs text-slate-500">Submitted {formatDateTime(lead.created_at)}</p>
+                  </div>
+                  {isFollowUpDue(lead.next_follow_up_at, lead.status) && (
+                    <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800">
+                      Follow-up due
+                    </span>
+                  )}
+                </div>
+
+                <dl className="mt-5 grid gap-4 border-t border-slate-100 pt-5 text-sm sm:grid-cols-2">
+                  <div>
+                    <dt className="text-xs font-bold text-slate-500">Phone</dt>
+                    <dd className="mt-1 font-semibold text-slate-800">{lead.phone || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-bold text-slate-500">Email</dt>
+                    <dd className="mt-1 font-semibold text-slate-800">{lead.email || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-bold text-slate-500">Preferred contact</dt>
+                    <dd className="mt-1 capitalize text-slate-700">{lead.preferred_contact_method || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-bold text-slate-500">Requested course</dt>
+                    <dd className="mt-1 font-semibold text-slate-800">
+                      {lead.course ? `${lead.course.title} (${lead.course.status})` : "General inquiry"}
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className="mt-5 border-t border-slate-100 pt-5">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Original request message</h2>
+                  <p className="mt-2 whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+                    {lead.message || "No message provided."}
+                  </p>
+                </div>
+              </section>
+
+              {/* Internal note form */}
+              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <h2 className="text-base font-black text-[#102b4c]">Internal Notes</h2>
+                <form onSubmit={(event) => void handleAddNote(event)} className="mt-3 space-y-3">
+                  <textarea
+                    rows={3}
+                    value={noteBody}
+                    onChange={(event) => setNoteBody(event.target.value)}
+                    placeholder="Add a call summary, follow-up outcome, or internal note…"
+                    className="w-full rounded-xl border border-slate-200 p-3 text-sm focus:border-[#0e8988] focus:outline-none"
+                  />
+                  {noteError && <p role="alert" className="text-xs font-semibold text-rose-700">{noteError}</p>}
+                  <button
+                    type="submit"
+                    disabled={savingNote}
+                    className="rounded-xl bg-[#0e8988] px-4 py-2 text-xs font-bold text-white hover:bg-[#0b7271] disabled:opacity-50"
+                  >
+                    {savingNote ? "Saving note…" : "Add internal note"}
+                  </button>
+                </form>
+              </section>
+
+              {/* Activity timeline */}
+              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <h2 className="text-base font-black text-[#102b4c]">Activity Timeline</h2>
+                {lead.activities.length === 0 ? (
+                  <p className="mt-3 text-sm text-slate-500">No internal activities recorded yet.</p>
+                ) : (
+                  <ol className="mt-4 space-y-4">
+                    {lead.activities.map((activity) => (
+                      <li key={activity.id} className="rounded-xl border border-slate-100 bg-slate-50 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-[#102b4c]">
+                            {activity.actor?.name ?? "System"} ·{" "}
+                            <span className="capitalize text-[#0e8988]">{activity.type.replaceAll("_", " ")}</span>
+                          </span>
+                          <span className="text-slate-400">{formatDateTime(activity.created_at)}</span>
+                        </div>
+                        {activity.body && <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{activity.body}</p>}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
+            </div>
+
+            {/* Right column: Workflow controls */}
+            <aside className="space-y-6">
+              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <h2 className="text-base font-black text-[#102b4c]">Lead Management</h2>
+                <form onSubmit={(event) => void handleSaveUpdate(event)} className="mt-4 space-y-4">
+                  <div>
+                    <label htmlFor="lead-status" className="block text-xs font-bold text-slate-600">
+                      Status
+                    </label>
+                    <select
+                      id="lead-status"
+                      value={status}
+                      disabled={lead.status === "converted"}
+                      onChange={(event) => setStatus(event.target.value as LeadStatus)}
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+                    >
+                      {selectableStatuses.map((item) => (
+                        <option key={item} value={item}>
+                          {getLeadStatusMeta(item).label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="lead-assignee" className="block text-xs font-bold text-slate-600">
+                      Assigned staff
+                    </label>
+                    <select
+                      id="lead-assignee"
+                      value={assignedToUserId}
+                      onChange={(event) => setAssignedToUserId(event.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="">Unassigned</option>
+                      {(detail?.staff_options ?? []).map((member) => (
+                        <option key={member.id} value={String(member.id)}>
+                          {member.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="lead-follow-up" className="block text-xs font-bold text-slate-600">
+                      Next follow-up {status === "follow_up" && <span className="text-rose-600">*</span>}
+                    </label>
+                    <input
+                      id="lead-follow-up"
+                      type="datetime-local"
+                      value={nextFollowUpAt}
+                      onChange={(event) => setNextFollowUpAt(event.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    />
+                  </div>
+
+                  {status === "lost" && (
+                    <div>
+                      <label htmlFor="lead-lost-reason" className="block text-xs font-bold text-slate-600">
+                        Lost reason <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        id="lead-lost-reason"
+                        type="text"
+                        value={lostReason}
+                        onChange={(event) => setLostReason(event.target.value)}
+                        placeholder="Why was this lead lost?"
+                        className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  )}
+
+                  {saveError && <p role="alert" className="text-xs font-semibold text-rose-700">{saveError}</p>}
+                  {saveMessage && <p role="status" className="text-xs font-semibold text-emerald-700">{saveMessage}</p>}
+
+                  <button
+                    type="submit"
+                    disabled={savingUpdate}
+                    className="w-full rounded-xl bg-[#092443] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#123b64] disabled:opacity-50"
+                  >
+                    {savingUpdate ? "Saving…" : "Save changes"}
+                  </button>
+                </form>
+              </section>
+            </aside>
+          </div>
+        </div>
+      )}
+    </DashboardLayout>
+  );
+}

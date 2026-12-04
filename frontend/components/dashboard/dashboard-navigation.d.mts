@@ -6,6 +6,8 @@ export interface DashboardNavModel {
   showTeachingCourses: boolean;
   teachingCoursesHref: string | null;
   showCenterAdminTools: boolean;
+  showAdmissions: boolean;
+  admissionsHref: string | null;
   showManageCourses: boolean;
   manageCoursesHref: string | null;
   showPlatformAdminNav: boolean;

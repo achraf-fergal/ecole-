@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\Auth\EmailVerificationController;
 use App\Http\Controllers\Api\Auth\GoogleAuthController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Api\CenterAdminCourseController;
+use App\Http\Controllers\Api\CenterAdminLeadController;
 use App\Http\Controllers\Api\Learning\AdminCurriculumController;
 use App\Http\Controllers\Api\Learning\AdminExerciseController;
 use App\Http\Controllers\Api\Learning\CloudflareStreamWebhookController;
@@ -171,6 +172,20 @@ Route::prefix('centers/{center}')
                 Route::post('/courses', [CenterAdminCourseController::class, 'store'])
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.courses.store');
+
+                Route::get('/leads', [CenterAdminLeadController::class, 'index'])
+                    ->name('api.centers.admin.leads.index');
+                Route::get('/leads/{lead}', [CenterAdminLeadController::class, 'show'])
+                    ->whereNumber('lead')
+                    ->name('api.centers.admin.leads.show');
+                Route::patch('/leads/{lead}', [CenterAdminLeadController::class, 'update'])
+                    ->whereNumber('lead')
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.leads.update');
+                Route::post('/leads/{lead}/activities', [CenterAdminLeadController::class, 'storeActivity'])
+                    ->whereNumber('lead')
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.leads.activities.store');
 
                 Route::get('/dashboard', function (Request $request) {
                     return response()->json([

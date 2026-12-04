@@ -186,6 +186,16 @@ class Lead extends Model
         );
     }
 
+    /**
+     * Append-only internal activity timeline for this lead.
+     */
+    public function activities(): HasMany
+    {
+        return $this->hasMany(LeadActivity::class)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+    }
+
     /*
     |--------------------------------------------------------------------------
     | Query Scopes

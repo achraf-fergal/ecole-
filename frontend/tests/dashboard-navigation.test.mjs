@@ -37,6 +37,8 @@ test("center admin in center A and student in center B scopes navigation to acti
   const navA = resolveDashboardNavModel(user, "center-a");
   assert.equal(navA.activeCenter?.slug, "center-a");
   assert.equal(navA.showCenterAdminTools, true);
+  assert.equal(navA.showAdmissions, true);
+  assert.equal(navA.admissionsHref, "/admin/centers/center-a/admissions");
   assert.equal(navA.showManageCourses, true);
   assert.equal(navA.manageCoursesHref, "/admin/centers/center-a/courses");
   assert.equal(navA.showMyLearning, false);
@@ -47,6 +49,8 @@ test("center admin in center A and student in center B scopes navigation to acti
   const navB = resolveDashboardNavModel(user, "center-b");
   assert.equal(navB.activeCenter?.slug, "center-b");
   assert.equal(navB.showCenterAdminTools, false);
+  assert.equal(navB.showAdmissions, false);
+  assert.equal(navB.admissionsHref, null);
   assert.equal(navB.showManageCourses, false);
   assert.equal(navB.manageCoursesHref, null);
   assert.equal(navB.showMyLearning, true);
@@ -71,6 +75,8 @@ test("teacher without center_admin role sees Teaching Courses only", () => {
   assert.equal(nav.showTeachingCourses, true);
   assert.equal(nav.teachingCoursesHref, "/teacher/centers/center-a/courses");
   assert.equal(nav.showCenterAdminTools, false);
+  assert.equal(nav.showAdmissions, false);
+  assert.equal(nav.admissionsHref, null);
   assert.equal(nav.showManageCourses, false);
   assert.equal(nav.showMyLearning, false);
   assert.equal(nav.showPlatformAdminNav, false);
@@ -93,6 +99,8 @@ test("student without center_admin role sees My Learning only", () => {
   assert.equal(nav.showMyLearning, true);
   assert.equal(nav.showTeachingCourses, false);
   assert.equal(nav.showCenterAdminTools, false);
+  assert.equal(nav.showAdmissions, false);
+  assert.equal(nav.admissionsHref, null);
   assert.equal(nav.showManageCourses, false);
   assert.equal(nav.showPlatformAdminNav, false);
 });
@@ -162,6 +170,8 @@ test("PR03 unknown active center does not fall back or expose center-specific to
   assert.equal(nav.showTeachingCourses, false);
   assert.equal(nav.teachingCoursesHref, null);
   assert.equal(nav.showCenterAdminTools, false);
+  assert.equal(nav.showAdmissions, false);
+  assert.equal(nav.admissionsHref, null);
   assert.equal(nav.showManageCourses, false);
   assert.equal(nav.showPlatformAdminNav, false);
 });
