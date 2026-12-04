@@ -91,6 +91,13 @@ class StudentProfile extends Model
         return $this->hasMany(Enrollment::class);
     }
 
+    public function convertedLeads(): HasMany
+    {
+        return $this->hasMany(Lead::class, 'converted_student_profile_id')
+            ->orderByDesc('converted_at')
+            ->orderByDesc('id');
+    }
+
     public function isArchived(): bool
     {
         return $this->status === self::STATUS_ARCHIVED;

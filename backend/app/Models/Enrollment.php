@@ -45,12 +45,14 @@ class Enrollment extends Model
         'center_id',
         'course_id',
         'student_profile_id',
-        'course_id',
         'cohort_id',
         'granted_by_user_id',
         'status',
         'start_at',
         'end_at',
+        'financial_confirmed_at',
+        'financial_confirmed_by_user_id',
+        'financial_authorization_note',
     ];
 
     /*
@@ -64,6 +66,7 @@ class Enrollment extends Model
         return [
             'start_at' => 'datetime',
             'end_at' => 'datetime',
+            'financial_confirmed_at' => 'datetime',
         ];
     }
 

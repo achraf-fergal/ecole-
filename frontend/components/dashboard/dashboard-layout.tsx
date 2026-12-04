@@ -63,6 +63,19 @@ export default function DashboardLayout({
                 active: pathname?.startsWith(navModel.admissionsHref) ?? false,
               }]
             : []),
+          ...(navModel.showStudents && navModel.studentsHref
+            ? [{
+                label: "Students",
+                href: navModel.studentsHref,
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                    <path d="M6 12v5c3 3 9 3 12 0v-5" />
+                  </svg>
+                ),
+                active: pathname?.startsWith(navModel.studentsHref) ?? false,
+              }]
+            : []),
           ...(navModel.showManageCourses && navModel.manageCoursesHref
             ? [{
                 label: "Manage Courses",

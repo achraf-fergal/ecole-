@@ -61,6 +61,11 @@ export function resolveDashboardNavModel(user, activeCenterSlug) {
       showCenterAdminTools && activeCenter
         ? `/admin/centers/${encodeURIComponent(activeCenter.slug)}/admissions`
         : null,
+    showStudents: showCenterAdminTools && Boolean(activeCenter),
+    studentsHref:
+      showCenterAdminTools && activeCenter
+        ? `/admin/centers/${encodeURIComponent(activeCenter.slug)}/students`
+        : null,
     showManageCourses,
     manageCoursesHref: showManageCourses
       ? `/admin/centers/${encodeURIComponent(activeCenter.slug)}/courses`

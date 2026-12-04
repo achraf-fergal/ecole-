@@ -72,6 +72,27 @@ export interface CenterAdminLeadDetail extends CenterAdminLeadSummary {
   message: string | null;
   lost_reason: string | null;
   converted_at: string | null;
+  converted_student?: {
+    id: number;
+    student_code: string;
+    status: string;
+    user: { id: number; name: string; email: string } | null;
+  } | null;
+  enrollment_handoff?: {
+    state:
+      | "active_enrollment"
+      | "pending_financial_confirmation"
+      | "ready_to_enroll"
+      | "course_unpublished"
+      | "no_course_requested";
+    learning_access_active: boolean;
+    active_enrollment: {
+      id: number;
+      status: string;
+      start_at: string | null;
+      cohort: { id: number; name: string; status: string } | null;
+    } | null;
+  } | null;
   allowed_transitions: LeadStatus[];
   latest_invitation: LeadStudentInvitationSummary | null;
   activities: LeadActivityItem[];

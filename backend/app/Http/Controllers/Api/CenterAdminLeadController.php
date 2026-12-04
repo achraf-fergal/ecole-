@@ -5,10 +5,13 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Center;
 use App\Models\CenterUser;
+use App\Models\Course;
+use App\Models\Enrollment;
 use App\Models\Lead;
 use App\Models\LeadActivity;
 use App\Models\LeadStudentInvitation;
 use App\Models\User;
+use App\Services\Learning\LearningAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -414,8 +417,9 @@ class CenterAdminLeadController extends Controller
     private function loadLeadDetailRelations(Lead $lead): void
     {
         $lead->load([
-            'course:id,center_id,title,slug,status',
+            'course:id,center_id,title,slug,status,published_at,pricing_mode,enrollment_mode',
             'assignedTo:id,name,email',
+            'convertedStudent.user:id,name,email,status',
             'studentInvitations',
             'activities' => fn ($query) => $query
                 ->with('actor:id,name,email')
@@ -517,11 +521,72 @@ class CenterAdminLeadController extends Controller
         /** @var LeadStudentInvitation|null $latestInvitation */
         $latestInvitation = $lead->studentInvitations->first();
 
+        $convertedStudent = $lead->convertedStudent;
+        $enrollmentHandoff = null;
+        if ($lead->isConverted() && $convertedStudent) {
+            $activeEnrollment = $lead->course_id
+                ? Enrollment::query()
+                    ->forCenter($lead->center_id)
+                    ->forStudentProfile($convertedStudent->id)
+                    ->where('course_id', $lead->course_id)
+                    ->activeAt()
+                    ->with('cohort:id,name,status')
+                    ->first()
+                : null;
+
+            $course = $lead->course;
+            $state = 'no_course_requested';
+            $accessActive = false;
+
+            if ($course) {
+                if ($activeEnrollment) {
+                    $state = 'active_enrollment';
+                    $center = $lead->center;
+                    $user = $convertedStudent->user;
+                    if ($center && $user) {
+                        $accessActive = app(LearningAccessService::class)->canAccessCourse($user, $course, $center);
+                    }
+                } elseif (! $course->isPublished()) {
+                    $state = 'course_unpublished';
+                } elseif (($course->pricing_mode ?? Course::PRICING_UPON_REQUEST) !== Course::PRICING_FREE) {
+                    $state = 'pending_financial_confirmation';
+                } else {
+                    $state = 'ready_to_enroll';
+                }
+            }
+
+            $enrollmentHandoff = [
+                'state' => $state,
+                'learning_access_active' => $accessActive,
+                'active_enrollment' => $activeEnrollment ? [
+                    'id' => $activeEnrollment->id,
+                    'status' => $activeEnrollment->status,
+                    'start_at' => $activeEnrollment->start_at?->toIso8601String(),
+                    'cohort' => $activeEnrollment->cohort ? [
+                        'id' => $activeEnrollment->cohort->id,
+                        'name' => $activeEnrollment->cohort->name,
+                        'status' => $activeEnrollment->cohort->status,
+                    ] : null,
+                ] : null,
+            ];
+        }
+
         return [
             ...$this->leadSummaryPayload($lead),
             'message' => $lead->message,
             'lost_reason' => $lead->lost_reason,
             'converted_at' => $lead->converted_at?->toIso8601String(),
+            'converted_student' => $convertedStudent ? [
+                'id' => $convertedStudent->id,
+                'student_code' => $convertedStudent->student_code,
+                'status' => $convertedStudent->status,
+                'user' => $convertedStudent->user ? [
+                    'id' => $convertedStudent->user->id,
+                    'name' => $convertedStudent->user->name,
+                    'email' => $convertedStudent->user->email,
+                ] : null,
+            ] : null,
+            'enrollment_handoff' => $enrollmentHandoff,
             'allowed_transitions' => self::ALLOWED_TRANSITIONS[$lead->status] ?? [],
             'latest_invitation' => $latestInvitation ? [
                 'id' => $latestInvitation->id,

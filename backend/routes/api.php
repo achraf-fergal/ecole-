@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\Auth\GoogleAuthController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Api\CenterAdminCourseController;
 use App\Http\Controllers\Api\CenterAdminLeadController;
+use App\Http\Controllers\Api\CenterAdminStudentController;
 use App\Http\Controllers\Api\LeadStudentInvitationController;
 use App\Http\Controllers\Api\Learning\AdminCurriculumController;
 use App\Http\Controllers\Api\Learning\AdminExerciseController;
@@ -209,6 +210,16 @@ Route::prefix('centers/{center}')
                     ->whereNumber('lead')
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.leads.invitations.cancel');
+
+                Route::get('/students', [CenterAdminStudentController::class, 'index'])
+                    ->name('api.centers.admin.students.index');
+                Route::get('/students/{studentProfile}', [CenterAdminStudentController::class, 'show'])
+                    ->whereNumber('studentProfile')
+                    ->name('api.centers.admin.students.show');
+                Route::post('/students/{studentProfile}/enrollments', [CenterAdminStudentController::class, 'enroll'])
+                    ->whereNumber('studentProfile')
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.students.enrollments.store');
 
                 Route::get('/dashboard', function (Request $request) {
                     return response()->json([

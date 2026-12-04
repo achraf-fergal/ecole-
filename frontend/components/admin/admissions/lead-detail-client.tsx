@@ -17,6 +17,7 @@ import {
   type LeadStatus,
 } from "@/lib/admin-leads";
 import { apiGetMe, type AuthUser } from "@/lib/auth";
+import { getHandoffStateMeta } from "@/components/admin/students/students-helpers.mjs";
 import {
   fromCasablancaDateTimeLocal,
   getInvitationStatusMeta,
@@ -388,16 +389,58 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
                 </div>
 
                 {lead.status === "converted" ? (
-                  <div className="mt-3 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
-                    <p className="font-bold">Student identity converted</p>
-                    <p>
-                      {lead.latest_invitation?.accepted_at
-                        ? `Accepted on ${formatDateTime(lead.latest_invitation.accepted_at)}.`
-                        : "Lead has been converted to a student profile."}
-                    </p>
-                    <p className="text-emerald-800/80">
-                      Course enrollment is not activated automatically during identity conversion.
-                    </p>
+                  <div className="mt-3 space-y-3">
+                    <div className="space-y-1.5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
+                      <p className="font-bold">Student identity converted</p>
+                      {lead.converted_student && (
+                        <p>
+                          Student ID: <span className="font-bold">{lead.converted_student.student_code}</span>
+                          {lead.converted_student.user ? ` · ${lead.converted_student.user.name}` : ""}
+                        </p>
+                      )}
+                      <p>
+                        {lead.latest_invitation?.accepted_at
+                          ? `Accepted on ${formatDateTime(lead.latest_invitation.accepted_at)}.`
+                          : "Lead has been converted to a student profile."}
+                      </p>
+                    </div>
+
+                    {lead.enrollment_handoff && (
+                      <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-slate-700">Course enrollment handoff</span>
+                          <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${getHandoffStateMeta(lead.enrollment_handoff.state).badgeClass}`}>
+                            {getHandoffStateMeta(lead.enrollment_handoff.state).label}
+                          </span>
+                        </div>
+
+                        {lead.enrollment_handoff.active_enrollment ? (
+                          <p className="text-slate-600">
+                            {lead.enrollment_handoff.learning_access_active
+                              ? "Learning access is active."
+                              : "Enrollment recorded; learning access depends on course publication."}
+                            {lead.enrollment_handoff.active_enrollment.cohort
+                              ? ` Group: ${lead.enrollment_handoff.active_enrollment.cohort.name}.`
+                              : ""}
+                          </p>
+                        ) : (
+                          <p className="text-slate-600">
+                            Not enrolled yet. Course enrollment and learning access are activated from Students management.
+                          </p>
+                        )}
+
+                        {lead.converted_student && (
+                          <Link
+                            href={`/admin/centers/${encodeURIComponent(centerSlug)}/students?student=${lead.converted_student.id}${lead.course ? `&course=${lead.course.id}` : ""}`}
+                            className="mt-1 inline-flex rounded-xl bg-[#092443] px-4 py-2 text-xs font-bold text-white hover:bg-[#123b64]"
+                          >
+                            {lead.enrollment_handoff.state === "active_enrollment"
+                              ? "View Student Enrollments →"
+                              : "Manage Student & Enroll →"}
+                          </Link>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ) : !isLeadEligibleForInvitation(lead.status) ? (
                   <p className="mt-3 text-xs text-slate-500">

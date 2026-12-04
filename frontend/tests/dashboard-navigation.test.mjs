@@ -39,6 +39,8 @@ test("center admin in center A and student in center B scopes navigation to acti
   assert.equal(navA.showCenterAdminTools, true);
   assert.equal(navA.showAdmissions, true);
   assert.equal(navA.admissionsHref, "/admin/centers/center-a/admissions");
+  assert.equal(navA.showStudents, true);
+  assert.equal(navA.studentsHref, "/admin/centers/center-a/students");
   assert.equal(navA.showManageCourses, true);
   assert.equal(navA.manageCoursesHref, "/admin/centers/center-a/courses");
   assert.equal(navA.showMyLearning, false);
@@ -51,6 +53,8 @@ test("center admin in center A and student in center B scopes navigation to acti
   assert.equal(navB.showCenterAdminTools, false);
   assert.equal(navB.showAdmissions, false);
   assert.equal(navB.admissionsHref, null);
+  assert.equal(navB.showStudents, false);
+  assert.equal(navB.studentsHref, null);
   assert.equal(navB.showManageCourses, false);
   assert.equal(navB.manageCoursesHref, null);
   assert.equal(navB.showMyLearning, true);
@@ -77,6 +81,8 @@ test("teacher without center_admin role sees Teaching Courses only", () => {
   assert.equal(nav.showCenterAdminTools, false);
   assert.equal(nav.showAdmissions, false);
   assert.equal(nav.admissionsHref, null);
+  assert.equal(nav.showStudents, false);
+  assert.equal(nav.studentsHref, null);
   assert.equal(nav.showManageCourses, false);
   assert.equal(nav.showMyLearning, false);
   assert.equal(nav.showPlatformAdminNav, false);
@@ -101,6 +107,8 @@ test("student without center_admin role sees My Learning only", () => {
   assert.equal(nav.showCenterAdminTools, false);
   assert.equal(nav.showAdmissions, false);
   assert.equal(nav.admissionsHref, null);
+  assert.equal(nav.showStudents, false);
+  assert.equal(nav.studentsHref, null);
   assert.equal(nav.showManageCourses, false);
   assert.equal(nav.showPlatformAdminNav, false);
 });
@@ -172,6 +180,8 @@ test("PR03 unknown active center does not fall back or expose center-specific to
   assert.equal(nav.showCenterAdminTools, false);
   assert.equal(nav.showAdmissions, false);
   assert.equal(nav.admissionsHref, null);
+  assert.equal(nav.showStudents, false);
+  assert.equal(nav.studentsHref, null);
   assert.equal(nav.showManageCourses, false);
   assert.equal(nav.showPlatformAdminNav, false);
 });

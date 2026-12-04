@@ -29,6 +29,8 @@ class LeadActivity extends Model
 
     public const TYPE_STUDENT_CONVERTED = 'student_converted';
 
+    public const TYPE_ENROLLMENT_ACTIVATED = 'enrollment_activated';
+
     public const TYPES = [
         self::TYPE_NOTE,
         self::TYPE_STATUS_CHANGED,
@@ -39,6 +41,7 @@ class LeadActivity extends Model
         self::TYPE_STUDENT_INVITED,
         self::TYPE_INVITATION_CANCELLED,
         self::TYPE_STUDENT_CONVERTED,
+        self::TYPE_ENROLLMENT_ACTIVATED,
     ];
 
     protected $fillable = [
