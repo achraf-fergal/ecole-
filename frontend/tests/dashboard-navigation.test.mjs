@@ -133,3 +133,27 @@ test("user with multiple valid roles in selected center preserves access to all 
   assert.equal(nav.showMyLearning, true);
   assert.equal(nav.showPlatformAdminNav, false);
 });
+
+test("PR03 unknown active center does not fall back or expose center-specific tools", () => {
+  const user = {
+    id: 14,
+    name: "Multi Center User",
+    email: "multi@example.com",
+    status: "active",
+    email_verified: true,
+    is_platform_admin: false,
+    centers: [
+      makeCenter("center-a", ["center_admin", "teacher"]),
+      makeCenter("center-b", ["student"]),
+    ],
+  };
+
+  const nav = resolveDashboardNavModel(user, "unknown-center");
+
+  assert.equal(nav.activeCenter, null);
+  assert.equal(nav.showMyLearning, false);
+  assert.equal(nav.showTeachingCourses, false);
+  assert.equal(nav.teachingCoursesHref, null);
+  assert.equal(nav.showCenterAdminTools, false);
+  assert.equal(nav.showPlatformAdminNav, false);
+});

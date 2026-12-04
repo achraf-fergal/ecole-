@@ -187,6 +187,7 @@ export default function LearningPageClient({
   const [failedViewEvent, setFailedViewEvent] = useState<{
     stepId: number;
     event: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested";
+    trackingToken?: string;
   } | null>(null);
   const completedViewEvents = useRef(new Set<number>());
   const pendingViewEvents = useRef(new Set<number>());
@@ -282,18 +283,19 @@ export default function LearningPageClient({
 
   const recordStepView = useCallback(async (
     stepId: number,
-    event: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested"
+    event: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested",
+    trackingToken?: string
   ) => {
     if (overview?.access_mode !== "student" || lessonData?.access_mode !== "student") return;
     if (completedViewEvents.current.has(stepId) || pendingViewEvents.current.has(stepId)) return;
     pendingViewEvents.current.add(stepId);
     setProgressError("");
     try {
-      await completeLearningStep(routeParams, stepId, event);
+      await completeLearningStep(routeParams, stepId, event, trackingToken);
       completedViewEvents.current.add(stepId);
       setFailedViewEvent(null);
     } catch (error: unknown) {
-      setFailedViewEvent({ stepId, event });
+      setFailedViewEvent({ stepId, event, trackingToken });
       if (error instanceof LearningApiError && error.status === 401) {
         router.replace(`/login?redirect=${encodeURIComponent(currentPath)}`);
       } else {
@@ -726,7 +728,7 @@ export default function LearningPageClient({
                 <button
                   type="button"
                   onClick={() => failedViewEvent
-                    ? void recordStepView(failedViewEvent.stepId, failedViewEvent.event)
+                    ? void recordStepView(failedViewEvent.stepId, failedViewEvent.event, failedViewEvent.trackingToken)
                     : void refreshProgressData()}
                   className="shrink-0 font-bold underline"
                 >

@@ -42,7 +42,7 @@ interface LessonAssetViewerProps {
   autoPreviewVideos?: boolean;
   locale?: "en" | "fr";
   stepId?: number;
-  onStepViewed?: (stepId: number, event: "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested") => void;
+  onStepViewed?: (stepId: number, event: "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested", trackingToken?: string) => void;
 }
 
 const ASSET_VIEWER_FR: Record<string, string> = {
@@ -660,10 +660,10 @@ export default function LessonAssetViewer({
                   caption={asset.caption}
                   posterUrl={asset.video_thumbnail_url}
                   locale={locale}
-                  onWatched={() => {
+                  onWatched={(trackingToken) => {
                     if (stepId && onStepViewed && !viewedEventRef.current) {
                       viewedEventRef.current = true;
-                      onStepViewed(stepId, "video_watched");
+                      onStepViewed(stepId, "video_watched", trackingToken);
                     }
                   }}
                   onSelfAttested={() => {

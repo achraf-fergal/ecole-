@@ -9,6 +9,7 @@ use App\Models\Lesson;
 use App\Models\LessonAsset;
 use App\Models\LessonBlock;
 use App\Models\LessonRevision;
+use App\Models\LessonRevisionStep;
 use App\Models\Question;
 use App\Models\QuestionOption;
 use App\Models\User;
@@ -78,6 +79,29 @@ class AdminCurriculumService
             if ($locked->isArchived()) {
                 throw ValidationException::withMessages([
                     'status' => ['Archived modules must be restored to draft before publishing.'],
+                ]);
+            }
+
+            $validPublishedLessonExists = Lesson::query()
+                ->forCenter((int) $locked->center_id)
+                ->where('course_module_id', $locked->id)
+                ->published()
+                ->get(['id', 'center_id', 'published_revision_id'])
+                ->contains(function (Lesson $lesson): bool {
+                    if (! $lesson->publishedRevision()->published()->exists()) {
+                        return false;
+                    }
+
+                    return LessonRevisionStep::query()
+                        ->where('center_id', $lesson->center_id)
+                        ->where('lesson_id', $lesson->id)
+                        ->where('lesson_revision_id', $lesson->published_revision_id)
+                        ->exists();
+                });
+
+            if (! $validPublishedLessonExists) {
+                throw ValidationException::withMessages([
+                    'status' => ['Publish at least one lesson with published learning steps before publishing this module.'],
                 ]);
             }
 

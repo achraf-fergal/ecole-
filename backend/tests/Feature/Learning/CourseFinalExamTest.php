@@ -12,6 +12,11 @@ use App\Models\Enrollment;
 use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
 use App\Models\Language;
+use App\Models\Lesson;
+use App\Models\LessonBlock;
+use App\Models\LessonRevision;
+use App\Models\LessonRevisionStep;
+use App\Models\LessonStepProgress;
 use App\Models\Level;
 use App\Models\PlatformAdmin;
 use App\Models\Role;
@@ -33,6 +38,7 @@ use Illuminate\Support\Facades\Storage;
 use Mpdf\Mpdf;
 use PHPOpenSourceSaver\JWTAuth\JWTGuard;
 use setasign\Fpdi\PdfParser\StreamReader;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class CourseFinalExamTest extends TestCase
@@ -474,7 +480,7 @@ class CourseFinalExamTest extends TestCase
             $image = imagecreatefromstring($png);
             $this->assertNotFalse($image);
             try {
-                $decoded = (new Decoder())->decode(new GDLuminanceSource($image));
+                $decoded = (new Decoder)->decode(new GDLuminanceSource($image));
                 $this->assertSame($url, $decoded->data);
             } finally {
                 imagedestroy($image);
@@ -661,7 +667,7 @@ class CourseFinalExamTest extends TestCase
         try {
             $service->issueForPassedFinalExam($course, $profile, $replacementAttempt);
             $this->fail('A revoked certificate must not be reissued from its original attempt.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(409, $exception->getStatusCode());
         }
         $this->assertDatabaseHas('certificates', [
@@ -810,13 +816,58 @@ class CourseFinalExamTest extends TestCase
         $course = Course::factory()->forCenter($center)->published()->create([
             'language_id' => $language->id, 'level_id' => $level->id, 'enrollment_mode' => 'individual',
         ]);
-        CourseModule::factory()->forCourse($course)->published()->create();
+        $module = CourseModule::factory()->forCourse($course)->published()->create();
+        $lesson = Lesson::factory()->forModule($module)->published()->create();
+        $revision = LessonRevision::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'version_number' => 1,
+            'status' => LessonRevision::STATUS_PUBLISHED,
+            'title' => $lesson->title,
+            'content_locale' => 'en',
+            'published_at' => now(),
+        ]);
+        $block = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $revision->id,
+            'block_type' => LessonBlock::TYPE_TEXT,
+            'sort_order' => 0,
+            'content_json' => [
+                'type' => 'doc',
+                'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'Course content']]]],
+            ],
+        ]);
+        $lesson->forceFill(['published_revision_id' => $revision->id])->save();
 
         $student = User::factory()->create(['email_verified_at' => now()]);
         $studentMembership = CenterUser::query()->create(['center_id' => $center->id, 'user_id' => $student->id, 'status' => 'active']);
         $studentMembership->roles()->attach(Role::query()->where('key', 'student')->firstOrFail()->id);
         $profile = StudentProfile::factory()->forMembership($studentMembership)->create();
         Enrollment::factory()->forStudentProfile($profile)->forCourse($course)->create(['start_at' => now()->subDay()]);
+        $step = LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $revision->id,
+            'lesson_block_id' => $block->id,
+            'step_type' => 'text',
+            'node_index' => 0,
+            'sort_order' => 0,
+            'is_required' => true,
+        ]);
+        LessonStepProgress::query()->create([
+            'center_id' => $center->id,
+            'student_profile_id' => $profile->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $revision->id,
+            'lesson_revision_step_id' => $step->id,
+            'status' => LessonStepProgress::STATUS_COMPLETED,
+            'completion_source' => 'text_viewed',
+            'started_at' => now(),
+            'last_accessed_at' => now(),
+            'completed_at' => now(),
+        ]);
 
         return [$center, $course, $admin, $student, $profile];
     }

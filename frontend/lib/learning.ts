@@ -560,6 +560,7 @@ export interface CloudflareVideoAccess {
   hls_url: string;
   dash_url: string;
   expires_at: string;
+  tracking_token?: string;
 }
 
 export interface ExternalVideoAccess {
@@ -568,6 +569,7 @@ export interface ExternalVideoAccess {
   embed_url: string;
   open_url: string;
   expires_at: null;
+  tracking_token?: string;
 }
 
 export type LessonAssetAccess =
@@ -954,12 +956,13 @@ export type LearningStepViewEvent = "text_viewed" | "image_viewed" | "pdf_opened
 export async function completeLearningStep(
   params: LearningRouteParams,
   stepId: number,
-  event: LearningStepViewEvent
+  event: LearningStepViewEvent,
+  trackingToken?: string
 ): Promise<{ step_id: number; status: "completed" }> {
   if (!Number.isSafeInteger(stepId) || stepId <= 0) throw new Error("Invalid learning step ID.");
   return requestLearningData<{ step_id: number; status: "completed" }>(`${buildLessonPath(params)}/steps/${stepId}/complete`, {
     method: "POST",
-    body: JSON.stringify({ event }),
+    body: JSON.stringify({ event, ...(trackingToken ? { tracking_token: trackingToken } : {}) }),
   });
 }
 

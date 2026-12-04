@@ -132,6 +132,81 @@ class LearningProgressionTest extends TestCase
         $this->assertSame([], $requirements['reasons']);
     }
 
+    public function test_pr03_optional_step_does_not_block_later_required_step_or_final_exam(): void
+    {
+        [$center, $course, $student, $firstLesson, $secondLesson, $token] = $this->context();
+        $steps = LessonRevisionStep::query()
+            ->where('lesson_id', $firstLesson->id)
+            ->orderBy('sort_order')
+            ->get();
+        $steps[1]->update(['is_required' => false]);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$firstLesson->id}/steps/{$steps[2]->id}/complete", ['event' => 'text_viewed'])
+            ->assertStatus(409);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$firstLesson->id}/steps/{$steps[0]->id}/complete", ['event' => 'text_viewed'])
+            ->assertOk();
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/lessons/{$firstLesson->id}")
+            ->assertOk()
+            ->assertJsonPath('data.blocks.0.steps.1.status', 'in_progress')
+            ->assertJsonPath('data.blocks.0.steps.2.status', 'not_started');
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$firstLesson->id}/steps/{$steps[2]->id}/complete", ['event' => 'text_viewed'])
+            ->assertOk();
+
+        $progression = app(LearningProgressionService::class);
+        $this->assertTrue($progression->lessonCompleted($firstLesson, $student));
+        $this->assertDatabaseMissing('lesson_step_progresses', [
+            'student_profile_id' => $student->id,
+            'lesson_revision_step_id' => $steps[1]->id,
+            'status' => 'completed',
+        ]);
+
+        $secondStep = LessonRevisionStep::query()->where('lesson_id', $secondLesson->id)->firstOrFail();
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$secondLesson->id}/steps/{$secondStep->id}/complete", ['event' => 'text_viewed'])
+            ->assertOk();
+
+        $requirements = $progression->courseCompletionRequirements($course, $student);
+        $this->assertTrue($requirements['eligible']);
+        $this->assertSame([], $requirements['reasons']);
+
+        $exam = $this->createCourseFinalExam($center, $course);
+        $this->assertSame('available', $progression->courseFinalExamState($course, $student, $exam)['status']);
+    }
+
+    public function test_pr03_legacy_published_empty_module_blocks_course_completion_and_final_exam(): void
+    {
+        [$center, $course, $student, $firstLesson, $secondLesson] = $this->context();
+        $this->completeLessonSteps($center, $student, [$firstLesson, $secondLesson]);
+
+        $emptyModule = CourseModule::factory()->forCourse($course)->published()->create([
+            'title' => 'Legacy empty module',
+            'sort_order' => 2,
+        ]);
+        $progression = app(LearningProgressionService::class);
+
+        $requirements = $progression->courseCompletionRequirements($course, $student);
+        $this->assertFalse($requirements['eligible']);
+        $this->assertTrue(collect($requirements['reasons'])->contains(
+            fn (string $reason): bool => str_contains($reason, $emptyModule->title)
+                && str_contains($reason, 'administrator')
+        ));
+
+        $exam = $this->createCourseFinalExam($center, $course);
+        $state = $progression->courseFinalExamState($course, $student, $exam);
+        $this->assertSame('locked', $state['status']);
+        $this->assertTrue(collect($state['reasons'])->contains(
+            fn (string $reason): bool => str_contains($reason, $emptyModule->title)
+        ));
+    }
+
     public function test_free_course_keeps_all_text_steps_available_and_records_nonsequential_viewing(): void
     {
         [$center, $course, $student, $lesson, , $token] = $this->context('free');
@@ -684,6 +759,105 @@ class LearningProgressionTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$token}")
             ->postJson("{$base}/lessons/{$lesson->id}/steps/{$youtubeStep->id}/complete", ['event' => 'video_self_attested'])
             ->assertUnprocessable();
+    }
+
+    public function test_pr03_student_cannot_complete_supported_video_with_forged_event_without_tracking_session(): void
+    {
+        [$center, $course, $student, $lesson, , $token] = $this->context('free');
+        $asset = LessonAsset::factory()->forLesson($lesson)->create([
+            'asset_type' => LessonAsset::TYPE_VIDEO,
+            'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+            'provider_asset_id' => 'dQw4w9WgXcQ',
+            'external_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'duration_seconds' => 120,
+            'status' => LessonAsset::STATUS_ACTIVE,
+        ]);
+        $block = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_MEDIA,
+            'sort_order' => 1,
+            'lesson_asset_id' => $asset->id,
+        ]);
+        $step = LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_block_id' => $block->id,
+            'step_type' => 'media',
+            'node_index' => null,
+            'sort_order' => 3,
+            'is_required' => true,
+        ]);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete", ['event' => 'video_watched'])
+            ->assertUnprocessable();
+
+        $this->assertDatabaseMissing('lesson_step_progresses', [
+            'student_profile_id' => $student->id,
+            'lesson_revision_step_id' => $step->id,
+        ]);
+    }
+
+    public function test_pr03_supported_video_completion_requires_elapsed_server_issued_tracking_session(): void
+    {
+        [$center, $course, , $lesson, , $token] = $this->context('free');
+        $asset = LessonAsset::factory()->forLesson($lesson)->create([
+            'asset_type' => LessonAsset::TYPE_VIDEO,
+            'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+            'provider_asset_id' => 'dQw4w9WgXcQ',
+            'external_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'duration_seconds' => 120,
+            'status' => LessonAsset::STATUS_ACTIVE,
+        ]);
+        $block = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_MEDIA,
+            'sort_order' => 1,
+            'lesson_asset_id' => $asset->id,
+        ]);
+        $step = LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_block_id' => $block->id,
+            'step_type' => 'media',
+            'node_index' => null,
+            'sort_order' => 3,
+            'is_required' => true,
+        ]);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+        $headers = ['Authorization' => "Bearer {$token}"];
+
+        $access = $this->withHeaders($headers)
+            ->getJson("{$base}/lessons/{$lesson->id}/assets/{$asset->id}/access")
+            ->assertOk();
+        $trackingToken = $access->json('data.tracking_token');
+        $this->assertIsString($trackingToken);
+        $this->assertNotEmpty($trackingToken);
+
+        $this->withHeaders($headers)
+            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete", [
+                'event' => 'video_watched',
+                'tracking_token' => $trackingToken,
+            ])
+            ->assertUnprocessable();
+
+        $this->travel(60)->seconds();
+
+        $this->withHeaders($headers)
+            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete", [
+                'event' => 'video_watched',
+                'tracking_token' => $trackingToken,
+            ])
+            ->assertOk();
     }
 
     private function completeLessonSteps(Center $center, StudentProfile $student, array $lessons): void

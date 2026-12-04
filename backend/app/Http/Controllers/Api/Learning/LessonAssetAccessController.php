@@ -32,9 +32,22 @@ class LessonAssetAccessController extends Controller
     public function show(Request $request): JsonResponse
     {
         $asset = $this->resolveAsset($request);
+        $access = $this->assetAccess->createPreviewAccess($asset);
+
+        if (
+            $asset->asset_type === LessonAsset::TYPE_VIDEO
+            && in_array($asset->video_provider, [LessonAsset::VIDEO_PROVIDER_CLOUDFLARE_STREAM, LessonAsset::VIDEO_PROVIDER_YOUTUBE], true)
+            && $request->routeIs('api.centers.courses.learn.*')
+        ) {
+            $center = $request->attributes->get('current_center');
+            abort_unless($center instanceof Center, 404, 'Center not found.');
+            $student = $this->learningAccess->findActiveStudentProfile($request->user(), $center);
+            abort_unless($student instanceof StudentProfile, 403, 'Active student profile required.');
+            $access['tracking_token'] = $this->progression->issueVideoTrackingSession($asset, $student);
+        }
 
         return response()->json([
-            'data' => $this->assetAccess->createPreviewAccess($asset),
+            'data' => $access,
         ]);
     }
 

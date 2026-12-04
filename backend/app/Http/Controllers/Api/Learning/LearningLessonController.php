@@ -399,8 +399,16 @@ class LearningLessonController extends Controller
             ->firstOrFail();
         $validated = $request->validate([
             'event' => ['required', 'string', 'in:text_viewed,image_viewed,pdf_opened,resource_opened,video_watched,video_self_attested'],
+            'tracking_token' => ['sometimes', 'string', 'max:4096'],
         ]);
-        $this->progression->completeViewedStep($course, $lesson, $step, $studentProfile, $validated['event']);
+        $this->progression->completeViewedStep(
+            $course,
+            $lesson,
+            $step,
+            $studentProfile,
+            $validated['event'],
+            $validated['tracking_token'] ?? null
+        );
 
         return response()->json(['data' => ['step_id' => $step->id, 'status' => 'completed']]);
     }

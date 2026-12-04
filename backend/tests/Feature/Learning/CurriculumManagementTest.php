@@ -14,6 +14,7 @@ use App\Models\Lesson;
 use App\Models\LessonAsset;
 use App\Models\LessonBlock;
 use App\Models\LessonRevision;
+use App\Models\LessonRevisionStep;
 use App\Models\Level;
 use App\Models\Question;
 use App\Models\QuestionOption;
@@ -91,11 +92,6 @@ class CurriculumManagementTest extends TestCase
             ->assertJsonPath('data.title', 'Module 1 Updated')
             ->assertJsonPath('data.status', 'draft');
 
-        $this->withHeader('Authorization', "Bearer {$token}")
-            ->postJson("{$base}/modules/{$m1Id}/publish")
-            ->assertOk()
-            ->assertJsonPath('data.status', 'published');
-
         // Reorder modules: partial array rejected, complete array succeeds
         $this->withHeader('Authorization', "Bearer {$token}")
             ->putJson("{$base}/modules/order", ['module_ids' => [$m1Id]])
@@ -127,6 +123,7 @@ class CurriculumManagementTest extends TestCase
             'title' => 'Welcome Clip',
             'asset_type' => LessonAsset::TYPE_VIDEO,
             'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+            'provider_asset_id' => 'dQw4w9WgXcQ',
             'external_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
             'status' => LessonAsset::STATUS_ACTIVE,
         ]);
@@ -287,6 +284,61 @@ class CurriculumManagementTest extends TestCase
             ->postJson("{$base}/lessons/{$l1Id}/restore")
             ->assertOk()
             ->assertJsonPath('data.status', 'draft');
+    }
+
+    public function test_pr03_cannot_publish_module_without_a_valid_published_lesson(): void
+    {
+        [$center, $admin, $course] = $this->createCenterAdminCourse();
+        $token = $this->tokenFor($admin);
+        $base = "/api/centers/{$center->slug}/admin/courses/{$course->slug}";
+        $module = CourseModule::factory()->forCourse($course)->create(['title' => 'Empty module']);
+
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/modules/{$module->id}/publish")
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('status');
+
+        $this->assertStringContainsString('publish at least one lesson', strtolower((string) $response->json('errors.status.0')));
+        $this->assertSame(CourseModule::STATUS_DRAFT, $module->fresh()->status);
+
+        $lesson = Lesson::factory()->forModule($module)->published()->create();
+        $revision = LessonRevision::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'version_number' => 1,
+            'status' => LessonRevision::STATUS_PUBLISHED,
+            'title' => $lesson->title,
+            'content_locale' => 'en',
+            'published_at' => now(),
+        ]);
+        $block = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $revision->id,
+            'block_type' => LessonBlock::TYPE_TEXT,
+            'sort_order' => 0,
+            'content_json' => [
+                'type' => 'doc',
+                'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'Published lesson content']]]],
+            ],
+        ]);
+        $lesson->forceFill(['published_revision_id' => $revision->id])->save();
+        LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $revision->id,
+            'lesson_block_id' => $block->id,
+            'step_type' => 'text',
+            'node_index' => 0,
+            'sort_order' => 0,
+            'is_required' => true,
+        ]);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/modules/{$module->id}/publish")
+            ->assertOk()
+            ->assertJsonPath('data.status', CourseModule::STATUS_PUBLISHED);
     }
 
     public function test_rejects_cross_center_access_to_curriculum_endpoints(): void
@@ -734,5 +786,4 @@ class CurriculumManagementTest extends TestCase
         $this->assertSame(Lesson::KIND_READING, Lesson::findOrFail($lesson->id)->content_type);
         $this->assertDatabaseHas('lesson_blocks', ['id' => $block->id, 'lesson_asset_id' => $asset->id]);
     }
-
 }

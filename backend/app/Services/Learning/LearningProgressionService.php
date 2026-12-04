@@ -18,6 +18,7 @@ use App\Models\ModuleAssessment;
 use App\Models\ModuleAssessmentAttempt;
 use App\Models\StudentProfile;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 
 class LearningProgressionService
@@ -37,6 +38,10 @@ class LearningProgressionService
         }
 
         foreach ($modules as $module) {
+            if ($module->lessons->isEmpty()) {
+                $reasons[] = "Published module {$module->title} has no valid published lessons; an administrator must add and publish at least one lesson with learning steps.";
+            }
+
             foreach ($module->lessons as $lesson) {
                 if (! $this->lessonCompleted($lesson, $student)) {
                     if ($this->stepsForLesson($lesson)->isEmpty()) {
@@ -227,8 +232,21 @@ class LearningProgressionService
             return;
         }
         $steps = $this->stepsForLesson($lesson);
-        $firstIncomplete = $steps->first(fn (LessonRevisionStep $item): bool => ! $this->stepCompleted($item, $student));
-        abort_unless($this->stepCompleted($step, $student) || ($firstIncomplete && $firstIncomplete->is($step)), 409, 'This learning step is locked.');
+        $stepIndex = $steps->search(fn (LessonRevisionStep $item): bool => (int) $item->id === (int) $step->id);
+        abort_if($stepIndex === false, 404, 'Published learning step not found.');
+        if ($this->stepCompleted($step, $student)) {
+            return;
+        }
+
+        $firstIncompleteRequiredIndex = $steps->search(
+            fn (LessonRevisionStep $item): bool => $item->is_required
+                && ! $this->stepCompleted($item, $student)
+        );
+        abort_unless(
+            $firstIncompleteRequiredIndex === false || $stepIndex <= $firstIncompleteRequiredIndex,
+            409,
+            'This learning step is locked.'
+        );
     }
 
     public function visibleSteps(Course $course, Lesson $lesson, StudentProfile $student): Collection
@@ -238,10 +256,15 @@ class LearningProgressionService
             return $steps;
         }
 
-        $firstIncomplete = $steps->first(fn (LessonRevisionStep $step): bool => ! $this->stepCompleted($step, $student));
-        $cutoff = $firstIncomplete?->sort_order;
+        $firstIncompleteRequiredIndex = $steps->search(
+            fn (LessonRevisionStep $step): bool => $step->is_required
+                && ! $this->stepCompleted($step, $student)
+        );
 
-        return $steps->filter(fn (LessonRevisionStep $step): bool => $this->stepCompleted($step, $student) || ($cutoff !== null && $step->sort_order === $cutoff)
+        return $steps->filter(
+            fn (LessonRevisionStep $step, int $index): bool => $this->stepCompleted($step, $student)
+                || $firstIncompleteRequiredIndex === false
+                || $index <= $firstIncompleteRequiredIndex
         )->values();
     }
 
@@ -300,7 +323,7 @@ class LearningProgressionService
         ]], ['center_id', 'student_profile_id', 'lesson_id'], ['last_accessed_at', 'updated_at']);
     }
 
-    public function completeViewedStep(Course $course, Lesson $lesson, LessonRevisionStep $step, StudentProfile $student, string $event): void
+    public function completeViewedStep(Course $course, Lesson $lesson, LessonRevisionStep $step, StudentProfile $student, string $event, ?string $trackingToken = null): void
     {
         $this->assertStepUnlocked($course, $lesson, $step, $student);
         $block = $step->block()->with('asset')->firstOrFail();
@@ -324,8 +347,55 @@ class LearningProgressionService
         };
         abort_unless($completionSource !== null, 422, 'This view event is not valid for the learning step.');
 
+        if ($event === 'video_watched') {
+            $this->assertValidVideoTrackingSession($trackingToken, $asset, $lesson, $student);
+        }
+
         $this->recordCompletion($step, $student, $completionSource);
         $this->syncLessonCompletion($lesson, $student);
+    }
+
+    public function issueVideoTrackingSession(LessonAsset $asset, StudentProfile $student): string
+    {
+        return Crypt::encryptString(json_encode([
+            'center_id' => (int) $asset->center_id,
+            'lesson_id' => (int) $asset->lesson_id,
+            'asset_id' => (int) $asset->id,
+            'student_profile_id' => (int) $student->id,
+            'issued_at' => now()->timestamp,
+            'expires_at' => now()->addHours(2)->timestamp,
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    private function assertValidVideoTrackingSession(?string $trackingToken, LessonAsset $asset, Lesson $lesson, StudentProfile $student): void
+    {
+        abort_unless(filled($trackingToken), 422, 'A valid video tracking session is required to complete this step.');
+
+        try {
+            $session = json_decode(Crypt::decryptString((string) $trackingToken), true, flags: JSON_THROW_ON_ERROR);
+        } catch (\Throwable) {
+            abort(422, 'A valid video tracking session is required to complete this step.');
+        }
+
+        $issuedAt = is_array($session) ? ($session['issued_at'] ?? null) : null;
+        $expiresAt = is_array($session) ? ($session['expires_at'] ?? null) : null;
+        $requiredSeconds = $asset->duration_seconds !== null
+            ? max(1, (int) ceil((int) $asset->duration_seconds * 0.5))
+            : 10;
+
+        abort_unless(
+            is_int($issuedAt)
+                && is_int($expiresAt)
+                && ($session['center_id'] ?? null) === (int) $asset->center_id
+                && ($session['lesson_id'] ?? null) === (int) $lesson->id
+                && ($session['asset_id'] ?? null) === (int) $asset->id
+                && ($session['student_profile_id'] ?? null) === (int) $student->id
+                && $issuedAt <= now()->timestamp
+                && $expiresAt >= now()->timestamp
+                && now()->timestamp - $issuedAt >= $requiredSeconds,
+            422,
+            'Video playback has not met the minimum tracked duration.'
+        );
     }
 
     public function completeExerciseStep(Course $course, Lesson $lesson, int $exerciseId, StudentProfile $student, ExerciseAttempt $attempt): void

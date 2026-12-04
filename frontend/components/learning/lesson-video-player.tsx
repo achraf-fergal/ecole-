@@ -11,7 +11,7 @@ interface LessonVideoPlayerProps {
   caption: string | null;
   posterUrl?: string | null;
   locale?: "en" | "fr";
-  onWatched?: () => void;
+  onWatched?: (trackingToken: string) => void;
   onSelfAttested?: () => void;
 }
 
@@ -138,8 +138,13 @@ export default function LessonVideoPlayer({ access, title, caption, posterUrl, l
       }
       tracker.lastTime = currentTime;
       if (!tracker.completed && tracker.watchedSeconds >= duration * 0.5) {
+        const trackingToken = access.tracking_token;
+        if (!trackingToken) {
+          setTrackingUnavailable(true);
+          return;
+        }
         tracker.completed = true;
-        onWatchedRef.current?.();
+        onWatchedRef.current?.(trackingToken);
       }
     };
 
