@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "test:admin-course-routes": "node --test tests/admin-course-routes.test.mjs",
     "test:editor": "node --test tests/admin-block-ordering.test.mjs",
     "test:video-tracking": "node --test tests/video-tracking-token-propagation.test.mjs",
     "test:assessment": "node --test tests/exercise-authoring.test.mjs",

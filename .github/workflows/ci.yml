@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (PHP 8.4 / SQLite + MySQL 8 acceptance)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ACCEPTANCE_DB_HOST: 127.0.0.1
+      ACCEPTANCE_DB_PORT: '3306'
+      ACCEPTANCE_DB_DATABASE: school_saas_g5_acceptance_ci
+      ACCEPTANCE_DB_USERNAME: root
+      ACCEPTANCE_DB_PASSWORD: ci-root-password
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: school_saas_g5_acceptance_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: intl, pdo_sqlite, sqlite3, pdo_mysql
+          tools: composer:v2
+          coverage: none
+
+      - name: Cache Composer downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/composer/files
+          key: composer-${{ runner.os }}-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: |
+            composer-${{ runner.os }}-
+
+      - name: Initialize test environment
+        working-directory: backend
+        run: |
+          cp .env.example .env
+
+      - name: Install Composer dependencies
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Generate application key
+        working-directory: backend
+        run: php artisan key:generate --force
+
+      - name: Prepare MySQL 8 acceptance schema
+        working-directory: backend
+        env:
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '3306'
+          DB_DATABASE: school_saas_g5_acceptance_ci
+          DB_USERNAME: root
+          DB_PASSWORD: ci-root-password
+        run: php artisan migrate --force
+
+      - name: Run Backend PHPUnit suite
+        working-directory: backend
+        run: php artisan test
+
+  frontend:
+    name: Frontend (Node.js 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install npm dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run ESLint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Check TypeScript
+        working-directory: frontend
+        run: npx tsc --noEmit
+
+      - name: Run Node.js tests
+        working-directory: frontend
+        env:
+          NODE_OPTIONS: --experimental-strip-types
+        run: node --test tests/*.test.mjs
+
+      - name: Build Next.js application
+        working-directory: frontend
+        env:
+          LARAVEL_API_URL: https://api.example.test
+        run: npm run build
