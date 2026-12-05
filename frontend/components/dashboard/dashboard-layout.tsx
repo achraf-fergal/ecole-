@@ -48,15 +48,16 @@ export default function DashboardLayout({
 
   const navItems = [
     ...(navModel.showMyLearning
-      ? [{ label: "My Learning", href: "/my-learning", icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: pathname?.startsWith("/my-learning") ?? false }]
+      ? [{ group: "Learning", label: "My Learning", href: "/my-learning", icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: pathname?.startsWith("/my-learning") ?? false }]
       : []),
     ...(navModel.showTeachingCourses && navModel.teachingCoursesHref
-      ? [{ label: "Teaching Courses", href: navModel.teachingCoursesHref, icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: pathname?.startsWith(navModel.teachingCoursesHref) ?? false }]
+      ? [{ group: "Learning", label: "Teaching Courses", href: navModel.teachingCoursesHref, icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: pathname?.startsWith(navModel.teachingCoursesHref) ?? false }]
       : []),
     ...(navModel.showCenterAdminTools
       ? [
           ...(navModel.showDashboard && navModel.dashboardHref
             ? [{
+                group: "Operations",
                 label: "Dashboard",
                 href: navModel.dashboardHref,
                 icon: (
@@ -72,6 +73,7 @@ export default function DashboardLayout({
             : []),
           ...(navModel.showAdmissions && navModel.admissionsHref
             ? [{
+                group: "Operations",
                 label: "Admissions",
                 href: navModel.admissionsHref,
                 icon: (
@@ -84,6 +86,7 @@ export default function DashboardLayout({
             : []),
           ...(navModel.showStudents && navModel.studentsHref
             ? [{
+                group: "Operations",
                 label: "Students",
                 href: navModel.studentsHref,
                 icon: (
@@ -97,7 +100,8 @@ export default function DashboardLayout({
             : []),
           ...(navModel.showManageCourses && navModel.manageCoursesHref
             ? [{
-                label: "Manage Courses",
+                group: "Academics",
+                label: "Courses",
                 href: navModel.manageCoursesHref,
                 icon: (
                   <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -109,25 +113,7 @@ export default function DashboardLayout({
               }]
             : []),
           {
-            label: "Users & Roles",
-            href: "/admin/users",
-            icon: (
-              <svg
-                className="h-5 w-5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-              </svg>
-            ),
-            active: pathname?.startsWith("/admin/users") ?? false,
-          },
-          {
+            group: "Academics",
             label: "Training Assignments",
             href: "/admin/training-assignments",
             icon: (
@@ -146,29 +132,52 @@ export default function DashboardLayout({
             ),
             active: pathname?.startsWith("/admin/training-assignments") ?? false,
           },
+          {
+            group: "Access",
+            label: "Users & Roles",
+            href: "/admin/users",
+            icon: (
+              <svg
+                className="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+            ),
+            active: pathname?.startsWith("/admin/users") ?? false,
+          },
         ]
-      : []),
-    {
-      label: navModel.showCenterAdminTools ? "Public Catalog" : "Courses",
-      href: "/courses",
-      icon: (
-        <svg
-          className="h-5 w-5"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z" />
-          <path d="M6 6h10" />
-          <path d="M6 10h10" />
-        </svg>
-      ),
-      active: pathname === "/courses",
-    },
+      : [
+          {
+            group: "Catalog",
+            label: "Courses",
+            href: "/courses",
+            icon: (
+              <svg
+                className="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z" />
+                <path d="M6 6h10" />
+                <path d="M6 10h10" />
+              </svg>
+            ),
+            active: pathname === "/courses",
+          },
+        ]),
     ...(navModel.showPlatformAdminNav
       ? [
           {
+            group: "Platform",
             label: navModel.platformAdminLabel,
             href: navModel.platformAdminHref,
             icon: (
@@ -189,6 +198,8 @@ export default function DashboardLayout({
         ]
       : []),
   ];
+
+  const showGroupHeaders = new Set(navItems.map((item) => item.group)).size > 1;
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-800">
@@ -247,21 +258,30 @@ export default function DashboardLayout({
         )}
 
         {/* Navigation */}
-        <nav className="flex-1 space-y-1 p-4">
-          {navItems.map((item) => (
-            <Link
-              key={item.label}
-              href={item.href}
-              className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-bold transition ${
-                (pathname === item.href || pathname.startsWith(`${item.href}/`))
-                  ? "bg-[#092443] text-white shadow-xs"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-              }`}
-            >
-              {item.icon}
-              {item.label}
-            </Link>
-          ))}
+        <nav aria-label="Dashboard navigation" className="flex-1 space-y-1 p-4">
+          {navItems.map((item, idx) => {
+            const showHeader = showGroupHeaders && (idx === 0 || navItems[idx - 1]?.group !== item.group);
+            return (
+              <div key={`${item.group}:${item.href}`}>
+                {showHeader && (
+                  <p className={`px-4 text-[10px] font-extrabold tracking-wider text-slate-400 uppercase ${idx === 0 ? "pb-1.5" : "pt-4 pb-1.5"}`}>
+                    {item.group}
+                  </p>
+                )}
+                <Link
+                  href={item.href}
+                  className={`flex items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443] ${
+                    item.active || pathname === item.href || pathname.startsWith(`${item.href}/`)
+                      ? "bg-[#092443] text-white shadow-xs"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  {item.icon}
+                  {item.label}
+                </Link>
+              </div>
+            );
+          })}
         </nav>
 
         {/* User Card & Logout */}
@@ -364,12 +384,16 @@ export default function DashboardLayout({
 
         {mobileMenuOpen && (
           <div className="border-b border-slate-200 bg-white p-4 lg:hidden">
-            <nav className="space-y-1">
+            <nav aria-label="Mobile dashboard navigation" className="space-y-1">
               {navItems.map((item) => (
                 <Link
-                  key={item.label}
+                  key={`${item.group}:${item.href}`}
                   href={item.href}
-                  className="block rounded-lg px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100"
+                  className={`block rounded-lg px-3 py-2 text-sm font-bold ${
+                    item.active || pathname === item.href || pathname.startsWith(`${item.href}/`)
+                      ? "bg-[#092443] text-white"
+                      : "text-slate-700 hover:bg-slate-100"
+                  }`}
                   onClick={() => setMobileMenuOpen(false)}
                 >
                   {item.label}
