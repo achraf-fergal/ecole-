@@ -153,27 +153,29 @@ export default function DashboardLayout({
             active: pathname?.startsWith("/admin/users") ?? false,
           },
         ]
-      : [
-          {
-            group: "Catalog",
-            label: "Courses",
-            href: "/courses",
-            icon: (
-              <svg
-                className="h-5 w-5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z" />
-                <path d="M6 6h10" />
-                <path d="M6 10h10" />
-              </svg>
-            ),
-            active: pathname === "/courses",
-          },
-        ]),
+      : navModel.showPlatformAdminNav
+        ? []
+        : [
+            {
+              group: "Catalog",
+              label: "Courses",
+              href: "/courses",
+              icon: (
+                <svg
+                  className="h-5 w-5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z" />
+                  <path d="M6 6h10" />
+                  <path d="M6 10h10" />
+                </svg>
+              ),
+              active: pathname === "/courses",
+            },
+          ]),
     ...(navModel.showPlatformAdminNav
       ? [
           {
@@ -195,6 +197,50 @@ export default function DashboardLayout({
             ),
             active: pathname?.startsWith(navModel.platformAdminHref) ?? false,
           },
+          ...(!navModel.showCenterAdminTools
+            ? [
+                {
+                  group: "Academics",
+                  label: "Training Assignments",
+                  href: "/admin/training-assignments",
+                  icon: (
+                    <svg
+                      className="h-5 w-5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z" />
+                      <path d="M8 8h8M8 12h4" />
+                      <circle cx="17" cy="16" r="3" />
+                      <path d="M17 14.5v3M15.5 16h3" />
+                    </svg>
+                  ),
+                  active: pathname?.startsWith("/admin/training-assignments") ?? false,
+                },
+                {
+                  group: "Access",
+                  label: "Users & Roles",
+                  href: "/admin/users",
+                  icon: (
+                    <svg
+                      className="h-5 w-5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                    </svg>
+                  ),
+                  active: pathname?.startsWith("/admin/users") ?? false,
+                },
+              ]
+            : []),
         ]
       : []),
   ];
