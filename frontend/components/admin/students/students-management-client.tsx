@@ -62,6 +62,11 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
   const [enrollError, setEnrollError] = useState("");
   const [enrollSuccess, setEnrollSuccess] = useState("");
   const appliedPreselect = useRef(false);
+  const selectedStudentIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    selectedStudentIdRef.current = selectedStudent?.id ?? null;
+  }, [selectedStudent?.id]);
 
   useEffect(() => {
     let active = true;
@@ -118,8 +123,8 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
           appliedPreselect.current = true;
           openEnrollPanel(match, preselectedCourseId ? Number(preselectedCourseId) : null);
         }
-      } else if (selectedStudent) {
-        const updated = response.students.data.find((s) => s.id === selectedStudent.id);
+      } else if (selectedStudentIdRef.current !== null) {
+        const updated = response.students.data.find((s) => s.id === selectedStudentIdRef.current);
         if (updated) setSelectedStudent(updated);
       }
     } catch (reason: unknown) {
@@ -130,7 +135,7 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
     } finally {
       if (reqId === requestSeq.current) setIsLoading(false);
     }
-  }, [centerSlug, openEnrollPanel, page, preselectedCourseId, preselectedStudentId, search, selectedStudent, statusFilter]);
+  }, [centerSlug, openEnrollPanel, page, preselectedCourseId, preselectedStudentId, search, statusFilter]);
 
   useEffect(() => {
     if (!authResolved || !user || !canManage) return;
