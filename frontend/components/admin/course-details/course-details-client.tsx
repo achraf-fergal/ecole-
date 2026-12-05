@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
@@ -23,6 +23,12 @@ import {
 } from "@/lib/admin-learning";
 import CurriculumBuilder from "./curriculum-builder";
 import CourseDescriptionEditor from "./course-description-editor";
+import {
+  COURSE_WORKSPACE_SECTIONS,
+  getFinalExamPolicyMeta,
+  resolveCourseWorkspaceSection,
+  type CourseWorkspaceSectionId,
+} from "./course-workspace-sections.mjs";
 import {
   apiGetMe,
   type AuthUser,
@@ -62,6 +68,7 @@ interface CourseForm {
   currency: string;
   is_curriculum_public: boolean;
   progression_mode: "free" | "sequential";
+  final_exam_policy: "none" | "optional" | "required";
   meta_title: string;
   meta_description: string;
   outcomes: CurriculumCourseOutcome[];
@@ -322,6 +329,7 @@ function toCourseForm(course: Partial<CurriculumCourseSummary> & {
     currency: course.currency ?? "MAD",
     is_curriculum_public: course.is_curriculum_public ?? true,
     progression_mode: course.progression_mode ?? "free",
+    final_exam_policy: course.final_exam_policy ?? "none",
     meta_title: course.meta_title ?? "",
     meta_description: course.meta_description ?? "",
     outcomes: (course.outcomes ?? []).map((o) => ({
@@ -560,6 +568,9 @@ export default function CourseDetailsClient({
   courseListHref,
 }: CourseDetailsClientProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialSection = resolveCourseWorkspaceSection(searchParams.get("section"));
+  const [workspaceSection, setWorkspaceSection] = useState<CourseWorkspaceSectionId>(initialSection);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [details, setDetails] = useState<PlatformCourseDetails | null>(null);
@@ -816,6 +827,7 @@ export default function CourseDetailsClient({
       currency: nextForm.currency.trim() || "MAD",
       is_curriculum_public: nextForm.is_curriculum_public,
       progression_mode: nextForm.progression_mode,
+      final_exam_policy: nextForm.final_exam_policy,
       meta_title: nextForm.meta_title.trim() || null,
       meta_description: nextForm.meta_description.trim() || null,
       outcomes_locale: selectedOutcomesLocale,
@@ -1154,6 +1166,161 @@ export default function CourseDetailsClient({
                 </div>
               </div>
             </section>
+
+            {/* Course Workspace Sections */}
+            <nav
+              aria-label={t("Course workspace sections")}
+              className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs"
+            >
+              {COURSE_WORKSPACE_SECTIONS.map((sec) => {
+                const active = workspaceSection === sec.id;
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => {
+                      setWorkspaceSection(sec.id);
+                      if (sec.id === "settings") {
+                        if (!isEditing) {
+                          setForm(toCourseForm(course));
+                          setCoverImageFile(null);
+                          setCoverImageError("");
+                          setIsEditing(true);
+                        }
+                      } else if (isEditing && !isDirty) {
+                        setIsEditing(false);
+                      }
+                    }}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#092443] ${
+                      active
+                        ? "bg-[#092443] text-white"
+                        : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {t(sec.label)}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {workspaceSection === "assessments" && (
+              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-black text-[#102b4c]">{t("Module Assessments")}</h2>
+                    <p className="mt-1 text-xs text-slate-600">
+                      {t("Each module can have an independent graded assessment that students complete after finishing module lessons.")}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceSection("curriculum")}
+                    className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-bold text-[#102b4c] hover:bg-slate-50"
+                  >
+                    {t("Manage Modules")}
+                  </button>
+                </div>
+                {!curriculum?.modules || curriculum.modules.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">
+                    {t("Add a module in the Curriculum tab before creating module assessments.")}
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-slate-100">
+                    {curriculum.modules.map((mod) => (
+                      <li key={mod.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                        <div>
+                          <p className="text-sm font-bold text-[#092443]">{mod.title}</p>
+                          <p className="text-xs text-slate-500">
+                            {mod.status} · {mod.published_lesson_count}/{mod.lesson_count} {t("published lessons")}
+                          </p>
+                        </div>
+                        <Link
+                          href={courseRoutes.moduleAssessmentHref(mod.id, uiLocale)}
+                          className="rounded-xl bg-[#0e8988] px-4 py-2 text-xs font-bold text-white hover:bg-[#0b6f6e]"
+                        >
+                          {t("Open Module Assessment")}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            {workspaceSection === "final-exam" && (
+              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <span className="inline-flex rounded-full bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800">
+                      {t(getFinalExamPolicyMeta(course.final_exam_policy).label)}
+                    </span>
+                    <h2 className="mt-2 text-lg font-black text-[#102b4c]">{t("Course Final Exam")}</h2>
+                    <p className="mt-1 text-xs leading-5 text-slate-600">
+                      {t(getFinalExamPolicyMeta(course.final_exam_policy).description)}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Link
+                      href={courseRoutes.finalExamHref(uiLocale === "fr" ? "fr" : undefined)}
+                      className="rounded-xl bg-[#092443] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#123b64]"
+                    >
+                      {t("Manage Final Exam")}
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForm(toCourseForm(course));
+                        setSettingsTab("learning");
+                        setIsEditing(true);
+                        setWorkspaceSection("settings");
+                      }}
+                      className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-[#102b4c] hover:bg-slate-50"
+                    >
+                      {t("Change Completion Policy")}
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {workspaceSection === "learners" && (
+              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-lg font-black text-[#102b4c]">{t("Learners & Progress")}</h2>
+                    <p className="mt-1 text-xs leading-5 text-slate-600">
+                      {t("Enroll students into this course, verify active learning access, and review student enrollment status.")}
+                    </p>
+                  </div>
+                  <Link
+                    href={`/admin/centers/${encodeURIComponent(centerSlug)}/students?course=${course.id}`}
+                    className="rounded-xl bg-[#092443] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#123b64]"
+                  >
+                    {t("Manage Enrolled Students")}
+                  </Link>
+                </div>
+              </section>
+            )}
+
+            {workspaceSection === "certificates" && (
+              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-lg font-black text-[#102b4c]">{t("Certificates & Completion Records")}</h2>
+                    <p className="mt-1 text-xs leading-5 text-slate-600">
+                      {t("Configure certificate templates, signatories, and view or revoke issued certificates for this course.")}
+                    </p>
+                  </div>
+                  <Link
+                    href={courseRoutes.finalExamHref(uiLocale === "fr" ? "fr" : undefined)}
+                    className="rounded-xl bg-[#0e8988] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#0b6f6e]"
+                  >
+                    {t("Open Certificate Settings & Records")}
+                  </Link>
+                </div>
+              </section>
+            )}
 
             {isEditing && form && (
               <section id="course-edit" className="scroll-mt-6 rounded-2xl border border-teal-200 bg-white p-5 shadow-sm sm:p-6">
@@ -1514,6 +1681,22 @@ export default function CourseDetailsClient({
                           {t("Changing this setting does not delete historical progress.")}
                         </p>
                       )}
+                      <div>
+                        <label htmlFor="course-final-exam-policy" className="text-xs font-bold text-slate-700">{t("Final Exam Policy")}</label>
+                        <select
+                          id="course-final-exam-policy"
+                          value={form.final_exam_policy}
+                          onChange={(event) => updateField("final_exam_policy", event.target.value as CourseForm["final_exam_policy"])}
+                          className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500"
+                        >
+                          <option value="none">{t("No final exam")}</option>
+                          <option value="optional">{t("Optional final exam")}</option>
+                          <option value="required">{t("Required for course completion")}</option>
+                        </select>
+                        <p className="mt-2 text-xs leading-5 text-slate-600">
+                          {t(getFinalExamPolicyMeta(form.final_exam_policy).description)}
+                        </p>
+                      </div>
                     </div>
                   )}
 

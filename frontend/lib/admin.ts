@@ -63,6 +63,7 @@ export interface TrainingAssignmentCourse {
   slug: string;
   study_format: "online" | "in_person" | "hybrid";
   enrollment_mode: "individual" | "cohort_based";
+  final_exam_policy?: "none" | "optional" | "required";
   pricing_mode: "free" | "fixed" | "from" | "upon_request";
   active_student_count: number;
   teachers: { id: number; name: string; email: string }[];
@@ -89,6 +90,7 @@ export interface CenterAdminCourse {
   source_locale: string;
   study_format: "online" | "in_person" | "hybrid";
   enrollment_mode: "individual" | "cohort_based";
+  final_exam_policy?: "none" | "optional" | "required";
   duration_hours: number | null;
   status: "draft" | "published" | "archived";
   published_at: string | null;
@@ -561,6 +563,7 @@ export interface PlatformCourseMetadata {
   source_locale: string;
   study_format: "online" | "in_person" | "hybrid";
   enrollment_mode: "individual" | "cohort_based";
+  final_exam_policy?: "none" | "optional" | "required";
   duration_hours: number | null;
   cover_image_url: string | null;
   cover_image_alt: string | null;

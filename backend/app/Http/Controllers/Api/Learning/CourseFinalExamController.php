@@ -42,7 +42,12 @@ class CourseFinalExamController extends Controller
 
         return response()->json(['data' => [
             'exam' => $exam ? $this->adminPayload($exam) : null,
-            'course' => ['title' => $course->title, 'center_name' => $center->name, 'center_logo_url' => $center->logo_url],
+            'course' => [
+                'title' => $course->title,
+                'center_name' => $center->name,
+                'center_logo_url' => $center->logo_url,
+                'final_exam_policy' => $course->final_exam_policy ?? Course::FINAL_EXAM_NONE,
+            ],
         ]]);
     }
 
@@ -51,6 +56,7 @@ class CourseFinalExamController extends Controller
         [, $course] = $this->managementContext($request);
         $validated = $request->validate([
             'enabled' => ['required', 'boolean'], 'title' => ['required', 'string', 'max:255'],
+            'final_exam_policy' => ['sometimes', 'string', Rule::in(Course::FINAL_EXAM_POLICIES)],
             'instructions' => ['nullable', 'string', 'max:10000'], 'passing_score' => ['required', 'numeric', 'min:0', 'max:100'],
             'max_attempts' => ['nullable', 'integer', 'min:1', 'max:65535'],
             'result_settings' => ['sometimes', 'nullable', 'array:show_score,show_percentage,show_pass_fail,show_question_results,show_student_answers,show_correct_answers,show_explanations,show_points_per_question,release_timing'],
@@ -76,6 +82,11 @@ class CourseFinalExamController extends Controller
             'result_settings.release_timing' => ['sometimes', 'string', Rule::in(Exercise::RELEASE_TIMINGS)],
         ]);
         $this->validateQuestionConfigurations($validated['questions'] ?? []);
+        if (array_key_exists('final_exam_policy', $validated)) {
+            $course->update(['final_exam_policy' => $validated['final_exam_policy']]);
+        } elseif ($course->final_exam_policy === Course::FINAL_EXAM_NONE) {
+            $course->update(['final_exam_policy' => Course::FINAL_EXAM_OPTIONAL]);
+        }
         $exam = $this->authoring->saveCourseFinalExam($course, $validated);
 
         return response()->json(['data' => $this->adminPayload($exam)], 201);
@@ -139,6 +150,7 @@ class CourseFinalExamController extends Controller
             'certificate_statement' => ['nullable', 'string', 'max:2000'],
             'certificate_signatory_name' => ['nullable', 'string', 'max:255'],
             'certificate_signatory_title' => ['nullable', 'string', 'max:255'],
+            'final_exam_policy' => ['sometimes', 'string', Rule::in(Course::FINAL_EXAM_POLICIES)],
         ]);
         $course->update($validated);
 
@@ -153,6 +165,7 @@ class CourseFinalExamController extends Controller
         $revision = $exam?->publishedFinalExamRevision;
 
         return response()->json(['data' => [
+            'final_exam_policy' => $course->final_exam_policy ?? Course::FINAL_EXAM_NONE,
             'availability' => [
                 'enabled' => (bool) $exam?->enabled,
                 'published' => (bool) $exam?->isPublished(),
@@ -527,6 +540,7 @@ class CourseFinalExamController extends Controller
             'certificate_enabled' => (bool) $course->certificate_enabled, 'certificate_title' => $course->certificate_title,
             'certificate_statement' => $course->certificate_statement, 'certificate_signatory_name' => $course->certificate_signatory_name,
             'certificate_signatory_title' => $course->certificate_signatory_title,
+            'final_exam_policy' => $course->final_exam_policy ?? Course::FINAL_EXAM_NONE,
         ];
     }
 

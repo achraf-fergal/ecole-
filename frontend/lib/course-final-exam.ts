@@ -34,7 +34,12 @@ export interface CourseFinalExam {
 
 export interface CourseFinalExamWorkspaceData {
   exam: CourseFinalExam | null;
-  course: { title: string; center_name: string; center_logo_url: string | null };
+  course: {
+    title: string;
+    center_name: string;
+    center_logo_url: string | null;
+    final_exam_policy?: "none" | "optional" | "required";
+  };
 }
 
 export interface CourseCertificateSettings {
@@ -43,6 +48,7 @@ export interface CourseCertificateSettings {
   certificate_statement: string | null;
   certificate_signatory_name: string | null;
   certificate_signatory_title: string | null;
+  final_exam_policy?: "none" | "optional" | "required";
 }
 
 export interface ManagedCourseCertificate {

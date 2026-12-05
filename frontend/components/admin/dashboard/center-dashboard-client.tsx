@@ -153,14 +153,15 @@ export default function CenterDashboardClient({
   const kpiCards = buildDashboardKpiCards(
     centerSlug,
     dashboard?.kpis,
-    dashboard?.reporting_period.label
+    dashboard?.reporting_period.label,
+    dashboard?.learning_overview
   );
   const attentionItems = buildNeedsAttentionItems(
     centerSlug,
     dashboard?.needs_attention,
     dashboard?.reporting_period.inactive_student_days ?? 14
   );
-  const quickActions = buildQuickActions(centerSlug);
+  const quickActions = buildQuickActions(centerSlug, dashboard?.learning_overview);
   const isEmpty = !loading && !error && isCenterDashboardEmpty(dashboard);
 
   return (
@@ -301,11 +302,22 @@ export default function CenterDashboardClient({
                 <Link
                   key={card.id}
                   href={card.href}
-                  className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-teal-500 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
+                  className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-teal-500 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
                 >
-                  <p className="text-xs font-bold tracking-wide text-slate-600 uppercase">
-                    {card.label}
-                  </p>
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-xs font-bold tracking-wide text-slate-600 uppercase">
+                      {card.label}
+                    </p>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        card.scope === "period"
+                          ? "bg-teal-50 text-teal-800"
+                          : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {card.scopeLabel}
+                    </span>
+                  </div>
                   <p className="mt-2 text-3xl font-black tracking-tight text-[#092443]">
                     {card.value}
                   </p>
@@ -488,23 +500,33 @@ export default function CenterDashboardClient({
                       <tr key={row.id} className="hover:bg-slate-50/70">
                         <td className="py-3 pr-4 font-bold text-[#092443]">
                           <Link
-                            href={`/admin/centers/${encodeURIComponent(centerSlug)}/courses`}
+                            href={`/admin/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(row.slug)}`}
                             className="hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
                           >
                             {row.title}
                           </Link>
                         </td>
                         <td className="px-4 py-3 font-semibold text-slate-700">
-                          {row.active_enrollments_count}
+                          <Link
+                            href={`/admin/centers/${encodeURIComponent(centerSlug)}/students?course=${row.id}`}
+                            className="hover:text-teal-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
+                          >
+                            {row.active_enrollments_count}
+                          </Link>
                         </td>
                         <td className="px-4 py-3 text-slate-600">
-                          {row.completed_lessons_count} / {row.total_lessons_count}
+                          {row.completed_lessons_count} / {row.total_lessons_count * Math.max(1, row.active_enrollments_count)}
                         </td>
                         <td className="px-4 py-3 font-semibold text-teal-700">
                           {row.completion_rate}%
                         </td>
                         <td className="py-3 pl-4 font-semibold text-slate-700">
-                          {row.valid_certificates_count}
+                          <Link
+                            href={`/admin/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(row.slug)}?section=certificates`}
+                            className="hover:text-teal-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
+                          >
+                            {row.valid_certificates_count}
+                          </Link>
                         </td>
                       </tr>
                     ))}

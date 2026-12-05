@@ -48,10 +48,10 @@ export default function DashboardLayout({
 
   const navItems = [
     ...(navModel.showMyLearning
-      ? [{ label: "My Learning", href: "/my-learning", icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: false }]
+      ? [{ label: "My Learning", href: "/my-learning", icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: pathname?.startsWith("/my-learning") ?? false }]
       : []),
     ...(navModel.showTeachingCourses && navModel.teachingCoursesHref
-      ? [{ label: "Teaching Courses", href: navModel.teachingCoursesHref, icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: false }]
+      ? [{ label: "Teaching Courses", href: navModel.teachingCoursesHref, icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: pathname?.startsWith(navModel.teachingCoursesHref) ?? false }]
       : []),
     ...(navModel.showCenterAdminTools
       ? [
@@ -105,7 +105,7 @@ export default function DashboardLayout({
                     <path d="M8 8h8M8 12h6M8 16h4" />
                   </svg>
                 ),
-                active: false,
+                active: pathname?.startsWith(navModel.manageCoursesHref) ?? false,
               }]
             : []),
           {
@@ -125,7 +125,7 @@ export default function DashboardLayout({
                 <path d="M16 3.13a4 4 0 0 1 0 7.75" />
               </svg>
             ),
-            active: true,
+            active: pathname?.startsWith("/admin/users") ?? false,
           },
           {
             label: "Training Assignments",
@@ -144,12 +144,12 @@ export default function DashboardLayout({
                 <path d="M17 14.5v3M15.5 16h3" />
               </svg>
             ),
-            active: false,
+            active: pathname?.startsWith("/admin/training-assignments") ?? false,
           },
         ]
       : []),
     {
-      label: "Courses",
+      label: navModel.showCenterAdminTools ? "Public Catalog" : "Courses",
       href: "/courses",
       icon: (
         <svg
@@ -164,7 +164,7 @@ export default function DashboardLayout({
           <path d="M6 10h10" />
         </svg>
       ),
-      active: false,
+      active: pathname === "/courses",
     },
     ...(navModel.showPlatformAdminNav
       ? [
@@ -184,7 +184,7 @@ export default function DashboardLayout({
                 <path d="M7 7h2M15 7h2M7 12h2M15 12h2" />
               </svg>
             ),
-            active: false,
+            active: pathname?.startsWith(navModel.platformAdminHref) ?? false,
           },
         ]
       : []),

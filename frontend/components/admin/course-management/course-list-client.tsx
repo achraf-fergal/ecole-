@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
@@ -29,12 +30,18 @@ function formatLabel(format: CenterAdminCourse["study_format"]): string {
 }
 
 export default function CourseListClient({ centerSlug }: { centerSlug: string }) {
+  const searchParams = useSearchParams();
+  const initialStatusParam = searchParams.get("status") ?? "";
+  const initialStatus = ["draft", "published", "archived"].includes(initialStatusParam)
+    ? initialStatusParam
+    : "";
+
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [data, setData] = useState<CenterAdminCourseListResponse | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState(initialStatus);
   const [page, setPage] = useState(1);
   const [retryKey, setRetryKey] = useState(0);
   const [isLoading, setIsLoading] = useState(true);

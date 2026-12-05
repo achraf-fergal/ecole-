@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
@@ -31,16 +31,22 @@ function formatDateTime(value: string | null): string {
 
 export default function AdmissionsInboxClient({ centerSlug }: { centerSlug: string }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialStatusParam = searchParams.get("status") ?? "";
+  const initialStatus = initialStatusParam in LEAD_STATUS_META ? initialStatusParam : "";
+  const initialFollowUpDue =
+    searchParams.get("follow_up_due") === "1" || searchParams.get("follow_up_due") === "true";
+
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [data, setData] = useState<CenterAdminLeadListResponse | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState(initialStatus);
   const [source, setSource] = useState("");
   const [courseId, setCourseId] = useState("");
   const [assignedToUserId, setAssignedToUserId] = useState("");
-  const [followUpDue, setFollowUpDue] = useState(false);
+  const [followUpDue, setFollowUpDue] = useState(initialFollowUpDue);
   const [page, setPage] = useState(1);
   const [retryKey, setRetryKey] = useState(0);
   const [isLoading, setIsLoading] = useState(true);

@@ -951,6 +951,7 @@ export interface CurriculumCourseSummary {
   pricing_mode: "fixed" | "from" | "upon_request" | "free";
   is_curriculum_public: boolean;
   progression_mode: "free" | "sequential";
+  final_exam_policy?: "none" | "optional" | "required";
   meta_title: string | null;
   meta_description: string | null;
   status: "draft" | "published" | "archived";

@@ -6,6 +6,8 @@ export interface DashboardKpiCard {
   id: string;
   label: string;
   value: number;
+  scope: "snapshot" | "period";
+  scopeLabel: string;
   hint: string;
   href: string;
 }
@@ -28,7 +30,8 @@ export interface DashboardQuickAction {
 export function buildDashboardKpiCards(
   centerSlug: string,
   kpis: CenterAdminDashboardResponse["kpis"] | null | undefined,
-  periodLabel?: string
+  periodLabel?: string,
+  learningOverview?: CenterAdminDashboardResponse["learning_overview"]
 ): DashboardKpiCard[];
 
 export function buildNeedsAttentionItems(
@@ -37,7 +40,10 @@ export function buildNeedsAttentionItems(
   inactiveDays?: number
 ): NeedsAttentionItem[];
 
-export function buildQuickActions(centerSlug: string): DashboardQuickAction[];
+export function buildQuickActions(
+  centerSlug: string,
+  learningOverview?: CenterAdminDashboardResponse["learning_overview"]
+): DashboardQuickAction[];
 
 export function isCenterDashboardEmpty(
   data: CenterAdminDashboardResponse | null | undefined

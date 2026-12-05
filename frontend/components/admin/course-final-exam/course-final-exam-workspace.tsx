@@ -228,7 +228,23 @@ export default function CourseFinalExamWorkspace({ centerSlug, courseSlug, role,
         <label className="mt-4 block max-w-sm text-xs font-bold text-slate-700">{tr("Release results", "Publication des résultats")}<select value={(draft.result_settings ?? DEFAULT_RESULT_SETTINGS).release_timing} disabled={busy} onChange={(event) => { updateDraft({ result_settings: { ...(draft.result_settings ?? DEFAULT_RESULT_SETTINGS), release_timing: event.target.value as "immediately" | "after_final_attempt" } }); setDirty(true); }} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm"><option value="immediately">{tr("Immediately", "Immédiatement")}</option><option value="after_final_attempt">{tr("After the final attempt", "Après la dernière tentative")}</option></select></label>
       </section>
       {role === "admin" && <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
-        <div><h2 className="text-lg font-black text-[#102b4c]">{tr("Optional certificate", "Certificat facultatif")}</h2><p className="mt-1 text-sm text-slate-600">{tr("Automatically issued after course requirements are complete and a student passes this exam.", "Émis automatiquement après les exigences du cours et la réussite de cet examen.")}</p></div>
+        <div><h2 className="text-lg font-black text-[#102b4c]">{tr("Completion policy & certificate", "Politique d'achèvement et certificat")}</h2><p className="mt-1 text-sm text-slate-600">{tr("Choose whether the final exam is required or optional for course completion and automatic certificate issuance.", "Choisissez si l'examen final est requis ou facultatif pour l'achèvement du cours et la délivrance automatique du certificat.")}</p></div>
+        <label className="block max-w-md text-xs font-bold text-slate-700">
+          {tr("Final exam completion policy", "Politique d'examen final")}
+          <select
+            value={certificate.final_exam_policy ?? "none"}
+            disabled={busy}
+            onChange={(event) => {
+              updateCertificate({ final_exam_policy: event.target.value as "none" | "optional" | "required" });
+              setCertificateDirty(true);
+            }}
+            className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm font-semibold"
+          >
+            <option value="none">{tr("No final exam (curriculum & module assessments only)", "Aucun examen final (programme et évaluations de module uniquement)")}</option>
+            <option value="optional">{tr("Optional final exam (does not block completion)", "Examen final facultatif (ne bloque pas l'achèvement)")}</option>
+            <option value="required">{tr("Required final exam (must pass to complete course)", "Examen final requis (réussite obligatoire pour terminer)")}</option>
+          </select>
+        </label>
         <label className="flex items-center gap-3 text-sm font-bold"><input type="checkbox" checked={certificate.certificate_enabled} disabled={busy} onChange={(event) => { updateCertificate({ certificate_enabled: event.target.checked }); setCertificateDirty(true); }} />{tr("Issue certificates automatically", "Émettre automatiquement les certificats")}</label>
         <div className="grid gap-3 md:grid-cols-2">
           <label className="text-xs font-bold">{tr("Certificate title", "Titre du certificat")}<input value={certificate.certificate_title ?? ""} disabled={busy} maxLength={255} onChange={(event) => { updateCertificate({ certificate_title: event.target.value }); setCertificateDirty(true); }} className="mt-1 w-full rounded-lg border p-2.5 text-sm" /></label>

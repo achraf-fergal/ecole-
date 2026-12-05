@@ -26,6 +26,18 @@ class Course extends Model
 
     public const PROGRESSION_SEQUENTIAL = 'sequential';
 
+    public const FINAL_EXAM_NONE = 'none';
+
+    public const FINAL_EXAM_OPTIONAL = 'optional';
+
+    public const FINAL_EXAM_REQUIRED = 'required';
+
+    public const FINAL_EXAM_POLICIES = [
+        self::FINAL_EXAM_NONE,
+        self::FINAL_EXAM_OPTIONAL,
+        self::FINAL_EXAM_REQUIRED,
+    ];
+
     protected $fillable = [
         'center_id',
         'language_id',
@@ -55,6 +67,7 @@ class Course extends Model
 
         'is_curriculum_public',
         'progression_mode',
+        'final_exam_policy',
 
         'meta_title',
         'meta_description',
@@ -89,6 +102,9 @@ class Course extends Model
         static::creating(function (Course $course): void {
             if ($course->enrollment_mode === null) {
                 $course->enrollment_mode = $course->study_format === 'online' ? 'individual' : 'cohort_based';
+            }
+            if ($course->final_exam_policy === null) {
+                $course->final_exam_policy = self::FINAL_EXAM_NONE;
             }
         });
 

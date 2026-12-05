@@ -4,6 +4,7 @@ namespace App\Services\Learning;
 
 use App\Models\Certificate;
 use App\Models\Course;
+use App\Models\CourseFinalExamRevision;
 use App\Models\CourseModule;
 use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
@@ -73,6 +74,76 @@ class LearningProgressionService
         }
 
         return ['eligible' => $reasons === [], 'reasons' => array_values(array_unique($reasons))];
+    }
+
+    /**
+     * Authoritative course completion and certificate eligibility status,
+     * incorporating the course-level final exam policy (none, optional, required).
+     *
+     * @return array{
+     *   eligible: bool,
+     *   reasons: array<int, string>,
+     *   curriculum_eligible: bool,
+     *   final_exam_policy: string,
+     *   final_exam_required: bool,
+     *   final_exam_passed: bool|null
+     * }
+     */
+    public function courseCompletionStatus(Course $course, StudentProfile $student): array
+    {
+        $curriculum = $this->courseCompletionRequirements($course, $student);
+        $reasons = $curriculum['reasons'];
+        $policy = in_array($course->final_exam_policy, Course::FINAL_EXAM_POLICIES, true)
+            ? $course->final_exam_policy
+            : Course::FINAL_EXAM_NONE;
+
+        $finalExamPassed = null;
+        if ($policy !== Course::FINAL_EXAM_NONE) {
+            $exam = Exercise::query()
+                ->where('center_id', $course->center_id)
+                ->where('course_final_exam_course_id', $course->id)
+                ->where('assessment_type', Exercise::TYPE_COURSE_FINAL)
+                ->with('publishedFinalExamRevision')
+                ->first();
+
+            $revision = $exam?->publishedFinalExamRevision;
+            $examAvailable = $exam instanceof Exercise
+                && $exam->enabled
+                && $exam->isPublished()
+                && $revision !== null
+                && $revision->status === CourseFinalExamRevision::STATUS_PUBLISHED;
+
+            if ($revision !== null) {
+                $finalExamPassed = ExerciseAttempt::query()
+                    ->where('center_id', $course->center_id)
+                    ->where('exercise_id', $exam->id)
+                    ->where('student_profile_id', $student->id)
+                    ->where('course_final_exam_revision_id', $revision->id)
+                    ->where('status', ExerciseAttempt::STATUS_GRADED)
+                    ->where('passed', true)
+                    ->whereColumn('percentage', '>=', 'passing_score_snapshot')
+                    ->exists();
+            } else {
+                $finalExamPassed = false;
+            }
+
+            if ($policy === Course::FINAL_EXAM_REQUIRED) {
+                if (! $examAvailable) {
+                    $reasons[] = 'The required course final exam is not available yet.';
+                } elseif (! $finalExamPassed) {
+                    $reasons[] = 'Complete and pass the required course final exam.';
+                }
+            }
+        }
+
+        return [
+            'eligible' => $reasons === [],
+            'reasons' => array_values(array_unique($reasons)),
+            'curriculum_eligible' => $curriculum['eligible'],
+            'final_exam_policy' => $policy,
+            'final_exam_required' => $policy === Course::FINAL_EXAM_REQUIRED,
+            'final_exam_passed' => $finalExamPassed,
+        ];
     }
 
     public function courseFinalExamState(Course $course, StudentProfile $student, ?Exercise $exam): array

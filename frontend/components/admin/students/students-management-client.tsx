@@ -36,13 +36,17 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
   const searchParams = useSearchParams();
   const preselectedStudentId = searchParams.get("student");
   const preselectedCourseId = searchParams.get("course");
+  const initialStatusParam = searchParams.get("status") ?? "";
+  const initialStatusFilter = ["active", "suspended", "archived"].includes(initialStatusParam)
+    ? initialStatusParam
+    : "";
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [data, setData] = useState<CenterAdminStudentsResponse | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
   const [page, setPage] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");

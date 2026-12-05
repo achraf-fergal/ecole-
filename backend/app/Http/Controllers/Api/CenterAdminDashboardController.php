@@ -75,6 +75,16 @@ class CenterAdminDashboardController extends Controller
         $activeEnrollmentsCount = Enrollment::query()
             ->forCenter($center->id)
             ->activeAt($now)
+            ->whereHas('studentProfile', function ($sq) use ($center): void {
+                $sq->where('center_id', $center->id)
+                    ->where('status', StudentProfile::STATUS_ACTIVE)
+                    ->whereHas('user', fn ($uq) => $uq->where('status', User::STATUS_ACTIVE))
+                    ->whereHas('user.centerMemberships', function ($mq) use ($center): void {
+                        $mq->where('center_id', $center->id)
+                            ->where('status', 'active')
+                            ->whereHas('roles', fn ($rq) => $rq->where('key', 'student'));
+                    });
+            })
             ->count();
 
         $publishedCoursesCount = Course::query()
@@ -85,8 +95,16 @@ class CenterAdminDashboardController extends Controller
 
         $certificatesIssuedCount = Certificate::query()
             ->where('center_id', $center->id)
+            ->where('status', Certificate::STATUS_ISSUED)
             ->whereNull('revoked_at')
             ->where('issued_at', '>=', $periodStart)
+            ->where('issued_at', '<=', $now)
+            ->count();
+
+        $certificatesTotalValidCount = Certificate::query()
+            ->where('center_id', $center->id)
+            ->where('status', Certificate::STATUS_ISSUED)
+            ->whereNull('revoked_at')
             ->count();
 
         // 2. Needs Attention
@@ -117,13 +135,44 @@ class CenterAdminDashboardController extends Controller
             ->count();
 
         // 3. Learning Overview (per-course aggregate SQL, zero N+1)
+        $activeEnrollmentScope = function ($q) use ($center, $now): void {
+            $q->where('enrollments.center_id', $center->id)
+                ->where('enrollments.status', Enrollment::STATUS_ACTIVE)
+                ->where('enrollments.start_at', '<=', $now)
+                ->where(function ($sub) use ($now): void {
+                    $sub->whereNull('enrollments.end_at')->orWhere('enrollments.end_at', '>=', $now);
+                })
+                ->whereExists(function ($exists) use ($center): void {
+                    $exists->selectRaw('1')
+                        ->from('student_profiles as sp')
+                        ->join('users as u', 'u.id', '=', 'sp.user_id')
+                        ->join('center_user as cu', function ($join) use ($center): void {
+                            $join->on('cu.user_id', '=', 'u.id')
+                                ->where('cu.center_id', '=', $center->id)
+                                ->where('cu.status', '=', 'active');
+                        })
+                        ->join('center_user_role as cur', 'cur.center_user_id', '=', 'cu.id')
+                        ->join('roles as r', function ($join): void {
+                            $join->on('r.id', '=', 'cur.role_id')
+                                ->where('r.key', '=', 'student');
+                        })
+                        ->whereColumn('sp.id', 'enrollments.student_profile_id')
+                        ->where('sp.center_id', $center->id)
+                        ->where('sp.status', StudentProfile::STATUS_ACTIVE)
+                        ->where('u.status', User::STATUS_ACTIVE);
+                });
+        };
+
         $courses = Course::query()
             ->forCenter($center->id)
             ->where('status', 'published')
             ->whereNotNull('published_at')
             ->withCount([
-                'enrollments as active_enrollments_count' => fn ($q) => $q->where('center_id', $center->id)->activeAt($now),
-                'certificates as valid_certificates_count' => fn ($q) => $q->where('center_id', $center->id)->whereNull('revoked_at'),
+                'enrollments as active_enrollments_count' => $activeEnrollmentScope,
+                'certificates as valid_certificates_count' => fn ($q) => $q
+                    ->where('center_id', $center->id)
+                    ->where('status', Certificate::STATUS_ISSUED)
+                    ->whereNull('revoked_at'),
             ])
             ->orderByDesc('active_enrollments_count')
             ->orderBy('title')
@@ -139,27 +188,159 @@ class CenterAdminDashboardController extends Controller
             ->whereIn('course_modules.course_id', $courseIds)
             ->where('course_modules.status', 'published')
             ->where('lessons.status', 'published')
+            ->whereNotNull('lessons.published_revision_id')
+            ->whereExists(function ($q) use ($center): void {
+                $q->selectRaw('1')
+                    ->from('lesson_revision_steps as lrs')
+                    ->whereColumn('lrs.lesson_revision_id', 'lessons.published_revision_id')
+                    ->where('lrs.center_id', $center->id)
+                    ->where('lrs.is_required', true);
+            })
             ->groupBy('course_modules.course_id')
-            ->selectRaw('course_modules.course_id as course_id, count(*) as total_lessons')
+            ->selectRaw('course_modules.course_id as course_id, count(distinct lessons.id) as total_lessons')
             ->pluck('total_lessons', 'course_id');
 
-        $completedLessonCounts = $courseIds === [] ? collect() : DB::table('lesson_progresses')
-            ->join('lessons', 'lessons.id', '=', 'lesson_progresses.lesson_id')
-            ->join('course_modules', 'course_modules.id', '=', 'lessons.course_module_id')
-            ->where('lesson_progresses.center_id', $center->id)
+        $requiredStepCounts = $courseIds === [] ? collect() : DB::table('lesson_revision_steps as lrs')
+            ->join('lessons', function ($join) use ($center): void {
+                $join->on('lessons.published_revision_id', '=', 'lrs.lesson_revision_id')
+                    ->where('lessons.center_id', '=', $center->id)
+                    ->where('lessons.status', '=', 'published');
+            })
+            ->join('course_modules', function ($join) use ($center): void {
+                $join->on('course_modules.id', '=', 'lessons.course_module_id')
+                    ->where('course_modules.center_id', '=', $center->id)
+                    ->where('course_modules.status', '=', 'published');
+            })
+            ->where('lrs.center_id', $center->id)
+            ->where('lrs.is_required', true)
             ->whereIn('course_modules.course_id', $courseIds)
-            ->where('lesson_progresses.status', LessonProgress::STATUS_COMPLETED)
             ->groupBy('course_modules.course_id')
-            ->selectRaw('course_modules.course_id as course_id, count(*) as completed_lessons')
+            ->selectRaw('course_modules.course_id as course_id, count(distinct lrs.id) as total_required_steps')
+            ->pluck('total_required_steps', 'course_id');
+
+        $completedRequiredStepCounts = $courseIds === [] ? collect() : DB::query()
+            ->fromSub(
+                DB::table('lesson_step_progresses as lsp')
+                    ->join('lesson_revision_steps as lrs', 'lrs.id', '=', 'lsp.lesson_revision_step_id')
+                    ->join('lessons', function ($join) use ($center): void {
+                        $join->on('lessons.id', '=', 'lsp.lesson_id')
+                            ->on('lessons.published_revision_id', '=', 'lsp.lesson_revision_id')
+                            ->where('lessons.center_id', '=', $center->id)
+                            ->where('lessons.status', '=', 'published');
+                    })
+                    ->join('course_modules', function ($join) use ($center): void {
+                        $join->on('course_modules.id', '=', 'lessons.course_module_id')
+                            ->where('course_modules.center_id', '=', $center->id)
+                            ->where('course_modules.status', '=', 'published');
+                    })
+                    ->join('enrollments as e', function ($join) use ($center, $now): void {
+                        $join->on('e.student_profile_id', '=', 'lsp.student_profile_id')
+                            ->on('e.course_id', '=', 'course_modules.course_id')
+                            ->where('e.center_id', '=', $center->id)
+                            ->where('e.status', '=', Enrollment::STATUS_ACTIVE)
+                            ->where('e.start_at', '<=', $now)
+                            ->where(function ($sub) use ($now): void {
+                                $sub->whereNull('e.end_at')->orWhere('e.end_at', '>=', $now);
+                            });
+                    })
+                    ->join('student_profiles as sp', function ($join) use ($center): void {
+                        $join->on('sp.id', '=', 'e.student_profile_id')
+                            ->where('sp.center_id', '=', $center->id)
+                            ->where('sp.status', '=', StudentProfile::STATUS_ACTIVE);
+                    })
+                    ->where('lsp.center_id', $center->id)
+                    ->where('lrs.center_id', $center->id)
+                    ->where('lrs.is_required', true)
+                    ->where('lsp.status', 'completed')
+                    ->whereIn('course_modules.course_id', $courseIds)
+                    ->select([
+                        'course_modules.course_id as course_id',
+                        'lsp.student_profile_id as student_profile_id',
+                        'lrs.id as step_id',
+                    ])
+                    ->distinct(),
+                'completed_step_pairs'
+            )
+            ->groupBy('course_id')
+            ->selectRaw('course_id, count(*) as completed_steps')
+            ->pluck('completed_steps', 'course_id');
+
+        $completedLessonCounts = $courseIds === [] ? collect() : DB::query()
+            ->fromSub(
+                DB::table('lesson_progresses as lp')
+                    ->join('lessons', function ($join) use ($center): void {
+                        $join->on('lessons.id', '=', 'lp.lesson_id')
+                            ->where('lessons.center_id', '=', $center->id)
+                            ->where('lessons.status', '=', 'published')
+                            ->whereNotNull('lessons.published_revision_id');
+                    })
+                    ->join('course_modules', function ($join) use ($center): void {
+                        $join->on('course_modules.id', '=', 'lessons.course_module_id')
+                            ->where('course_modules.center_id', '=', $center->id)
+                            ->where('course_modules.status', '=', 'published');
+                    })
+                    ->join('enrollments as e', function ($join) use ($center, $now): void {
+                        $join->on('e.student_profile_id', '=', 'lp.student_profile_id')
+                            ->on('e.course_id', '=', 'course_modules.course_id')
+                            ->where('e.center_id', '=', $center->id)
+                            ->where('e.status', '=', Enrollment::STATUS_ACTIVE)
+                            ->where('e.start_at', '<=', $now)
+                            ->where(function ($sub) use ($now): void {
+                                $sub->whereNull('e.end_at')->orWhere('e.end_at', '>=', $now);
+                            });
+                    })
+                    ->where('lp.center_id', $center->id)
+                    ->where('lp.status', LessonProgress::STATUS_COMPLETED)
+                    ->whereNotNull('lp.completed_at')
+                    ->whereIn('course_modules.course_id', $courseIds)
+                    ->whereExists(function ($req) use ($center): void {
+                        $req->selectRaw('1')
+                            ->from('lesson_revision_steps as lrs')
+                            ->whereColumn('lrs.lesson_revision_id', 'lessons.published_revision_id')
+                            ->where('lrs.center_id', $center->id)
+                            ->where('lrs.is_required', true);
+                    })
+                    ->whereNotExists(function ($missing) use ($center): void {
+                        $missing->selectRaw('1')
+                            ->from('lesson_revision_steps as lrs')
+                            ->whereColumn('lrs.lesson_revision_id', 'lessons.published_revision_id')
+                            ->where('lrs.center_id', $center->id)
+                            ->where('lrs.is_required', true)
+                            ->whereNotExists(function ($done) use ($center): void {
+                                $done->selectRaw('1')
+                                    ->from('lesson_step_progresses as lsp')
+                                    ->whereColumn('lsp.lesson_revision_step_id', 'lrs.id')
+                                    ->whereColumn('lsp.student_profile_id', 'lp.student_profile_id')
+                                    ->where('lsp.center_id', $center->id)
+                                    ->where('lsp.status', 'completed');
+                            });
+                    })
+                    ->select([
+                        'course_modules.course_id as course_id',
+                        'lp.student_profile_id as student_profile_id',
+                        'lessons.id as lesson_id',
+                    ])
+                    ->distinct(),
+                'completed_lesson_pairs'
+            )
+            ->groupBy('course_id')
+            ->selectRaw('course_id, count(*) as completed_lessons')
             ->pluck('completed_lessons', 'course_id');
 
-        $learningOverview = $courses->map(function (Course $course) use ($publishedLessonCounts, $completedLessonCounts): array {
+        $learningOverview = $courses->map(function (Course $course) use (
+            $publishedLessonCounts,
+            $requiredStepCounts,
+            $completedRequiredStepCounts,
+            $completedLessonCounts
+        ): array {
             $activeEnrollments = (int) $course->active_enrollments_count;
             $totalLessons = (int) ($publishedLessonCounts->get($course->id) ?? 0);
             $completedLessons = (int) ($completedLessonCounts->get($course->id) ?? 0);
-            $possibleCompletions = $activeEnrollments * $totalLessons;
-            $completionRate = $possibleCompletions > 0
-                ? min(100.0, round(($completedLessons / $possibleCompletions) * 100, 1))
+            $totalRequiredSteps = (int) ($requiredStepCounts->get($course->id) ?? 0);
+            $completedRequiredSteps = (int) ($completedRequiredStepCounts->get($course->id) ?? 0);
+            $possibleRequiredSteps = $activeEnrollments * $totalRequiredSteps;
+            $completionRate = $possibleRequiredSteps > 0
+                ? round(($completedRequiredSteps / $possibleRequiredSteps) * 100, 1)
                 : 0.0;
 
             return [
@@ -198,6 +379,7 @@ class CenterAdminDashboardController extends Controller
                 'active_enrollments' => $activeEnrollmentsCount,
                 'published_courses' => $publishedCoursesCount,
                 'certificates_issued_period' => $certificatesIssuedCount,
+                'certificates_total_valid' => $certificatesTotalValidCount,
             ],
             'needs_attention' => [
                 'leads_due_count' => $leadsDueCount,

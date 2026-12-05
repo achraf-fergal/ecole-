@@ -13,7 +13,11 @@ use App\Models\Language;
 use App\Models\Lead;
 use App\Models\LeadActivity;
 use App\Models\Lesson;
+use App\Models\LessonBlock;
 use App\Models\LessonProgress;
+use App\Models\LessonRevision;
+use App\Models\LessonRevisionStep;
+use App\Models\LessonStepProgress;
 use App\Models\Level;
 use App\Models\CourseModule;
 use App\Models\Role;
@@ -74,7 +78,7 @@ class CenterAdminDashboardTest extends TestCase
         // 1 active + active membership (no recent activity -> counted as active student AND inactive 14+ days)
         [, $studentUser2, $profile2] = $this->createStudent($centerA, 'active', StudentProfile::STATUS_ACTIVE);
         // 1 suspended membership (must NOT count in active_students)
-        $this->createStudent($centerA, 'suspended', StudentProfile::STATUS_ACTIVE);
+        [, $suspendedUser, $suspendedProfile] = $this->createStudent($centerA, 'suspended', StudentProfile::STATUS_ACTIVE);
         // 1 suspended profile (must NOT count in active_students)
         $this->createStudent($centerA, 'active', StudentProfile::STATUS_SUSPENDED);
 
@@ -115,7 +119,7 @@ class CenterAdminDashboardTest extends TestCase
             'status' => Lesson::STATUS_PUBLISHED,
             'sort_order' => 1,
         ]);
-        Lesson::create([
+        $lesson2 = Lesson::create([
             'center_id' => $centerA->id,
             'course_module_id' => $module->id,
             'title' => 'Lesson 2',
@@ -123,6 +127,112 @@ class CenterAdminDashboardTest extends TestCase
             'content_locale' => $centerA->default_locale,
             'status' => Lesson::STATUS_PUBLISHED,
             'sort_order' => 2,
+        ]);
+
+        // Published revisions & steps: 1 required + 1 optional on Lesson 1, 1 required on Lesson 2
+        $rev1Superseded = LessonRevision::create([
+            'center_id' => $centerA->id,
+            'lesson_id' => $lesson1->id,
+            'version_number' => 1,
+            'status' => LessonRevision::STATUS_SUPERSEDED,
+            'title' => 'Lesson 1 v1',
+            'content_locale' => $centerA->default_locale,
+        ]);
+        $rev1 = LessonRevision::create([
+            'center_id' => $centerA->id,
+            'lesson_id' => $lesson1->id,
+            'version_number' => 2,
+            'status' => LessonRevision::STATUS_PUBLISHED,
+            'title' => 'Lesson 1 v2',
+            'content_locale' => $centerA->default_locale,
+            'published_at' => now()->subDays(5),
+        ]);
+        $lesson1->forceFill(['published_revision_id' => $rev1->id])->save();
+
+        $rev2 = LessonRevision::create([
+            'center_id' => $centerA->id,
+            'lesson_id' => $lesson2->id,
+            'version_number' => 1,
+            'status' => LessonRevision::STATUS_PUBLISHED,
+            'title' => 'Lesson 2 v1',
+            'content_locale' => $centerA->default_locale,
+            'published_at' => now()->subDays(5),
+        ]);
+        $lesson2->forceFill(['published_revision_id' => $rev2->id])->save();
+
+        $block1Old = LessonBlock::create([
+            'center_id' => $centerA->id,
+            'lesson_id' => $lesson1->id,
+            'lesson_revision_id' => $rev1Superseded->id,
+            'block_type' => LessonBlock::TYPE_TEXT,
+            'sort_order' => 1,
+        ]);
+        $step1Old = LessonRevisionStep::create([
+            'center_id' => $centerA->id,
+            'course_id' => $publishedCourse->id,
+            'lesson_id' => $lesson1->id,
+            'lesson_revision_id' => $rev1Superseded->id,
+            'lesson_block_id' => $block1Old->id,
+            'step_type' => 'text',
+            'node_index' => 0,
+            'sort_order' => 1,
+            'is_required' => true,
+        ]);
+
+        $block1Req = LessonBlock::create([
+            'center_id' => $centerA->id,
+            'lesson_id' => $lesson1->id,
+            'lesson_revision_id' => $rev1->id,
+            'block_type' => LessonBlock::TYPE_TEXT,
+            'sort_order' => 1,
+        ]);
+        $step1Req = LessonRevisionStep::create([
+            'center_id' => $centerA->id,
+            'course_id' => $publishedCourse->id,
+            'lesson_id' => $lesson1->id,
+            'lesson_revision_id' => $rev1->id,
+            'lesson_block_id' => $block1Req->id,
+            'step_type' => 'text',
+            'node_index' => 0,
+            'sort_order' => 1,
+            'is_required' => true,
+        ]);
+        $block1Opt = LessonBlock::create([
+            'center_id' => $centerA->id,
+            'lesson_id' => $lesson1->id,
+            'lesson_revision_id' => $rev1->id,
+            'block_type' => LessonBlock::TYPE_TEXT,
+            'sort_order' => 2,
+        ]);
+        LessonRevisionStep::create([
+            'center_id' => $centerA->id,
+            'course_id' => $publishedCourse->id,
+            'lesson_id' => $lesson1->id,
+            'lesson_revision_id' => $rev1->id,
+            'lesson_block_id' => $block1Opt->id,
+            'step_type' => 'text',
+            'node_index' => 1,
+            'sort_order' => 2,
+            'is_required' => false,
+        ]);
+
+        $block2Req = LessonBlock::create([
+            'center_id' => $centerA->id,
+            'lesson_id' => $lesson2->id,
+            'lesson_revision_id' => $rev2->id,
+            'block_type' => LessonBlock::TYPE_TEXT,
+            'sort_order' => 1,
+        ]);
+        LessonRevisionStep::create([
+            'center_id' => $centerA->id,
+            'course_id' => $publishedCourse->id,
+            'lesson_id' => $lesson2->id,
+            'lesson_revision_id' => $rev2->id,
+            'lesson_block_id' => $block2Req->id,
+            'step_type' => 'text',
+            'node_index' => 0,
+            'sort_order' => 1,
+            'is_required' => true,
         ]);
 
         // Enrollments in Center A
@@ -144,8 +254,41 @@ class CenterAdminDashboardTest extends TestCase
             'enrolled_at' => now()->subDays(25),
             'granted_by_user_id' => $adminA->id,
         ]);
+        // Cancelled enrollment for suspended student (must NOT count in enrollments or completion)
+        $cancelledEnrollment = Enrollment::create([
+            'center_id' => $centerA->id,
+            'course_id' => $publishedCourse->id,
+            'student_profile_id' => $suspendedProfile->id,
+            'user_id' => $suspendedUser->id,
+            'status' => Enrollment::STATUS_CANCELLED,
+            'enrolled_at' => now()->subDays(25),
+            'granted_by_user_id' => $adminA->id,
+        ]);
 
-        // Student 1 completed Lesson 1 recently
+        // Student 1 completed Lesson 1 required step on current published revision (1/4 total required steps = 25%)
+        LessonStepProgress::create([
+            'center_id' => $centerA->id,
+            'student_profile_id' => $profile1->id,
+            'lesson_id' => $lesson1->id,
+            'lesson_revision_id' => $rev1->id,
+            'lesson_revision_step_id' => $step1Req->id,
+            'status' => LessonStepProgress::STATUS_COMPLETED,
+            'completion_source' => 'text_viewed',
+            'completed_at' => now()->subDays(2),
+            'last_accessed_at' => now()->subDays(2),
+        ]);
+        // Superseded revision progress for Student 2 (must NOT count!)
+        LessonStepProgress::create([
+            'center_id' => $centerA->id,
+            'student_profile_id' => $profile2->id,
+            'lesson_id' => $lesson1->id,
+            'lesson_revision_id' => $rev1Superseded->id,
+            'lesson_revision_step_id' => $step1Old->id,
+            'status' => LessonStepProgress::STATUS_COMPLETED,
+            'completion_source' => 'text_viewed',
+            'completed_at' => now()->subDays(10),
+            'last_accessed_at' => now()->subDays(10),
+        ]);
         LessonProgress::create([
             'center_id' => $centerA->id,
             'course_id' => $publishedCourse->id,
@@ -153,6 +296,18 @@ class CenterAdminDashboardTest extends TestCase
             'enrollment_id' => $enrollment1->id,
             'student_profile_id' => $profile1->id,
             'user_id' => $studentUser1->id,
+            'status' => 'completed',
+            'completed_at' => now()->subDays(2),
+            'last_accessed_at' => now()->subDays(2),
+        ]);
+        // Cancelled enrollment lesson progress (must NOT count!)
+        LessonProgress::create([
+            'center_id' => $centerA->id,
+            'course_id' => $publishedCourse->id,
+            'lesson_id' => $lesson1->id,
+            'enrollment_id' => $cancelledEnrollment->id,
+            'student_profile_id' => $suspendedProfile->id,
+            'user_id' => $suspendedUser->id,
             'status' => 'completed',
             'completed_at' => now()->subDays(2),
             'last_accessed_at' => now()->subDays(2),
@@ -190,6 +345,7 @@ class CenterAdminDashboardTest extends TestCase
         $this->assertSame(2, $overview[0]['active_enrollments_count']);
         $this->assertSame(2, $overview[0]['total_lessons_count']);
         $this->assertSame(1, $overview[0]['completed_lessons_count']);
+        $this->assertEquals(25.0, $overview[0]['completion_rate']);
         $this->assertSame(1, $overview[0]['valid_certificates_count']);
         $this->assertNotEmpty($response->json('recent_activity'));
     }

@@ -1,5 +1,5 @@
 /**
- * Pure view-model helpers for the Center Admin Operational Dashboard (SC01).
+ * Pure view-model helpers for the Center Admin Operational Dashboard (SC01 / PR Next).
  */
 
 export const REPORTING_PERIODS = [
@@ -16,18 +16,31 @@ export const REPORTING_PERIODS = [
  *   active_enrollments?: number,
  *   published_courses?: number,
  *   certificates_issued_period?: number,
+ *   certificates_total_valid?: number,
  * } | null | undefined} kpis
  * @param {string} periodLabel
+ * @param {Array<{ id: number, slug: string }>} [learningOverview]
  */
-export function buildDashboardKpiCards(centerSlug, kpis, periodLabel = "Last 30 days") {
+export function buildDashboardKpiCards(
+  centerSlug,
+  kpis,
+  periodLabel = "Last 30 days",
+  learningOverview = []
+) {
   const encodedSlug = encodeURIComponent(centerSlug || "");
   const safeKpis = kpis || {};
+  const primaryCourseSlug = learningOverview?.[0]?.slug;
+  const certificatesHref = primaryCourseSlug
+    ? `/admin/centers/${encodedSlug}/courses/${encodeURIComponent(primaryCourseSlug)}?section=certificates`
+    : `/admin/centers/${encodedSlug}/courses?status=published`;
 
   return [
     {
       id: "new_leads_follow_up",
       label: "Leads Needing Follow-Up",
       value: Number(safeKpis.new_leads_follow_up ?? 0),
+      scope: "snapshot",
+      scopeLabel: "Current snapshot",
       hint: "New or follow-up admissions leads",
       href: `/admin/centers/${encodedSlug}/admissions?status=new`,
     },
@@ -35,6 +48,8 @@ export function buildDashboardKpiCards(centerSlug, kpis, periodLabel = "Last 30 
       id: "active_students",
       label: "Active Students",
       value: Number(safeKpis.active_students ?? 0),
+      scope: "snapshot",
+      scopeLabel: "Current snapshot",
       hint: "Active profiles & center memberships",
       href: `/admin/centers/${encodedSlug}/students?status=active`,
     },
@@ -42,13 +57,17 @@ export function buildDashboardKpiCards(centerSlug, kpis, periodLabel = "Last 30 
       id: "active_enrollments",
       label: "Active Enrollments",
       value: Number(safeKpis.active_enrollments ?? 0),
-      hint: "Students currently enrolled",
-      href: `/admin/centers/${encodedSlug}/students`,
+      scope: "snapshot",
+      scopeLabel: "Current snapshot",
+      hint: "Valid active course enrollments",
+      href: `/admin/centers/${encodedSlug}/students?status=active`,
     },
     {
       id: "published_courses",
       label: "Published Courses",
       value: Number(safeKpis.published_courses ?? 0),
+      scope: "snapshot",
+      scopeLabel: "Current snapshot",
       hint: "Live courses in catalog",
       href: `/admin/centers/${encodedSlug}/courses?status=published`,
     },
@@ -56,8 +75,13 @@ export function buildDashboardKpiCards(centerSlug, kpis, periodLabel = "Last 30 
       id: "certificates_issued_period",
       label: "Certificates Issued",
       value: Number(safeKpis.certificates_issued_period ?? 0),
-      hint: `Valid certificates (${periodLabel})`,
-      href: `/admin/centers/${encodedSlug}/courses`,
+      scope: "period",
+      scopeLabel: periodLabel,
+      hint:
+        safeKpis.certificates_total_valid !== undefined
+          ? `${Number(safeKpis.certificates_total_valid)} valid total`
+          : `Valid certificates (${periodLabel})`,
+      href: certificatesHref,
     },
   ];
 }
@@ -79,13 +103,13 @@ export function buildNeedsAttentionItems(
   const encodedSlug = encodeURIComponent(centerSlug || "");
   const safe = needsAttention || {};
 
-  const items = [
+  return [
     {
       id: "leads_due",
       label: "Leads overdue or awaiting follow-up",
       count: Number(safe.leads_due_count ?? 0),
-      href: `/admin/centers/${encodedSlug}/admissions?status=follow_up`,
-      actionLabel: "Review leads",
+      href: `/admin/centers/${encodedSlug}/admissions?follow_up_due=1`,
+      actionLabel: "Review due leads",
     },
     {
       id: "draft_courses",
@@ -98,42 +122,62 @@ export function buildNeedsAttentionItems(
       id: "inactive_students",
       label: `Enrolled students inactive for ${inactiveDays}+ days`,
       count: Number(safe.inactive_students_count ?? 0),
-      href: `/admin/centers/${encodedSlug}/students`,
+      href: `/admin/centers/${encodedSlug}/students?status=active`,
       actionLabel: "View students",
     },
   ];
-
-  return items;
 }
 
 /**
  * @param {string} centerSlug
+ * @param {Array<{ id: number, slug: string }>} [learningOverview]
  */
-export function buildQuickActions(centerSlug) {
+export function buildQuickActions(centerSlug, learningOverview = []) {
   const encodedSlug = encodeURIComponent(centerSlug || "");
+  const primaryCourseSlug = learningOverview?.[0]?.slug;
+  const encodedCourseSlug = primaryCourseSlug
+    ? encodeURIComponent(primaryCourseSlug)
+    : null;
+
   return [
     {
       id: "create_course",
       label: "Create Course",
-      href: `/admin/centers/${encodedSlug}/courses`,
+      href: `/admin/centers/${encodedSlug}/courses/new`,
       primary: true,
     },
     {
-      id: "add_student",
-      label: "Add Student",
+      id: "course_management",
+      label: "Course Management",
+      href: `/admin/centers/${encodedSlug}/courses`,
+      primary: false,
+    },
+    {
+      id: "learning_progress",
+      label: "Learning Progress",
       href: `/admin/centers/${encodedSlug}/students`,
       primary: false,
     },
     {
-      id: "review_leads",
-      label: "Review Leads",
-      href: `/admin/centers/${encodedSlug}/admissions`,
+      id: "assessment_management",
+      label: "Assessments",
+      href: encodedCourseSlug
+        ? `/admin/centers/${encodedSlug}/courses/${encodedCourseSlug}?section=assessments`
+        : `/admin/centers/${encodedSlug}/courses`,
       primary: false,
     },
     {
-      id: "open_courses",
-      label: "Open Courses",
-      href: `/admin/centers/${encodedSlug}/courses`,
+      id: "certificate_records",
+      label: "Certificates",
+      href: encodedCourseSlug
+        ? `/admin/centers/${encodedSlug}/courses/${encodedCourseSlug}?section=certificates`
+        : `/admin/centers/${encodedSlug}/courses`,
+      primary: false,
+    },
+    {
+      id: "review_leads",
+      label: "Admissions Inbox",
+      href: `/admin/centers/${encodedSlug}/admissions`,
       primary: false,
     },
   ];

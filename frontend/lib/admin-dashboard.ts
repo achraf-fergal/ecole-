@@ -23,6 +23,7 @@ export interface CenterAdminDashboardResponse {
     active_enrollments: number;
     published_courses: number;
     certificates_issued_period: number;
+    certificates_total_valid?: number;
   };
   needs_attention: {
     leads_due_count: number;
