@@ -185,3 +185,46 @@ test("PR03 unknown active center does not fall back or expose center-specific to
   assert.equal(nav.showManageCourses, false);
   assert.equal(nav.showPlatformAdminNav, false);
 });
+
+test("SC01 singleCenterMode hides center switcher and platform admin nav for center admin and resolves dashboard href", () => {
+  const user = {
+    id: 15,
+    name: "Single Center Admin",
+    email: "admin@atlas.example.com",
+    status: "active",
+    email_verified: true,
+    is_platform_admin: true,
+    centers: [
+      makeCenter("atlas-center", ["center_admin"]),
+      makeCenter("other-center", ["center_admin"]),
+    ],
+  };
+
+  const nav = resolveDashboardNavModel(user, "atlas-center", { singleCenterMode: true });
+
+  assert.equal(nav.singleCenterMode, true);
+  assert.equal(nav.showCenterSwitcher, false);
+  assert.equal(nav.showDashboard, true);
+  assert.equal(nav.dashboardHref, "/admin/centers/atlas-center/dashboard");
+  assert.equal(nav.showCenterAdminTools, true);
+  assert.equal(nav.showPlatformAdminNav, false);
+});
+
+test("SC01 singleCenterMode still shows Platform Admin nav when user has no center admin tools", () => {
+  const user = {
+    id: 16,
+    name: "Platform Only",
+    email: "platform@example.com",
+    status: "active",
+    email_verified: true,
+    is_platform_admin: true,
+    centers: [],
+  };
+
+  const nav = resolveDashboardNavModel(user, "", { singleCenterMode: true });
+
+  assert.equal(nav.showCenterAdminTools, false);
+  assert.equal(nav.showDashboard, false);
+  assert.equal(nav.dashboardHref, null);
+  assert.equal(nav.showPlatformAdminNav, true);
+});

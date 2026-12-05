@@ -57,12 +57,14 @@ function LoginForm() {
         const activeCenters = user?.centers.filter((center) => center.status === "active" && center.center_status === "active") ?? [];
         const hasStudentAccess = activeCenters.some((center) => center.roles.some((role) => role.key === "student"));
         const teacherCenters = activeCenters.filter((center) => center.roles.some((role) => role.key === "teacher"));
-        if (
-          user?.is_platform_admin ||
-          user?.role === "center_admin" ||
-          user?.role === "super_admin" ||
-          activeCenters.some((center) => center.roles.some((role) => role.key === "center_admin"))
-        ) {
+        const adminCenter = activeCenters.find((center) =>
+          center.roles.some((role) => role.key === "center_admin")
+        );
+        if (adminCenter) {
+          destination = `/admin/centers/${encodeURIComponent(adminCenter.slug)}/dashboard`;
+        } else if (user?.is_platform_admin || user?.role === "super_admin") {
+          destination = "/admin/learning";
+        } else if (user?.role === "center_admin") {
           destination = "/admin/users";
         } else if (hasStudentAccess && teacherCenters.length > 0) {
           destination = "/learning-portal";

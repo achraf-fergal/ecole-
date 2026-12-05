@@ -1,11 +1,19 @@
 import type { AuthUser, UserCenterMembership } from "@/lib/auth";
 
+export interface DashboardNavOptions {
+  singleCenterMode?: boolean;
+}
+
 export interface DashboardNavModel {
   activeCenter: UserCenterMembership | null;
+  singleCenterMode: boolean;
+  showCenterSwitcher: boolean;
   showMyLearning: boolean;
   showTeachingCourses: boolean;
   teachingCoursesHref: string | null;
   showCenterAdminTools: boolean;
+  showDashboard: boolean;
+  dashboardHref: string | null;
   showAdmissions: boolean;
   admissionsHref: string | null;
   showStudents: boolean;
@@ -33,5 +41,6 @@ export function resolveInitialAdminCenterSlug(
 
 export function resolveDashboardNavModel(
   user: AuthUser | null | undefined,
-  activeCenterSlug?: string
+  activeCenterSlug?: string,
+  options?: DashboardNavOptions
 ): DashboardNavModel;

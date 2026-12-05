@@ -39,16 +39,23 @@ export function resolveInitialAdminCenterSlug(user) {
   return "";
 }
 
-export function resolveDashboardNavModel(user, activeCenterSlug) {
+export function resolveDashboardNavModel(user, activeCenterSlug, options = {}) {
+  const singleCenterMode = options.singleCenterMode === true;
   const activeCenter = resolveActiveCenter(user, activeCenterSlug);
   const showMyLearning = hasCenterRole(activeCenter, "student");
   const showTeachingCourses = hasCenterRole(activeCenter, "teacher");
   const showCenterAdminTools = hasCenterRole(activeCenter, "center_admin");
+  const showDashboard = showCenterAdminTools && Boolean(activeCenter);
   const showManageCourses = showCenterAdminTools && Boolean(activeCenter);
-  const showPlatformAdminNav = user?.is_platform_admin === true;
+  const rawPlatformAdminNav = user?.is_platform_admin === true;
+  const showPlatformAdminNav = singleCenterMode
+    ? rawPlatformAdminNav && !showCenterAdminTools
+    : rawPlatformAdminNav;
 
   return {
     activeCenter,
+    singleCenterMode,
+    showCenterSwitcher: !singleCenterMode && (user?.centers?.length ?? 0) > 0,
     showMyLearning,
     showTeachingCourses,
     teachingCoursesHref:
@@ -56,6 +63,10 @@ export function resolveDashboardNavModel(user, activeCenterSlug) {
         ? `/teacher/centers/${encodeURIComponent(activeCenter.slug)}/courses`
         : null,
     showCenterAdminTools,
+    showDashboard,
+    dashboardHref: showDashboard
+      ? `/admin/centers/${encodeURIComponent(activeCenter.slug)}/dashboard`
+      : null,
     showAdmissions: showCenterAdminTools && Boolean(activeCenter),
     admissionsHref:
       showCenterAdminTools && activeCenter

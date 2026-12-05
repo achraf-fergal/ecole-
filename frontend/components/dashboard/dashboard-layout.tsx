@@ -26,8 +26,12 @@ export default function DashboardLayout({
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const navModel = resolveDashboardNavModel(user, activeCenterSlug);
+  const singleCenterMode = process.env.NEXT_PUBLIC_SINGLE_CENTER_MODE !== "false";
+  const navModel = resolveDashboardNavModel(user, activeCenterSlug, { singleCenterMode });
   const activeCenter = navModel.activeCenter;
+  const brandTitle = activeCenter?.name || "Language Center";
+  const brandSubtitle =
+    user.is_platform_admin && !navModel.singleCenterMode ? "Platform Admin" : "Center Portal";
 
   async function handleLogout() {
     setIsLoggingOut(true);
@@ -51,6 +55,21 @@ export default function DashboardLayout({
       : []),
     ...(navModel.showCenterAdminTools
       ? [
+          ...(navModel.showDashboard && navModel.dashboardHref
+            ? [{
+                label: "Dashboard",
+                href: navModel.dashboardHref,
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <rect x="3" y="3" width="7" height="9" rx="1" />
+                    <rect x="14" y="3" width="7" height="5" rx="1" />
+                    <rect x="14" y="12" width="7" height="9" rx="1" />
+                    <rect x="3" y="16" width="7" height="5" rx="1" />
+                  </svg>
+                ),
+                active: pathname === navModel.dashboardHref,
+              }]
+            : []),
           ...(navModel.showAdmissions && navModel.admissionsHref
             ? [{
                 label: "Admissions",
@@ -177,30 +196,38 @@ export default function DashboardLayout({
       <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
         {/* Brand */}
         <div className="flex h-16 items-center gap-3 border-b border-slate-100 px-6">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#092443] text-[#f6a23b]">
-            <svg
-              className="h-6 w-6"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
-              <path d="M6 12v5c3 3 9 3 12 0v-5" />
-            </svg>
-          </div>
-          <div>
-            <span className="block text-sm font-extrabold tracking-tight text-[#092443]">
-              Language SaaS
+          {activeCenter?.logo_url ? (
+            <img
+              src={activeCenter.logo_url}
+              alt={`${brandTitle} logo`}
+              className="h-10 w-10 shrink-0 rounded-xl border border-slate-200 bg-white object-cover"
+            />
+          ) : (
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#092443] text-[#f6a23b]">
+              <svg
+                className="h-6 w-6"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                <path d="M6 12v5c3 3 9 3 12 0v-5" />
+              </svg>
+            </div>
+          )}
+          <div className="min-w-0">
+            <span className="block truncate text-sm font-extrabold tracking-tight text-[#092443]">
+              {brandTitle}
             </span>
             <span className="block text-xs font-semibold text-slate-600">
-              {user.is_platform_admin ? "Platform Admin" : "Center Portal"}
+              {brandSubtitle}
             </span>
           </div>
         </div>
 
         {/* Center Switcher */}
-        {showCenterSwitcher && user.centers.length > 0 && (
+        {showCenterSwitcher && navModel.showCenterSwitcher && user.centers.length > 0 && (
           <div className="border-b border-slate-100 p-4">
             <label className="mb-1 block text-xs font-bold tracking-wider text-slate-600 uppercase">
               Current Center
@@ -291,25 +318,35 @@ export default function DashboardLayout({
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Mobile Header */}
         <header className="flex h-16 items-center justify-between border-b border-slate-200 bg-white px-5 lg:hidden">
-          <div className="flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#092443] text-[#f6a23b]">
-              <svg
-                className="h-5 w-5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
-              </svg>
-            </div>
-            <span className="text-sm font-black text-[#092443]">Dashboard</span>
+          <div className="flex min-w-0 items-center gap-2">
+            {activeCenter?.logo_url ? (
+              <img
+                src={activeCenter.logo_url}
+                alt={`${brandTitle} logo`}
+                className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 bg-white object-cover"
+              />
+            ) : (
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#092443] text-[#f6a23b]">
+                <svg
+                  className="h-5 w-5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                </svg>
+              </div>
+            )}
+            <span className="truncate text-sm font-black text-[#092443]">{brandTitle}</span>
           </div>
 
           <button
             type="button"
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileMenuOpen}
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="rounded-lg border border-slate-200 p-2 text-slate-600"
+            className="rounded-lg border border-slate-200 p-2 text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
           >
             <svg
               className="h-5 w-5"

@@ -115,8 +115,17 @@ class GoogleAuthController extends Controller
         $cookie = $this->cookieService->createAuthCookie($token);
 
         $redirectPath = rtrim($frontendUrl, '/').'/courses';
-        if ($user->isPlatformAdmin() || $user->centerMemberships()->where('status', 'active')->whereHas('roles', fn ($q) => $q->where('key', 'center_admin'))->exists()) {
-            $redirectPath = rtrim($frontendUrl, '/').'/admin/users';
+        $activeAdminMembership = $user->centerMemberships()
+            ->where('status', 'active')
+            ->whereHas('center', fn ($q) => $q->where('status', 'active'))
+            ->whereHas('roles', fn ($q) => $q->where('key', 'center_admin'))
+            ->with('center:id,slug')
+            ->first();
+
+        if ($activeAdminMembership?->center) {
+            $redirectPath = rtrim($frontendUrl, '/').'/admin/centers/'.urlencode($activeAdminMembership->center->slug).'/dashboard';
+        } elseif ($user->isPlatformAdmin()) {
+            $redirectPath = rtrim($frontendUrl, '/').'/admin/learning';
         }
 
         $oauthInvitationRedirect = $this->extractInvitationRedirectFromState($request->input('state'));

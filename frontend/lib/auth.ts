@@ -7,6 +7,7 @@ export interface UserCenterMembership {
   id: number;
   name: string;
   slug: string;
+  logo_url?: string | null;
   status: string;
   center_status?: string;
   roles: UserCenterRole[];
