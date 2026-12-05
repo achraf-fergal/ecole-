@@ -1173,7 +1173,7 @@ export default function CurriculumBuilder({
 
                             return (
                               <div key={lesson.id} className="p-4 sm:px-5">
-                                <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="flex flex-wrap items-start justify-between gap-3" style={{flexDirection:"column-reverse"}}>
                                   <div className="flex min-w-0 flex-1 items-start gap-3.5">
                                     <LessonThumbnail
                                       kind={kind}
