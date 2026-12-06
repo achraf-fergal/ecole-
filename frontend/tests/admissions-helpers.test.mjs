@@ -3,10 +3,15 @@ import assert from "node:assert/strict";
 
 import {
   buildAdmissionsQuery,
+  formatCasablancaDateTime,
   fromCasablancaDateTimeLocal,
+  getLeadActivityMeta,
   getLeadSourceLabel,
   getLeadStatusMeta,
+  getRecommendedLeadAction,
   isFollowUpDue,
+  isLeadEligibleForInvitation,
+  mergeLeadActivities,
   toCasablancaDateTimeLocal,
 } from "../components/admin/admissions/admissions-helpers.mjs";
 
@@ -68,10 +73,90 @@ test("buildAdmissionsQuery serializes search, filters, follow-up due and paginat
   assert.equal(query.get("per_page"), "15");
 });
 
-test("converts admissions follow-up dates using Africa/Casablanca", () => {
+test("converts admissions follow-up dates using Africa/Casablanca and rejects invalid values", () => {
   assert.equal(toCasablancaDateTimeLocal("2026-12-04T09:30:00.000Z"), "2026-12-04T10:30");
   assert.equal(fromCasablancaDateTimeLocal("2026-12-04T09:30"), "2026-12-04T08:30:00.000Z");
   assert.equal(fromCasablancaDateTimeLocal("2026-12-04T10:30"), "2026-12-04T09:30:00.000Z");
   assert.equal(toCasablancaDateTimeLocal("2026-07-04T09:30:00.000Z"), "2026-07-04T10:30");
   assert.equal(fromCasablancaDateTimeLocal("2026-07-04T10:30"), "2026-07-04T09:30:00.000Z");
+
+  // Reject impossible calendar dates and malformed strings
+  assert.equal(fromCasablancaDateTimeLocal("2026-02-31T10:30"), null);
+  assert.equal(fromCasablancaDateTimeLocal("2026-13-01T10:00"), null);
+  assert.equal(fromCasablancaDateTimeLocal("not-a-date"), null);
+  assert.equal(fromCasablancaDateTimeLocal(""), null);
+  assert.equal(formatCasablancaDateTime(null), "—");
+  assert.equal(formatCasablancaDateTime("invalid"), "—");
+});
+
+test("mergeLeadActivities prevents duplicates and maintains descending chronological order", () => {
+  const merged = mergeLeadActivities(
+    [
+      { id: 10, type: "note", body: "Latest", created_at: "2026-12-05T12:00:00Z" },
+      { id: 9, type: "note", body: "Middle", created_at: "2026-12-05T11:00:00Z" },
+    ],
+    [
+      { id: 9, type: "note", body: "Duplicate middle", created_at: "2026-12-05T11:00:00Z" },
+      { id: 8, type: "status_changed", body: "Oldest", created_at: "2026-12-05T10:00:00Z" },
+    ]
+  );
+
+  assert.deepEqual(
+    merged.map((a) => a.id),
+    [10, 9, 8]
+  );
+  assert.equal(merged[1].body, "Middle");
+});
+
+test("getLeadActivityMeta formats status transitions, follow-ups, and invitation events", () => {
+  const statusMeta = getLeadActivityMeta({
+    id: 1,
+    type: "status_changed",
+    body: "raw",
+    metadata: { from: "new", to: "lost", lost_reason: "Schedule conflict" },
+  });
+  assert.equal(statusMeta.label, "Status changed");
+  assert.equal(statusMeta.detailText, "New -> Lost (Reason: Schedule conflict)");
+
+  const followUpMeta = getLeadActivityMeta({
+    id: 2,
+    type: "follow_up_scheduled",
+    body: "Scheduled follow-up.",
+    metadata: { to: "2026-12-04T09:30:00.000Z" },
+  });
+  assert.equal(followUpMeta.label, "Follow-up scheduled");
+  assert.match(followUpMeta.detailText, /Africa\/Casablanca/);
+
+  const invitedMeta = getLeadActivityMeta({
+    id: 3,
+    type: "student_invited",
+    body: "Invited student@example.com",
+    metadata: null,
+  });
+  assert.equal(invitedMeta.label, "Student invited");
+});
+
+test("invitation eligibility and recommended next action match lead lifecycle", () => {
+  assert.equal(isLeadEligibleForInvitation("new"), true);
+  assert.equal(isLeadEligibleForInvitation("awaiting_payment"), true);
+  assert.equal(isLeadEligibleForInvitation("converted"), false);
+  assert.equal(isLeadEligibleForInvitation("lost"), false);
+
+  assert.equal(
+    getRecommendedLeadAction({
+      status: "new",
+      phone: "+212600000000",
+      email: "a@example.com",
+      next_follow_up_at: null,
+    })?.key,
+    "first_contact"
+  );
+
+  assert.equal(
+    getRecommendedLeadAction({
+      status: "converted",
+      enrollment_handoff: { state: "ready_to_enroll" },
+    })?.key,
+    "enroll_student"
+  );
 });

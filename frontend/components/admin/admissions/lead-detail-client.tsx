@@ -20,22 +20,20 @@ import {
 import { apiGetMe, type AuthUser } from "@/lib/auth";
 import { getHandoffStateMeta } from "@/components/admin/students/students-helpers.mjs";
 import {
+  formatCasablancaDateTime,
   fromCasablancaDateTimeLocal,
   getInvitationStatusMeta,
+  getLeadActivityMeta,
   getLeadSourceLabel,
   getLeadStatusMeta,
+  getRecommendedLeadAction,
   isFollowUpDue,
   isLeadEligibleForInvitation,
+  mergeLeadActivities,
   toCasablancaDateTimeLocal,
 } from "./admissions-helpers.mjs";
 import LeadStatusBadge from "./lead-status-badge";
 
-function formatDateTime(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-}
 function toSafeTelHref(value: string | null): string | null {
   if (!value) return null;
 
@@ -147,23 +145,12 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
   
       setDetail((previous) => {
         if (!previous) return previous;
-  
-        const existingIds = new Set(
-          previous.lead.activities.map((activity) => activity.id)
-        );
-  
-        const olderActivities = page.data.filter(
-          (activity) => !existingIds.has(activity.id)
-        );
-  
+
         return {
           ...previous,
           lead: {
             ...previous.lead,
-            activities: [
-              ...previous.lead.activities,
-              ...olderActivities,
-            ],
+            activities: mergeLeadActivities(previous.lead.activities, page.data),
             activities_has_more: page.has_more,
           },
         };
@@ -218,7 +205,16 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
       if (status !== original.status) payload.status = status;
       if (nextAssignee !== originalAssignee) payload.assigned_to_user_id = nextAssignee;
       if (nextFollowUpAt !== toCasablancaDateTimeLocal(original.next_follow_up_at)) {
-        payload.next_follow_up_at = nextFollowUpAt ? fromCasablancaDateTimeLocal(nextFollowUpAt) : null;
+        if (nextFollowUpAt) {
+          const parsedIso = fromCasablancaDateTimeLocal(nextFollowUpAt);
+          if (!parsedIso) {
+            setSaveError("Please enter a valid follow-up date and time in Africa/Casablanca.");
+            return;
+          }
+          payload.next_follow_up_at = parsedIso;
+        } else {
+          payload.next_follow_up_at = null;
+        }
       }
       if (nextLostReason !== original.lost_reason) payload.lost_reason = nextLostReason;
 
@@ -255,7 +251,7 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
               ...prev,
               lead: {
                 ...prev.lead,
-                activities: [activity, ...prev.lead.activities].slice(0, 50),
+                activities: mergeLeadActivities([activity], prev.lead.activities).slice(0, 50),
                 activities_has_more: prev.lead.activities_has_more || prev.lead.activities.length >= 50,
                 activities_count: prev.lead.activities_count + 1,
               },
@@ -333,6 +329,8 @@ const whatsappHref = lead
   const selectableStatuses = lead
     ? Array.from(new Set([lead.status, ...lead.allowed_transitions])).filter((item) => item !== "converted" || item === lead.status)
     : [];
+  const recommendedAction = getRecommendedLeadAction(lead);
+  const followUpDue = lead ? isFollowUpDue(lead.next_follow_up_at, lead.status) : false;
 
   return (
     <DashboardLayout
@@ -366,112 +364,131 @@ const whatsappHref = lead
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Link
               href={`/admin/centers/${encodeURIComponent(centerSlug)}/admissions`}
-              className="text-sm font-bold text-[#0e8988] hover:underline"
+              className="text-sm font-bold text-[#0e8988] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
             >
               ← Back to Admissions Inbox
             </Link>
             <LeadStatusBadge status={lead.status} />
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-3">
-            {/* Left column: Lead summary + original message + timeline */}
-            <div className="space-y-6 lg:col-span-2">
-              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-extrabold uppercase tracking-widest text-[#0e8988]">
-                      Lead #{lead.id} · {getLeadSourceLabel(lead.source)}
-                    </p>
-                    <h1 className="mt-1 text-2xl font-black text-[#102b4c]">{lead.name}</h1>
-                    <p className="mt-1 text-xs text-slate-500">Submitted {formatDateTime(lead.created_at)}</p>
-                  </div>
-                  {isFollowUpDue(lead.next_follow_up_at, lead.status) && (
-                    <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800">
-                      Follow-up due
-                    </span>
-                  )}
+          {/* Compact Lead Record Header */}
+          <section
+            aria-labelledby="lead-record-heading"
+            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6"
+          >
+            <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#0e8988]">
+                  <span>Lead #{lead.id}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{getLeadSourceLabel(lead.source)}</span>
                 </div>
+                <h1 id="lead-record-heading" className="mt-1 break-words text-2xl font-black text-[#102b4c]">
+                  {lead.name}
+                </h1>
+                <p className="mt-1 text-xs text-slate-600">
+                  Requested: <strong className="text-slate-800">{lead.course ? `${lead.course.title} (${lead.course.status})` : "General inquiry"}</strong>
+                </p>
+              </div>
 
-                <dl className="mt-5 grid gap-4 border-t border-slate-100 pt-5 text-sm sm:grid-cols-2">
-<div>
-<dt className="text-xs font-bold text-slate-500">
-  Phone
-</dt>
+              <div className="flex flex-wrap items-center gap-2">
+                {phoneHref && (
+                  <a
+                    href={phoneHref}
+                    aria-label={`Call ${lead.name}`}
+                    className="inline-flex min-h-9 items-center rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-[#0e8988] hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
+                  >
+                    Call
+                  </a>
+                )}
+                {whatsappHref && (
+                  <a
+                    href={whatsappHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`Open WhatsApp for ${lead.name}`}
+                    className="inline-flex min-h-9 items-center rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
+                  >
+                    WhatsApp
+                  </a>
+                )}
+                {lead.email && (
+                  <a
+                    href={`mailto:${lead.email}`}
+                    aria-label={`Send email to ${lead.name}`}
+                    className="inline-flex min-h-9 items-center rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-[#0e8988] hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
+                  >
+                    Email
+                  </a>
+                )}
+                {followUpDue && (
+                  <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">
+                    Follow-up due
+                  </span>
+                )}
+              </div>
+            </div>
 
-<dd className="mt-1 flex flex-wrap items-center gap-2">
-  {lead.phone ? (
-    <>
-      <span className="font-semibold text-slate-800">
-        {lead.phone}
-      </span>
+            <dl className="mt-4 grid gap-3 border-t border-slate-100 pt-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <dt className="font-bold text-slate-500 uppercase">Assigned Staff</dt>
+                <dd className="mt-0.5 font-semibold text-slate-800">{lead.assigned_to?.name ?? "Unassigned"}</dd>
+              </div>
+              <div>
+                <dt className="font-bold text-slate-500 uppercase">Created</dt>
+                <dd className="mt-0.5 font-semibold text-slate-800">
+                  <time dateTime={lead.created_at}>{formatCasablancaDateTime(lead.created_at)}</time>
+                </dd>
+              </div>
+              <div>
+                <dt className="font-bold text-slate-500 uppercase">Next Follow-Up (Casablanca)</dt>
+                <dd className="mt-0.5 font-semibold text-slate-800">
+                  {lead.next_follow_up_at ? (
+                    <time dateTime={lead.next_follow_up_at}>{formatCasablancaDateTime(lead.next_follow_up_at)}</time>
+                  ) : (
+                    "Not scheduled"
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="font-bold text-slate-500 uppercase">Preferred Contact</dt>
+                <dd className="mt-0.5 font-semibold capitalize text-slate-800">{lead.preferred_contact_method || "—"}</dd>
+              </div>
+            </dl>
 
-      {phoneHref && (
-        <a
-          href={phoneHref}
-          aria-label={`Call ${lead.name}`}
-          className="inline-flex items-center rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-[#0e8988] hover:bg-teal-50"
-        >
-          Call
-        </a>
-      )}
+            {recommendedAction && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                <div>
+                  <span className="font-extrabold text-[#092443]">Next step: {recommendedAction.label}</span>
+                  <span className="ml-2 text-slate-600">{recommendedAction.description}</span>
+                </div>
+              </div>
+            )}
+          </section>
 
-      {whatsappHref && (
-        <a
-          href={whatsappHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={`Open WhatsApp for ${lead.name}`}
-          className="inline-flex items-center rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
-        >
-          WhatsApp
-        </a>
-      )}
-    </>
-  ) : (
-    <span className="text-slate-400">Not provided</span>
-  )}
-</dd>
-</div>
-<div>
-<dt className="text-xs font-bold text-slate-500">
-  Email
-</dt>
-
-<dd className="mt-1 flex flex-wrap items-center gap-2">
-  {lead.email ? (
-    <>
-      <span className="font-semibold text-slate-800">
-        {lead.email}
-      </span>
-
-      <a
-        href={`mailto:${lead.email}`}
-        aria-label={`Send email to ${lead.name}`}
-        className="inline-flex items-center rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-[#0e8988] hover:bg-teal-50"
-      >
-        Email
-      </a>
-    </>
-  ) : (
-    <span className="text-slate-400">Not provided</span>
-  )}
-</dd>
-</div>
-                  <div>
-                    <dt className="text-xs font-bold text-slate-500">Preferred contact</dt>
-                    <dd className="mt-1 capitalize text-slate-700">{lead.preferred_contact_method || "—"}</dd>
+          <div className="grid gap-6 lg:grid-cols-3">
+            {/* Left column: Contact details + original message + notes + timeline */}
+            <div className="min-w-0 space-y-6 lg:col-span-2">
+              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <h2 className="text-base font-black text-[#102b4c]">Contact & Request Details</h2>
+                <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-2">
+                  <div className="min-w-0">
+                    <dt className="text-xs font-bold text-slate-500">Phone</dt>
+                    <dd className="mt-1 break-words font-semibold text-slate-800">
+                      {lead.phone || <span className="font-normal text-slate-400">Not provided</span>}
+                    </dd>
                   </div>
-                  <div>
-                    <dt className="text-xs font-bold text-slate-500">Requested course</dt>
-                    <dd className="mt-1 font-semibold text-slate-800">
-                      {lead.course ? `${lead.course.title} (${lead.course.status})` : "General inquiry"}
+                  <div className="min-w-0">
+                    <dt className="text-xs font-bold text-slate-500">Email</dt>
+                    <dd className="mt-1 break-all font-semibold text-slate-800">
+                      {lead.email || <span className="font-normal text-slate-400">Not provided</span>}
                     </dd>
                   </div>
                 </dl>
 
                 <div className="mt-5 border-t border-slate-100 pt-5">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Original request message</h2>
-                  <p className="mt-2 whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Original request message</h3>
+                  <p className="mt-2 whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-700">
                     {lead.message || "No message provided."}
                   </p>
                 </div>
@@ -481,18 +498,24 @@ const whatsappHref = lead
               <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
                 <h2 className="text-base font-black text-[#102b4c]">Internal Notes</h2>
                 <form onSubmit={(event) => void handleAddNote(event)} className="mt-3 space-y-3">
-                  <textarea
-                    rows={3}
-                    value={noteBody}
-                    onChange={(event) => setNoteBody(event.target.value)}
-                    placeholder="Add a call summary, follow-up outcome, or internal note…"
-                    className="w-full rounded-xl border border-slate-200 p-3 text-sm focus:border-[#0e8988] focus:outline-none"
-                  />
+                  <div>
+                    <label htmlFor="lead-note-body" className="block text-xs font-bold text-slate-600">
+                      Add internal note
+                    </label>
+                    <textarea
+                      id="lead-note-body"
+                      rows={3}
+                      value={noteBody}
+                      onChange={(event) => setNoteBody(event.target.value)}
+                      placeholder="Add a call summary, follow-up outcome, or internal note…"
+                      className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-sm focus:border-[#0e8988] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
+                    />
+                  </div>
                   {noteError && <p role="alert" className="text-xs font-semibold text-rose-700">{noteError}</p>}
                   <button
                     type="submit"
                     disabled={savingNote}
-                    className="rounded-xl bg-[#0e8988] px-4 py-2 text-xs font-bold text-white hover:bg-[#0b7271] disabled:opacity-50"
+                    className="rounded-xl bg-[#0e8988] px-4 py-2 text-xs font-bold text-white hover:bg-[#0b7271] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443] disabled:opacity-50"
                   >
                     {savingNote ? "Saving note…" : "Add internal note"}
                   </button>
@@ -501,29 +524,56 @@ const whatsappHref = lead
 
               {/* Activity timeline */}
               <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <h2 className="text-base font-black text-[#102b4c]">Activity Timeline</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-black text-[#102b4c]">Activity Timeline</h2>
+                  <span className="text-xs font-semibold text-slate-500">
+                    {lead.activities_count} {lead.activities_count === 1 ? "event" : "events"}
+                  </span>
+                </div>
                 {lead.activities.length === 0 ? (
-                  <p className="mt-3 text-sm text-slate-500">No internal activities recorded yet.</p>
+                  <p className="mt-3 rounded-xl border border-dashed border-slate-200 p-5 text-center text-sm text-slate-500">
+                    No internal activities recorded yet.
+                  </p>
                 ) : (
-                  <ol className="mt-4 space-y-4">
-                    {lead.activities.map((activity) => (
-                      <li key={activity.id} className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <span className="font-bold text-[#102b4c]">
-                            {activity.actor?.name ?? "System"} ·{" "}
-                            <span className="capitalize text-[#0e8988]">{activity.type.replaceAll("_", " ")}</span>
-                          </span>
-                          <span className="text-slate-400">{formatDateTime(activity.created_at)}</span>
-                        </div>
-                        {activity.body && <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{activity.body}</p>}
-                      </li>
-                    ))}
+                  <ol className="mt-4 space-y-3">
+                    {lead.activities.map((activity) => {
+                      const meta = getLeadActivityMeta(activity);
+                      return (
+                        <li key={activity.id} className="rounded-xl border border-slate-100 bg-slate-50 p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${meta.badgeClass}`}>
+                                {meta.label}
+                              </span>
+                              <span className="font-bold text-[#102b4c]">
+                                {activity.actor?.name ?? "System"}
+                              </span>
+                            </div>
+                            <time dateTime={activity.created_at} className="text-slate-500">
+                              {formatCasablancaDateTime(activity.created_at)}
+                            </time>
+                          </div>
+                          {meta.detailText && (
+                            <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-700">
+                              {meta.detailText}
+                            </p>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ol>
                 )}
                 {timelineError && (
-                  <p role="alert" className="mt-3 text-xs font-semibold text-rose-700">
-                    {timelineError}
-                  </p>
+                  <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                    <span>{timelineError}</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadOlderActivities()}
+                      className="font-bold underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-700"
+                    >
+                      Retry
+                    </button>
+                  </div>
                 )}
                 {lead.activities_has_more && (
                   <div className="mt-5 flex justify-center">
@@ -531,7 +581,7 @@ const whatsappHref = lead
                       type="button"
                       onClick={() => void handleLoadOlderActivities()}
                       disabled={loadingOlderActivities}
-                      className="rounded-xl border border-slate-200 px-5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      className="rounded-xl border border-slate-200 px-5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443] disabled:opacity-50"
                     >
                       {loadingOlderActivities ? "Loading older activities…" : "Load older activities"}
                     </button>
@@ -564,7 +614,7 @@ const whatsappHref = lead
                       )}
                       <p>
                         {lead.latest_invitation?.accepted_at
-                          ? `Accepted on ${formatDateTime(lead.latest_invitation.accepted_at)}.`
+                          ? `Accepted on ${formatCasablancaDateTime(lead.latest_invitation.accepted_at)}.`
                           : "Lead has been converted to a student profile."}
                       </p>
                     </div>
@@ -619,10 +669,10 @@ const whatsappHref = lead
                         </p>
                         <p className="mt-1">
                           {lead.latest_invitation.status === "pending"
-                            ? `Expires ${formatDateTime(lead.latest_invitation.expires_at)}`
+                            ? `Expires ${formatCasablancaDateTime(lead.latest_invitation.expires_at)}`
                             : lead.latest_invitation.status === "cancelled"
-                              ? `Cancelled ${formatDateTime(lead.latest_invitation.cancelled_at)}`
-                              : `Expired ${formatDateTime(lead.latest_invitation.expires_at)}`}
+                              ? `Cancelled ${formatCasablancaDateTime(lead.latest_invitation.cancelled_at)}`
+                              : `Expired ${formatCasablancaDateTime(lead.latest_invitation.expires_at)}`}
                         </p>
                         {lead.latest_invitation.delivery_status === "failed" && (
                           <p className="mt-1.5 font-semibold text-rose-700">
@@ -729,14 +779,14 @@ const whatsappHref = lead
 
                   <div>
                     <label htmlFor="lead-follow-up" className="block text-xs font-bold text-slate-600">
-                      Next follow-up {status === "follow_up" && <span className="text-rose-600">*</span>}
+                      Next follow-up (Africa/Casablanca) {status === "follow_up" && <span className="text-rose-600">*</span>}
                     </label>
                     <input
                       id="lead-follow-up"
                       type="datetime-local"
                       value={nextFollowUpAt}
                       onChange={(event) => setNextFollowUpAt(event.target.value)}
-                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                      className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#0e8988] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
                     />
                   </div>
 

@@ -29,9 +29,21 @@ export interface LeadCourseSummary {
   status: string;
 }
 
+export type LeadActivityType =
+  | "note"
+  | "status_changed"
+  | "assigned"
+  | "follow_up_scheduled"
+  | "follow_up_cancelled"
+  | "email_updated"
+  | "student_invited"
+  | "invitation_cancelled"
+  | "student_converted"
+  | "enrollment_activated";
+
 export interface LeadActivityItem {
   id: number;
-  type: "note" | "status_changed" | "assigned" | "follow_up_scheduled" | "follow_up_cancelled";
+  type: LeadActivityType;
   body: string | null;
   metadata: Record<string, unknown> | null;
   created_at: string;
