@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 
@@ -254,9 +255,12 @@ export default function DashboardLayout({
         {/* Brand */}
         <div className="flex h-16 items-center gap-3 border-b border-slate-100 px-6">
           {activeCenter?.logo_url ? (
-            <img
+            <Image
               src={activeCenter.logo_url}
               alt={`${brandTitle} logo`}
+              width={40}
+              height={40}
+              unoptimized
               className="h-10 w-10 shrink-0 rounded-xl border border-slate-200 bg-white object-cover"
             />
           ) : (
@@ -386,9 +390,12 @@ export default function DashboardLayout({
         <header className="flex h-16 items-center justify-between border-b border-slate-200 bg-white px-5 lg:hidden">
           <div className="flex min-w-0 items-center gap-2">
             {activeCenter?.logo_url ? (
-              <img
+              <Image
                 src={activeCenter.logo_url}
                 alt={`${brandTitle} logo`}
+                width={36}
+                height={36}
+                unoptimized
                 className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 bg-white object-cover"
               />
             ) : (

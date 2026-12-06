@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
@@ -179,9 +180,12 @@ export default function CenterDashboardClient({
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div className="flex items-center gap-4">
               {displayLogo ? (
-                <img
+                <Image
                   src={displayLogo}
                   alt={`${displayCenterName} logo`}
+                  width={56}
+                  height={56}
+                  unoptimized
                   className="h-14 w-14 shrink-0 rounded-2xl border border-slate-200 bg-white object-cover"
                 />
               ) : (

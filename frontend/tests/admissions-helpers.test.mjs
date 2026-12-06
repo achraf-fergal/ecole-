@@ -11,10 +11,22 @@ import {
 } from "../components/admin/admissions/admissions-helpers.mjs";
 
 test("lead status metadata handles all pipeline statuses and unknown fallback", () => {
-  assert.equal(getLeadStatusMeta("new").label, "New");
-  assert.equal(getLeadStatusMeta("follow_up").label, "Follow-up");
-  assert.equal(getLeadStatusMeta("awaiting_payment").label, "Awaiting payment");
-  assert.equal(getLeadStatusMeta("converted").label, "Converted");
+  const statuses = {
+    new: "New",
+    contacted: "Contacted",
+    interested: "Interested",
+    follow_up: "Follow-up",
+    offer_sent: "Offer sent",
+    awaiting_payment: "Awaiting payment",
+    converted: "Converted",
+    lost: "Lost",
+    invalid: "Invalid",
+    duplicate: "Duplicate",
+  };
+
+  for (const [status, label] of Object.entries(statuses)) {
+    assert.equal(getLeadStatusMeta(status).label, label);
+  }
   assert.equal(getLeadStatusMeta("custom_unknown").label, "custom_unknown");
 });
 
@@ -57,8 +69,9 @@ test("buildAdmissionsQuery serializes search, filters, follow-up due and paginat
 });
 
 test("converts admissions follow-up dates using Africa/Casablanca", () => {
-  assert.equal(toCasablancaDateTimeLocal("2026-12-04T09:30:00.000Z"), "2026-12-04T09:30");
-  assert.equal(fromCasablancaDateTimeLocal("2026-12-04T09:30"), "2026-12-04T09:30:00.000Z");
+  assert.equal(toCasablancaDateTimeLocal("2026-12-04T09:30:00.000Z"), "2026-12-04T10:30");
+  assert.equal(fromCasablancaDateTimeLocal("2026-12-04T09:30"), "2026-12-04T08:30:00.000Z");
+  assert.equal(fromCasablancaDateTimeLocal("2026-12-04T10:30"), "2026-12-04T09:30:00.000Z");
   assert.equal(toCasablancaDateTimeLocal("2026-07-04T09:30:00.000Z"), "2026-07-04T10:30");
   assert.equal(fromCasablancaDateTimeLocal("2026-07-04T10:30"), "2026-07-04T09:30:00.000Z");
 });
