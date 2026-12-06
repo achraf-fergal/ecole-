@@ -198,7 +198,9 @@ Route::prefix('centers/{center}')
                     ->whereNumber('lead')
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.leads.activities.store');
-
+                Route::get('/leads/{lead}/activities/older', [CenterAdminLeadController::class, 'olderActivities'])
+                    ->whereNumber('lead')
+                    ->name('api.centers.admin.leads.activities.older');
                 Route::post('/leads/{lead}/student-invitations', [LeadStudentInvitationController::class, 'store'])
                     ->whereNumber('lead')
                     ->middleware(['csrf.api', 'throttle:20,1'])

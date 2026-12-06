@@ -363,6 +363,73 @@ class CenterAdminLeadController extends Controller
         ]);
     }
 
+    public function olderActivities(Request $request): JsonResponse
+    {
+        $center = $this->currentCenter($request);
+
+        $lead = $this->resolveCenterLead(
+            $center,
+            (string) $request->route('lead')
+        );
+
+        $validated = $request->validate([
+            'before_created_at' => [
+                'required',
+                'date',
+            ],
+            'before_id' => [
+                'required',
+                'integer',
+                'min:1',
+            ],
+        ]);
+
+        $beforeCreatedAt = \Illuminate\Support\Carbon::parse(
+            $validated['before_created_at']
+        )->utc()->format('Y-m-d H:i:s');
+
+        $beforeId = (int) $validated['before_id'];
+
+        $activities = LeadActivity::query()
+            ->forCenter($center->id)
+            ->where('lead_id', $lead->id)
+            ->where(function ($query) use (
+                $beforeCreatedAt,
+                $beforeId
+            ): void {
+                $query
+                    ->where('created_at', '<', $beforeCreatedAt)
+                    ->orWhere(function ($query) use (
+                        $beforeCreatedAt,
+                        $beforeId
+                    ): void {
+                        $query
+                            ->where('created_at', '=', $beforeCreatedAt)
+                            ->where('id', '<', $beforeId);
+                    });
+            })
+            ->with('actor:id,name,email')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(31)
+            ->get();
+
+        $hasMore = $activities->count() > 30;
+
+        $items = $activities
+            ->take(30)
+            ->map(fn (LeadActivity $activity): array =>
+                $this->activityPayload($activity)
+            )
+            ->values()
+            ->all();
+
+        return response()->json([
+            'data' => $items,
+            'has_more' => $hasMore,
+        ]);
+    }
+
     public function storeActivity(Request $request): JsonResponse
     {
         $center = $this->currentCenter($request);

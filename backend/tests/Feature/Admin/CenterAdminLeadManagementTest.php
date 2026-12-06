@@ -494,6 +494,79 @@ class CenterAdminLeadManagementTest extends TestCase
         $this->assertSame('Timeline note 55', $response->json('lead.activities.0.body'));
     }
 
+    public function test_older_activity_pages_use_stable_created_at_and_id_ordering(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        $lead = Lead::factory()->create(['center_id' => $center->id]);
+        $tiedTimestamp = now()->startOfSecond();
+        $expectedIds = [];
+
+        foreach (range(1, 95) as $number) {
+            $activity = LeadActivity::query()->create([
+                'center_id' => $center->id,
+                'lead_id' => $lead->id,
+                'actor_user_id' => $admin->id,
+                'type' => LeadActivity::TYPE_NOTE,
+                'body' => "Paged timeline note {$number}",
+                'created_at' => $tiedTimestamp,
+            ]);
+            $expectedIds[] = $activity->id;
+        }
+
+        $detail = $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads/{$lead->id}"))
+            ->assertOk()
+            ->assertJsonCount(50, 'lead.activities')
+            ->assertJsonPath('lead.activities_has_more', true);
+
+        $firstPage = $detail->json('lead.activities');
+        $cursor = $firstPage[array_key_last($firstPage)];
+        $query = http_build_query([
+            'before_created_at' => $cursor['created_at'],
+            'before_id' => $cursor['id'],
+        ]);
+
+        $secondPage = $this->getJson($this->asUser(
+            $admin,
+            "/api/centers/{$center->slug}/admin/leads/{$lead->id}/activities/older?{$query}"
+        ))
+            ->assertOk()
+            ->assertJsonCount(30, 'data')
+            ->assertJsonPath('has_more', true);
+
+        $lastOnSecondPage = $secondPage->json('data')[array_key_last($secondPage->json('data'))];
+        $thirdPageQuery = http_build_query([
+            'before_created_at' => $lastOnSecondPage['created_at'],
+            'before_id' => $lastOnSecondPage['id'],
+        ]);
+        $thirdPage = $this->getJson($this->asUser(
+            $admin,
+            "/api/centers/{$center->slug}/admin/leads/{$lead->id}/activities/older?{$thirdPageQuery}"
+        ))
+            ->assertOk()
+            ->assertJsonCount(15, 'data')
+            ->assertJsonPath('has_more', false);
+
+        $firstPageIds = array_column($firstPage, 'id');
+        $secondPageIds = array_column($secondPage->json('data'), 'id');
+        $thirdPageIds = array_column($thirdPage->json('data'), 'id');
+        $this->assertSame(array_reverse(array_slice($expectedIds, 45)), $firstPageIds);
+        $this->assertSame(array_reverse(array_slice($expectedIds, 15, 30)), $secondPageIds);
+        $this->assertSame(array_reverse(array_slice($expectedIds, 0, 15)), $thirdPageIds);
+        $this->assertCount(95, array_unique(array_merge($firstPageIds, $secondPageIds, $thirdPageIds)));
+    }
+
+    public function test_older_activity_endpoint_cannot_access_a_lead_from_another_center(): void
+    {
+        [$centerA, $adminA] = $this->createCenterWithRole('center_admin');
+        $centerB = Center::factory()->create();
+        $leadB = Lead::factory()->create(['center_id' => $centerB->id]);
+
+        $this->getJson($this->asUser(
+            $adminA,
+            "/api/centers/{$centerA->slug}/admin/leads/{$leadB->id}/activities/older?before_created_at=".urlencode(now()->toIso8601String()).'&before_id=1'
+        ))->assertNotFound();
+    }
+
     public function test_audit_foreign_keys_restrict_lead_membership_and_center_deletion(): void
     {
         [$center, $admin] = $this->createCenterWithRole('center_admin');

@@ -261,6 +261,40 @@ export async function apiResendLeadStudentInvitation(
   };
 }
 
+export interface OlderLeadActivitiesResponse {
+  data: LeadActivityItem[];
+  has_more: boolean;
+}
+
+export async function apiGetOlderLeadActivities(
+  centerSlug: string,
+  leadId: string | number,
+  before: {
+    id: number;
+    created_at: string;
+  }
+): Promise<OlderLeadActivitiesResponse> {
+  const query = new URLSearchParams({
+    before_created_at: before.created_at,
+    before_id: String(before.id),
+  });
+
+  const response = await authFetch(
+    `/api/centers/${encodeURIComponent(centerSlug)}/admin/leads/${encodeURIComponent(String(leadId))}/activities/older?${query.toString()}`
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      await parseErrorMessage(
+        response,
+        "Failed to load older lead activities."
+      )
+    );
+  }
+
+  return (await response.json()) as OlderLeadActivitiesResponse;
+}
+
 export async function apiCancelLeadStudentInvitation(
   centerSlug: string,
   leadId: string | number

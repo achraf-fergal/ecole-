@@ -11,6 +11,7 @@ import {
   apiCreateLeadActivity,
   apiCreateLeadStudentInvitation,
   apiGetCenterAdminLead,
+  apiGetOlderLeadActivities,
   apiResendLeadStudentInvitation,
   apiUpdateCenterAdminLead,
   type CenterAdminLeadDetailResponse,
@@ -35,7 +36,37 @@ function formatDateTime(value: string | null): string {
   if (Number.isNaN(date.getTime())) return "—";
   return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
+function toSafeTelHref(value: string | null): string | null {
+  if (!value) return null;
 
+  const normalized = value.trim().replace(/[^\d+]/g, "");
+
+  if (!/^\+?\d{7,15}$/.test(normalized)) {
+    return null;
+  }
+
+  return `tel:${normalized}`;
+}
+
+function toWhatsAppHref(value: string | null): string | null {
+  if (!value) return null;
+
+  // Require international phone format.
+  // Do not guess a country code from a local number.
+  const trimmed = value.trim();
+
+  if (!trimmed.startsWith("+")) {
+    return null;
+  }
+
+  const digits = trimmed.replace(/\D/g, "");
+
+  if (!/^[1-9]\d{7,14}$/.test(digits)) {
+    return null;
+  }
+
+  return `https://wa.me/${digits}`;
+}
 export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: string; leadId: string }) {
   const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -43,7 +74,8 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
   const [detail, setDetail] = useState<CenterAdminLeadDetailResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
-
+  const [loadingOlderActivities, setLoadingOlderActivities] = useState(false);
+  const [timelineError, setTimelineError] = useState("");
   const [status, setStatus] = useState<LeadStatus>("new");
   const [assignedToUserId, setAssignedToUserId] = useState<string>("");
   const [nextFollowUpAt, setNextFollowUpAt] = useState<string>("");
@@ -90,7 +122,62 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
     setLostReason(payload.lead.lost_reason ?? "");
     setInviteEmail(payload.lead.latest_invitation?.email ?? payload.lead.email ?? "");
   }, []);
-
+  async function handleLoadOlderActivities() {
+    const activities = detail?.lead.activities ?? [];
+  
+    const oldestActivity =
+      activities[activities.length - 1];
+  
+    if (!oldestActivity || loadingOlderActivities) {
+      return;
+    }
+  
+    setLoadingOlderActivities(true);
+    setTimelineError("");
+  
+    try {
+      const page = await apiGetOlderLeadActivities(
+        centerSlug,
+        leadId,
+        {
+          id: oldestActivity.id,
+          created_at: oldestActivity.created_at,
+        }
+      );
+  
+      setDetail((previous) => {
+        if (!previous) return previous;
+  
+        const existingIds = new Set(
+          previous.lead.activities.map((activity) => activity.id)
+        );
+  
+        const olderActivities = page.data.filter(
+          (activity) => !existingIds.has(activity.id)
+        );
+  
+        return {
+          ...previous,
+          lead: {
+            ...previous.lead,
+            activities: [
+              ...previous.lead.activities,
+              ...olderActivities,
+            ],
+            activities_has_more: page.has_more,
+          },
+        };
+      });
+    } catch (reason: unknown) {
+      setTimelineError(
+        reason instanceof Error
+          ? reason.message
+          : "Could not load older activities."
+      );
+    } finally {
+      setLoadingOlderActivities(false);
+    }
+  }
   const loadDetail = useCallback(async () => {
     setIsLoading(true);
     setError("");
@@ -236,6 +323,13 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
   }
 
   const lead = detail?.lead ?? null;
+  const phoneHref = lead
+  ? toSafeTelHref(lead.phone)
+  : null;
+
+const whatsappHref = lead
+  ? toWhatsAppHref(lead.phone)
+  : null;
   const selectableStatuses = lead
     ? Array.from(new Set([lead.status, ...lead.allowed_transitions])).filter((item) => item !== "converted" || item === lead.status)
     : [];
@@ -299,14 +393,70 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
                 </div>
 
                 <dl className="mt-5 grid gap-4 border-t border-slate-100 pt-5 text-sm sm:grid-cols-2">
-                  <div>
-                    <dt className="text-xs font-bold text-slate-500">Phone</dt>
-                    <dd className="mt-1 font-semibold text-slate-800">{lead.phone || "—"}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs font-bold text-slate-500">Email</dt>
-                    <dd className="mt-1 font-semibold text-slate-800">{lead.email || "—"}</dd>
-                  </div>
+<div>
+<dt className="text-xs font-bold text-slate-500">
+  Phone
+</dt>
+
+<dd className="mt-1 flex flex-wrap items-center gap-2">
+  {lead.phone ? (
+    <>
+      <span className="font-semibold text-slate-800">
+        {lead.phone}
+      </span>
+
+      {phoneHref && (
+        <a
+          href={phoneHref}
+          aria-label={`Call ${lead.name}`}
+          className="inline-flex items-center rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-[#0e8988] hover:bg-teal-50"
+        >
+          Call
+        </a>
+      )}
+
+      {whatsappHref && (
+        <a
+          href={whatsappHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Open WhatsApp for ${lead.name}`}
+          className="inline-flex items-center rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
+        >
+          WhatsApp
+        </a>
+      )}
+    </>
+  ) : (
+    <span className="text-slate-400">Not provided</span>
+  )}
+</dd>
+</div>
+<div>
+<dt className="text-xs font-bold text-slate-500">
+  Email
+</dt>
+
+<dd className="mt-1 flex flex-wrap items-center gap-2">
+  {lead.email ? (
+    <>
+      <span className="font-semibold text-slate-800">
+        {lead.email}
+      </span>
+
+      <a
+        href={`mailto:${lead.email}`}
+        aria-label={`Send email to ${lead.name}`}
+        className="inline-flex items-center rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-[#0e8988] hover:bg-teal-50"
+      >
+        Email
+      </a>
+    </>
+  ) : (
+    <span className="text-slate-400">Not provided</span>
+  )}
+</dd>
+</div>
                   <div>
                     <dt className="text-xs font-bold text-slate-500">Preferred contact</dt>
                     <dd className="mt-1 capitalize text-slate-700">{lead.preferred_contact_method || "—"}</dd>
@@ -370,8 +520,22 @@ export default function LeadDetailClient({ centerSlug, leadId }: { centerSlug: s
                     ))}
                   </ol>
                 )}
+                {timelineError && (
+                  <p role="alert" className="mt-3 text-xs font-semibold text-rose-700">
+                    {timelineError}
+                  </p>
+                )}
                 {lead.activities_has_more && (
-                  <p className="mt-4 text-xs text-slate-500">Showing the 50 most recent activities.</p>
+                  <div className="mt-5 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadOlderActivities()}
+                      disabled={loadingOlderActivities}
+                      className="rounded-xl border border-slate-200 px-5 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      {loadingOlderActivities ? "Loading older activities…" : "Load older activities"}
+                    </button>
+                  </div>
                 )}
               </section>
             </div>

@@ -1,14 +1,7 @@
 export const LEAD_STATUS_META = {
   new: { label: "New", badgeClass: "bg-sky-50 text-sky-800 border-sky-200" },
   contacted: { label: "Contacted", badgeClass: "bg-indigo-50 text-indigo-800 border-indigo-200" },
-  interested: { label: "Interested", badgeClass: "bg-teal-50 text-teal-800 border-teal-200" },
-  follow_up: { label: "Follow-up", badgeClass: "bg-amber-50 text-amber-800 border-amber-200" },
-  offer_sent: { label: "Offer sent", badgeClass: "bg-violet-50 text-violet-800 border-violet-200" },
-  awaiting_payment: { label: "Awaiting payment", badgeClass: "bg-orange-50 text-orange-800 border-orange-200" },
-  converted: { label: "Converted", badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200" },
-  lost: { label: "Lost", badgeClass: "bg-rose-50 text-rose-800 border-rose-200" },
   invalid: { label: "Invalid", badgeClass: "bg-slate-100 text-slate-600 border-slate-200" },
-  duplicate: { label: "Duplicate", badgeClass: "bg-slate-100 text-slate-600 border-slate-200" },
 };
 
 export const LEAD_SOURCE_LABELS = {
