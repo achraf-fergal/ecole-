@@ -78,6 +78,7 @@ export interface TrainingAssignmentMember {
 }
 
 export interface TrainingAssignmentData {
+  center?: { id: number; name: string; slug: string; timezone: string };
   courses: TrainingAssignmentCourse[];
 }
 

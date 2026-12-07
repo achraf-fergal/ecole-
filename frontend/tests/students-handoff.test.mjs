@@ -2,11 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  formatCenterDateTime,
+  fromCenterDateTimeLocal,
+  getCohortAvailabilityState,
   getCohortRemainingSeats,
   getHandoffStateMeta,
   getPricingModeLabel,
   isCohortSelectable,
   requiresFinancialAuthorization,
+  resolveCenterTimeZone,
+  toCenterDateTimeLocal,
 } from "../components/admin/students/students-helpers.mjs";
 
 test("requiresFinancialAuthorization requires confirmation for paid and quote-based courses only", () => {
@@ -40,4 +45,62 @@ test("cohort capacity and selectability validate status and remaining seats", ()
   assert.equal(isCohortSelectable({ status: "open", capacity: 10, active_enrollment_count: 10 }), false);
   assert.equal(isCohortSelectable({ status: "draft", capacity: 10, active_enrollment_count: 0 }), false);
   assert.equal(isCohortSelectable({ status: "completed", capacity: 10, active_enrollment_count: 2 }), false);
+});
+
+test("getCohortAvailabilityState distinguishes no_cohorts, all_closed, all_full, and available", () => {
+  assert.equal(getCohortAvailabilityState([]).status, "no_cohorts");
+  assert.equal(getCohortAvailabilityState([]).hasEligible, false);
+
+  assert.equal(
+    getCohortAvailabilityState([
+      { status: "draft", capacity: 10, active_enrollment_count: 0 },
+      { status: "cancelled", capacity: 10, active_enrollment_count: 0 },
+    ]).status,
+    "all_closed"
+  );
+
+  assert.equal(
+    getCohortAvailabilityState([
+      { status: "open", capacity: 5, active_enrollment_count: 5 },
+      { status: "in_progress", capacity: 3, active_enrollment_count: 3 },
+    ]).status,
+    "all_full"
+  );
+
+  assert.equal(
+    getCohortAvailabilityState([
+      { status: "open", capacity: 5, active_enrollment_count: 5 },
+      { status: "open", capacity: 5, active_enrollment_count: 2 },
+    ]).status,
+    "available"
+  );
+});
+
+test("center timezone datetime-local conversion handles round-trips, null, invalid dates, and DST", () => {
+  assert.equal(resolveCenterTimeZone(""), "Africa/Casablanca");
+  assert.equal(resolveCenterTimeZone("Invalid/Zone"), "Africa/Casablanca");
+  assert.equal(resolveCenterTimeZone("America/New_York"), "America/New_York");
+
+  // Null and empty preservation
+  assert.equal(toCenterDateTimeLocal(null, "Africa/Casablanca"), "");
+  assert.equal(fromCenterDateTimeLocal("", "Africa/Casablanca"), null);
+
+  // Africa/Casablanca round-trip (UTC+1 in December and July 2026)
+  const casablancaIso = "2026-12-07T09:30:00.000Z";
+  const localCasablanca = toCenterDateTimeLocal(casablancaIso, "Africa/Casablanca");
+  assert.equal(localCasablanca, "2026-12-07T10:30");
+  assert.equal(fromCenterDateTimeLocal(localCasablanca, "Africa/Casablanca"), casablancaIso);
+
+  // DST-aware zone (America/New_York: EST UTC-5 in Jan, EDT UTC-4 in Jul)
+  assert.equal(toCenterDateTimeLocal("2026-01-15T15:00:00.000Z", "America/New_York"), "2026-01-15T10:00");
+  assert.equal(fromCenterDateTimeLocal("2026-01-15T10:00", "America/New_York"), "2026-01-15T15:00:00.000Z");
+  assert.equal(toCenterDateTimeLocal("2026-07-15T14:00:00.000Z", "America/New_York"), "2026-07-15T10:00");
+  assert.equal(fromCenterDateTimeLocal("2026-07-15T10:00", "America/New_York"), "2026-07-15T14:00:00.000Z");
+
+  // Nonexistent DST spring-forward local time in America/New_York (2026-03-08 02:30 skipped)
+  assert.equal(fromCenterDateTimeLocal("2026-03-08T02:30", "America/New_York"), null);
+
+  // Invalid calendar date
+  assert.equal(fromCenterDateTimeLocal("2026-02-30T10:00", "Africa/Casablanca"), null);
+  assert.equal(formatCenterDateTime(null, "Africa/Casablanca"), "Not set");
 });

@@ -426,4 +426,36 @@ class TrainingAssignmentManagementTest extends TestCase
             ->assertUnprocessable()
             ->assertJsonValidationErrors('enrollment_mode');
     }
+
+    public function test_assignments_index_exposes_center_timezone_and_cohort_dates_persist_in_utc(): void
+    {
+        $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
+        $admin = $this->member($center, 'center_admin');
+        $course = Course::factory()->forCenter($center)->published()->create([
+            'study_format' => 'online',
+            'enrollment_mode' => 'cohort_based',
+            'pricing_mode' => Course::PRICING_FREE,
+        ]);
+        $cohort = Cohort::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'name' => 'Timezone Group',
+            'capacity' => 10,
+            'status' => Cohort::STATUS_OPEN,
+        ]);
+
+        $token = auth('api')->login($admin);
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->patchJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}", [
+                'starts_at' => '2026-12-10T09:30:00.000Z',
+                'ends_at' => '2026-12-20T17:00:00.000Z',
+            ])
+            ->assertOk();
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("/api/centers/{$center->slug}/admin/training-assignments")
+            ->assertOk()
+            ->assertJsonPath('center.timezone', 'Africa/Casablanca')
+            ->assertJsonPath('courses.0.cohorts.0.starts_at', '2026-12-10T09:30:00+00:00');
+    }
 }

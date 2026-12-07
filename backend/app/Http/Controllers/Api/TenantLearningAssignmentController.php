@@ -64,7 +64,15 @@ class TenantLearningAssignmentController extends Controller
                 ])->values(),
             ])->values();
 
-        return response()->json(['courses' => $courses]);
+        return response()->json([
+            'center' => [
+                'id' => $center->id,
+                'name' => $center->name,
+                'slug' => $center->slug,
+                'timezone' => $center->timezone ?: 'Africa/Casablanca',
+            ],
+            'courses' => $courses,
+        ]);
     }
 
     public function enrollStudent(Request $request, string $center, int $cohort): JsonResponse
