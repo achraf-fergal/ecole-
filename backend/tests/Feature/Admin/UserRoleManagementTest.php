@@ -214,4 +214,100 @@ class UserRoleManagementTest extends TestCase
         $response->assertStatus(422);
         $response->assertJsonValidationErrors(['roles']);
     }
+
+    public function test_malformed_digit_prefixed_slug_does_not_resolve_center_by_id(): void
+    {
+        [$center, $admin] = $this->createCenterWithAdmin('center-strict-slug');
+        $token = auth('api')->login($admin);
+
+        $malformedSlug = "{$center->id}-other-center";
+
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("/api/centers/{$malformedSlug}/admin/users");
+
+        $response->assertNotFound();
+    }
+
+    public function test_numeric_slug_still_resolves_by_exact_slug(): void
+    {
+        [$center, $admin] = $this->createCenterWithAdmin('123');
+        $token = auth('api')->login($admin);
+
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson('/api/centers/123/admin/users');
+
+        $response->assertOk();
+    }
+
+    public function test_adding_role_via_store_preserves_existing_roles_and_is_idempotent(): void
+    {
+        [$center, $admin] = $this->createCenterWithAdmin('center-preserve-roles');
+        $token = auth('api')->login($admin);
+
+        $member = User::factory()->create([
+            'email' => 'multi.role@example.com',
+            'email_verified_at' => now(),
+        ]);
+
+        $membership = CenterUser::create([
+            'center_id' => $center->id,
+            'user_id' => $member->id,
+            'status' => 'active',
+        ]);
+
+        $teacherRole = Role::where('key', 'teacher')->firstOrFail();
+        $studentRole = Role::where('key', 'student')->firstOrFail();
+        $membership->roles()->attach([$teacherRole->id, $studentRole->id]);
+
+        // Add center_admin via store; teacher and student must be preserved.
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("/api/centers/{$center->slug}/admin/users", [
+                'email' => $member->email,
+                'roles' => ['center_admin'],
+            ]);
+
+        $response->assertCreated();
+        $roles = collect($response->json('user.roles'))->pluck('key')->sort()->values()->all();
+        $this->assertSame(['center_admin', 'student', 'teacher'], $roles);
+
+        // Repeat addition with overlapping roles must remain idempotent.
+        $repeatResponse = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("/api/centers/{$center->slug}/admin/users", [
+                'email' => $member->email,
+                'roles' => ['teacher', 'center_admin'],
+            ]);
+
+        $repeatResponse->assertCreated();
+        $repeatRoles = collect($repeatResponse->json('user.roles'))->pluck('key')->sort()->values()->all();
+        $this->assertSame(['center_admin', 'student', 'teacher'], $repeatRoles);
+        $this->assertCount(3, $membership->fresh()->roles);
+
+        // updateRoles remains an explicit full role-set replacement.
+        $replaceResponse = $this->withHeader('Authorization', "Bearer {$token}")
+            ->putJson("/api/centers/{$center->slug}/admin/users/{$member->id}/roles", [
+                'roles' => ['student'],
+            ]);
+
+        $replaceResponse->assertOk();
+        $replacedRoles = collect($replaceResponse->json('user.roles'))->pluck('key')->values()->all();
+        $this->assertSame(['student'], $replacedRoles);
+    }
+
+    public function test_store_does_not_mark_newly_created_user_email_as_verified(): void
+    {
+        [$center, $admin] = $this->createCenterWithAdmin('center-unverified-member');
+        $token = auth('api')->login($admin);
+
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("/api/centers/{$center->slug}/admin/users", [
+                'email' => 'unverified.member@example.com',
+                'name' => 'Unverified Member',
+                'roles' => ['teacher'],
+            ]);
+
+        $response->assertCreated();
+
+        $created = User::where('email', 'unverified.member@example.com')->firstOrFail();
+        $this->assertNull($created->email_verified_at);
+    }
 }

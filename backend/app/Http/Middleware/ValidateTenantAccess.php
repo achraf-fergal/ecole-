@@ -29,9 +29,7 @@ class ValidateTenantAccess
         if ($centerParam instanceof Center) {
             $center = $centerParam;
         } elseif (is_string($centerParam) || is_numeric($centerParam)) {
-            $center = Center::where('slug', (string) $centerParam)
-                ->orWhere('id', (int) $centerParam)
-                ->first();
+            $center = Center::where('slug', (string) $centerParam)->first();
         } else {
             $headerSlug = $request->header('X-Center-Slug');
             $center = $headerSlug ? Center::where('slug', $headerSlug)->first() : null;

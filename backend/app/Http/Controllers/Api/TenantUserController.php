@@ -28,9 +28,7 @@ class TenantUserController extends Controller
             return $current;
         }
 
-        return Center::where('slug', (string) $center)
-            ->orWhere('id', (int) $center)
-            ->firstOrFail();
+        return Center::where('slug', (string) $center)->firstOrFail();
     }
 
     /**
@@ -130,7 +128,6 @@ class TenantUserController extends Controller
                 'email' => $normalizedEmail,
                 'password' => null,
                 'status' => User::STATUS_ACTIVE,
-                'email_verified_at' => now(),
                 'token_version' => 1,
             ]);
         }
@@ -146,7 +143,7 @@ class TenantUserController extends Controller
         );
 
         $roleIds = Role::whereIn('key', $validated['roles'])->pluck('id')->all();
-        $centerUser->roles()->sync($roleIds);
+        $centerUser->roles()->syncWithoutDetaching($roleIds);
 
         $centerUser->load('roles');
 
