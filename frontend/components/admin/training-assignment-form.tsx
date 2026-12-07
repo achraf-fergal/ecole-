@@ -27,11 +27,24 @@ export default function TrainingAssignmentForm({ centerSlug }: { centerSlug: str
       <tbody className="divide-y divide-slate-100">{data.courses.map((course) => <tr key={course.id}>
         <td className="px-5 py-4 font-bold text-slate-900">{course.title}</td>
         <td className="px-4 py-4 capitalize text-slate-600">{course.study_format.replaceAll("_", " ")}</td>
-        <td className="px-4 py-4 text-slate-600">{course.enrollment_mode === "individual" ? "Individual" : "Scheduled groups"}</td>
+        <td className="px-4 py-4">
+          <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-bold ${course.enrollment_mode === "individual" ? "border-sky-200 bg-sky-50 text-sky-800" : "border-teal-200 bg-teal-50 text-teal-800"}`}>
+            {course.enrollment_mode === "individual" ? "Individual" : "Cohort-based"}
+          </span>
+        </td>
         <td className="px-4 py-4 text-slate-600">{course.active_student_count}</td>
-        <td className="px-4 py-4 text-slate-600">{course.enrollment_mode === "cohort_based" ? course.cohorts.filter((cohort) => ["open", "in_progress"].includes(cohort.status)).length : "—"}</td>
+        <td className="px-4 py-4 text-slate-600">
+          {course.enrollment_mode === "cohort_based"
+            ? `${course.cohorts.filter((cohort) => ["open", "in_progress"].includes(cohort.status)).length} open / ${course.cohorts.length} total`
+            : "Not required"}
+        </td>
         <td className="px-5 py-4 text-slate-600">{course.teachers.map((teacher) => teacher.name).join(", ") || "—"}</td>
-        <td className="px-4 py-4"><Link href={`/admin/training-assignments/${encodeURIComponent(course.slug)}?center=${encodeURIComponent(centerSlug)}`} className="rounded-lg bg-[#092443] px-3 py-2 text-xs font-bold text-white">Manage</Link></td>
+        <td className="px-4 py-4">
+          <div className="flex flex-wrap gap-2">
+            <Link href={`/admin/training-assignments/${encodeURIComponent(course.slug)}?center=${encodeURIComponent(centerSlug)}`} className="rounded-lg bg-[#092443] px-3 py-2 text-xs font-bold text-white hover:bg-[#123b64]">Manage</Link>
+            <Link href={`/admin/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(course.slug)}`} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Course</Link>
+          </div>
+        </td>
       </tr>)}</tbody></table></div>
   </div>;
 }

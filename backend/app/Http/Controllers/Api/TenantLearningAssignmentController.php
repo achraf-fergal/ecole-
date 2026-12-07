@@ -88,7 +88,10 @@ class TenantLearningAssignmentController extends Controller
         $enrollment = $result['enrollment'];
 
         return response()->json([
-            'message' => 'Student linked to the training group successfully.',
+            'message' => $result['already_enrolled']
+                ? 'Student is already actively enrolled in this class group.'
+                : 'Student linked to the training group successfully.',
+            'already_enrolled' => $result['already_enrolled'],
             'enrollment' => ['id' => $enrollment->id, 'status' => $enrollment->status],
         ], 201);
     }
@@ -126,7 +129,13 @@ class TenantLearningAssignmentController extends Controller
         );
         $enrollment = $result['enrollment'];
 
-        return response()->json(['message' => 'Student enrolled successfully.', 'enrollment' => ['id' => $enrollment->id, 'status' => $enrollment->status]], 201);
+        return response()->json([
+            'message' => $result['already_enrolled']
+                ? 'Student is already actively enrolled in this course.'
+                : 'Student enrolled successfully.',
+            'already_enrolled' => $result['already_enrolled'],
+            'enrollment' => ['id' => $enrollment->id, 'status' => $enrollment->status],
+        ], 201);
     }
 
     public function assignCourseTeacher(Request $request, string $center, string $course): JsonResponse

@@ -273,4 +273,157 @@ class TrainingAssignmentManagementTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors('financial_confirmation');
         $this->assertDatabaseCount('enrollments', 0);
     }
+
+    public function test_inactive_or_cancelled_cohort_enrollment_is_rejected(): void
+    {
+        $center = Center::factory()->create();
+        $admin = $this->member($center, 'center_admin');
+        $student = $this->member($center, 'student');
+        $course = Course::factory()->forCenter($center)->published()->create([
+            'study_format' => 'online',
+            'enrollment_mode' => 'cohort_based',
+            'pricing_mode' => Course::PRICING_FREE,
+        ]);
+
+        foreach ([Cohort::STATUS_DRAFT, Cohort::STATUS_CANCELLED, Cohort::STATUS_COMPLETED] as $status) {
+            $cohort = Cohort::query()->create([
+                'center_id' => $center->id,
+                'course_id' => $course->id,
+                'name' => "Group {$status}",
+                'capacity' => 10,
+                'status' => $status,
+            ]);
+
+            $this->withHeader('Authorization', 'Bearer ' . auth('api')->login($admin))
+                ->postJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/enrollments", [
+                    'user_id' => $student->id,
+                    'cohort_id' => $cohort->id,
+                ])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('cohort_id');
+        }
+
+        $this->assertDatabaseCount('enrollments', 0);
+    }
+
+    public function test_student_transfer_between_cohorts_preserves_historical_enrollment_and_authorizations(): void
+    {
+        $center = Center::factory()->create();
+        $admin = $this->member($center, 'center_admin');
+        $student = $this->member($center, 'student');
+        $course = Course::factory()->forCenter($center)->published()->create([
+            'study_format' => 'online',
+            'enrollment_mode' => 'cohort_based',
+            'pricing_mode' => Course::PRICING_FIXED,
+        ]);
+        $cohortA = Cohort::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'name' => 'Morning Group',
+            'capacity' => 5,
+            'status' => Cohort::STATUS_OPEN,
+        ]);
+        $cohortB = Cohort::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'name' => 'Evening Group',
+            'capacity' => 5,
+            'status' => Cohort::STATUS_OPEN,
+        ]);
+
+        $token = auth('api')->login($admin);
+        $created = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/enrollments", [
+                'user_id' => $student->id,
+                'cohort_id' => $cohortA->id,
+                'financial_confirmed' => true,
+                'financial_authorization_note' => 'Receipt TR-100',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('already_enrolled', false);
+
+        $firstEnrollmentId = $created->json('enrollment.id');
+
+        // Re-submitting same cohort is idempotent and reports already_enrolled: true
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/enrollments", [
+                'user_id' => $student->id,
+                'cohort_id' => $cohortA->id,
+                'financial_confirmed' => true,
+                'financial_authorization_note' => 'Receipt TR-100',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('already_enrolled', true);
+
+        // Transfer to Cohort B
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->patchJson("/api/centers/{$center->slug}/admin/enrollments/{$firstEnrollmentId}", [
+                'status' => Enrollment::STATUS_ACTIVE,
+                'cohort_id' => $cohortB->id,
+            ])
+            ->assertOk();
+
+        $this->assertDatabaseHas('enrollments', [
+            'id' => $firstEnrollmentId,
+            'cohort_id' => $cohortA->id,
+            'status' => Enrollment::STATUS_CANCELLED,
+        ]);
+        $oldEnrollment = Enrollment::query()->findOrFail($firstEnrollmentId);
+        $this->assertNotNull($oldEnrollment->end_at);
+
+        $this->assertDatabaseHas('enrollments', [
+            'course_id' => $course->id,
+            'cohort_id' => $cohortB->id,
+            'status' => Enrollment::STATUS_ACTIVE,
+            'financial_authorization_note' => 'Receipt TR-100',
+        ]);
+    }
+
+    public function test_enrollment_mode_cannot_change_when_enrollment_history_exists(): void
+    {
+        $center = Center::factory()->create();
+        $admin = $this->member($center, 'center_admin');
+        $student = $this->member($center, 'student');
+        $course = Course::factory()->forCenter($center)->published()->create([
+            'study_format' => 'online',
+            'enrollment_mode' => 'individual',
+            'pricing_mode' => Course::PRICING_FREE,
+        ]);
+
+        $token = auth('api')->login($admin);
+
+        // Allowed before any enrollments exist
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->patchJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/settings", [
+                'enrollment_mode' => 'cohort_based',
+            ])
+            ->assertOk();
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->patchJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/settings", [
+                'enrollment_mode' => 'individual',
+            ])
+            ->assertOk();
+
+        // Enroll a student, then cancel enrollment so historical record remains
+        $enrolled = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/enrollments", [
+                'user_id' => $student->id,
+            ])
+            ->assertCreated();
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->patchJson("/api/centers/{$center->slug}/admin/enrollments/{$enrolled->json('enrollment.id')}", [
+                'status' => Enrollment::STATUS_CANCELLED,
+            ])
+            ->assertOk();
+
+        // Changing enrollment_mode is now blocked because enrollment history exists
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->patchJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/settings", [
+                'enrollment_mode' => 'cohort_based',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('enrollment_mode');
+    }
 }

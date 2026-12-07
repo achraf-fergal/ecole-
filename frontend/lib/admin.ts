@@ -194,7 +194,7 @@ export async function apiGetCourseEnrollments(centerSlug: string, courseSlug: st
   return (data?.data ?? []) as CourseEnrollmentRow[];
 }
 
-export async function apiAddCourseEnrollment(centerSlug: string, courseSlug: string, userId: number, cohortId?: number, financialAuthorization?: { confirmed: boolean; note: string }): Promise<{ message: string }> {
+export async function apiAddCourseEnrollment(centerSlug: string, courseSlug: string, userId: number, cohortId?: number, financialAuthorization?: { confirmed: boolean; note: string }): Promise<{ message: string; already_enrolled?: boolean; enrollment?: { id: number; status: string } }> {
   const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/enrollments`, {
     method: "POST", body: JSON.stringify({ user_id: userId, ...(cohortId ? { cohort_id: cohortId } : {}), ...(financialAuthorization ? { financial_confirmed: financialAuthorization.confirmed, financial_authorization_note: financialAuthorization.note } : {}) }),
   });
