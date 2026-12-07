@@ -85,11 +85,23 @@ test("center timezone datetime-local conversion handles round-trips, null, inval
   assert.equal(toCenterDateTimeLocal(null, "Africa/Casablanca"), "");
   assert.equal(fromCenterDateTimeLocal("", "Africa/Casablanca"), null);
 
-  // Africa/Casablanca round-trip (UTC+1 in December and July 2026)
+  // Morocco's 2026 legal-time change: UTC+1 from March 22 to September 20, then permanent GMT (UTC+0).
   const casablancaIso = "2026-12-07T09:30:00.000Z";
   const localCasablanca = toCenterDateTimeLocal(casablancaIso, "Africa/Casablanca");
-  assert.equal(localCasablanca, "2026-12-07T10:30");
+  assert.equal(localCasablanca, "2026-12-07T09:30");
   assert.equal(fromCenterDateTimeLocal(localCasablanca, "Africa/Casablanca"), casablancaIso);
+
+  // Before the September 20, 2026 legal-time change, Morocco was UTC+1.
+  const summerCasablancaIso = "2026-07-15T09:30:00.000Z";
+  const summerLocalCasablanca = toCenterDateTimeLocal(summerCasablancaIso, "Africa/Casablanca");
+  assert.equal(summerLocalCasablanca, "2026-07-15T10:30");
+  assert.equal(fromCenterDateTimeLocal(summerLocalCasablanca, "Africa/Casablanca"), summerCasablancaIso);
+
+  // After the September 20, 2026 legal-time change, Morocco remains on GMT (UTC+0).
+  const winterCasablancaIso = "2026-12-07T09:30:00.000Z";
+  const winterLocalCasablanca = toCenterDateTimeLocal(winterCasablancaIso, "Africa/Casablanca");
+  assert.equal(winterLocalCasablanca, "2026-12-07T09:30");
+  assert.equal(fromCenterDateTimeLocal(winterLocalCasablanca, "Africa/Casablanca"), winterCasablancaIso);
 
   // DST-aware zone (America/New_York: EST UTC-5 in Jan, EDT UTC-4 in Jul)
   assert.equal(toCenterDateTimeLocal("2026-01-15T15:00:00.000Z", "America/New_York"), "2026-01-15T10:00");
