@@ -203,3 +203,153 @@ export function formatCenterDateTime(value, timeZone = DEFAULT_CENTER_TIME_ZONE)
     timeStyle: "short",
   }).format(date);
 }
+
+const STUDENT_STATUS_META = {
+  active: {
+    label: "Active",
+    badgeClass: "border-emerald-200 bg-emerald-50 text-emerald-800",
+  },
+  suspended: {
+    label: "Suspended",
+    badgeClass: "border-rose-200 bg-rose-50 text-rose-800",
+  },
+  archived: {
+    label: "Archived",
+    badgeClass: "border-slate-200 bg-slate-100 text-slate-600",
+  },
+};
+
+export function getStudentStatusMeta(status) {
+  return (
+    STUDENT_STATUS_META[status] ?? {
+      label: String(status || "Unknown"),
+      badgeClass: "border-slate-200 bg-slate-100 text-slate-700",
+    }
+  );
+}
+
+const ENROLLMENT_STATUS_META = {
+  active: {
+    label: "Active",
+    badgeClass: "border-emerald-200 bg-emerald-50 text-emerald-800",
+  },
+  suspended: {
+    label: "Suspended",
+    badgeClass: "border-amber-200 bg-amber-50 text-amber-800",
+  },
+  completed: {
+    label: "Completed",
+    badgeClass: "border-sky-200 bg-sky-50 text-sky-800",
+  },
+  cancelled: {
+    label: "Cancelled",
+    badgeClass: "border-rose-200 bg-rose-50 text-rose-800",
+  },
+};
+
+export function getEnrollmentStatusMeta(status) {
+  return (
+    ENROLLMENT_STATUS_META[status] ?? {
+      label: String(status || "Unknown"),
+      badgeClass: "border-slate-200 bg-slate-100 text-slate-700",
+    }
+  );
+}
+
+export function summarizeStudentRecord(student) {
+  const enrollments = Array.isArray(student?.enrollments) ? student.enrollments : [];
+  const requestedCourses = Array.isArray(student?.requested_courses)
+    ? student.requested_courses
+    : [];
+
+  const activeEnrollmentsCount = enrollments.filter((e) => e.status === "active").length;
+  const activeLearningCount = enrollments.filter((e) => Boolean(e.learning_access_active)).length;
+  const pendingHandoffsCount = requestedCourses.filter(
+    (req) =>
+      req.handoff_state === "pending_financial_confirmation" ||
+      req.handoff_state === "ready_to_enroll"
+  ).length;
+
+  return {
+    totalEnrollmentsCount: enrollments.length,
+    activeEnrollmentsCount,
+    activeLearningCount,
+    requestedCoursesCount: requestedCourses.length,
+    pendingHandoffsCount,
+  };
+}
+
+export function buildStudentHistoryEvents(student) {
+  if (!student) return [];
+  const events = [];
+
+  if (student.created_at) {
+    events.push({
+      id: `profile-${student.id}`,
+      type: "profile_created",
+      title: "Student profile created",
+      detail: `Student ID ${student.student_code || student.id} registered in center directory.`,
+      timestamp: student.created_at,
+    });
+  }
+
+  const requestedCourses = Array.isArray(student.requested_courses)
+    ? student.requested_courses
+    : [];
+  for (const req of requestedCourses) {
+    if (req.converted_at) {
+      events.push({
+        id: `lead-${req.lead_id}`,
+        type: "lead_converted",
+        title: "Admissions lead converted",
+        detail: req.course
+          ? `Converted from lead #${req.lead_id} for ${req.course.title}.`
+          : `Converted from general inquiry lead #${req.lead_id}.`,
+        timestamp: req.converted_at,
+        leadId: req.lead_id,
+      });
+    }
+  }
+
+  const enrollments = Array.isArray(student.enrollments) ? student.enrollments : [];
+  for (const enr of enrollments) {
+    const courseTitle = enr.course?.title ?? "Course";
+    const cohortSuffix = enr.cohort ? ` · Group: ${enr.cohort.name}` : "";
+
+    if (enr.start_at) {
+      events.push({
+        id: `enroll-start-${enr.id}`,
+        type: "enrollment_started",
+        title: `Enrolled in ${courseTitle}`,
+        detail: `Status: ${enr.status}${cohortSuffix}`,
+        timestamp: enr.start_at,
+      });
+    }
+
+    if (enr.financial_confirmed_at) {
+      events.push({
+        id: `enroll-fin-${enr.id}`,
+        type: "financial_confirmed",
+        title: `Financial authorization recorded for ${courseTitle}`,
+        detail: enr.financial_authorization_note || "Financial clearance confirmed by center admin.",
+        timestamp: enr.financial_confirmed_at,
+      });
+    }
+
+    if (enr.end_at) {
+      events.push({
+        id: `enroll-end-${enr.id}`,
+        type: "enrollment_ended",
+        title: `Enrollment ended for ${courseTitle}`,
+        detail: `Recorded end date${cohortSuffix}`,
+        timestamp: enr.end_at,
+      });
+    }
+  }
+
+  return events.sort((a, b) => {
+    const ta = new Date(a.timestamp).getTime();
+    const tb = new Date(b.timestamp).getTime();
+    return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
+  });
+}

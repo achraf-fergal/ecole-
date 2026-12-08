@@ -2,15 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  buildStudentHistoryEvents,
   formatCenterDateTime,
   fromCenterDateTimeLocal,
   getCohortAvailabilityState,
   getCohortRemainingSeats,
+  getEnrollmentStatusMeta,
   getHandoffStateMeta,
   getPricingModeLabel,
+  getStudentStatusMeta,
   isCohortSelectable,
   requiresFinancialAuthorization,
   resolveCenterTimeZone,
+  summarizeStudentRecord,
   toCenterDateTimeLocal,
 } from "../components/admin/students/students-helpers.mjs";
 
@@ -103,4 +107,62 @@ test("center timezone datetime-local conversion handles round-trips, null, inval
   // Invalid calendar date
   assert.equal(fromCenterDateTimeLocal("2026-02-30T10:00", "Africa/Casablanca"), null);
   assert.equal(formatCenterDateTime(null, "Africa/Casablanca"), "Not set");
+});
+
+test("getStudentStatusMeta and getEnrollmentStatusMeta map statuses cleanly", () => {
+  assert.equal(getStudentStatusMeta("active").label, "Active");
+  assert.equal(getStudentStatusMeta("suspended").label, "Suspended");
+  assert.equal(getStudentStatusMeta("archived").label, "Archived");
+  assert.equal(getEnrollmentStatusMeta("active").label, "Active");
+  assert.equal(getEnrollmentStatusMeta("completed").label, "Completed");
+  assert.equal(getEnrollmentStatusMeta("cancelled").label, "Cancelled");
+});
+
+test("summarizeStudentRecord and buildStudentHistoryEvents derive real profile metrics and timeline", () => {
+  const sampleStudent = {
+    id: 12,
+    student_code: "STU-2026-012",
+    created_at: "2026-12-01T10:00:00.000Z",
+    requested_courses: [
+      {
+        lead_id: 44,
+        converted_at: "2026-12-02T12:00:00.000Z",
+        handoff_state: "pending_financial_confirmation",
+        course: { title: "IELTS Prep" },
+      },
+      {
+        lead_id: 45,
+        converted_at: "2026-12-01T11:00:00.000Z",
+        handoff_state: "active_enrollment",
+        course: { title: "French A1" },
+      },
+    ],
+    enrollments: [
+      {
+        id: 7,
+        status: "active",
+        learning_access_active: true,
+        start_at: "2026-12-03T09:00:00.000Z",
+        end_at: null,
+        financial_confirmed_at: "2026-12-03T08:55:00.000Z",
+        financial_authorization_note: "Receipt #991",
+        course: { title: "French A1" },
+        cohort: { name: "Morning Group" },
+      },
+    ],
+  };
+
+  const summary = summarizeStudentRecord(sampleStudent);
+  assert.equal(summary.totalEnrollmentsCount, 1);
+  assert.equal(summary.activeEnrollmentsCount, 1);
+  assert.equal(summary.activeLearningCount, 1);
+  assert.equal(summary.requestedCoursesCount, 2);
+  assert.equal(summary.pendingHandoffsCount, 1);
+
+  const events = buildStudentHistoryEvents(sampleStudent);
+  assert.equal(events.length, 5);
+  assert.equal(events[0].type, "enrollment_started");
+  assert.equal(events[1].type, "financial_confirmed");
+  assert.equal(events[2].type, "lead_converted");
+  assert.equal(events[4].type, "profile_created");
 });

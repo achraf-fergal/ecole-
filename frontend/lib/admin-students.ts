@@ -93,6 +93,11 @@ export interface CenterAdminStudentsResponse {
   course_options: CenterAdminCourseOption[];
 }
 
+export interface CenterAdminStudentDetailResponse {
+  student: CenterAdminStudentRecord;
+  course_options: CenterAdminCourseOption[];
+}
+
 async function parseErrorMessage(response: Response, fallback: string): Promise<string> {
   const payload = (await response.json().catch(() => null)) as {
     message?: string;
@@ -118,6 +123,19 @@ export async function apiGetCenterAdminStudents(
     throw new Error(await parseErrorMessage(response, "Failed to load center students."));
   }
   return (await response.json()) as CenterAdminStudentsResponse;
+}
+
+export async function apiGetCenterAdminStudent(
+  centerSlug: string,
+  studentProfileId: number | string
+): Promise<CenterAdminStudentDetailResponse> {
+  const response = await authFetch(
+    `/api/centers/${encodeURIComponent(centerSlug)}/admin/students/${encodeURIComponent(String(studentProfileId))}`
+  );
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, "Failed to load student profile."));
+  }
+  return (await response.json()) as CenterAdminStudentDetailResponse;
 }
 
 export async function apiEnrollCenterAdminStudent(

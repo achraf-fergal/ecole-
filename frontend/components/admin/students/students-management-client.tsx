@@ -2,34 +2,31 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
 import { hasCenterRole } from "@/components/dashboard/dashboard-navigation.mjs";
 import {
-  apiEnrollCenterAdminStudent,
   apiGetCenterAdminStudents,
-  type CenterAdminCourseOption,
   type CenterAdminStudentRecord,
   type CenterAdminStudentsResponse,
 } from "@/lib/admin-students";
 import { apiGetMe, type AuthUser } from "@/lib/auth";
+import StudentEnrollmentModal from "./student-enrollment-modal";
 import {
-  getCohortRemainingSeats,
-  getHandoffStateMeta,
-  getPricingModeLabel,
-  isCohortSelectable,
-  requiresFinancialAuthorization,
+  formatCenterDateTime,
+  getStudentStatusMeta,
+  summarizeStudentRecord,
 } from "./students-helpers.mjs";
 
 const PAGE_SIZE = 15;
 
-function formatDate(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString(undefined, { dateStyle: "medium" });
-}
+const STATUS_OPTIONS = [
+  { value: "", label: "All statuses" },
+  { value: "active", label: "Active" },
+  { value: "suspended", label: "Suspended" },
+  { value: "archived", label: "Archived" },
+] as const;
 
 export default function StudentsManagementClient({ centerSlug }: { centerSlug: string }) {
   const router = useRouter();
@@ -52,21 +49,15 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
   const [error, setError] = useState("");
   const requestSeq = useRef(0);
 
-  // Enrollment panel state
-  const [selectedStudent, setSelectedStudent] = useState<CenterAdminStudentRecord | null>(null);
-  const [selectedCourseId, setSelectedCourseId] = useState<string>("");
-  const [selectedCohortId, setSelectedCohortId] = useState<string>("");
-  const [financialConfirmed, setFinancialConfirmed] = useState(false);
-  const [financialNote, setFinancialNote] = useState("");
-  const [enrolling, setEnrolling] = useState(false);
-  const [enrollError, setEnrollError] = useState("");
-  const [enrollSuccess, setEnrollSuccess] = useState("");
+  // Separate enrollment modal state (opened only on explicit action or Admissions deep link)
+  const [enrollStudent, setEnrollStudent] = useState<CenterAdminStudentRecord | null>(null);
+  const [preferredCourseId, setPreferredCourseId] = useState<number | null>(null);
   const appliedPreselect = useRef(false);
-  const selectedStudentIdRef = useRef<number | null>(null);
+  const enrollStudentIdRef = useRef<number | null>(null);
 
   useEffect(() => {
-    selectedStudentIdRef.current = selectedStudent?.id ?? null;
-  }, [selectedStudent?.id]);
+    enrollStudentIdRef.current = enrollStudent?.id ?? null;
+  }, [enrollStudent?.id]);
 
   useEffect(() => {
     let active = true;
@@ -89,19 +80,13 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
     user && hasCenterRole(user.centers.find((center) => center.slug === centerSlug), "center_admin")
   );
 
-  const openEnrollPanel = useCallback((student: CenterAdminStudentRecord, preferredCourseId?: number | null) => {
-    setSelectedStudent(student);
-    const defaultCourseId =
-      preferredCourseId ??
-      student.requested_courses.find((item) => item.course)?.course?.id ??
-      null;
-    setSelectedCourseId(defaultCourseId ? String(defaultCourseId) : "");
-    setSelectedCohortId("");
-    setFinancialConfirmed(false);
-    setFinancialNote("");
-    setEnrollError("");
-    setEnrollSuccess("");
-  }, []);
+  const openEnrollModal = useCallback(
+    (student: CenterAdminStudentRecord, courseId: number | null = null) => {
+      setEnrollStudent(student);
+      setPreferredCourseId(courseId);
+    },
+    []
+  );
 
   const loadStudents = useCallback(async () => {
     const reqId = ++requestSeq.current;
@@ -121,11 +106,11 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
         const match = response.students.data.find((s) => String(s.id) === preselectedStudentId);
         if (match) {
           appliedPreselect.current = true;
-          openEnrollPanel(match, preselectedCourseId ? Number(preselectedCourseId) : null);
+          openEnrollModal(match, preselectedCourseId ? Number(preselectedCourseId) : null);
         }
-      } else if (selectedStudentIdRef.current !== null) {
-        const updated = response.students.data.find((s) => s.id === selectedStudentIdRef.current);
-        if (updated) setSelectedStudent(updated);
+      } else if (enrollStudentIdRef.current !== null) {
+        const updated = response.students.data.find((s) => s.id === enrollStudentIdRef.current);
+        if (updated) setEnrollStudent(updated);
       }
     } catch (reason: unknown) {
       if (reqId === requestSeq.current) {
@@ -135,7 +120,7 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
     } finally {
       if (reqId === requestSeq.current) setIsLoading(false);
     }
-  }, [centerSlug, openEnrollPanel, page, preselectedCourseId, preselectedStudentId, search, statusFilter]);
+  }, [centerSlug, openEnrollModal, page, preselectedCourseId, preselectedStudentId, search, statusFilter]);
 
   useEffect(() => {
     if (!authResolved || !user || !canManage) return;
@@ -148,46 +133,17 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
     };
   }, [authResolved, canManage, loadStudents, user]);
 
-  const courseOptions = useMemo(() => data?.course_options ?? [], [data]);
-  const selectedCourse: CenterAdminCourseOption | null = useMemo(
-    () => courseOptions.find((c) => String(c.id) === selectedCourseId) ?? null,
-    [courseOptions, selectedCourseId]
-  );
-
-  async function handleEnrollSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!selectedStudent || !selectedCourse) return;
-    setEnrolling(true);
-    setEnrollError("");
-    setEnrollSuccess("");
-    try {
-      const matchingLead = selectedStudent.requested_courses.find(
-        (item) => item.course?.id === selectedCourse.id
-      );
-      const res = await apiEnrollCenterAdminStudent(centerSlug, selectedStudent.id, {
-        course_id: selectedCourse.id,
-        cohort_id: selectedCourse.enrollment_mode === "cohort_based" && selectedCohortId ? Number(selectedCohortId) : null,
-        financial_confirmed: financialConfirmed,
-        financial_authorization_note: financialNote.trim() || null,
-        lead_id: matchingLead?.lead_id ?? null,
-      });
-      setEnrollSuccess(
-        res.already_enrolled
-          ? "Student is already actively enrolled in this course."
-          : "Course enrollment activated."
-      );
-      await loadStudents();
-    } catch (reason: unknown) {
-      setEnrollError(reason instanceof Error ? reason.message : "Unable to activate enrollment.");
-    } finally {
-      setEnrolling(false);
-    }
+  function handleClearFilters() {
+    setSearchInput("");
+    setSearch("");
+    setStatusFilter("");
+    setPage(1);
   }
 
   if (!authResolved) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm font-semibold text-slate-500">
-        Loading students workspace…
+        Loading student directory…
       </div>
     );
   }
@@ -207,6 +163,8 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
 
   const students = data?.students.data ?? [];
   const totalPages = data?.students.last_page ?? 1;
+  const totalStudents = data?.students.total ?? 0;
+  const hasActiveFilters = Boolean(search || statusFilter);
 
   return (
     <DashboardLayout
@@ -218,19 +176,20 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
         <section className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
           <h1 className="text-xl font-black text-[#102b4c]">Students access restricted</h1>
           <p className="mt-2 text-sm text-slate-600">
-            Only active center administrators for this center can manage student enrollments.
+            Only active center administrators for this center can manage students.
           </p>
         </section>
       ) : (
         <div className="space-y-6">
+          {/* Header */}
           <header className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <p className="text-xs font-extrabold uppercase tracking-widest text-[#0e8988]">
+              <p className="text-xs font-extrabold tracking-widest text-[#0e8988] uppercase">
                 {data?.center.name ?? centerSlug}
               </p>
-              <h1 className="mt-1 text-2xl font-black text-[#102b4c]">Students & Course Enrollment</h1>
+              <h1 className="mt-1 text-2xl font-black text-[#102b4c]">Student Directory</h1>
               <p className="mt-1 text-sm text-slate-600">
-                Manage converted student identities, verify financial authorization, and activate course access.
+                Browse registered student profiles, inspect academic &amp; learning records, and activate course enrollments.
               </p>
             </div>
             <Link
@@ -241,7 +200,7 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
             </Link>
           </header>
 
-          {/* Search & Status Filter */}
+          {/* Search & Status Filters */}
           <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
             <form
               onSubmit={(event) => {
@@ -264,14 +223,28 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
                     placeholder="Search students…"
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-[#0e8988] focus:outline-none"
                   />
+                  {searchInput && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchInput("");
+                        setSearch("");
+                        setPage(1);
+                      }}
+                      className="shrink-0 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                    >
+                      Clear
+                    </button>
+                  )}
                   <button
                     type="submit"
-                    className="shrink-0 rounded-xl bg-[#092443] px-4 py-2 text-xs font-bold text-white"
+                    className="shrink-0 rounded-xl bg-[#092443] px-4 py-2 text-xs font-bold text-white hover:bg-[#123b64]"
                   >
                     Search
                   </button>
                 </div>
               </div>
+
               <div>
                 <label htmlFor="students-status" className="block text-[11px] font-bold text-slate-500">
                   Profile status
@@ -283,353 +256,295 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
                     setStatusFilter(event.target.value);
                     setPage(1);
                   }}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-[#0e8988] focus:outline-none"
                 >
-                  <option value="">All statuses</option>
-                  <option value="active">Active</option>
-                  <option value="suspended">Suspended</option>
-                  <option value="archived">Archived</option>
+                  {STATUS_OPTIONS.map((opt) => (
+                    <option key={opt.value || "all"} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
             </form>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Quick status filters">
+                {STATUS_OPTIONS.map((opt) => {
+                  const active = statusFilter === opt.value;
+                  return (
+                    <button
+                      key={opt.value || "all"}
+                      type="button"
+                      onClick={() => {
+                        setStatusFilter(opt.value);
+                        setPage(1);
+                      }}
+                      className={`rounded-full px-3 py-1 text-xs font-bold transition ${
+                        active
+                          ? "bg-[#092443] text-white"
+                          : "border border-slate-200 bg-slate-50 text-slate-600 hover:border-[#0e8988] hover:text-[#102b4c]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {!isLoading && !error && (
+                <p className="text-xs font-semibold text-slate-500">
+                  {totalStudents} {totalStudents === 1 ? "student" : "students"} found
+                </p>
+              )}
+            </div>
           </section>
 
           {error && (
-            <section role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
-              {error}
+            <section
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
+            >
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => void loadStudents()}
+                className="rounded-xl border border-rose-300 bg-white px-3.5 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-100"
+              >
+                Retry
+              </button>
             </section>
           )}
 
-          <div className="grid gap-6 lg:grid-cols-3">
-            {/* Students list */}
-            <div className={selectedStudent ? "lg:col-span-2" : "lg:col-span-3"}>
-              {isLoading ? (
-                <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-                  Loading center students…
-                </div>
-              ) : students.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
-                  <h2 className="text-base font-black text-[#102b4c]">No students found</h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Students appear here after accepting their Admissions invitation.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {students.map((student) => {
-                    const isSelected = selectedStudent?.id === student.id;
-                    return (
-                      <article
-                        key={student.id}
-                        className={`rounded-2xl border bg-white p-5 shadow-xs transition ${
-                          isSelected ? "border-[#0e8988] ring-2 ring-[#0e8988]/15" : "border-slate-200"
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <h2 className="text-base font-black text-[#102b4c]">
-                                {student.user?.name ?? "Student"}
-                              </h2>
-                              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+          {/* Directory Listing */}
+          {isLoading ? (
+            <div className="space-y-3" aria-label="Loading students">
+              {[1, 2, 3].map((item) => (
+                <div
+                  key={item}
+                  className="h-24 animate-pulse rounded-2xl border border-slate-200 bg-white p-5"
+                />
+              ))}
+            </div>
+          ) : students.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
+              <h2 className="text-base font-black text-[#102b4c]">
+                {hasActiveFilters ? "No matching students found" : "No students registered yet"}
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                {hasActiveFilters
+                  ? "Try adjusting your search query or status filter."
+                  : "Students appear here after accepting their Admissions invitation."}
+              </p>
+              <div className="mt-4 flex justify-center gap-3">
+                {hasActiveFilters ? (
+                  <button
+                    type="button"
+                    onClick={handleClearFilters}
+                    className="rounded-xl bg-[#092443] px-4 py-2 text-xs font-bold text-white hover:bg-[#123b64]"
+                  >
+                    Clear filters
+                  </button>
+                ) : (
+                  <Link
+                    href={`/admin/centers/${encodeURIComponent(centerSlug)}/admissions`}
+                    className="rounded-xl bg-[#092443] px-4 py-2 text-xs font-bold text-white hover:bg-[#123b64]"
+                  >
+                    Go to Admissions Inbox
+                  </Link>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Desktop Table */}
+              <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs md:block">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-extrabold tracking-wider text-slate-500 uppercase">
+                      <th className="px-5 py-3.5">Student</th>
+                      <th className="px-4 py-3.5">Status</th>
+                      <th className="px-4 py-3.5">Enrollments</th>
+                      <th className="px-4 py-3.5">Admissions Handoff</th>
+                      <th className="px-4 py-3.5">Joined</th>
+                      <th className="px-5 py-3.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {students.map((student) => {
+                      const statusMeta = getStudentStatusMeta(student.status);
+                      const summary = summarizeStudentRecord(student);
+                      const profileHref = `/admin/centers/${encodeURIComponent(centerSlug)}/students/${student.id}`;
+                      return (
+                        <tr key={student.id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-4">
+                            <Link
+                              href={profileHref}
+                              className="font-black text-[#102b4c] hover:text-[#0e8988] hover:underline"
+                            >
+                              {student.user?.name ?? "Student"}
+                            </Link>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">
                                 {student.student_code}
                               </span>
+                              <span>{student.user?.email ?? "—"}</span>
+                              {student.phone && <span>· {student.phone}</span>}
+                            </div>
+                          </td>
+                          <td className="px-4 py-4">
+                            <div className="flex flex-col items-start gap-1">
                               <span
-                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold capitalize ${
-                                  student.status === "active"
-                                    ? "bg-emerald-50 text-emerald-800"
-                                    : "bg-rose-50 text-rose-800"
-                                }`}
+                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusMeta.badgeClass}`}
                               >
-                                Profile: {student.status}
+                                {statusMeta.label}
                               </span>
-                              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold capitalize text-slate-600">
+                              <span className="text-[11px] capitalize text-slate-500">
                                 Membership: {student.membership?.status ?? "missing"}
                               </span>
                             </div>
-                            <p className="mt-1 text-xs text-slate-500">{student.user?.email ?? "—"}</p>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => openEnrollPanel(student)}
-                            className="rounded-xl bg-[#092443] px-4 py-2 text-xs font-bold text-white hover:bg-[#123b64]"
-                          >
-                            Enroll in course
-                          </button>
-                        </div>
-
-                        {/* Requested courses from converted Leads */}
-                        {student.requested_courses.length > 0 && (
-                          <div className="mt-4 border-t border-slate-100 pt-3">
-                            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                              Requested courses from Admissions
+                          </td>
+                          <td className="px-4 py-4 text-xs text-slate-700">
+                            <p className="font-bold text-[#102b4c]">
+                              {summary.activeEnrollmentsCount} active
                             </p>
-                            <div className="mt-2 flex flex-wrap gap-2">
-                              {student.requested_courses.map((req) => {
-                                const meta = getHandoffStateMeta(req.handoff_state);
-                                return (
-                                  <div
-                                    key={req.lead_id}
-                                    className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
-                                  >
-                                    <span className="font-bold text-slate-800">
-                                      {req.course ? req.course.title : "General inquiry"}
-                                    </span>
-                                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}>
-                                      {meta.label}
-                                    </span>
-                                    {req.course && req.handoff_state !== "active_enrollment" && (
-                                      <button
-                                        type="button"
-                                        onClick={() => openEnrollPanel(student, req.course?.id)}
-                                        className="font-bold text-[#0e8988] hover:underline"
-                                      >
-                                        Select →
-                                      </button>
-                                    )}
-                                  </div>
-                                );
-                              })}
+                            <p className="text-slate-500">{summary.totalEnrollmentsCount} total</p>
+                          </td>
+                          <td className="px-4 py-4 text-xs">
+                            {summary.pendingHandoffsCount > 0 ? (
+                              <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                                {summary.pendingHandoffsCount} pending
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Up to date</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-4 text-xs text-slate-500">
+                            {formatCenterDateTime(student.created_at)}
+                          </td>
+                          <td className="px-5 py-4 text-right">
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openEnrollModal(student)}
+                                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-[#102b4c] hover:border-[#0e8988]"
+                              >
+                                Enroll
+                              </button>
+                              <Link
+                                href={profileHref}
+                                className="rounded-xl bg-[#092443] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#123b64]"
+                              >
+                                View profile
+                              </Link>
                             </div>
-                          </div>
-                        )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
 
-                        {/* Current enrollments */}
-                        <div className="mt-4 border-t border-slate-100 pt-3">
-                          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                            Course enrollments ({student.enrollments.length})
+              {/* Mobile Cards */}
+              <div className="space-y-3 md:hidden">
+                {students.map((student) => {
+                  const statusMeta = getStudentStatusMeta(student.status);
+                  const summary = summarizeStudentRecord(student);
+                  const profileHref = `/admin/centers/${encodeURIComponent(centerSlug)}/students/${student.id}`;
+                  return (
+                    <article
+                      key={student.id}
+                      className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <Link
+                            href={profileHref}
+                            className="text-base font-black text-[#102b4c] hover:text-[#0e8988]"
+                          >
+                            {student.user?.name ?? "Student"}
+                          </Link>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            {student.student_code} · {student.user?.email ?? "—"}
                           </p>
-                          {student.enrollments.length === 0 ? (
-                            <p className="mt-1 text-xs text-slate-400">
-                              Not enrolled in any course yet. Identity creation alone does not grant learning access.
-                            </p>
-                          ) : (
-                            <ul className="mt-2 space-y-2">
-                              {student.enrollments.map((enr) => (
-                                <li
-                                  key={enr.id}
-                                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
-                                >
-                                  <div>
-                                    <span className="font-bold text-[#102b4c]">
-                                      {enr.course?.title ?? "Course"}
-                                    </span>
-                                    {enr.cohort && (
-                                      <span className="ml-2 text-slate-500">· Group: {enr.cohort.name}</span>
-                                    )}
-                                    <p className="mt-0.5 text-[11px] text-slate-500">
-                                      Enrolled {formatDate(enr.start_at)}
-                                      {enr.financial_authorization_note ? ` · ${enr.financial_authorization_note}` : ""}
-                                    </p>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold capitalize text-slate-700">
-                                      {enr.status}
-                                    </span>
-                                    <span
-                                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                        enr.learning_access_active
-                                          ? "bg-emerald-50 text-emerald-800"
-                                          : "bg-slate-200 text-slate-700"
-                                      }`}
-                                    >
-                                      {enr.learning_access_active ? "Learning access active" : "No learning access"}
-                                    </span>
-                                  </div>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
                         </div>
-                      </article>
-                    );
-                  })}
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusMeta.badgeClass}`}
+                        >
+                          {statusMeta.label}
+                        </span>
+                      </div>
 
-                  {totalPages > 1 && (
-                    <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
-                      <span>
-                        Page {data?.students.current_page ?? page} of {totalPages}
-                      </span>
-                      <div className="flex gap-2">
+                      <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-600">
+                        <span>
+                          <strong>{summary.activeEnrollmentsCount}</strong> active enrollments
+                        </span>
+                        {summary.pendingHandoffsCount > 0 && (
+                          <span className="font-bold text-amber-700">
+                            {summary.pendingHandoffsCount} pending handoff
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        <Link
+                          href={profileHref}
+                          className="flex-1 rounded-xl bg-[#092443] px-3 py-2 text-center text-xs font-bold text-white"
+                        >
+                          View profile
+                        </Link>
                         <button
                           type="button"
-                          disabled={page <= 1}
-                          onClick={() => setPage((p) => Math.max(1, p - 1))}
-                          className="rounded-lg border border-slate-200 px-3 py-1.5 font-bold disabled:opacity-40"
+                          onClick={() => openEnrollModal(student)}
+                          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-[#102b4c]"
                         >
-                          Previous
-                        </button>
-                        <button
-                          type="button"
-                          disabled={page >= totalPages}
-                          onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                          className="rounded-lg border border-slate-200 px-3 py-1.5 font-bold disabled:opacity-40"
-                        >
-                          Next
+                          Enroll
                         </button>
                       </div>
-                    </div>
-                  )}
+                    </article>
+                  );
+                })}
+              </div>
+
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
+                  <span>
+                    Page {data?.students.current_page ?? page} of {totalPages}
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={page <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      className="rounded-lg border border-slate-200 px-3 py-1.5 font-bold disabled:opacity-40"
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      disabled={page >= totalPages}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      className="rounded-lg border border-slate-200 px-3 py-1.5 font-bold disabled:opacity-40"
+                    >
+                      Next
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
-
-            {/* Enrollment Handoff Panel */}
-            {selectedStudent && (
-              <aside className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:sticky lg:top-6 lg:self-start">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0e8988]">
-                      Enrollment handoff
-                    </p>
-                    <h2 className="mt-1 text-lg font-black text-[#102b4c]">
-                      {selectedStudent.user?.name ?? selectedStudent.student_code}
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedStudent(null)}
-                    className="rounded-lg p-1 text-xs font-bold text-slate-400 hover:text-slate-700"
-                  >
-                    Close
-                  </button>
-                </div>
-
-                <form onSubmit={(event) => void handleEnrollSubmit(event)} className="mt-4 space-y-4">
-                  <div>
-                    <label htmlFor="handoff-course" className="block text-xs font-bold text-slate-600">
-                      Course
-                    </label>
-                    <select
-                      id="handoff-course"
-                      value={selectedCourseId}
-                      onChange={(event) => {
-                        setSelectedCourseId(event.target.value);
-                        setSelectedCohortId("");
-                        setFinancialConfirmed(false);
-                        setEnrollError("");
-                        setEnrollSuccess("");
-                      }}
-                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                    >
-                      <option value="">Select a course…</option>
-                      {courseOptions.map((course) => (
-                        <option key={course.id} value={String(course.id)}>
-                          {course.title} ({course.status})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {selectedCourse && (
-                    <>
-                      <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
-                        <p>
-                          Mode: <span className="font-bold capitalize text-slate-800">{selectedCourse.enrollment_mode.replace("_", " ")}</span>
-                        </p>
-                        <p className="mt-1">
-                          Pricing: <span className="font-bold text-slate-800">{getPricingModeLabel(selectedCourse.pricing_mode, selectedCourse.price, selectedCourse.currency)}</span>
-                        </p>
-                        {selectedCourse.teachers.length > 0 && (
-                          <p className="mt-1">
-                            Teachers: <span className="font-semibold text-slate-800">{selectedCourse.teachers.map((t) => t.name).join(", ")}</span>
-                          </p>
-                        )}
-                        {selectedCourse.status !== "published" && (
-                          <p className="mt-2 font-bold text-rose-700">
-                            This course is {selectedCourse.status} and cannot be activated for learning access until published.
-                          </p>
-                        )}
-                      </div>
-
-                      {selectedCourse.enrollment_mode === "cohort_based" ? (
-                        <div>
-                          <label htmlFor="handoff-cohort" className="block text-xs font-bold text-slate-600">
-                            Class group (Cohort)
-                          </label>
-                          <select
-                            id="handoff-cohort"
-                            value={selectedCohortId}
-                            onChange={(event) => setSelectedCohortId(event.target.value)}
-                            className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                          >
-                            <option value="">Select an eligible group…</option>
-                            {selectedCourse.cohorts.map((cohort) => {
-                              const selectable = isCohortSelectable(cohort);
-                              const seats = getCohortRemainingSeats(cohort);
-                              return (
-                                <option key={cohort.id} value={String(cohort.id)} disabled={!selectable}>
-                                  {cohort.name} · {cohort.active_enrollment_count}/{cohort.capacity} ({seats} left) · {cohort.status}
-                                  {cohort.teacher ? ` · ${cohort.teacher.name}` : ""}
-                                </option>
-                              );
-                            })}
-                          </select>
-                        </div>
-                      ) : (
-                        <p className="text-xs text-slate-500">
-                          Individual enrollment — no class group required.
-                        </p>
-                      )}
-
-                      {requiresFinancialAuthorization(selectedCourse.pricing_mode) && (
-                        <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5">
-                          <p className="text-xs font-bold text-amber-900">
-                            Financial authorization required
-                          </p>
-                          <label className="flex cursor-pointer items-start gap-2 text-xs text-amber-900">
-                            <input
-                              type="checkbox"
-                              checked={financialConfirmed}
-                              onChange={(event) => setFinancialConfirmed(event.target.checked)}
-                              className="mt-0.5 rounded border-amber-400"
-                            />
-                            <span>
-                              I confirm payment / financial clearance has been verified for this student.
-                            </span>
-                          </label>
-                          <div>
-                            <label htmlFor="financial-note" className="block text-[11px] font-bold text-amber-900">
-                              Authorization reference / receipt note *
-                            </label>
-                            <input
-                              id="financial-note"
-                              type="text"
-                              value={financialNote}
-                              onChange={(event) => setFinancialNote(event.target.value)}
-                              placeholder="e.g. Receipt #2045 or Bank transfer verified"
-                              className="mt-1 w-full rounded-xl border border-amber-200 bg-white px-3 py-2 text-xs"
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  )}
-
-                  {enrollError && (
-                    <p role="alert" className="rounded-xl bg-rose-50 p-3 text-xs font-semibold text-rose-800">
-                      {enrollError}
-                    </p>
-                  )}
-                  {enrollSuccess && (
-                    <p role="status" className="rounded-xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
-                      {enrollSuccess}
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={enrolling || !selectedCourse || selectedCourse.status !== "published"}
-                    className="w-full rounded-xl bg-[#0e8988] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#0b7271] disabled:opacity-50"
-                  >
-                    {enrolling ? "Activating enrollment…" : "Activate Course Enrollment"}
-                  </button>
-                </form>
-              </aside>
-            )}
-          </div>
+          )}
         </div>
+      )}
+
+      {enrollStudent && data && (
+        <StudentEnrollmentModal
+          centerSlug={centerSlug}
+          student={enrollStudent}
+          courseOptions={data.course_options}
+          preferredCourseId={preferredCourseId}
+          onClose={() => setEnrollStudent(null)}
+          onEnrolled={loadStudents}
+        />
       )}
     </DashboardLayout>
   );
