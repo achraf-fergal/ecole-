@@ -8,6 +8,7 @@ use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\Lesson;
 use App\Models\StudentProfile;
+use App\Models\TeachingAssignment;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -128,19 +129,177 @@ class LearningAccessService
             return false;
         }
 
-        return $course->teachers()
-            ->where('users.id', $user->id)
-            ->wherePivot('center_id', $center->id)
-            ->exists()
-            || $course->cohorts()
-                ->where('teacher_user_id', $user->id)
-                ->where('center_id', $center->id)
-                ->whereIn('status', [
-                    Cohort::STATUS_OPEN,
-                    Cohort::STATUS_IN_PROGRESS,
-                    Cohort::STATUS_COMPLETED,
-                ])
-                ->exists();
+        return TeachingAssignment::query()
+            ->forCenter($center->id)
+            ->forTeacher($user->id)
+            ->where('course_id', $course->id)
+            ->effectiveOn()
+            ->where(function (Builder $query): void {
+                $query->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
+                    ->orWhere(function (Builder $cohortScope): void {
+                        $cohortScope->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+                            ->whereHas('cohort', function (Builder $cohorts): void {
+                                $cohorts->whereIn('status', [
+                                    Cohort::STATUS_OPEN,
+                                    Cohort::STATUS_IN_PROGRESS,
+                                    Cohort::STATUS_COMPLETED,
+                                ]);
+                            });
+                    });
+            })
+            ->exists();
+    }
+
+    public function canViewCourseContent(User $user, Course $course, Center $center): bool
+    {
+        return $this->canAccessCourse($user, $course, $center);
+    }
+
+    public function canAccessCohort(User $user, Cohort $cohort, Center $center): bool
+    {
+        if (
+            ! $user->isActive()
+            || ! $center->isActive()
+            || (int) $cohort->center_id !== (int) $center->id
+        ) {
+            return false;
+        }
+
+        if ($this->isAdministrativeViewer($user, $center)) {
+            return true;
+        }
+
+        if (! $user->hasRoleInCenter($center, 'teacher')) {
+            return false;
+        }
+
+        return TeachingAssignment::query()
+            ->forCenter($center->id)
+            ->forTeacher($user->id)
+            ->where('course_id', $cohort->course_id)
+            ->effectiveOn()
+            ->where(function (Builder $query) use ($cohort): void {
+                $query->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
+                    ->orWhere(function (Builder $cohortScope) use ($cohort): void {
+                        $cohortScope->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+                            ->where('cohort_id', $cohort->id)
+                            ->whereHas('cohort', function (Builder $cohorts): void {
+                                $cohorts->whereIn('status', [
+                                    Cohort::STATUS_OPEN,
+                                    Cohort::STATUS_IN_PROGRESS,
+                                    Cohort::STATUS_COMPLETED,
+                                ]);
+                            });
+                    });
+            })
+            ->exists();
+    }
+
+    public function canManageCohortLearning(User $user, Cohort $cohort, Center $center): bool
+    {
+        if (
+            ! $user->isActive()
+            || ! $center->isActive()
+            || (int) $cohort->center_id !== (int) $center->id
+        ) {
+            return false;
+        }
+
+        if ($this->isAdministrativeViewer($user, $center)) {
+            return true;
+        }
+
+        if (! $user->hasRoleInCenter($center, 'teacher')) {
+            return false;
+        }
+
+        return TeachingAssignment::query()
+            ->forCenter($center->id)
+            ->forTeacher($user->id)
+            ->where('course_id', $cohort->course_id)
+            ->effectiveOn()
+            ->where(function (Builder $query) use ($cohort): void {
+                $query->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
+                    ->orWhere(function (Builder $cohortScope) use ($cohort): void {
+                        $cohortScope->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+                            ->where('cohort_id', $cohort->id)
+                            ->whereIn('role', [
+                                TeachingAssignment::ROLE_LEAD,
+                                TeachingAssignment::ROLE_CO_TEACHER,
+                            ])
+                            ->whereHas('cohort', function (Builder $cohorts): void {
+                                $cohorts->whereIn('status', [
+                                    Cohort::STATUS_OPEN,
+                                    Cohort::STATUS_IN_PROGRESS,
+                                ]);
+                            });
+                    });
+            })
+            ->exists();
+    }
+
+    public function canViewSchedule(User $user, Cohort $cohort, Center $center): bool
+    {
+        if ($this->canAccessCohort($user, $cohort, $center)) {
+            return true;
+        }
+
+        $studentProfile = $this->findActiveStudentProfile($user, $center);
+        if (! $studentProfile) {
+            return false;
+        }
+
+        return Enrollment::query()
+            ->forCenter($center->id)
+            ->forStudentProfile($studentProfile->id)
+            ->where('cohort_id', $cohort->id)
+            ->activeAt()
+            ->exists();
+    }
+
+    public function canManageCourseSettings(User $user, Course $course, Center $center): bool
+    {
+        if ((int) $course->center_id !== (int) $center->id) {
+            return false;
+        }
+
+        return $this->isAdministrativeViewer($user, $center);
+    }
+
+    public function canManageFinalExam(User $user, Course $course, Center $center): bool
+    {
+        if (
+            ! $user->isActive()
+            || ! $center->isActive()
+            || (int) $course->center_id !== (int) $center->id
+        ) {
+            return false;
+        }
+
+        if ($this->isAdministrativeViewer($user, $center)) {
+            return true;
+        }
+
+        if (! $user->hasRoleInCenter($center, 'teacher')) {
+            return false;
+        }
+
+        return TeachingAssignment::query()
+            ->forCenter($center->id)
+            ->forTeacher($user->id)
+            ->where('course_id', $course->id)
+            ->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
+            ->effectiveOn()
+            ->exists();
+    }
+
+    public function canManageCertificateSettings(User $user, Course $course, Center $center): bool
+    {
+        if ((int) $course->center_id !== (int) $center->id) {
+            return false;
+        }
+
+        return $this->isAdministrativeViewer($user, $center);
     }
 
     /**

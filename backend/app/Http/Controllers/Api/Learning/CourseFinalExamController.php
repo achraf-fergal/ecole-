@@ -18,6 +18,7 @@ use App\Services\Learning\CourseCertificatePdfService;
 use App\Services\Learning\CourseCertificateService;
 use App\Services\Learning\ExerciseAnswerGrader;
 use App\Services\Learning\ExerciseAttemptService;
+use App\Services\Learning\LearningAccessService;
 use App\Services\Learning\LearningProgressionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -33,6 +34,7 @@ class CourseFinalExamController extends Controller
         private LearningProgressionService $progression,
         private CourseCertificateService $certificates,
         private CourseCertificatePdfService $certificatePdf,
+        private LearningAccessService $learningAccess,
     ) {}
 
     public function adminShow(Request $request): JsonResponse
@@ -369,9 +371,11 @@ class CourseFinalExamController extends Controller
         }
         abort_unless($center instanceof Center && $user instanceof User && $user->isActive(), 401, 'Active center context required.');
         $course = $this->findCourse($request, $center);
-        $isAssignedTeacher = $user->hasRoleInCenter($center, 'teacher') && $course->teachers()
-            ->where('users.id', $user->id)->wherePivot('center_id', $center->id)->exists();
-        abort_unless($user->isPlatformAdmin() || $user->hasRoleInCenter($center, 'center_admin') || $isAssignedTeacher, 403, 'You cannot manage assessments for this course.');
+        abort_unless(
+            $this->learningAccess->canManageFinalExam($user, $course, $center),
+            403,
+            'You cannot manage assessments for this course.'
+        );
 
         return [$center, $course];
     }
@@ -380,7 +384,11 @@ class CourseFinalExamController extends Controller
     {
         [$center, $course] = $this->managementContext($request);
         $user = $request->user();
-        abort_unless($user instanceof User && ($user->isPlatformAdmin() || $user->hasRoleInCenter($center, 'center_admin')), 403, 'Certificate issuer settings are restricted to administrators.');
+        abort_unless(
+            $user instanceof User && $this->learningAccess->canManageCertificateSettings($user, $course, $center),
+            403,
+            'Certificate issuer settings are restricted to administrators.'
+        );
 
         return [$center, $course];
     }

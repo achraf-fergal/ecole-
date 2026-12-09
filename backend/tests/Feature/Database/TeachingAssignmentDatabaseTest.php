@@ -51,7 +51,9 @@ class TeachingAssignmentDatabaseTest extends TestCase
             'role',
             'status',
             'effective_from',
-            'effective_to',
+            'effective_until',
+            'ended_at',
+            'end_reason',
             'assigned_by_user_id',
             'ended_by_user_id',
             'notes',
@@ -234,6 +236,69 @@ class TeachingAssignmentDatabaseTest extends TestCase
         ]);
     }
 
+    public function test_teaching_assignment_cannot_pair_a_course_with_another_courses_cohort(): void
+    {
+        $center = Center::factory()->create();
+        $teacher = $this->createTeacherMember($center);
+        $courseA = Course::factory()->forCenter($center)->create();
+        $courseB = Course::factory()->forCenter($center)
+            ->withLanguage(Language::query()->where('center_id', $center->id)->firstOrFail())
+            ->withLevel(Level::query()->where('center_id', $center->id)->firstOrFail())
+            ->create();
+        $cohortB = Cohort::factory()->forCenter($center)->forCourse($courseB)->create(['teacher_user_id' => null]);
+
+        $this->expectException(QueryException::class);
+
+        TeachingAssignment::create([
+            'center_id' => $center->id,
+            'teacher_user_id' => $teacher->id,
+            'course_id' => $courseA->id,
+            'cohort_id' => $cohortB->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+            'role' => TeachingAssignment::ROLE_LEAD,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
+    }
+
+    public function test_assignment_dates_are_exclusive_and_source_pair_is_complete(): void
+    {
+        $center = Center::factory()->create();
+        $teacher = $this->createTeacherMember($center);
+        $course = Course::factory()->forCenter($center)->create();
+        $assignment = TeachingAssignment::create([
+            'center_id' => $center->id,
+            'teacher_user_id' => $teacher->id,
+            'course_id' => $course->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_COURSE,
+            'role' => TeachingAssignment::ROLE_COURSE_INSTRUCTOR,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+            'effective_from' => '2026-12-01',
+            'effective_until' => '2026-12-10',
+        ]);
+
+        $this->assertSame('2026-12-01', $assignment->fresh()->effective_from->toDateString());
+        $this->assertSame('2026-12-10', $assignment->fresh()->effective_until->toDateString());
+
+        try {
+            DB::table('teaching_assignments')->where('id', $assignment->id)->update([
+                'effective_until' => '2026-12-01',
+            ]);
+            $this->fail('Expected the exclusive assignment end date to be after its start date.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        try {
+            DB::table('teaching_assignments')->where('id', $assignment->id)->update([
+                'source_type' => 'legacy_source',
+                'source_id' => null,
+            ]);
+            $this->fail('Expected source_type and source_id to be set together.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+    }
+
     public function test_invalid_scope_and_role_combinations_are_rejected(): void
     {
         $center = Center::factory()->create();
@@ -309,6 +374,16 @@ class TeachingAssignmentDatabaseTest extends TestCase
             'status' => Cohort::STATUS_OPEN,
         ]);
 
+        $draftCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+            'teacher_user_id' => $teacher1->id,
+            'status' => Cohort::STATUS_DRAFT,
+        ]);
+
+        $cancelledCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+            'teacher_user_id' => $teacher2->id,
+            'status' => Cohort::STATUS_CANCELLED,
+        ]);
+
         $completedCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
             'teacher_user_id' => $teacher2->id,
             'status' => Cohort::STATUS_COMPLETED,
@@ -340,7 +415,7 @@ class TeachingAssignmentDatabaseTest extends TestCase
         $this->assertSame(TeachingAssignment::SCOPE_COURSE, $backfilledCourse->assignment_scope);
         $this->assertSame(TeachingAssignment::ROLE_COURSE_INSTRUCTOR, $backfilledCourse->role);
         $this->assertNull($backfilledCourse->effective_from);
-        $this->assertNull($backfilledCourse->effective_to);
+        $this->assertNull($backfilledCourse->effective_until);
 
         $backfilledOpen = TeachingAssignment::where('source_type', 'cohorts')
             ->where('source_id', $openCohort->id)
@@ -350,15 +425,74 @@ class TeachingAssignmentDatabaseTest extends TestCase
         $this->assertSame(TeachingAssignment::STATUS_ACTIVE, $backfilledOpen->status);
         $this->assertNull($backfilledOpen->effective_from);
 
+        $backfilledDraft = TeachingAssignment::where('source_type', 'cohorts')
+            ->where('source_id', $draftCohort->id)
+            ->firstOrFail();
+        $this->assertSame(TeachingAssignment::STATUS_SCHEDULED, $backfilledDraft->status);
+
+        $backfilledCancelled = TeachingAssignment::where('source_type', 'cohorts')
+            ->where('source_id', $cancelledCohort->id)
+            ->firstOrFail();
+        $this->assertSame(TeachingAssignment::STATUS_CANCELLED, $backfilledCancelled->status);
+
         $backfilledCompleted = TeachingAssignment::where('source_type', 'cohorts')
             ->where('source_id', $completedCohort->id)
             ->firstOrFail();
         $this->assertSame(TeachingAssignment::STATUS_ENDED, $backfilledCompleted->status);
 
+        // Simulate an environment where the original backfill already ran with the old status mapping.
+        DB::table('teaching_assignments')->where('id', $backfilledDraft->id)->update(['status' => 'active']);
+        $alignmentMigration = require database_path('migrations/2026_12_09_131218_align_teaching_assignment_dates_constraints_and_membership.php');
+        $alignmentMigration->down();
+        $alignmentMigration->up();
+        $this->assertSame(
+            TeachingAssignment::STATUS_SCHEDULED,
+            TeachingAssignment::where('source_type', 'cohorts')->where('source_id', $draftCohort->id)->value('status')
+        );
+
         // Legacy tables remain intact and rollback removes only backfilled rows.
         $migration->down();
         $this->assertSame(0, TeachingAssignment::whereIn('source_type', ['course_teachers', 'cohorts'])->count());
         $this->assertSame(1, DB::table('course_teachers')->count());
-        $this->assertSame(2, DB::table('cohorts')->whereNotNull('teacher_user_id')->count());
+        $this->assertSame(4, DB::table('cohorts')->whereNotNull('teacher_user_id')->count());
+    }
+
+    public function test_removing_teacher_membership_suspends_it_and_preserves_assignment_history(): void
+    {
+        $center = Center::factory()->create();
+        $admin = User::factory()->create(['email_verified_at' => now()]);
+        $adminMembership = CenterUser::create([
+            'center_id' => $center->id,
+            'user_id' => $admin->id,
+            'status' => 'active',
+        ]);
+        $adminRole = Role::firstOrCreate(['key' => 'center_admin'], ['name' => 'Center Admin']);
+        $adminMembership->roles()->syncWithoutDetaching([$adminRole->id]);
+        $teacher = $this->createTeacherMember($center);
+        $course = Course::factory()->forCenter($center)->create();
+        $assignment = TeachingAssignment::create([
+            'center_id' => $center->id,
+            'teacher_user_id' => $teacher->id,
+            'course_id' => $course->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_COURSE,
+            'role' => TeachingAssignment::ROLE_COURSE_INSTRUCTOR,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
+        $token = auth('api')->login($admin);
+
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->deleteJson("/api/centers/{$center->slug}/admin/users/{$teacher->id}");
+
+        $response->assertOk()
+            ->assertJsonPath('status', 'suspended');
+        $this->assertDatabaseHas('center_user', [
+            'center_id' => $center->id,
+            'user_id' => $teacher->id,
+            'status' => 'suspended',
+        ]);
+        $this->assertDatabaseHas('teaching_assignments', [
+            'id' => $assignment->id,
+            'teacher_user_id' => $teacher->id,
+        ]);
     }
 }

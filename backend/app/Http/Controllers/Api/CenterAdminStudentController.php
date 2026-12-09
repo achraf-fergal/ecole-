@@ -10,6 +10,7 @@ use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\Lead;
 use App\Models\StudentProfile;
+use App\Models\TeachingAssignment;
 use App\Models\User;
 use App\Services\Admissions\StudentEnrollmentHandoffService;
 use App\Services\Learning\LearningAccessService;
@@ -295,9 +296,19 @@ class CenterAdminStudentController extends Controller
         return Course::query()
             ->forCenter($center->id)
             ->with([
-                'teachers:id,name,email',
-                'cohorts' => function ($query): void {
-                    $query->with('teacher:id,name,email')
+                'teachingAssignments' => fn ($query) => $query
+                    ->forCenter($center->id)
+                    ->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
+                    ->effectiveOn()
+                    ->with('teacher:id,name,email'),
+                'cohorts' => function ($query) use ($center): void {
+                    $query->with([
+                        'teachingAssignments' => fn ($assignments) => $assignments
+                            ->forCenter($center->id)
+                            ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+                            ->effectiveOn()
+                            ->with('teacher:id,name,email'),
+                    ])
                         ->withCount(['enrollments as active_enrollment_count' => fn ($enrollments) => $enrollments->activeAt()])
                         ->orderBy('starts_at')
                         ->orderBy('id');
@@ -315,26 +326,33 @@ class CenterAdminStudentController extends Controller
                 'pricing_mode' => $course->pricing_mode,
                 'price' => $course->price,
                 'currency' => $course->currency,
-                'teachers' => $course->teachers->map(fn (User $t): array => [
-                    'id' => $t->id,
-                    'name' => $t->name,
-                    'email' => $t->email,
-                ])->values()->all(),
-                'cohorts' => $course->cohorts->map(fn (Cohort $cohort): array => [
-                    'id' => $cohort->id,
-                    'name' => $cohort->name,
-                    'code' => $cohort->code,
-                    'status' => $cohort->status,
-                    'capacity' => $cohort->capacity,
-                    'active_enrollment_count' => (int) ($cohort->active_enrollment_count ?? 0),
-                    'starts_at' => $cohort->starts_at?->toIso8601String(),
-                    'ends_at' => $cohort->ends_at?->toIso8601String(),
-                    'teacher' => $cohort->teacher ? [
-                        'id' => $cohort->teacher->id,
-                        'name' => $cohort->teacher->name,
-                        'email' => $cohort->teacher->email,
-                    ] : null,
-                ])->values()->all(),
+                'teachers' => $course->teachingAssignments
+                    ->filter(fn (TeachingAssignment $assignment): bool => $assignment->teacher !== null)
+                    ->map(fn (TeachingAssignment $assignment): array => [
+                        'id' => $assignment->teacher->id,
+                        'name' => $assignment->teacher->name,
+                        'email' => $assignment->teacher->email,
+                    ])->values()->all(),
+                'cohorts' => $course->cohorts->map(function (Cohort $cohort): array {
+                    $lead = $cohort->teachingAssignments->firstWhere('role', TeachingAssignment::ROLE_LEAD)
+                        ?? $cohort->teachingAssignments->first();
+
+                    return [
+                        'id' => $cohort->id,
+                        'name' => $cohort->name,
+                        'code' => $cohort->code,
+                        'status' => $cohort->status,
+                        'capacity' => $cohort->capacity,
+                        'active_enrollment_count' => (int) ($cohort->active_enrollment_count ?? 0),
+                        'starts_at' => $cohort->starts_at?->toIso8601String(),
+                        'ends_at' => $cohort->ends_at?->toIso8601String(),
+                        'teacher' => $lead?->teacher ? [
+                            'id' => $lead->teacher->id,
+                            'name' => $lead->teacher->name,
+                            'email' => $lead->teacher->email,
+                        ] : null,
+                    ];
+                })->values()->all(),
             ])
             ->values()
             ->all();

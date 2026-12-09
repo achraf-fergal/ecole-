@@ -14,6 +14,7 @@ use App\Models\ModuleAssessmentRevision;
 use App\Models\Question;
 use App\Models\User;
 use App\Services\Learning\ExerciseAnswerGrader;
+use App\Services\Learning\LearningAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +23,8 @@ use Illuminate\Validation\ValidationException;
 
 class ModuleAssessmentManagementController extends Controller
 {
+    public function __construct(private LearningAccessService $learningAccess) {}
+
     public function show(Request $request): JsonResponse
     {
         [$center, $course, $module] = $this->resolveModule($request);
@@ -232,11 +235,8 @@ class ModuleAssessmentManagementController extends Controller
         abort_unless(ctype_digit($moduleValue), 404, 'Module not found.');
         $module = CourseModule::query()->forCenter($center->id)->where('course_id', $course->id)->whereKey((int) $moduleValue)->firstOrFail();
         $isCenterAdmin = $user->hasRoleInCenter($center, 'center_admin');
-        $isAssignedTeacher = $user->hasRoleInCenter($center, 'teacher') && (
-            $course->teachers()->wherePivot('center_id', $center->id)->where('users.id', $user->id)->exists()
-            || Cohort::query()->forCenter($center->id)->where('course_id', $course->id)->where('teacher_user_id', $user->id)
-                ->whereNotIn('status', [Cohort::STATUS_DRAFT, Cohort::STATUS_CANCELLED])->exists()
-        );
+        $isAssignedTeacher = $user->hasRoleInCenter($center, 'teacher')
+            && $this->learningAccess->canTeachCourse($user, $course, $center);
         abort_unless($user->isPlatformAdmin() || $isCenterAdmin || $isAssignedTeacher, 403, 'You are not assigned to manage this module assessment.');
 
         return [$center, $course, $module];

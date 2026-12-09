@@ -60,7 +60,9 @@ class TeachingAssignment extends Model
         'role',
         'status',
         'effective_from',
-        'effective_to',
+        'effective_until',
+        'ended_at',
+        'end_reason',
         'assigned_by_user_id',
         'ended_by_user_id',
         'notes',
@@ -71,8 +73,9 @@ class TeachingAssignment extends Model
     protected function casts(): array
     {
         return [
-            'effective_from' => 'datetime',
-            'effective_to' => 'datetime',
+            'effective_from' => 'date:Y-m-d',
+            'effective_until' => 'date:Y-m-d',
+            'ended_at' => 'datetime',
         ];
     }
 
@@ -124,5 +127,21 @@ class TeachingAssignment extends Model
     public function scopeForTeacher(Builder $query, int $teacherUserId): Builder
     {
         return $query->where('teacher_user_id', $teacherUserId);
+    }
+
+    public function scopeEffectiveOn(Builder $query, ?string $date = null): Builder
+    {
+        $targetDate = $date ?? now()->toDateString();
+
+        return $query
+            ->where('status', self::STATUS_ACTIVE)
+            ->where(function (Builder $q) use ($targetDate): void {
+                $q->whereNull('effective_from')
+                    ->orWhereDate('effective_from', '<=', $targetDate);
+            })
+            ->where(function (Builder $q) use ($targetDate): void {
+                $q->whereNull('effective_until')
+                    ->orWhereDate('effective_until', '>', $targetDate);
+            });
     }
 }

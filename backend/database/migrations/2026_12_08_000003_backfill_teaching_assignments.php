@@ -2,17 +2,22 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
     public function up(): void
     {
+        $effectiveUntilColumn = Schema::hasColumn('teaching_assignments', 'effective_until')
+            ? 'effective_until'
+            : 'effective_to';
+
         DB::table('course_teachers')
             ->orderBy('id')
-            ->chunkById(200, function ($rows): void {
+            ->chunkById(200, function ($rows) use ($effectiveUntilColumn): void {
                 $payload = [];
                 foreach ($rows as $row) {
-                    $payload[] = [
+                    $assignment = [
                         'center_id' => $row->center_id,
                         'teacher_user_id' => $row->teacher_user_id,
                         'course_id' => $row->course_id,
@@ -22,7 +27,6 @@ return new class extends Migration
                         'role' => 'course_instructor',
                         'status' => 'active',
                         'effective_from' => null,
-                        'effective_to' => null,
                         'assigned_by_user_id' => $row->assigned_by_user_id,
                         'ended_by_user_id' => null,
                         'notes' => null,
@@ -31,6 +35,8 @@ return new class extends Migration
                         'created_at' => $row->created_at ?? now(),
                         'updated_at' => $row->updated_at ?? now(),
                     ];
+                    $assignment[$effectiveUntilColumn] = null;
+                    $payload[] = $assignment;
                 }
 
                 if ($payload !== []) {
@@ -41,14 +47,18 @@ return new class extends Migration
         DB::table('cohorts')
             ->whereNotNull('teacher_user_id')
             ->orderBy('id')
-            ->chunkById(200, function ($cohorts): void {
+            ->chunkById(200, function ($cohorts) use ($effectiveUntilColumn): void {
                 $payload = [];
                 foreach ($cohorts as $cohort) {
-                    $status = in_array($cohort->status, ['completed', 'cancelled'], true)
-                        ? 'ended'
-                        : 'active';
+                    $status = match ($cohort->status) {
+                        'draft' => 'scheduled',
+                        'open', 'in_progress' => 'active',
+                        'completed' => 'ended',
+                        'cancelled' => 'cancelled',
+                        default => throw new RuntimeException("Unsupported cohort status: {$cohort->status}"),
+                    };
 
-                    $payload[] = [
+                    $assignment = [
                         'center_id' => $cohort->center_id,
                         'teacher_user_id' => $cohort->teacher_user_id,
                         'course_id' => $cohort->course_id,
@@ -58,7 +68,6 @@ return new class extends Migration
                         'role' => 'lead',
                         'status' => $status,
                         'effective_from' => null,
-                        'effective_to' => null,
                         'assigned_by_user_id' => null,
                         'ended_by_user_id' => null,
                         'notes' => null,
@@ -67,6 +76,8 @@ return new class extends Migration
                         'created_at' => $cohort->created_at ?? now(),
                         'updated_at' => $cohort->updated_at ?? now(),
                     ];
+                    $assignment[$effectiveUntilColumn] = null;
+                    $payload[] = $assignment;
                 }
 
                 if ($payload !== []) {

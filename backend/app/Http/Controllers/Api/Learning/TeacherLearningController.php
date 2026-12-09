@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Center;
 use App\Models\Cohort;
 use App\Models\Course;
+use App\Models\Enrollment;
+use App\Models\TeachingAssignment;
 use App\Models\User;
 use App\Services\Learning\LearningAccessService;
 use Illuminate\Http\JsonResponse;
@@ -24,18 +26,30 @@ class TeacherLearningController extends Controller
         $courses = Course::query()
             ->where('center_id', $center->id)
             ->published()
-            ->where(function ($query) use ($user, $center): void {
-                $query->whereHas('teachers', fn ($teachers) => $teachers
-                    ->where('users.id', $user->id)
-                    ->where('course_teachers.center_id', $center->id))
-                    ->orWhereHas('cohorts', fn ($cohorts) => $cohorts
-                        ->where('teacher_user_id', $user->id)
-                        ->where('center_id', $center->id)
-                        ->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS, Cohort::STATUS_COMPLETED]));
+            ->whereHas('teachingAssignments', function ($assignments) use ($user, $center): void {
+                $assignments
+                    ->forCenter($center->id)
+                    ->forTeacher($user->id)
+                    ->effectiveOn()
+                    ->where(function ($scopeQuery): void {
+                        $scopeQuery->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
+                            ->orWhere(function ($cohortScope): void {
+                                $cohortScope->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+                                    ->whereHas('cohort', fn ($cohorts) => $cohorts->whereIn('status', [
+                                        Cohort::STATUS_OPEN,
+                                        Cohort::STATUS_IN_PROGRESS,
+                                        Cohort::STATUS_COMPLETED,
+                                    ]));
+                            });
+                    });
             })
             ->withCount(['cohorts as assigned_cohort_count' => fn ($cohorts) => $cohorts
-                ->where('teacher_user_id', $user->id)
-                ->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS, Cohort::STATUS_COMPLETED])])
+                ->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS, Cohort::STATUS_COMPLETED])
+                ->whereHas('teachingAssignments', fn ($assignments) => $assignments
+                    ->forCenter($center->id)
+                    ->forTeacher($user->id)
+                    ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+                    ->effectiveOn())])
             ->with(['language:id,name', 'level:id,name'])
             ->orderBy('title')
             ->get();
@@ -59,12 +73,24 @@ class TeacherLearningController extends Controller
     {
         $center = $this->currentCenter($request);
         $user = $request->user();
+        abort_unless($user instanceof User && $user->hasRoleInCenter($center, 'teacher'), 403);
 
         $cohorts = Cohort::query()
             ->where('center_id', $center->id)
-            ->where('teacher_user_id', $user->id)
             ->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS, Cohort::STATUS_COMPLETED])
             ->whereHas('course', fn ($courses) => $courses->published())
+            ->where(function ($query) use ($user, $center): void {
+                $query->whereHas('teachingAssignments', fn ($assignments) => $assignments
+                    ->forCenter($center->id)
+                    ->forTeacher($user->id)
+                    ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+                    ->effectiveOn())
+                    ->orWhereHas('course.teachingAssignments', fn ($assignments) => $assignments
+                        ->forCenter($center->id)
+                        ->forTeacher($user->id)
+                        ->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
+                        ->effectiveOn());
+            })
             ->with('course:id,title,slug,cover_image_url,study_format,enrollment_mode')
             ->withCount(['activeEnrollments as active_student_count'])
             ->orderBy('starts_at')->orderBy('id')->get();
@@ -85,15 +111,19 @@ class TeacherLearningController extends Controller
     {
         $center = $this->currentCenter($request);
         $course = $this->resolveCourse($center, $request->route('course'));
-        abort_unless($this->learningAccess->canTeachCourse($request->user(), $course, $center), 403);
+        $user = $request->user();
+        abort_unless($user instanceof User && $this->learningAccess->canTeachCourse($user, $course, $center), 403);
 
         $cohorts = Cohort::query()
             ->where('center_id', $center->id)
             ->where('course_id', $course->id)
-            ->where('teacher_user_id', $request->user()->id)
             ->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS, Cohort::STATUS_COMPLETED])
             ->withCount(['activeEnrollments as active_student_count'])
-            ->orderBy('starts_at')->orderBy('id')->get();
+            ->orderBy('starts_at')
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (Cohort $cohort): bool => $this->learningAccess->canAccessCohort($user, $cohort, $center))
+            ->values();
 
         return response()->json(['data' => [
             'course' => [
@@ -123,6 +153,49 @@ class TeacherLearningController extends Controller
             ])->values(),
             'overview' => route('api.centers.teacher.learning.overview', ['center' => $center->slug, 'course' => $course->slug]),
         ]]);
+    }
+
+    public function cohortRoster(Request $request, string $center, int $cohort): JsonResponse
+    {
+        $centerModel = $this->currentCenter($request);
+        $user = $request->user();
+        abort_unless($user instanceof User, 401, 'Authentication required.');
+
+        $cohortModel = Cohort::query()
+            ->forCenter($centerModel->id)
+            ->whereKey($cohort)
+            ->firstOrFail();
+
+        abort_unless($this->learningAccess->canAccessCohort($user, $cohortModel, $centerModel), 403, 'You are not assigned to this class group.');
+
+        $enrollments = Enrollment::query()
+            ->forCenter($centerModel->id)
+            ->where('cohort_id', $cohortModel->id)
+            ->activeAt()
+            ->with('studentProfile.user:id,name,email')
+            ->orderBy('id')
+            ->get()
+            ->map(fn (Enrollment $enrollment): array => [
+                'id' => $enrollment->id,
+                'status' => $enrollment->status,
+                'student_profile_id' => $enrollment->student_profile_id,
+                'student_code' => $enrollment->studentProfile?->student_code,
+                'student' => $enrollment->studentProfile?->user ? [
+                    'id' => $enrollment->studentProfile->user->id,
+                    'name' => $enrollment->studentProfile->user->name,
+                    'email' => $enrollment->studentProfile->user->email,
+                ] : null,
+            ])
+            ->values();
+
+        return response()->json([
+            'cohort' => [
+                'id' => $cohortModel->id,
+                'name' => $cohortModel->name,
+                'status' => $cohortModel->status,
+            ],
+            'students' => $enrollments,
+        ]);
     }
 
     private function currentCenter(Request $request): Center

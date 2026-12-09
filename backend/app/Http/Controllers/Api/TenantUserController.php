@@ -282,11 +282,14 @@ class TenantUserController extends Controller
             }
         }
 
-        $centerUser->roles()->detach();
-        $centerUser->delete();
+        DB::transaction(function () use ($centerUser): void {
+            $centerUser->status = 'suspended';
+            $centerUser->save();
+        });
 
         return response()->json([
-            'message' => 'User removed from center successfully.',
+            'message' => 'User access to this center has been revoked.',
+            'status' => 'suspended',
         ]);
     }
 }

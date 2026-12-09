@@ -9,6 +9,7 @@ use App\Models\CohortSchedule;
 use App\Models\Course;
 use App\Models\CourseModule;
 use App\Models\Lesson;
+use App\Models\TeachingAssignment;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -361,29 +362,30 @@ class PublicCourseDetailsController extends Controller
         $groups = $course->cohorts()
             ->where('center_id', $center->id)
             ->where('status', Cohort::STATUS_OPEN)
-            ->whereNotNull('teacher_user_id')
             ->whereNotNull('starts_at')
             ->whereNotNull('ends_at')
             ->whereColumn('ends_at', '>=', 'starts_at')
             ->where('ends_at', '>=', now())
             ->where('capacity', '>', 0)
-            ->whereHas('teacher', function (Builder $teacherQuery) use (
-                $center
-            ): void {
-                $teacherQuery->whereHas(
-                    'centerMemberships',
-                    function (Builder $membershipQuery) use (
-                        $center
-                    ): void {
-                        $membershipQuery
-                            ->where('center_id', $center->id)
-                            ->where('status', 'active')
-                            ->whereHas(
-                                'roles',
-                                static fn (Builder $roleQuery): Builder => $roleQuery->where('key', 'teacher')
-                            );
-                    }
-                );
+            ->whereHas('teachingAssignments', function (Builder $assignmentQuery) use ($center): void {
+                $assignmentQuery
+                    ->where('center_id', $center->id)
+                    ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+                    ->effectiveOn()
+                    ->whereHas('teacher', function (Builder $teacherQuery) use ($center): void {
+                        $teacherQuery->whereHas(
+                            'centerMemberships',
+                            function (Builder $membershipQuery) use ($center): void {
+                                $membershipQuery
+                                    ->where('center_id', $center->id)
+                                    ->where('status', 'active')
+                                    ->whereHas(
+                                        'roles',
+                                        static fn (Builder $roleQuery): Builder => $roleQuery->where('key', 'teacher')
+                                    );
+                            }
+                        );
+                    });
             })
             ->whereHas('schedules', $validSchedules)
             ->with([

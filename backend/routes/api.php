@@ -285,6 +285,19 @@ Route::prefix('centers/{center}')
                 Route::put('/cohorts/{cohort}/teacher', [TenantLearningAssignmentController::class, 'assignTeacher'])
                     ->middleware('csrf.api')
                     ->name('api.tenant.cohorts.teacher.update');
+                Route::get('/courses/{course}/teaching-assignments', [TenantLearningAssignmentController::class, 'listTeachingAssignments'])
+                    ->name('api.tenant.courses.teaching-assignments.index');
+                Route::post('/courses/{course}/teaching-assignments', [TenantLearningAssignmentController::class, 'storeTeachingAssignment'])
+                    ->middleware('csrf.api')
+                    ->name('api.tenant.courses.teaching-assignments.store');
+                Route::post('/teaching-assignments/{teachingAssignment}/end', [TenantLearningAssignmentController::class, 'endTeachingAssignment'])
+                    ->whereNumber('teachingAssignment')
+                    ->middleware('csrf.api')
+                    ->name('api.tenant.teaching-assignments.end');
+                Route::post('/teaching-assignments/{teachingAssignment}/cancel', [TenantLearningAssignmentController::class, 'cancelTeachingAssignment'])
+                    ->whereNumber('teachingAssignment')
+                    ->middleware('csrf.api')
+                    ->name('api.tenant.teaching-assignments.cancel');
 
                 /*
                 |--------------------------------------------------------------------------
@@ -636,6 +649,9 @@ Route::prefix('centers/{center}')
                     ->name('api.centers.teacher.courses.index');
                 Route::get('/cohorts', [TeacherLearningController::class, 'cohorts'])
                     ->name('api.centers.teacher.cohorts');
+                Route::get('/cohorts/{cohort}/roster', [TeacherLearningController::class, 'cohortRoster'])
+                    ->whereNumber('cohort')
+                    ->name('api.centers.teacher.cohorts.roster');
                 Route::get('/courses/{course}', [TeacherLearningController::class, 'showCourse'])
                     ->name('api.centers.teacher.courses.show');
                 Route::get('/courses/{course}/overview', LearningOverviewController::class)

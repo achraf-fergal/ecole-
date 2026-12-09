@@ -1,0 +1,580 @@
+<?php
+
+namespace App\Services\Learning;
+
+use App\Models\Center;
+use App\Models\CenterUser;
+use App\Models\Cohort;
+use App\Models\Course;
+use App\Models\TeachingAssignment;
+use App\Models\User;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class TeachingAssignmentService
+{
+    /**
+     * Assign a teacher at the course scope (course_instructor).
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public function assignCourseTeacher(
+        Center $center,
+        Course $course,
+        User $teacher,
+        User $actor,
+        array $attributes = [],
+    ): TeachingAssignment {
+        return $this->createAssignment(
+            center: $center,
+            course: $course,
+            cohort: null,
+            teacher: $teacher,
+            actor: $actor,
+            scope: TeachingAssignment::SCOPE_COURSE,
+            role: TeachingAssignment::ROLE_COURSE_INSTRUCTOR,
+            attributes: $attributes,
+        );
+    }
+
+    /**
+     * Assign a teacher at the cohort scope (lead, co_teacher, or assistant).
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public function assignCohortTeacher(
+        Center $center,
+        Cohort $cohort,
+        User $teacher,
+        User $actor,
+        string $role = TeachingAssignment::ROLE_LEAD,
+        array $attributes = [],
+    ): TeachingAssignment {
+        $course = Course::query()
+            ->forCenter($center->id)
+            ->whereKey($cohort->course_id)
+            ->firstOrFail();
+
+        return $this->createAssignment(
+            center: $center,
+            course: $course,
+            cohort: $cohort,
+            teacher: $teacher,
+            actor: $actor,
+            scope: TeachingAssignment::SCOPE_COHORT,
+            role: $role,
+            attributes: $attributes,
+        );
+    }
+
+    /**
+     * Create a course- or cohort-scoped teaching assignment atomically with row-level locks.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public function createAssignment(
+        Center $center,
+        Course $course,
+        ?Cohort $cohort,
+        User $teacher,
+        User $actor,
+        string $scope,
+        string $role,
+        array $attributes = [],
+    ): TeachingAssignment {
+        if ($scope === TeachingAssignment::SCOPE_SCHEDULE) {
+            throw ValidationException::withMessages([
+                'assignment_scope' => ['Schedule-level assignments are not enabled yet.'],
+            ]);
+        }
+
+        if (! in_array($scope, [TeachingAssignment::SCOPE_COURSE, TeachingAssignment::SCOPE_COHORT], true)) {
+            throw ValidationException::withMessages([
+                'assignment_scope' => ['Invalid assignment scope.'],
+            ]);
+        }
+
+        if ($scope === TeachingAssignment::SCOPE_COURSE && $role !== TeachingAssignment::ROLE_COURSE_INSTRUCTOR) {
+            throw ValidationException::withMessages([
+                'role' => ['Course-scoped assignments must use the course_instructor role.'],
+            ]);
+        }
+
+        if (
+            $scope === TeachingAssignment::SCOPE_COHORT
+            && ! in_array($role, [
+                TeachingAssignment::ROLE_LEAD,
+                TeachingAssignment::ROLE_CO_TEACHER,
+                TeachingAssignment::ROLE_ASSISTANT,
+            ], true)
+        ) {
+            throw ValidationException::withMessages([
+                'role' => ['Cohort-scoped assignments must use lead, co_teacher, or assistant.'],
+            ]);
+        }
+
+        if ((int) $course->center_id !== (int) $center->id) {
+            throw ValidationException::withMessages([
+                'course_id' => ['Selected course does not belong to this center.'],
+            ]);
+        }
+
+        if ($scope === TeachingAssignment::SCOPE_COURSE && $cohort !== null) {
+            throw ValidationException::withMessages([
+                'cohort_id' => ['Course-scoped assignments cannot specify a cohort.'],
+            ]);
+        }
+
+        if ($scope === TeachingAssignment::SCOPE_COHORT) {
+            if (! $cohort || (int) $cohort->center_id !== (int) $center->id || (int) $cohort->course_id !== (int) $course->id) {
+                throw ValidationException::withMessages([
+                    'cohort_id' => ['Selected class group does not belong to this course and center.'],
+                ]);
+            }
+
+            if (in_array($cohort->status, [Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED], true)) {
+                throw ValidationException::withMessages([
+                    'cohort_id' => ['A teacher cannot be assigned to a completed or cancelled group.'],
+                ]);
+            }
+        }
+
+        [$effectiveFrom, $effectiveUntil] = $this->normalizeDateBoundaries(
+            $attributes['effective_from'] ?? null,
+            $attributes['effective_until'] ?? null,
+        );
+
+        $notes = isset($attributes['notes']) ? trim((string) $attributes['notes']) : null;
+        $notes = $notes === '' ? null : $notes;
+
+        $today = Carbon::today()->toDateString();
+        $targetStatus = ($effectiveFrom !== null && $effectiveFrom > $today)
+            ? TeachingAssignment::STATUS_SCHEDULED
+            : TeachingAssignment::STATUS_ACTIVE;
+
+        return DB::transaction(function () use (
+            $center,
+            $course,
+            $cohort,
+            $teacher,
+            $actor,
+            $scope,
+            $role,
+            $effectiveFrom,
+            $effectiveUntil,
+            $notes,
+            $targetStatus,
+        ): TeachingAssignment {
+            // Lock course (and cohort when present) in consistent order to serialize concurrent writes.
+            Course::query()->forCenter($center->id)->whereKey($course->id)->lockForUpdate()->firstOrFail();
+
+            if ($cohort !== null) {
+                Cohort::query()->forCenter($center->id)->whereKey($cohort->id)->lockForUpdate()->firstOrFail();
+            }
+
+            $this->assertActiveTeacherInCenter($center, $teacher);
+
+            $scopeAssignments = TeachingAssignment::query()
+                ->forCenter($center->id)
+                ->where('course_id', $course->id)
+                ->when(
+                    $cohort === null,
+                    fn ($q) => $q->whereNull('cohort_id'),
+                    fn ($q) => $q->where('cohort_id', $cohort->id)
+                )
+                ->whereIn('status', [TeachingAssignment::STATUS_SCHEDULED, TeachingAssignment::STATUS_ACTIVE])
+                ->lockForUpdate()
+                ->get();
+
+            // Idempotent match for repeated identical assignment requests.
+            $existingSame = $scopeAssignments->first(function (TeachingAssignment $row) use (
+                $teacher,
+                $scope,
+                $role,
+                $effectiveFrom,
+                $effectiveUntil,
+            ): bool {
+                return (int) $row->teacher_user_id === (int) $teacher->id
+                    && $row->assignment_scope === $scope
+                    && $row->role === $role
+                    && ($row->effective_from?->toDateString() ?? null) === $effectiveFrom
+                    && ($row->effective_until?->toDateString() ?? null) === $effectiveUntil;
+            });
+
+            if ($existingSame instanceof TeachingAssignment) {
+                $this->syncLegacyCompatibility($center, $course, $cohort);
+
+                return $existingSame;
+            }
+
+            // Prevent overlapping duplicate active/scheduled assignment for the same teacher, scope, and role.
+            $overlappingSameRole = $scopeAssignments->first(function (TeachingAssignment $row) use (
+                $teacher,
+                $scope,
+                $role,
+                $effectiveFrom,
+                $effectiveUntil,
+            ): bool {
+                return (int) $row->teacher_user_id === (int) $teacher->id
+                    && $row->assignment_scope === $scope
+                    && $row->role === $role
+                    && $this->datesOverlap(
+                        $effectiveFrom,
+                        $effectiveUntil,
+                        $row->effective_from?->toDateString(),
+                        $row->effective_until?->toDateString(),
+                    );
+            });
+
+            if ($overlappingSameRole instanceof TeachingAssignment) {
+                throw ValidationException::withMessages([
+                    'teacher_user_id' => ['This teacher already has an overlapping assignment with the same role.'],
+                ]);
+            }
+
+            // Enforce at most one Lead per cohort for any overlapping effective period.
+            if ($scope === TeachingAssignment::SCOPE_COHORT && $role === TeachingAssignment::ROLE_LEAD) {
+                $conflictingLead = $scopeAssignments->first(function (TeachingAssignment $row) use (
+                    $effectiveFrom,
+                    $effectiveUntil,
+                ): bool {
+                    return $row->assignment_scope === TeachingAssignment::SCOPE_COHORT
+                        && $row->role === TeachingAssignment::ROLE_LEAD
+                        && $this->datesOverlap(
+                            $effectiveFrom,
+                            $effectiveUntil,
+                            $row->effective_from?->toDateString(),
+                            $row->effective_until?->toDateString(),
+                        );
+                });
+
+                if ($conflictingLead instanceof TeachingAssignment) {
+                    throw ValidationException::withMessages([
+                        'teacher_user_id' => ['This class group already has a lead teacher for the selected period.'],
+                    ]);
+                }
+            }
+
+            $assignment = TeachingAssignment::create([
+                'center_id' => $center->id,
+                'teacher_user_id' => $teacher->id,
+                'course_id' => $course->id,
+                'cohort_id' => $cohort?->id,
+                'cohort_schedule_id' => null,
+                'assignment_scope' => $scope,
+                'role' => $role,
+                'status' => $targetStatus,
+                'effective_from' => $effectiveFrom,
+                'effective_until' => $effectiveUntil,
+                'assigned_by_user_id' => $actor->id,
+                'notes' => $notes,
+            ]);
+
+            $this->syncLegacyCompatibility($center, $course, $cohort);
+
+            return $assignment->fresh(['teacher:id,name,email', 'course:id,title,slug', 'cohort:id,name,status']);
+        });
+    }
+
+    /**
+     * Replace (or clear) a cohort's active lead teacher while preserving historical records.
+     */
+    public function replaceCohortLead(
+        Center $center,
+        Cohort $cohort,
+        ?User $teacher,
+        User $actor,
+        ?string $reason = null,
+    ): ?TeachingAssignment {
+        if ((int) $cohort->center_id !== (int) $center->id) {
+            throw ValidationException::withMessages([
+                'cohort_id' => ['Selected class group does not belong to this center.'],
+            ]);
+        }
+
+        if (in_array($cohort->status, [Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED], true)) {
+            throw ValidationException::withMessages([
+                'cohort_id' => ['A teacher cannot be assigned to a completed or cancelled group.'],
+            ]);
+        }
+
+        $course = Course::query()
+            ->forCenter($center->id)
+            ->whereKey($cohort->course_id)
+            ->firstOrFail();
+
+        return DB::transaction(function () use ($center, $course, $cohort, $teacher, $actor, $reason): ?TeachingAssignment {
+            Course::query()->forCenter($center->id)->whereKey($course->id)->lockForUpdate()->firstOrFail();
+            Cohort::query()->forCenter($center->id)->whereKey($cohort->id)->lockForUpdate()->firstOrFail();
+
+            if ($teacher !== null) {
+                $this->assertActiveTeacherInCenter($center, $teacher);
+            }
+
+            $activeLeads = TeachingAssignment::query()
+                ->forCenter($center->id)
+                ->where('course_id', $course->id)
+                ->where('cohort_id', $cohort->id)
+                ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+                ->where('role', TeachingAssignment::ROLE_LEAD)
+                ->whereIn('status', [TeachingAssignment::STATUS_SCHEDULED, TeachingAssignment::STATUS_ACTIVE])
+                ->lockForUpdate()
+                ->get();
+
+            if ($teacher !== null) {
+                $alreadyLead = $activeLeads->first(
+                    fn (TeachingAssignment $row): bool => (int) $row->teacher_user_id === (int) $teacher->id
+                        && $row->effective_from === null
+                        && $row->effective_until === null
+                );
+
+                if ($alreadyLead instanceof TeachingAssignment && $activeLeads->count() === 1) {
+                    $this->syncLegacyCompatibility($center, $course, $cohort);
+
+                    return $alreadyLead;
+                }
+            }
+
+            foreach ($activeLeads as $lead) {
+                $lead->update([
+                    'status' => TeachingAssignment::STATUS_ENDED,
+                    'ended_at' => now(),
+                    'ended_by_user_id' => $actor->id,
+                    'end_reason' => $reason ?: 'Replaced cohort lead teacher',
+                ]);
+            }
+
+            $created = null;
+            if ($teacher !== null) {
+                $created = TeachingAssignment::create([
+                    'center_id' => $center->id,
+                    'teacher_user_id' => $teacher->id,
+                    'course_id' => $course->id,
+                    'cohort_id' => $cohort->id,
+                    'cohort_schedule_id' => null,
+                    'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+                    'role' => TeachingAssignment::ROLE_LEAD,
+                    'status' => TeachingAssignment::STATUS_ACTIVE,
+                    'assigned_by_user_id' => $actor->id,
+                ]);
+            }
+
+            $this->syncLegacyCompatibility($center, $course, $cohort);
+
+            return $created?->fresh(['teacher:id,name,email', 'course:id,title,slug', 'cohort:id,name,status']);
+        });
+    }
+
+    /**
+     * End an assignment without deleting its historical record.
+     */
+    public function endAssignment(
+        Center $center,
+        TeachingAssignment $assignment,
+        User $actor,
+        ?string $endReason = null,
+    ): TeachingAssignment {
+        return $this->closeAssignment(
+            center: $center,
+            assignment: $assignment,
+            actor: $actor,
+            targetStatus: TeachingAssignment::STATUS_ENDED,
+            endReason: $endReason,
+        );
+    }
+
+    /**
+     * Cancel an assignment without deleting its historical record.
+     */
+    public function cancelAssignment(
+        Center $center,
+        TeachingAssignment $assignment,
+        User $actor,
+        ?string $endReason = null,
+    ): TeachingAssignment {
+        return $this->closeAssignment(
+            center: $center,
+            assignment: $assignment,
+            actor: $actor,
+            targetStatus: TeachingAssignment::STATUS_CANCELLED,
+            endReason: $endReason,
+        );
+    }
+
+    private function closeAssignment(
+        Center $center,
+        TeachingAssignment $assignment,
+        User $actor,
+        string $targetStatus,
+        ?string $endReason = null,
+    ): TeachingAssignment {
+        if ((int) $assignment->center_id !== (int) $center->id) {
+            abort(404, 'Teaching assignment not found.');
+        }
+
+        return DB::transaction(function () use ($center, $assignment, $actor, $targetStatus, $endReason): TeachingAssignment {
+            $locked = TeachingAssignment::query()
+                ->forCenter($center->id)
+                ->whereKey($assignment->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($locked->status === $targetStatus) {
+                return $locked;
+            }
+
+            if ($locked->status === TeachingAssignment::STATUS_CANCELLED && $targetStatus === TeachingAssignment::STATUS_ENDED) {
+                throw ValidationException::withMessages([
+                    'status' => ['A cancelled teaching assignment cannot be ended.'],
+                ]);
+            }
+
+            if ($locked->status === TeachingAssignment::STATUS_ENDED && $targetStatus === TeachingAssignment::STATUS_CANCELLED) {
+                throw ValidationException::withMessages([
+                    'status' => ['An ended teaching assignment cannot be cancelled.'],
+                ]);
+            }
+
+            $locked->update([
+                'status' => $targetStatus,
+                'ended_at' => now(),
+                'ended_by_user_id' => $actor->id,
+                'end_reason' => $endReason !== null && trim($endReason) !== '' ? trim($endReason) : null,
+            ]);
+
+            $course = Course::query()->forCenter($center->id)->whereKey($locked->course_id)->first();
+            $cohort = $locked->cohort_id !== null
+                ? Cohort::query()->forCenter($center->id)->whereKey($locked->cohort_id)->first()
+                : null;
+
+            if ($course !== null) {
+                $this->syncLegacyCompatibility($center, $course, $cohort);
+            }
+
+            return $locked->fresh();
+        });
+    }
+
+    /**
+     * Keep legacy course_teachers and cohorts.teacher_user_id synchronized for rollback compatibility.
+     */
+    private function syncLegacyCompatibility(Center $center, Course $course, ?Cohort $cohort): void
+    {
+        $activeCourseTeacherIds = TeachingAssignment::query()
+            ->forCenter($center->id)
+            ->where('course_id', $course->id)
+            ->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
+            ->where('status', TeachingAssignment::STATUS_ACTIVE)
+            ->pluck('teacher_user_id')
+            ->unique()
+            ->values()
+            ->all();
+
+        $existingPivotIds = DB::table('course_teachers')
+            ->where('center_id', $center->id)
+            ->where('course_id', $course->id)
+            ->pluck('teacher_user_id')
+            ->all();
+
+        $toDelete = array_diff($existingPivotIds, $activeCourseTeacherIds);
+        if ($toDelete !== []) {
+            DB::table('course_teachers')
+                ->where('center_id', $center->id)
+                ->where('course_id', $course->id)
+                ->whereIn('teacher_user_id', $toDelete)
+                ->delete();
+        }
+
+        foreach ($activeCourseTeacherIds as $teacherId) {
+            if (! in_array($teacherId, $existingPivotIds, true)) {
+                DB::table('course_teachers')->insert([
+                    'center_id' => $center->id,
+                    'course_id' => $course->id,
+                    'teacher_user_id' => $teacherId,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        }
+
+        if ($cohort !== null) {
+            $activeLeadId = TeachingAssignment::query()
+                ->forCenter($center->id)
+                ->where('course_id', $course->id)
+                ->where('cohort_id', $cohort->id)
+                ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+                ->where('role', TeachingAssignment::ROLE_LEAD)
+                ->where('status', TeachingAssignment::STATUS_ACTIVE)
+                ->orderByDesc('id')
+                ->value('teacher_user_id');
+
+            if ((int) ($cohort->teacher_user_id ?? 0) !== (int) ($activeLeadId ?? 0)) {
+                DB::table('cohorts')
+                    ->where('id', $cohort->id)
+                    ->where('center_id', $center->id)
+                    ->update(['teacher_user_id' => $activeLeadId]);
+            }
+        }
+    }
+
+    private function assertActiveTeacherInCenter(Center $center, User $teacher): void
+    {
+        if (! $teacher->isActive()) {
+            throw ValidationException::withMessages([
+                'teacher_user_id' => ['Select an active user account with the teacher role in this center.'],
+            ]);
+        }
+
+        $hasActiveTeacherMembership = CenterUser::query()
+            ->where('center_id', $center->id)
+            ->where('user_id', $teacher->id)
+            ->where('status', 'active')
+            ->whereHas('roles', fn ($roles) => $roles->where('key', 'teacher'))
+            ->exists();
+
+        if (! $hasActiveTeacherMembership) {
+            throw ValidationException::withMessages([
+                'teacher_user_id' => ['Select an active center member with the teacher role.'],
+            ]);
+        }
+    }
+
+    /**
+     * @return array{0: string|null, 1: string|null}
+     */
+    private function normalizeDateBoundaries(mixed $from, mixed $until): array
+    {
+        $fromDate = $this->toDateStringOrNull($from);
+        $untilDate = $this->toDateStringOrNull($until);
+
+        if ($fromDate !== null && $untilDate !== null && $untilDate <= $fromDate) {
+            throw ValidationException::withMessages([
+                'effective_until' => ['Effective end date must be strictly after the start date.'],
+            ]);
+        }
+
+        return [$fromDate, $untilDate];
+    }
+
+    private function toDateStringOrNull(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        if ($value instanceof CarbonInterface) {
+            return $value->toDateString();
+        }
+
+        return Carbon::parse((string) $value)->toDateString();
+    }
+
+    private function datesOverlap(?string $aFrom, ?string $aUntil, ?string $bFrom, ?string $bUntil): bool
+    {
+        $leftOk = $aFrom === null || $bUntil === null || $aFrom < $bUntil;
+        $rightOk = $bFrom === null || $aUntil === null || $bFrom < $aUntil;
+
+        return $leftOk && $rightOk;
+    }
+}
