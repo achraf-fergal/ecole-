@@ -67,6 +67,11 @@ class CohortSchedule extends Model
         return $this->belongsTo(Cohort::class);
     }
 
+    public function teachingAssignments(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(TeachingAssignment::class);
+    }
+
     /**
      * Filter schedule records by tenant.
      */

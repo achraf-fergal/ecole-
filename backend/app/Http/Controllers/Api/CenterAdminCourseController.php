@@ -27,7 +27,7 @@ class CenterAdminCourseController extends Controller
             ->select([
                 'id', 'center_id', 'language_id', 'level_id', 'title', 'slug',
                 'short_description', 'cover_image_url', 'source_locale',
-                'study_format', 'enrollment_mode', 'duration_hours', 'status',
+                'study_format', 'enrollment_mode', 'duration_hours', 'starts_on', 'ends_on', 'status',
                 'published_at', 'sort_order', 'updated_at',
             ])
             ->with([
@@ -103,6 +103,8 @@ class CenterAdminCourseController extends Controller
             ],
             'study_format' => ['required', Rule::in(['online', 'in_person', 'hybrid'])],
             'source_locale' => ['required', 'string', 'max:35'],
+            'starts_on' => ['sometimes', 'nullable', 'date'],
+            'ends_on' => ['sometimes', 'nullable', 'date', 'after_or_equal:starts_on'],
         ])->validate();
 
         $course = DB::transaction(function () use ($center, $validated): Course {
@@ -114,6 +116,8 @@ class CenterAdminCourseController extends Controller
                 'source_locale' => $validated['source_locale'],
                 'study_format' => $validated['study_format'],
                 'enrollment_mode' => $validated['study_format'] === 'online' ? 'individual' : 'cohort_based',
+                'starts_on' => $validated['starts_on'] ?? null,
+                'ends_on' => $validated['ends_on'] ?? null,
                 'currency' => 'MAD',
                 'pricing_mode' => Course::PRICING_UPON_REQUEST,
                 'is_curriculum_public' => false,
@@ -153,6 +157,8 @@ class CenterAdminCourseController extends Controller
             'study_format' => $course->study_format,
             'enrollment_mode' => $course->enrollment_mode,
             'duration_hours' => $course->duration_hours,
+            'starts_on' => $course->starts_on?->toDateString(),
+            'ends_on' => $course->ends_on?->toDateString(),
             'status' => $course->status,
             'published_at' => $course->published_at?->toIso8601String(),
             'updated_at' => $course->updated_at?->toIso8601String(),

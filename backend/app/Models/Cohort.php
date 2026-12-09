@@ -149,6 +149,11 @@ class Cohort extends Model
         return $this->hasMany(Enrollment::class)->activeAt();
     }
 
+    public function teachingAssignments(): HasMany
+    {
+        return $this->hasMany(TeachingAssignment::class);
+    }
+
     public function isCancelled(): bool
     {
         return $this->status === self::STATUS_CANCELLED;

@@ -189,6 +189,11 @@ class User extends Authenticatable implements JWTSubject, MustVerifyEmail
             ->withTimestamps();
     }
 
+    public function teachingAssignments(): HasMany
+    {
+        return $this->hasMany(TeachingAssignment::class, 'teacher_user_id');
+    }
+
     public function platformAdmin(): HasOne
     {
         return $this->hasOne(PlatformAdmin::class);

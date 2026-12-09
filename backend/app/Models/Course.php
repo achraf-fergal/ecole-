@@ -57,6 +57,8 @@ class Course extends Model
         'study_format',
         'enrollment_mode',
         'duration_hours',
+        'starts_on',
+        'ends_on',
 
         'cover_image_url',
         'cover_image_alt',
@@ -89,6 +91,8 @@ class Course extends Model
             'price' => 'decimal:2',
             'description_content_json' => 'array',
             'duration_hours' => 'integer',
+            'starts_on' => 'date',
+            'ends_on' => 'date',
             'sort_order' => 'integer',
             'is_curriculum_public' => 'boolean',
             'published_at' => 'datetime',
@@ -185,6 +189,11 @@ class Course extends Model
         return $this->belongsToMany(User::class, 'course_teachers', 'course_id', 'teacher_user_id')
             ->withPivot(['center_id', 'assigned_by_user_id'])
             ->withTimestamps();
+    }
+
+    public function teachingAssignments(): HasMany
+    {
+        return $this->hasMany(TeachingAssignment::class);
     }
 
     public function finalExam(): HasOne

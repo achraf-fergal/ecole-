@@ -178,6 +178,8 @@ class PlatformCourseController extends Controller
             'study_format' => ['sometimes', 'required', Rule::in(['online', 'in_person', 'hybrid'])],
             'enrollment_mode' => ['sometimes', 'required', Rule::in(['individual', 'cohort_based'])],
             'duration_hours' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:65535'],
+            'starts_on' => ['sometimes', 'nullable', 'date'],
+            'ends_on' => ['sometimes', 'nullable', 'date'],
             'cover_image_url' => ['sometimes', 'nullable', 'string', 'max:2048', 'url:http,https'],
             'cover_image_alt' => ['sometimes', 'nullable', 'string', 'max:255'],
             'cover_image_file' => [
@@ -226,6 +228,16 @@ class PlatformCourseController extends Controller
                     throw ValidationException::withMessages(['enrollment_mode' => ['Enrollment mode cannot be changed while student enrollment history exists.']]);
                 }
 
+                $effectiveStartsOn = array_key_exists('starts_on', $validated)
+                    ? $validated['starts_on']
+                    : $lockedCourse->starts_on?->toDateString();
+                $effectiveEndsOn = array_key_exists('ends_on', $validated)
+                    ? $validated['ends_on']
+                    : $lockedCourse->ends_on?->toDateString();
+                if ($effectiveStartsOn !== null && $effectiveEndsOn !== null && $effectiveEndsOn < $effectiveStartsOn) {
+                    throw ValidationException::withMessages(['ends_on' => ['The course end date must be a date after or equal to the start date.']]);
+                }
+
                 $courseData = $validated;
                 if (array_key_exists('status', $courseData)) {
                     $courseData['published_at'] = $courseData['status'] === 'published'
@@ -272,6 +284,8 @@ class PlatformCourseController extends Controller
             'study_format' => $course->study_format,
             'enrollment_mode' => $course->enrollment_mode,
             'duration_hours' => $course->duration_hours,
+            'starts_on' => $course->starts_on?->toDateString(),
+            'ends_on' => $course->ends_on?->toDateString(),
             'cover_image_url' => $course->cover_image_url,
             'cover_image_alt' => $course->cover_image_alt,
             'status' => $course->status,
