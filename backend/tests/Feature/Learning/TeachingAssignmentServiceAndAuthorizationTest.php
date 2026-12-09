@@ -17,6 +17,7 @@ use App\Services\Learning\LearningAccessService;
 use App\Services\Learning\TeachingAssignmentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -432,5 +433,139 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
             'status' => TeachingAssignment::STATUS_SCHEDULED,
             'teacher_user_id' => $futureTeacher->id,
         ]);
+    }
+
+    public function test_teacher_courses_assigned_cohort_count_for_course_instructor_vs_cohort_teacher(): void
+    {
+        $center = Center::factory()->create(['timezone' => 'America/New_York']);
+        $admin = $this->createCenterMember($center, 'center_admin');
+        $courseInstructor = $this->createCenterMember($center, 'teacher');
+        $cohortTeacher = $this->createCenterMember($center, 'teacher');
+
+        $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
+        $openCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_OPEN]);
+        $inProgressCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_IN_PROGRESS]);
+        Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_COMPLETED]);
+        Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_DRAFT]);
+        Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_CANCELLED]);
+
+        // 2026-12-10 02:00 UTC is still 2026-12-09 21:00 in America/New_York
+        $this->travelTo(Carbon::parse('2026-12-10 02:00:00', 'UTC'));
+
+        /** @var TeachingAssignmentService $service */
+        $service = app(TeachingAssignmentService::class);
+        $service->assignCourseTeacher($center, $course, $courseInstructor, $admin, [
+            'effective_from' => '2026-12-09',
+        ]);
+        $service->assignCohortTeacher($center, $openCohort, $cohortTeacher, $admin, TeachingAssignment::ROLE_LEAD, [
+            'effective_from' => '2026-12-09',
+        ]);
+
+        // Course instructor sees all 3 valid cohorts (open, in_progress, completed), excluding draft & cancelled
+        $this->withHeaders($this->asUser($courseInstructor))
+            ->getJson("/api/centers/{$center->slug}/teacher/courses")
+            ->assertOk()
+            ->assertJsonPath('data.0.assigned_cohort_count', 3);
+
+        // Cohort-only teacher sees only their 1 explicitly assigned cohort
+        $this->withHeaders($this->asUser($cohortTeacher))
+            ->getJson("/api/centers/{$center->slug}/teacher/courses")
+            ->assertOk()
+            ->assertJsonPath('data.0.assigned_cohort_count', 1);
+
+        // Assign cohortTeacher to a second cohort starting tomorrow in America/New_York (2026-12-10) -> still 1 today
+        $service->assignCohortTeacher($center, $inProgressCohort, $cohortTeacher, $admin, TeachingAssignment::ROLE_CO_TEACHER, [
+            'effective_from' => '2026-12-10',
+        ]);
+
+        $this->withHeaders($this->asUser($cohortTeacher))
+            ->getJson("/api/centers/{$center->slug}/teacher/courses")
+            ->assertOk()
+            ->assertJsonPath('data.0.assigned_cohort_count', 1);
+    }
+
+    public function test_legacy_reconciliation_handles_scheduled_after_effective_from_and_active_after_effective_until(): void
+    {
+        $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
+        $admin = $this->createCenterMember($center, 'center_admin');
+        $scheduledTeacher = $this->createCenterMember($center, 'teacher');
+        $expiringTeacher = $this->createCenterMember($center, 'teacher');
+
+        $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
+        $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+            'status' => Cohort::STATUS_OPEN,
+            'teacher_user_id' => null,
+        ]);
+
+        /** @var TeachingAssignmentService $service */
+        $service = app(TeachingAssignmentService::class);
+
+        $this->travelTo(Carbon::parse('2026-12-09 10:00:00', 'Africa/Casablanca'));
+
+        // Active course instructor expiring tomorrow (2026-12-10)
+        $service->assignCourseTeacher($center, $course, $expiringTeacher, $admin, [
+            'effective_from' => '2026-12-01',
+            'effective_until' => '2026-12-10',
+        ]);
+
+        // Scheduled cohort lead starting tomorrow (2026-12-10)
+        $service->assignCohortTeacher($center, $cohort, $scheduledTeacher, $admin, TeachingAssignment::ROLE_LEAD, [
+            'effective_from' => '2026-12-10',
+        ]);
+
+        // Before 2026-12-10: expiringTeacher is in course_teachers, scheduledTeacher is NOT in cohorts.teacher_user_id
+        $this->assertTrue(DB::table('course_teachers')->where('course_id', $course->id)->where('teacher_user_id', $expiringTeacher->id)->exists());
+        $this->assertNull($cohort->fresh()->teacher_user_id);
+
+        // Advance to 2026-12-10: scheduled assignment is now effective and active assignment has reached effective_until
+        $this->travelTo(Carbon::parse('2026-12-10 10:00:00', 'Africa/Casablanca'));
+
+        $this->artisan('teaching-assignments:reconcile-legacy', ['--center' => $center->slug])
+            ->assertSuccessful();
+
+        $this->assertFalse(DB::table('course_teachers')->where('course_id', $course->id)->where('teacher_user_id', $expiringTeacher->id)->exists());
+        $this->assertSame($scheduledTeacher->id, $cohort->fresh()->teacher_user_id);
+    }
+
+    public function test_certificate_listing_authorization_for_admin_course_instructor_cohort_teacher_and_super_admin(): void
+    {
+        $center = Center::factory()->create();
+        $admin = $this->createCenterMember($center, 'center_admin');
+        $courseInstructor = $this->createCenterMember($center, 'teacher');
+        $cohortTeacher = $this->createCenterMember($center, 'teacher');
+        $superAdmin = User::factory()->create(['email_verified_at' => now()]);
+        PlatformAdmin::create(['user_id' => $superAdmin->id]);
+
+        $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
+        $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_OPEN]);
+
+        /** @var TeachingAssignmentService $service */
+        $service = app(TeachingAssignmentService::class);
+        $service->assignCourseTeacher($center, $course, $courseInstructor, $admin);
+        $service->assignCohortTeacher($center, $cohort, $cohortTeacher, $admin, TeachingAssignment::ROLE_LEAD);
+
+        // Center Admin can list certificates
+        $this->withHeaders($this->asUser($admin))
+            ->getJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/certificates")
+            ->assertOk();
+
+        // Platform Super Admin can list certificates via platform admin route
+        $this->withHeaders($this->asUser($superAdmin))
+            ->getJson("/api/platform-admin/centers/{$center->slug}/courses/{$course->slug}/certificates")
+            ->assertOk();
+
+        // Course Instructor CANNOT list certificates, while retaining final exam authoring access
+        $this->withHeaders($this->asUser($courseInstructor))
+            ->getJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/certificates")
+            ->assertForbidden();
+
+        $this->withHeaders($this->asUser($courseInstructor))
+            ->getJson("/api/centers/{$center->slug}/teacher/courses/{$course->slug}/final-exam")
+            ->assertOk();
+
+        // Cohort Teacher CANNOT list certificates
+        $this->withHeaders($this->asUser($cohortTeacher))
+            ->getJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/certificates")
+            ->assertForbidden();
     }
 }

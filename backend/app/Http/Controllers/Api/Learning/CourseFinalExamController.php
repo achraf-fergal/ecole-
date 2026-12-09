@@ -334,7 +334,7 @@ class CourseFinalExamController extends Controller
 
     public function certificates(Request $request): JsonResponse
     {
-        [$center, $course] = $this->readManagementContext($request);
+        [$center, $course] = $this->certificateReadContext($request);
         $records = Certificate::query()->where('center_id', $center->id)->where('course_id', $course->id)
             ->with(['revision:id,version_number', 'supersedes:id,certificate_number', 'replacement:id,certificate_number,supersedes_certificate_id'])
             ->orderByDesc('issued_at')->paginate(min(max((int) $request->query('per_page', 20), 1), 100));

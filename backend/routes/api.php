@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\CenterAdminCourseController;
 use App\Http\Controllers\Api\CenterAdminDashboardController;
 use App\Http\Controllers\Api\CenterAdminLeadController;
 use App\Http\Controllers\Api\CenterAdminStudentController;
+use App\Http\Controllers\Api\CenterAdminTeacherController;
 use App\Http\Controllers\Api\LeadStudentInvitationController;
 use App\Http\Controllers\Api\Learning\AdminCurriculumController;
 use App\Http\Controllers\Api\Learning\AdminExerciseController;
@@ -223,6 +224,12 @@ Route::prefix('centers/{center}')
                     ->whereNumber('studentProfile')
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.students.enrollments.store');
+
+                Route::get('/teachers', [CenterAdminTeacherController::class, 'index'])
+                    ->name('api.centers.admin.teachers.index');
+                Route::get('/teachers/{teacher}', [CenterAdminTeacherController::class, 'show'])
+                    ->whereNumber('teacher')
+                    ->name('api.centers.admin.teachers.show');
 
                 Route::get('/dashboard', [CenterAdminDashboardController::class, 'show'])
                     ->name('api.centers.admin.dashboard');

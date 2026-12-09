@@ -479,15 +479,50 @@ class TeachingAssignmentService
     }
 
     /**
+     * Reconcile legacy course_teachers and cohorts.teacher_user_id mirrors against
+     * effective teaching assignments for the center's current local date.
+     *
+     * Legacy mirrors are updated inline on assignment writes, and can be reconciled
+     * on a schedule or before rollback via `teaching-assignments:reconcile-legacy`.
+     */
+    public function reconcileLegacyCompatibility(Center $center, ?Course $course = null, ?Cohort $cohort = null): void
+    {
+        if ($course !== null) {
+            $this->syncLegacyCompatibility($center, $course, $cohort);
+
+            return;
+        }
+
+        $center->courses()
+            ->with('cohorts')
+            ->orderBy('id')
+            ->chunkById(100, function ($courses) use ($center): void {
+                foreach ($courses as $courseItem) {
+                    if ($courseItem->cohorts->isEmpty()) {
+                        $this->syncLegacyCompatibility($center, $courseItem, null);
+
+                        continue;
+                    }
+
+                    foreach ($courseItem->cohorts as $cohortItem) {
+                        $this->syncLegacyCompatibility($center, $courseItem, $cohortItem);
+                    }
+                }
+            });
+    }
+
+    /**
      * Keep legacy course_teachers and cohorts.teacher_user_id synchronized for rollback compatibility.
      */
     private function syncLegacyCompatibility(Center $center, Course $course, ?Cohort $cohort): void
     {
+        $centerDate = $this->centerDate($center);
+
         $activeCourseTeacherIds = TeachingAssignment::query()
             ->forCenter($center->id)
             ->where('course_id', $course->id)
             ->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
-            ->where('status', TeachingAssignment::STATUS_ACTIVE)
+            ->effectiveOn($centerDate)
             ->pluck('teacher_user_id')
             ->unique()
             ->values()
@@ -527,7 +562,7 @@ class TeachingAssignmentService
                 ->where('cohort_id', $cohort->id)
                 ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
                 ->where('role', TeachingAssignment::ROLE_LEAD)
-                ->where('status', TeachingAssignment::STATUS_ACTIVE)
+                ->effectiveOn($centerDate)
                 ->orderByDesc('id')
                 ->value('teacher_user_id');
 
@@ -538,6 +573,11 @@ class TeachingAssignmentService
                     ->update(['teacher_user_id' => $activeLeadId]);
             }
         }
+    }
+
+    private function centerDate(Center $center): string
+    {
+        return now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
     }
 
     private function assertActiveTeacherInCenter(Center $center, User $teacher): void

@@ -46,11 +46,18 @@ class TeacherLearningController extends Controller
             })
             ->withCount(['cohorts as assigned_cohort_count' => fn ($cohorts) => $cohorts
                 ->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS, Cohort::STATUS_COMPLETED])
-                ->whereHas('teachingAssignments', fn ($assignments) => $assignments
-                    ->forCenter($center->id)
-                    ->forTeacher($user->id)
-                    ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
-                    ->effectiveOn($centerDate))])
+                ->where(function ($query) use ($user, $center, $centerDate): void {
+                    $query->whereHas('teachingAssignments', fn ($assignments) => $assignments
+                        ->forCenter($center->id)
+                        ->forTeacher($user->id)
+                        ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+                        ->effectiveOn($centerDate))
+                        ->orWhereHas('course.teachingAssignments', fn ($assignments) => $assignments
+                            ->forCenter($center->id)
+                            ->forTeacher($user->id)
+                            ->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
+                            ->effectiveOn($centerDate));
+                })])
             ->with(['language:id,name', 'level:id,name'])
             ->orderBy('title')
             ->get();
