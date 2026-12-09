@@ -151,7 +151,7 @@ class CenterAdminTeacherDirectoryTest extends TestCase
         $busyRow = collect($dir->json('teachers.data'))->firstWhere('user.id', $busyTeacher->id);
         $this->assertSame(2, $busyRow['assignment_counts']['current_course_assignments']);
         $this->assertSame(2, $busyRow['assignment_counts']['current_cohort_assignments']);
-        $this->assertSame(2, $busyRow['assignment_counts']['active_courses']);
+        $this->assertSame(2, $busyRow['assignment_counts']['assigned_courses']);
         $this->assertSame(1, $busyRow['assignment_counts']['scheduled_assignments']);
         $this->assertSame(1, $busyRow['assignment_counts']['historical_assignments']);
 

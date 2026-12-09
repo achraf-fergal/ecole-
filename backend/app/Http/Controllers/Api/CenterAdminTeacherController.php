@@ -244,7 +244,7 @@ class CenterAdminTeacherController extends Controller
         return [
             'current_course_assignments' => $currentCourse,
             'current_cohort_assignments' => $currentCohort,
-            'active_courses' => count($activeCourseIds),
+            'assigned_courses' => count($activeCourseIds),
             'scheduled_assignments' => $scheduled,
             'historical_assignments' => $historical,
             'total_assignments' => $assignments->count(),
