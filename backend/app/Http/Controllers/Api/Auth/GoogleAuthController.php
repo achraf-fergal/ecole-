@@ -96,7 +96,9 @@ class GoogleAuthController extends Controller
         // Issue JWT token and create secure HttpOnly cookie
         /** @var JWTGuard $authGuard */
         $authGuard = auth('api');
-        $token = $authGuard->login($user);
+        $token = $authGuard
+            ->claims(['ver' => (int) $user->token_version])
+            ->login($user);
         $cookie = $this->cookieService->createAuthCookie($token);
 
         $redirectPath = rtrim($frontendUrl, '/').'/courses';

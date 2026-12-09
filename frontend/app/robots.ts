@@ -1,4 +1,3 @@
-
 import type { MetadataRoute } from "next";
 
 export default function robots(): MetadataRoute.Robots {
@@ -10,10 +9,14 @@ export default function robots(): MetadataRoute.Robots {
       userAgent: "*",
       allow: "/",
       disallow: [
-        "/student/",
-        "/teacher/",
         "/admin/",
-        "/platform/",
+        "/platform-admin/",
+        "/courses/*/learn/",
+        "/login",
+        "/register",
+        "/forgot-password",
+        "/reset-password",
+        "/verify-email",
       ],
     },
     sitemap: `${siteUrl}/sitemap.xml`,
