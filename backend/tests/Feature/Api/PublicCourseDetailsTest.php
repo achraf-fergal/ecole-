@@ -14,6 +14,7 @@ use App\Models\Language;
 use App\Models\Lesson;
 use App\Models\Level;
 use App\Models\Role;
+use App\Models\TeachingAssignment;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -76,6 +77,19 @@ class PublicCourseDetailsTest extends TestCase
         return CohortSchedule::factory()
             ->forCohort($cohort)
             ->create($attributes);
+    }
+
+    private function createCohortLeadAssignment(Cohort $cohort, int $teacherUserId): TeachingAssignment
+    {
+        return TeachingAssignment::query()->create([
+            'center_id' => $cohort->center_id,
+            'teacher_user_id' => $teacherUserId,
+            'course_id' => $cohort->course_id,
+            'cohort_id' => $cohort->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+            'role' => TeachingAssignment::ROLE_LEAD,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
     }
 
     public function test_source_course_details_are_returned(): void
@@ -491,6 +505,11 @@ class PublicCourseDetailsTest extends TestCase
                 'name' => 'Available group',
                 'location_label' => 'Main Campus',
             ]
+        );
+
+        $this->createCohortLeadAssignment(
+            $availableGroup,
+            $teacherMembership->user_id
         );
 
         $this->createCohortSchedule($availableGroup, [

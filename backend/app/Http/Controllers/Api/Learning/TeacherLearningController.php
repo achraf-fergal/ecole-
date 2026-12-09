@@ -20,17 +20,18 @@ class TeacherLearningController extends Controller
     public function courses(Request $request): JsonResponse
     {
         $center = $this->currentCenter($request);
+        $centerDate = now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
         $user = $request->user();
         abort_unless($user instanceof User && $user->hasRoleInCenter($center, 'teacher'), 403);
 
         $courses = Course::query()
             ->where('center_id', $center->id)
             ->published()
-            ->whereHas('teachingAssignments', function ($assignments) use ($user, $center): void {
+            ->whereHas('teachingAssignments', function ($assignments) use ($user, $center, $centerDate): void {
                 $assignments
                     ->forCenter($center->id)
                     ->forTeacher($user->id)
-                    ->effectiveOn()
+                    ->effectiveOn($centerDate)
                     ->where(function ($scopeQuery): void {
                         $scopeQuery->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
                             ->orWhere(function ($cohortScope): void {
@@ -49,7 +50,7 @@ class TeacherLearningController extends Controller
                     ->forCenter($center->id)
                     ->forTeacher($user->id)
                     ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
-                    ->effectiveOn())])
+                    ->effectiveOn($centerDate))])
             ->with(['language:id,name', 'level:id,name'])
             ->orderBy('title')
             ->get();
@@ -72,6 +73,7 @@ class TeacherLearningController extends Controller
     public function cohorts(Request $request): JsonResponse
     {
         $center = $this->currentCenter($request);
+        $centerDate = now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
         $user = $request->user();
         abort_unless($user instanceof User && $user->hasRoleInCenter($center, 'teacher'), 403);
 
@@ -79,17 +81,17 @@ class TeacherLearningController extends Controller
             ->where('center_id', $center->id)
             ->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS, Cohort::STATUS_COMPLETED])
             ->whereHas('course', fn ($courses) => $courses->published())
-            ->where(function ($query) use ($user, $center): void {
+            ->where(function ($query) use ($user, $center, $centerDate): void {
                 $query->whereHas('teachingAssignments', fn ($assignments) => $assignments
                     ->forCenter($center->id)
                     ->forTeacher($user->id)
                     ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
-                    ->effectiveOn())
+                    ->effectiveOn($centerDate))
                     ->orWhereHas('course.teachingAssignments', fn ($assignments) => $assignments
                         ->forCenter($center->id)
                         ->forTeacher($user->id)
                         ->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
-                        ->effectiveOn());
+                        ->effectiveOn($centerDate));
             })
             ->with('course:id,title,slug,cover_image_url,study_format,enrollment_mode')
             ->withCount(['activeEnrollments as active_student_count'])

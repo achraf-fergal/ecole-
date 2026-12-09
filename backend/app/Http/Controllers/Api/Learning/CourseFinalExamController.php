@@ -39,7 +39,7 @@ class CourseFinalExamController extends Controller
 
     public function adminShow(Request $request): JsonResponse
     {
-        [$center, $course] = $this->managementContext($request);
+        [$center, $course] = $this->readManagementContext($request);
         $exam = $this->findExam($center, $course);
 
         return response()->json(['data' => [
@@ -139,7 +139,7 @@ class CourseFinalExamController extends Controller
 
     public function certificateSettings(Request $request): JsonResponse
     {
-        [, $course] = $this->certificateManagementContext($request);
+        [, $course] = $this->certificateReadContext($request);
 
         return response()->json(['data' => $this->certificateSettingsPayload($course)]);
     }
@@ -334,7 +334,7 @@ class CourseFinalExamController extends Controller
 
     public function certificates(Request $request): JsonResponse
     {
-        [$center, $course] = $this->certificateManagementContext($request);
+        [$center, $course] = $this->readManagementContext($request);
         $records = Certificate::query()->where('center_id', $center->id)->where('course_id', $course->id)
             ->with(['revision:id,version_number', 'supersedes:id,certificate_number', 'replacement:id,certificate_number,supersedes_certificate_id'])
             ->orderByDesc('issued_at')->paginate(min(max((int) $request->query('per_page', 20), 1), 100));
@@ -348,7 +348,11 @@ class CourseFinalExamController extends Controller
     {
         [$center, $course] = $this->managementContext($request);
         $user = $request->user();
-        abort_unless($user->isPlatformAdmin() || $user->hasRoleInCenter($center, 'center_admin'), 403, 'Center administrator access required.');
+        abort_unless(
+            $user instanceof User && $this->learningAccess->isCenterOperationalAdmin($user, $center),
+            403,
+            'Center administrator access required.'
+        );
         $validated = $request->validate(['reason' => ['nullable', 'string', 'max:2000']]);
         $certificate = (string) $request->route('certificate');
         $record = Certificate::query()->where('center_id', $center->id)->where('course_id', $course->id)->whereKey((int) $certificate)->firstOrFail();
@@ -361,6 +365,31 @@ class CourseFinalExamController extends Controller
 
     private function managementContext(Request $request): array
     {
+        [$center, $course, $user] = $this->resolveManagementTarget($request);
+        abort_unless(
+            $this->learningAccess->canManageFinalExam($user, $course, $center),
+            403,
+            'You cannot manage assessments for this course.'
+        );
+
+        return [$center, $course];
+    }
+
+    private function readManagementContext(Request $request): array
+    {
+        [$center, $course, $user] = $this->resolveManagementTarget($request);
+        abort_unless(
+            $this->learningAccess->isAdministrativeViewer($user, $center)
+                || $this->learningAccess->canManageFinalExam($user, $course, $center),
+            403,
+            'You cannot view assessments for this course.'
+        );
+
+        return [$center, $course];
+    }
+
+    private function resolveManagementTarget(Request $request): array
+    {
         $center = $request->attributes->get('current_center');
         $user = $request->user();
         if (! $center instanceof Center && $user instanceof User && $user->isPlatformAdmin()) {
@@ -371,10 +400,18 @@ class CourseFinalExamController extends Controller
         }
         abort_unless($center instanceof Center && $user instanceof User && $user->isActive(), 401, 'Active center context required.');
         $course = $this->findCourse($request, $center);
+
+        return [$center, $course, $user];
+    }
+
+    private function certificateReadContext(Request $request): array
+    {
+        [$center, $course, $user] = $this->resolveManagementTarget($request);
         abort_unless(
-            $this->learningAccess->canManageFinalExam($user, $course, $center),
+            $this->learningAccess->isAdministrativeViewer($user, $center)
+                || $this->learningAccess->canManageCertificateSettings($user, $course, $center),
             403,
-            'You cannot manage assessments for this course.'
+            'Certificate issuer settings are restricted to administrators.'
         );
 
         return [$center, $course];
@@ -385,7 +422,7 @@ class CourseFinalExamController extends Controller
         [$center, $course] = $this->managementContext($request);
         $user = $request->user();
         abort_unless(
-            $user instanceof User && $this->learningAccess->canManageCertificateSettings($user, $course, $center),
+            $user instanceof User && $this->learningAccess->isCenterOperationalAdmin($user, $center),
             403,
             'Certificate issuer settings are restricted to administrators.'
         );

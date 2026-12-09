@@ -141,15 +141,15 @@ class TeachingAssignmentService
             }
         }
 
+        $today = now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
         [$effectiveFrom, $effectiveUntil] = $this->normalizeDateBoundaries(
-            $attributes['effective_from'] ?? null,
+            $attributes['effective_from'] ?? $today,
             $attributes['effective_until'] ?? null,
         );
 
         $notes = isset($attributes['notes']) ? trim((string) $attributes['notes']) : null;
         $notes = $notes === '' ? null : $notes;
 
-        $today = Carbon::today()->toDateString();
         $targetStatus = ($effectiveFrom !== null && $effectiveFrom > $today)
             ? TeachingAssignment::STATUS_SCHEDULED
             : TeachingAssignment::STATUS_ACTIVE;
@@ -305,7 +305,9 @@ class TeachingAssignmentService
             ->whereKey($cohort->course_id)
             ->firstOrFail();
 
-        return DB::transaction(function () use ($center, $course, $cohort, $teacher, $actor, $reason): ?TeachingAssignment {
+        $centerDate = now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
+
+        return DB::transaction(function () use ($center, $course, $cohort, $teacher, $actor, $reason, $centerDate): ?TeachingAssignment {
             Course::query()->forCenter($center->id)->whereKey($course->id)->lockForUpdate()->firstOrFail();
             Cohort::query()->forCenter($center->id)->whereKey($cohort->id)->lockForUpdate()->firstOrFail();
 
@@ -313,7 +315,7 @@ class TeachingAssignmentService
                 $this->assertActiveTeacherInCenter($center, $teacher);
             }
 
-            $activeLeads = TeachingAssignment::query()
+            $leadAssignments = TeachingAssignment::query()
                 ->forCenter($center->id)
                 ->where('course_id', $course->id)
                 ->where('cohort_id', $cohort->id)
@@ -323,10 +325,28 @@ class TeachingAssignmentService
                 ->lockForUpdate()
                 ->get();
 
+            $hasFutureLead = $leadAssignments->contains(
+                fn (TeachingAssignment $assignment): bool => $assignment->effective_from?->toDateString() > $centerDate
+            );
+            if ($teacher !== null && $hasFutureLead) {
+                throw ValidationException::withMessages([
+                    'teacher_user_id' => ['A future lead assignment already exists for this group. Cancel it explicitly before replacing the current lead.'],
+                ]);
+            }
+
+            $activeLeads = $leadAssignments->filter(function (TeachingAssignment $assignment) use ($centerDate): bool {
+                $startsOnOrBeforeToday = $assignment->effective_from === null
+                    || $assignment->effective_from->toDateString() <= $centerDate;
+                $endsAfterToday = $assignment->effective_until === null
+                    || $assignment->effective_until->toDateString() > $centerDate;
+
+                return $startsOnOrBeforeToday && $endsAfterToday;
+            });
+
             if ($teacher !== null) {
                 $alreadyLead = $activeLeads->first(
                     fn (TeachingAssignment $row): bool => (int) $row->teacher_user_id === (int) $teacher->id
-                        && $row->effective_from === null
+                        && $row->effective_from?->toDateString() === $centerDate
                         && $row->effective_until === null
                 );
 
@@ -357,6 +377,7 @@ class TeachingAssignmentService
                     'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
                     'role' => TeachingAssignment::ROLE_LEAD,
                     'status' => TeachingAssignment::STATUS_ACTIVE,
+                    'effective_from' => $centerDate,
                     'assigned_by_user_id' => $actor->id,
                 ]);
             }

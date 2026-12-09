@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api\Learning;
 
 use App\Http\Controllers\Controller;
 use App\Models\Center;
-use App\Models\Cohort;
 use App\Models\Course;
 use App\Models\CourseModule;
 use App\Models\ModuleAssessment;
@@ -234,10 +233,11 @@ class ModuleAssessmentManagementController extends Controller
         $moduleValue = (string) $request->route('module');
         abort_unless(ctype_digit($moduleValue), 404, 'Module not found.');
         $module = CourseModule::query()->forCenter($center->id)->where('course_id', $course->id)->whereKey((int) $moduleValue)->firstOrFail();
-        $isCenterAdmin = $user->hasRoleInCenter($center, 'center_admin');
-        $isAssignedTeacher = $user->hasRoleInCenter($center, 'teacher')
-            && $this->learningAccess->canTeachCourse($user, $course, $center);
-        abort_unless($user->isPlatformAdmin() || $isCenterAdmin || $isAssignedTeacher, 403, 'You are not assigned to manage this module assessment.');
+        abort_unless(
+            $this->learningAccess->canManageModuleAssessments($user, $course, $center),
+            403,
+            'You are not assigned to manage this module assessment.'
+        );
 
         return [$center, $course, $module];
     }

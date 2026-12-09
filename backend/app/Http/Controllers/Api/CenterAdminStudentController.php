@@ -293,20 +293,22 @@ class CenterAdminStudentController extends Controller
 
     private function courseOptions(Center $center): array
     {
+        $centerDate = now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
+
         return Course::query()
             ->forCenter($center->id)
             ->with([
                 'teachingAssignments' => fn ($query) => $query
                     ->forCenter($center->id)
                     ->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
-                    ->effectiveOn()
+                    ->effectiveOn($centerDate)
                     ->with('teacher:id,name,email'),
-                'cohorts' => function ($query) use ($center): void {
+                'cohorts' => function ($query) use ($center, $centerDate): void {
                     $query->with([
                         'teachingAssignments' => fn ($assignments) => $assignments
                             ->forCenter($center->id)
                             ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
-                            ->effectiveOn()
+                            ->effectiveOn($centerDate)
                             ->with('teacher:id,name,email'),
                     ])
                         ->withCount(['enrollments as active_enrollment_count' => fn ($enrollments) => $enrollments->activeAt()])

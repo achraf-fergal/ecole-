@@ -134,7 +134,7 @@ class TeachingAssignment extends Model
         $targetDate = $date ?? now()->toDateString();
 
         return $query
-            ->where('status', self::STATUS_ACTIVE)
+            ->whereIn('status', [self::STATUS_ACTIVE, self::STATUS_SCHEDULED])
             ->where(function (Builder $q) use ($targetDate): void {
                 $q->whereNull('effective_from')
                     ->orWhereDate('effective_from', '<=', $targetDate);

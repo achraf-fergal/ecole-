@@ -14,6 +14,7 @@ use App\Models\LessonBlock;
 use App\Models\LessonRevision;
 use App\Models\Role;
 use App\Models\StudentProfile;
+use App\Models\TeachingAssignment;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -160,6 +161,18 @@ class LessonAssetAccessTest extends TestCase
         $guard = auth('api');
 
         return $guard->login($user);
+    }
+
+    private function createCourseInstructorAssignment(Course $course, int $teacherUserId): TeachingAssignment
+    {
+        return TeachingAssignment::query()->create([
+            'center_id' => $course->center_id,
+            'teacher_user_id' => $teacherUserId,
+            'course_id' => $course->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_COURSE,
+            'role' => TeachingAssignment::ROLE_COURSE_INSTRUCTOR,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
     }
 
     private function assetAccessUrl(
@@ -523,7 +536,7 @@ class LessonAssetAccessTest extends TestCase
             'status' => 'active',
         ]);
         $membership->roles()->attach(Role::query()->where('key', 'teacher')->value('id'));
-        $course->teachers()->attach($teacher->id, ['center_id' => $center->id]);
+        $this->createCourseInstructorAssignment($course, $teacher->id);
 
         $image = LessonAsset::factory()->forLesson($lesson)->image()->create();
         $this->linkAssetToPublishedRevision($lesson, $image);

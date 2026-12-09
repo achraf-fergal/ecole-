@@ -89,11 +89,18 @@ test("center timezone datetime-local conversion handles round-trips, null, inval
   assert.equal(toCenterDateTimeLocal(null, "Africa/Casablanca"), "");
   assert.equal(fromCenterDateTimeLocal("", "Africa/Casablanca"), null);
 
-  // Africa/Casablanca round-trip (UTC+1 in December and July 2026)
+  // Morocco returned to GMT/UTC on 20 September 2026.
   const casablancaIso = "2026-12-07T09:30:00.000Z";
   const localCasablanca = toCenterDateTimeLocal(casablancaIso, "Africa/Casablanca");
-  assert.equal(localCasablanca, "2026-12-07T10:30");
+  assert.equal(localCasablanca, "2026-12-07T09:30");
   assert.equal(fromCenterDateTimeLocal(localCasablanca, "Africa/Casablanca"), casablancaIso);
+
+  // Before 20 September 2026, Morocco was on GMT+1.
+  const summerCasablancaIso = "2026-07-15T09:30:00.000Z";
+  assert.equal(
+    toCenterDateTimeLocal(summerCasablancaIso, "Africa/Casablanca"),
+    "2026-07-15T10:30"
+  );
 
   // DST-aware zone (America/New_York: EST UTC-5 in Jan, EDT UTC-4 in Jul)
   assert.equal(toCenterDateTimeLocal("2026-01-15T15:00:00.000Z", "America/New_York"), "2026-01-15T10:00");

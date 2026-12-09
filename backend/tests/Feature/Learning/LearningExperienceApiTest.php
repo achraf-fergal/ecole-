@@ -16,6 +16,7 @@ use App\Models\Question;
 use App\Models\QuestionOption;
 use App\Models\Role;
 use App\Models\StudentProfile;
+use App\Models\TeachingAssignment;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -42,6 +43,31 @@ class LearningExperienceApiTest extends TestCase
         $membership->roles()->attach(Role::query()->where('key', $role)->value('id'));
 
         return [$user, $membership];
+    }
+
+    private function createCourseInstructorAssignment(Course $course, int $teacherUserId): TeachingAssignment
+    {
+        return TeachingAssignment::query()->create([
+            'center_id' => $course->center_id,
+            'teacher_user_id' => $teacherUserId,
+            'course_id' => $course->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_COURSE,
+            'role' => TeachingAssignment::ROLE_COURSE_INSTRUCTOR,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
+    }
+
+    private function createCohortLeadAssignment(Cohort $cohort, int $teacherUserId): TeachingAssignment
+    {
+        return TeachingAssignment::query()->create([
+            'center_id' => $cohort->center_id,
+            'teacher_user_id' => $teacherUserId,
+            'course_id' => $cohort->course_id,
+            'cohort_id' => $cohort->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+            'role' => TeachingAssignment::ROLE_LEAD,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
     }
 
     public function test_my_learning_returns_only_active_enrollments_for_the_students_centers(): void
@@ -80,8 +106,9 @@ class LearningExperienceApiTest extends TestCase
         $assigned = Course::factory()->forCenter($center)->published()->create();
         $byCohort = Course::factory()->forCenter($center)->withLanguage($assigned->language)->withLevel($assigned->level)->published()->create();
         $unassigned = Course::factory()->forCenter($center)->withLanguage($assigned->language)->withLevel($assigned->level)->published()->create();
-        $assigned->teachers()->attach($teacher->id, ['center_id' => $center->id]);
-        Cohort::factory()->forCourse($byCohort)->taughtBy($membership)->inProgress()->create();
+        $this->createCourseInstructorAssignment($assigned, $teacher->id);
+        $byCohortGroup = Cohort::factory()->forCourse($byCohort)->taughtBy($membership)->inProgress()->create();
+        $this->createCohortLeadAssignment($byCohortGroup, $teacher->id);
         $module = CourseModule::factory()->forCourse($assigned)->published()->create();
         $lesson = Lesson::factory()->forModule($module)->published()->create();
         $revision = LessonRevision::query()->create([
@@ -180,7 +207,8 @@ class LearningExperienceApiTest extends TestCase
         $center = Center::factory()->create();
         [$teacher, $membership] = $this->member($center, 'teacher');
         $course = Course::factory()->forCenter($center)->published()->create();
-        Cohort::factory()->forCourse($course)->taughtBy($membership)->openForEnrollment()->create();
+        $cohort = Cohort::factory()->forCourse($course)->taughtBy($membership)->openForEnrollment()->create();
+        $this->createCohortLeadAssignment($cohort, $teacher->id);
         Cohort::factory()->forCourse($course)->create();
         $token = auth('api')->login($teacher);
 

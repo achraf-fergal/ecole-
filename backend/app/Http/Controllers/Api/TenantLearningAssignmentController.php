@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Center;
-use App\Models\CenterUser;
 use App\Models\Cohort;
 use App\Models\CohortSchedule;
 use App\Models\Course;
@@ -30,6 +29,7 @@ class TenantLearningAssignmentController extends Controller
     {
         /** @var Center $center */
         $center = $request->attributes->get('current_center');
+        $centerDate = now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
 
         $courses = Course::query()
             ->forCenter($center->id)
@@ -37,14 +37,14 @@ class TenantLearningAssignmentController extends Controller
             ->with([
                 'teachingAssignments' => fn ($query) => $query
                     ->forCenter($center->id)
-                    ->effectiveOn()
+                    ->effectiveOn($centerDate)
                     ->with('teacher:id,name,email'),
-                'cohorts' => function ($query) use ($center) {
+                'cohorts' => function ($query) use ($center, $centerDate) {
                     $query->with([
                         'schedules',
                         'teachingAssignments' => fn ($assignments) => $assignments
                             ->forCenter($center->id)
-                            ->effectiveOn()
+                            ->effectiveOn($centerDate)
                             ->with('teacher:id,name,email'),
                     ])
                         ->withCount(['enrollments as active_enrollment_count' => fn ($enrollments) => $enrollments->activeAt()]);
@@ -198,11 +198,12 @@ class TenantLearningAssignmentController extends Controller
         $centerModel = $request->attributes->get('current_center');
         $courseModel = Course::query()->forCenter($centerModel->id)->where(fn ($query) => ctype_digit($course) ? $query->whereKey((int) $course) : $query->where('slug', $course))->firstOrFail();
         if ($request->isMethod('get')) {
+            $centerDate = now($centerModel->timezone ?: config('app.timezone', 'UTC'))->toDateString();
             $teachers = TeachingAssignment::query()
                 ->forCenter($centerModel->id)
                 ->where('course_id', $courseModel->id)
                 ->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
-                ->effectiveOn()
+                ->effectiveOn($centerDate)
                 ->with('teacher:id,name,email')
                 ->get()
                 ->filter(fn (TeachingAssignment $assignment) => $assignment->teacher !== null)
@@ -299,20 +300,31 @@ class TenantLearningAssignmentController extends Controller
         $teacherUserId = $validated['teacher_user_id'] ?? null;
         unset($validated['teacher_user_id']);
 
-        $group = $this->enrollmentHandoff->updateCohort($centerModel, $cohort, $validated);
+        $group = DB::transaction(function () use (
+            $request,
+            $centerModel,
+            $cohort,
+            $validated,
+            $hasTeacherChange,
+            $teacherUserId,
+        ): Cohort {
+            $group = $this->enrollmentHandoff->updateCohort($centerModel, $cohort, $validated);
 
-        if ($hasTeacherChange) {
-            $actor = $request->user();
-            abort_unless($actor instanceof User, 401, 'Authentication required.');
-            $teacher = $teacherUserId !== null
-                ? User::query()->whereKey((int) $teacherUserId)->firstOrFail()
-                : null;
-            $this->runLegacyTeacherAction(
-                fn () => $this->teachingAssignments->replaceCohortLead($centerModel, $group, $teacher, $actor)
-            );
-        }
+            if ($hasTeacherChange) {
+                $actor = $request->user();
+                abort_unless($actor instanceof User, 401, 'Authentication required.');
+                $teacher = $teacherUserId !== null
+                    ? User::query()->findOrFail((int) $teacherUserId)
+                    : null;
+                $this->runLegacyTeacherAction(
+                    fn () => $this->teachingAssignments->replaceCohortLead($centerModel, $group, $teacher, $actor)
+                );
+            }
 
-        return response()->json(['cohort' => $group->fresh()]);
+            return $group->fresh();
+        }, 3);
+
+        return response()->json(['cohort' => $group]);
     }
 
     public function saveCohortSchedules(Request $request, string $center, int $cohort): JsonResponse
@@ -391,8 +403,8 @@ class TenantLearningAssignmentController extends Controller
             'assignment_scope' => ['required', 'string', Rule::in([TeachingAssignment::SCOPE_COURSE, TeachingAssignment::SCOPE_COHORT])],
             'role' => ['required', 'string', Rule::in(TeachingAssignment::ROLES)],
             'cohort_id' => ['nullable', 'integer'],
-            'effective_from' => ['nullable', 'date'],
-            'effective_until' => ['nullable', 'date', 'after:effective_from'],
+            'effective_from' => ['required', 'date_format:Y-m-d'],
+            'effective_until' => ['nullable', 'date_format:Y-m-d', 'after:effective_from'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
@@ -506,5 +518,4 @@ class TenantLearningAssignmentController extends Controller
             throw $exception;
         }
     }
-
 }

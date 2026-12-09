@@ -38,6 +38,13 @@ class LearningAccessService
         );
     }
 
+    public function isCenterOperationalAdmin(User $user, Center $center): bool
+    {
+        return $user->isActive()
+            && $center->isActive()
+            && $user->hasRoleInCenter($center, 'center_admin');
+    }
+
     /**
      * Resolve an active student profile for a center.
      */
@@ -129,11 +136,13 @@ class LearningAccessService
             return false;
         }
 
+        $centerDate = $this->centerDate($center);
+
         return TeachingAssignment::query()
             ->forCenter($center->id)
             ->forTeacher($user->id)
             ->where('course_id', $course->id)
-            ->effectiveOn()
+            ->effectiveOn($centerDate)
             ->where(function (Builder $query): void {
                 $query->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
                     ->orWhere(function (Builder $cohortScope): void {
@@ -173,11 +182,13 @@ class LearningAccessService
             return false;
         }
 
+        $centerDate = $this->centerDate($center);
+
         return TeachingAssignment::query()
             ->forCenter($center->id)
             ->forTeacher($user->id)
             ->where('course_id', $cohort->course_id)
-            ->effectiveOn()
+            ->effectiveOn($centerDate)
             ->where(function (Builder $query) use ($cohort): void {
                 $query->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
                     ->orWhere(function (Builder $cohortScope) use ($cohort): void {
@@ -205,7 +216,7 @@ class LearningAccessService
             return false;
         }
 
-        if ($this->isAdministrativeViewer($user, $center)) {
+        if ($this->isCenterOperationalAdmin($user, $center)) {
             return true;
         }
 
@@ -213,11 +224,13 @@ class LearningAccessService
             return false;
         }
 
+        $centerDate = $this->centerDate($center);
+
         return TeachingAssignment::query()
             ->forCenter($center->id)
             ->forTeacher($user->id)
             ->where('course_id', $cohort->course_id)
-            ->effectiveOn()
+            ->effectiveOn($centerDate)
             ->where(function (Builder $query) use ($cohort): void {
                 $query->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
                     ->orWhere(function (Builder $cohortScope) use ($cohort): void {
@@ -263,7 +276,7 @@ class LearningAccessService
             return false;
         }
 
-        return $this->isAdministrativeViewer($user, $center);
+        return $this->isCenterOperationalAdmin($user, $center);
     }
 
     public function canManageFinalExam(User $user, Course $course, Center $center): bool
@@ -276,7 +289,7 @@ class LearningAccessService
             return false;
         }
 
-        if ($this->isAdministrativeViewer($user, $center)) {
+        if ($this->isCenterOperationalAdmin($user, $center)) {
             return true;
         }
 
@@ -284,12 +297,14 @@ class LearningAccessService
             return false;
         }
 
+        $centerDate = $this->centerDate($center);
+
         return TeachingAssignment::query()
             ->forCenter($center->id)
             ->forTeacher($user->id)
             ->where('course_id', $course->id)
             ->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
-            ->effectiveOn()
+            ->effectiveOn($centerDate)
             ->exists();
     }
 
@@ -299,7 +314,36 @@ class LearningAccessService
             return false;
         }
 
-        return $this->isAdministrativeViewer($user, $center);
+        return $this->isCenterOperationalAdmin($user, $center);
+    }
+
+    public function canManageModuleAssessments(User $user, Course $course, Center $center): bool
+    {
+        if (
+            ! $user->isActive()
+            || ! $center->isActive()
+            || (int) $course->center_id !== (int) $center->id
+        ) {
+            return false;
+        }
+
+        if ($this->isCenterOperationalAdmin($user, $center)) {
+            return true;
+        }
+
+        if (! $user->hasRoleInCenter($center, 'teacher')) {
+            return false;
+        }
+
+        $centerDate = $this->centerDate($center);
+
+        return TeachingAssignment::query()
+            ->forCenter($center->id)
+            ->forTeacher($user->id)
+            ->where('course_id', $course->id)
+            ->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
+            ->effectiveOn($centerDate)
+            ->exists();
     }
 
     /**
@@ -344,5 +388,10 @@ class LearningAccessService
         return $moduleQuery
             ->published()
             ->exists();
+    }
+
+    private function centerDate(Center $center): string
+    {
+        return now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
     }
 }

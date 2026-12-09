@@ -26,6 +26,7 @@ use App\Services\Learning\AdminExerciseService;
 use App\Services\Learning\CourseCertificatePdfService;
 use App\Services\Learning\CourseCertificateService;
 use App\Services\Learning\LearningProgressionService;
+use App\Services\Learning\TeachingAssignmentService;
 use chillerlan\QRCode\Common\GDLuminanceSource;
 use chillerlan\QRCode\Decoder\Decoder;
 use chillerlan\QRCode\Output\QROutputInterface;
@@ -494,7 +495,7 @@ class CourseFinalExamTest extends TestCase
         $teacher = User::factory()->create(['email_verified_at' => now()]);
         $membership = CenterUser::query()->create(['center_id' => $center->id, 'user_id' => $teacher->id, 'status' => 'active']);
         $membership->roles()->attach(Role::query()->where('key', 'teacher')->firstOrFail()->id);
-        $course->teachers()->attach($teacher->id, ['center_id' => $center->id, 'assigned_by_user_id' => $admin->id]);
+        app(TeachingAssignmentService::class)->assignCourseTeacher($center, $course, $teacher, $admin);
         $base = "/api/centers/{$center->slug}/teacher/courses/{$course->slug}/certificate-settings";
         $token = $this->tokenFor($teacher);
 
@@ -663,6 +664,9 @@ class CourseFinalExamTest extends TestCase
             ->assertJsonFragment(['certificate_number' => $replacementCertificate->certificate_number]);
         $this->withHeader('Authorization', "Bearer {$platformToken}")
             ->patchJson("{$platformCertificates}/{$replacementCertificate->id}/revoke", ['reason' => 'Second test revocation'])
+            ->assertForbidden();
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/certificates/{$replacementCertificate->id}/revoke", ['reason' => 'Second test revocation'])
             ->assertOk()->assertJsonPath('data.status', Certificate::STATUS_REVOKED);
         try {
             $service->issueForPassedFinalExam($course, $profile, $replacementAttempt);

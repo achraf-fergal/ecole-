@@ -348,6 +348,7 @@ class PublicCourseDetailsController extends Controller
         Center $center,
         Course $course
     ): array {
+        $centerDate = now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
         $validSchedules = static function (
             $query
         ): void {
@@ -367,11 +368,11 @@ class PublicCourseDetailsController extends Controller
             ->whereColumn('ends_at', '>=', 'starts_at')
             ->where('ends_at', '>=', now())
             ->where('capacity', '>', 0)
-            ->whereHas('teachingAssignments', function (Builder $assignmentQuery) use ($center): void {
+            ->whereHas('teachingAssignments', function (Builder $assignmentQuery) use ($center, $centerDate): void {
                 $assignmentQuery
                     ->where('center_id', $center->id)
                     ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
-                    ->effectiveOn()
+                    ->effectiveOn($centerDate)
                     ->whereHas('teacher', function (Builder $teacherQuery) use ($center): void {
                         $teacherQuery->whereHas(
                             'centerMemberships',

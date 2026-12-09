@@ -6,6 +6,7 @@ use App\Models\Center;
 use App\Models\CenterUser;
 use App\Models\Cohort;
 use App\Models\Course;
+use App\Models\CourseModule;
 use App\Models\Enrollment;
 use App\Models\PlatformAdmin;
 use App\Models\Role;
@@ -15,6 +16,7 @@ use App\Models\User;
 use App\Services\Learning\LearningAccessService;
 use App\Services\Learning\TeachingAssignmentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -64,6 +66,7 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
                 'teacher_user_id' => $instructor->id,
                 'assignment_scope' => 'course',
                 'role' => 'course_instructor',
+                'effective_from' => now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString(),
             ]);
         $resCourse->assertCreated()
             ->assertJsonPath('teaching_assignment.assignment_scope', 'course')
@@ -75,6 +78,7 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
                 'teacher_user_id' => $instructor->id,
                 'assignment_scope' => 'course',
                 'role' => 'course_instructor',
+                'effective_from' => now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString(),
             ]);
         $resRepeat->assertCreated();
         $this->assertSame(
@@ -90,6 +94,7 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
                 'cohort_id' => $cohort->id,
                 'assignment_scope' => 'cohort',
                 'role' => 'lead',
+                'effective_from' => now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString(),
             ])->assertCreated();
 
         $this->withHeaders($this->asUser($admin))
@@ -98,6 +103,7 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
                 'cohort_id' => $cohort->id,
                 'assignment_scope' => 'cohort',
                 'role' => 'co_teacher',
+                'effective_from' => now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString(),
             ])->assertCreated();
 
         $this->withHeaders($this->asUser($admin))
@@ -106,6 +112,7 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
                 'cohort_id' => $cohort->id,
                 'assignment_scope' => 'cohort',
                 'role' => 'co_teacher',
+                'effective_from' => now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString(),
             ])->assertCreated();
 
         $this->assertSame(3, TeachingAssignment::where('cohort_id', $cohort->id)->active()->count());
@@ -186,6 +193,7 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
                 'teacher_user_id' => $studentOnly->id,
                 'assignment_scope' => 'course',
                 'role' => 'course_instructor',
+                'effective_from' => now($centerA->timezone ?: config('app.timezone', 'UTC'))->toDateString(),
             ])->assertStatus(422)->assertJsonValidationErrors(['teacher_user_id']);
 
         // Suspended CenterUser rejected
@@ -194,6 +202,7 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
                 'teacher_user_id' => $suspendedTeacher->id,
                 'assignment_scope' => 'course',
                 'role' => 'course_instructor',
+                'effective_from' => now($centerA->timezone ?: config('app.timezone', 'UTC'))->toDateString(),
             ])->assertStatus(422)->assertJsonValidationErrors(['teacher_user_id']);
 
         // Cross-center teacher rejected
@@ -202,6 +211,7 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
                 'teacher_user_id' => $teacherB->id,
                 'assignment_scope' => 'course',
                 'role' => 'course_instructor',
+                'effective_from' => now($centerA->timezone ?: config('app.timezone', 'UTC'))->toDateString(),
             ])->assertStatus(422)->assertJsonValidationErrors(['teacher_user_id']);
 
         // Cohort belonging to different course rejected
@@ -212,6 +222,7 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
                 'cohort_id' => $cohortOfCourse2->id,
                 'assignment_scope' => 'cohort',
                 'role' => 'lead',
+                'effective_from' => now($centerA->timezone ?: config('app.timezone', 'UTC'))->toDateString(),
             ])->assertStatus(422)->assertJsonValidationErrors(['cohort_id']);
     }
 
@@ -246,6 +257,7 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
         $service = app(TeachingAssignmentService::class);
         $service->assignCohortTeacher($center, $cohort1, $cohortTeacher, $admin, TeachingAssignment::ROLE_LEAD);
         $service->assignCourseTeacher($center, $course, $courseInstructor, $admin);
+        $module = CourseModule::factory()->forCourse($course)->published()->create();
 
         /** @var LearningAccessService $access */
         $access = app(LearningAccessService::class);
@@ -255,6 +267,10 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
         $this->assertFalse($access->canAccessCohort($cohortTeacher, $cohort2, $center));
         $this->assertFalse($access->canManageFinalExam($cohortTeacher, $course, $center));
         $this->assertFalse($access->canManageCourseSettings($cohortTeacher, $course, $center));
+        $this->assertFalse($access->canManageModuleAssessments($cohortTeacher, $course, $center));
+        $this->withHeaders($this->asUser($cohortTeacher))
+            ->getJson("/api/centers/{$center->slug}/teacher/courses/{$course->slug}/modules/{$module->id}/assessment")
+            ->assertForbidden();
 
         $this->withHeaders($this->asUser($cohortTeacher))
             ->getJson("/api/centers/{$center->slug}/teacher/cohorts/{$cohort2->id}/roster")
@@ -268,7 +284,11 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
 
         // Course instructor can manage final exam and access cohorts, but CANNOT manage certificate settings, finance, or enrollments
         $this->assertTrue($access->canManageFinalExam($courseInstructor, $course, $center));
+        $this->assertTrue($access->canManageModuleAssessments($courseInstructor, $course, $center));
         $this->assertFalse($access->canManageCertificateSettings($courseInstructor, $course, $center));
+        $this->withHeaders($this->asUser($courseInstructor))
+            ->getJson("/api/centers/{$center->slug}/teacher/courses/{$course->slug}/modules/{$module->id}/assessment")
+            ->assertOk();
 
         $this->withHeaders($this->asUser($courseInstructor))
             ->putJson("/api/centers/{$center->slug}/teacher/courses/{$course->slug}/certificate-settings", [
@@ -283,10 +303,20 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
 
         // Center Admin retains full operational authority
         $this->assertTrue($access->canManageCourseSettings($admin, $course, $center));
+        $this->assertTrue($access->canManageModuleAssessments($admin, $course, $center));
         $this->assertTrue($access->canManageCertificateSettings($admin, $course, $center));
         $this->assertTrue($access->canAccessCohort($admin, $cohort2, $center));
 
         // Super Admin without center_admin cannot bypass center financial authorization or center_admin-only student enrollment
+        $this->assertTrue($access->isAdministrativeViewer($superAdmin, $center));
+        $this->assertFalse($access->isCenterOperationalAdmin($superAdmin, $center));
+        $this->assertFalse($access->canManageFinalExam($superAdmin, $course, $center));
+        $this->assertFalse($access->canManageModuleAssessments($superAdmin, $course, $center));
+        $draftCourse = Course::factory()->forCenter($center)
+            ->withLanguage($course->language)
+            ->withLevel($course->level)
+            ->create();
+        $this->assertTrue($access->canAccessCourse($superAdmin, $draftCourse, $center));
         $this->withHeaders($this->asUser($superAdmin))
             ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort1->id}/students", [
                 'user_id' => $studentUser->id,
@@ -305,5 +335,102 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
         $this->assertFalse($access->canTeachCourse($cohortTeacher->fresh(), $course, $center));
         $this->assertFalse($access->canAccessCohort($cohortTeacher->fresh(), $cohort1, $center));
         $this->assertSame(1, TeachingAssignment::where('teacher_user_id', $cohortTeacher->id)->count());
+    }
+
+    public function test_scheduled_assignment_becomes_effective_on_center_dates_without_status_mutation(): void
+    {
+        $center = Center::factory()->create(['timezone' => 'Asia/Tokyo']);
+        $admin = $this->createCenterMember($center, 'center_admin');
+        $teacher = $this->createCenterMember($center, 'teacher');
+        $course = Course::factory()->forCenter($center)->published()->create(['published_at' => '2026-01-01 00:00:00']);
+        $service = app(TeachingAssignmentService::class);
+        $access = app(LearningAccessService::class);
+
+        $this->travelTo(Carbon::parse('2026-12-09 14:59:59', 'UTC'));
+        $assignment = $service->assignCourseTeacher($center, $course, $teacher, $admin, [
+            'effective_from' => '2026-12-10',
+            'effective_until' => '2026-12-12',
+        ]);
+        $this->assertSame(TeachingAssignment::STATUS_SCHEDULED, $assignment->status);
+        $this->assertFalse($access->canTeachCourse($teacher, $course, $center));
+
+        $this->travelTo(Carbon::parse('2026-12-09 15:00:00', 'UTC'));
+        $this->assertTrue($access->canTeachCourse($teacher, $course, $center));
+        $this->assertSame(TeachingAssignment::STATUS_SCHEDULED, $assignment->fresh()->status);
+
+        $this->travelTo(Carbon::parse('2026-12-11 15:00:00', 'UTC'));
+        $this->assertFalse($access->canTeachCourse($teacher, $course, $center));
+    }
+
+    public function test_draft_cohort_lead_assignment_only_grants_access_after_group_opens(): void
+    {
+        $center = Center::factory()->create(['timezone' => 'Asia/Tokyo']);
+        $admin = $this->createCenterMember($center, 'center_admin');
+        $teacher = $this->createCenterMember($center, 'teacher');
+        $course = Course::factory()->forCenter($center)->published()->create([
+            'enrollment_mode' => 'cohort_based',
+            'published_at' => '2026-01-01 00:00:00',
+        ]);
+        $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+            'status' => Cohort::STATUS_DRAFT,
+            'teacher_user_id' => null,
+        ]);
+        $this->travelTo(Carbon::parse('2026-12-09 14:00:00', 'UTC'));
+        $assignment = app(TeachingAssignmentService::class)->assignCohortTeacher(
+            $center,
+            $cohort,
+            $teacher,
+            $admin,
+            TeachingAssignment::ROLE_LEAD,
+            ['effective_from' => '2026-12-10']
+        );
+        $access = app(LearningAccessService::class);
+
+        $this->assertSame(TeachingAssignment::STATUS_SCHEDULED, $assignment->status);
+        $this->assertFalse($access->canAccessCohort($teacher, $cohort, $center));
+
+        $this->travelTo(Carbon::parse('2026-12-09 15:00:00', 'UTC'));
+        $this->assertFalse($access->canAccessCohort($teacher, $cohort, $center));
+        $cohort->update(['status' => Cohort::STATUS_OPEN]);
+        $this->assertTrue($access->canAccessCohort($teacher, $cohort->fresh(), $center));
+    }
+
+    public function test_legacy_cohort_update_preserves_future_lead_and_rolls_back_group_changes(): void
+    {
+        $center = Center::factory()->create(['timezone' => 'Asia/Tokyo']);
+        $admin = $this->createCenterMember($center, 'center_admin');
+        $currentTeacher = $this->createCenterMember($center, 'teacher');
+        $futureTeacher = $this->createCenterMember($center, 'teacher');
+        $course = Course::factory()->forCenter($center)->published()->create([
+            'enrollment_mode' => 'cohort_based',
+            'published_at' => '2026-01-01 00:00:00',
+        ]);
+        $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+            'status' => Cohort::STATUS_DRAFT,
+            'teacher_user_id' => null,
+        ]);
+        $this->travelTo(Carbon::parse('2026-12-09 14:00:00', 'UTC'));
+        $futureAssignment = app(TeachingAssignmentService::class)->assignCohortTeacher(
+            $center,
+            $cohort,
+            $futureTeacher,
+            $admin,
+            TeachingAssignment::ROLE_LEAD,
+            ['effective_from' => '2026-12-12']
+        );
+
+        $response = $this->withHeaders($this->asUser($admin))
+            ->patchJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}", [
+                'status' => Cohort::STATUS_OPEN,
+                'teacher_user_id' => $currentTeacher->id,
+            ]);
+
+        $response->assertUnprocessable()->assertJsonValidationErrors('user_id');
+        $this->assertSame(Cohort::STATUS_DRAFT, $cohort->fresh()->status);
+        $this->assertDatabaseHas('teaching_assignments', [
+            'id' => $futureAssignment->id,
+            'status' => TeachingAssignment::STATUS_SCHEDULED,
+            'teacher_user_id' => $futureTeacher->id,
+        ]);
     }
 }
