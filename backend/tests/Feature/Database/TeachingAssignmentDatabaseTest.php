@@ -141,9 +141,7 @@ class TeachingAssignmentDatabaseTest extends TestCase
         $teacherB = $this->createTeacherMember($center);
         $course = Course::factory()->forCenter($center)->create();
         $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create(['teacher_user_id' => null]);
-        $schedule = CohortSchedule::create([
-            'center_id' => $center->id,
-            'cohort_id' => $cohort->id,
+        $schedule = CohortSchedule::factory()->forCohort($cohort)->create([
             'day_of_week' => CohortSchedule::MONDAY,
             'start_time' => '09:00:00',
             'end_time' => '11:00:00',
@@ -214,9 +212,7 @@ class TeachingAssignmentDatabaseTest extends TestCase
         $course = Course::factory()->forCenter($center)->create();
         $cohort1 = Cohort::factory()->forCenter($center)->forCourse($course)->create(['teacher_user_id' => null]);
         $cohort2 = Cohort::factory()->forCenter($center)->forCourse($course)->create(['teacher_user_id' => null]);
-        $schedule2 = CohortSchedule::create([
-            'center_id' => $center->id,
-            'cohort_id' => $cohort2->id,
+        $schedule2 = CohortSchedule::factory()->forCohort($cohort2)->create([
             'day_of_week' => CohortSchedule::WEDNESDAY,
             'start_time' => '14:00:00',
             'end_time' => '16:00:00',

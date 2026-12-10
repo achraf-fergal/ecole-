@@ -330,20 +330,11 @@ class TenantLearningAssignmentController extends Controller
     public function saveCohortSchedules(Request $request, string $center, int $cohort): JsonResponse
     {
         $centerModel = $request->attributes->get('current_center');
-        $group = Cohort::query()->forCenter($centerModel->id)->whereKey($cohort)->firstOrFail();
-        $validated = $request->validate(['schedules' => ['required', 'array', 'max:21'], 'schedules.*.day_of_week' => ['required', 'integer', 'between:1,7'], 'schedules.*.start_time' => ['required', 'date_format:H:i'], 'schedules.*.end_time' => ['required', 'date_format:H:i', 'after:schedules.*.start_time'], 'schedules.*.location_label' => ['nullable', 'string', 'max:150']]);
-        $slots = collect($validated['schedules']);
-        if ($slots->map(fn ($slot) => $slot['day_of_week'].'-'.$slot['start_time'])->unique()->count() !== $slots->count()) {
-            throw ValidationException::withMessages(['schedules' => ['Duplicate weekly slots are not allowed.']]);
-        }
-        DB::transaction(function () use ($slots, $group, $centerModel): void {
-            CohortSchedule::query()->where('center_id', $centerModel->id)->where('cohort_id', $group->id)->delete();
-            foreach ($slots as $slot) {
-                $group->schedules()->create($slot + ['center_id' => $centerModel->id]);
-            }
-        });
+        Cohort::query()->forCenter($centerModel->id)->whereKey($cohort)->firstOrFail();
 
-        return response()->json(['schedules' => $group->schedules()->get()]);
+        return response()->json([
+            'message' => 'Cohort schedule writes are paused until PR-4C versioned schedule editing is deployed.',
+        ], 409);
     }
 
     public function assignTeacher(Request $request, string $center, int $cohort): JsonResponse

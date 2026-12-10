@@ -38,6 +38,9 @@ class CohortSchedule extends Model
     protected $fillable = [
         'center_id',
         'cohort_id',
+        'schedule_version_id',
+        'slot_key',
+        'copied_from_schedule_id',
         'day_of_week',
         'start_time',
         'end_time',
@@ -65,6 +68,16 @@ class CohortSchedule extends Model
     public function cohort(): BelongsTo
     {
         return $this->belongsTo(Cohort::class);
+    }
+
+    public function scheduleVersion(): BelongsTo
+    {
+        return $this->belongsTo(CohortScheduleVersion::class, 'schedule_version_id');
+    }
+
+    public function copiedFromSchedule(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'copied_from_schedule_id');
     }
 
     public function teachingAssignments(): \Illuminate\Database\Eloquent\Relations\HasMany

@@ -56,6 +56,7 @@ class TeachingAssignment extends Model
         'course_id',
         'cohort_id',
         'cohort_schedule_id',
+        'copied_from_assignment_id',
         'assignment_scope',
         'role',
         'status',
@@ -102,6 +103,11 @@ class TeachingAssignment extends Model
     public function cohortSchedule(): BelongsTo
     {
         return $this->belongsTo(CohortSchedule::class);
+    }
+
+    public function copiedFromAssignment(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'copied_from_assignment_id');
     }
 
     public function assignedBy(): BelongsTo

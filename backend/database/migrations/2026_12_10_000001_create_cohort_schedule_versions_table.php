@@ -1,0 +1,220 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('cohort_schedule_versions', function (Blueprint $table): void {
+            $table->id();
+
+            $table->unsignedBigInteger('center_id');
+            $table->unsignedBigInteger('cohort_id');
+            $table->unsignedInteger('version_number');
+            $table->string('status', 20)->default('draft');
+
+            $table->date('effective_from_date')->nullable();
+            $table->date('effective_until_date')->nullable();
+            $table->timestamp('published_effective_at_utc')->nullable();
+            $table->timestamp('superseded_at_utc')->nullable();
+
+            $table->unsignedBigInteger('copied_from_version_id')->nullable();
+
+            $table->timestamp('published_at')->nullable();
+            $table->unsignedBigInteger('published_by_user_id')->nullable();
+
+            $table->timestamp('withdrawn_at')->nullable();
+            $table->unsignedBigInteger('withdrawn_by_user_id')->nullable();
+            $table->string('withdraw_reason', 500)->nullable();
+
+            $table->timestamp('discarded_at')->nullable();
+            $table->unsignedBigInteger('discarded_by_user_id')->nullable();
+            $table->string('discard_reason', 500)->nullable();
+
+            $table->string('notes', 500)->nullable();
+            $table->unsignedBigInteger('created_by_user_id')->nullable();
+            $table->boolean('is_baseline_backfill')->default(false);
+
+            $table->unsignedBigInteger('active_draft_cohort_id')
+                ->nullable()
+                ->virtualAs("CASE WHEN status = 'draft' THEN cohort_id ELSE NULL END");
+
+            $table->timestamps();
+
+            $table->unique(['center_id', 'id'], 'csv_center_id_unique');
+            $table->unique(['center_id', 'cohort_id', 'id'], 'csv_center_cohort_id_unique');
+            $table->unique(['center_id', 'cohort_id', 'version_number'], 'csv_cohort_version_number_unique');
+            $table->unique(['center_id', 'active_draft_cohort_id'], 'csv_one_draft_per_cohort_unique');
+
+            $table->index(['center_id', 'cohort_id', 'status'], 'csv_cohort_status_idx');
+
+            $table->foreign('center_id', 'csv_center_fk')
+                ->references('id')
+                ->on('centers')
+                ->restrictOnDelete();
+
+            $table->foreign(['center_id', 'cohort_id'], 'csv_center_cohort_fk')
+                ->references(['center_id', 'id'])
+                ->on('cohorts')
+                ->restrictOnDelete();
+
+            $table->foreign(['center_id', 'cohort_id', 'copied_from_version_id'], 'csv_copied_from_fk')
+                ->references(['center_id', 'cohort_id', 'id'])
+                ->on('cohort_schedule_versions')
+                ->restrictOnDelete();
+
+            $table->foreign('published_by_user_id', 'csv_published_by_fk')
+                ->references('id')
+                ->on('users')
+                ->nullOnDelete();
+
+            $table->foreign('withdrawn_by_user_id', 'csv_withdrawn_by_fk')
+                ->references('id')
+                ->on('users')
+                ->nullOnDelete();
+
+            $table->foreign('discarded_by_user_id', 'csv_discarded_by_fk')
+                ->references('id')
+                ->on('users')
+                ->nullOnDelete();
+
+            $table->foreign('created_by_user_id', 'csv_created_by_fk')
+                ->references('id')
+                ->on('users')
+                ->nullOnDelete();
+        });
+
+        $this->installChecksAndImmutabilityTriggers();
+    }
+
+    public function down(): void
+    {
+        $this->dropChecksAndImmutabilityTriggers();
+
+        Schema::dropIfExists('cohort_schedule_versions');
+    }
+
+    private function installChecksAndImmutabilityTriggers(): void
+    {
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            DB::unprepared(
+                "CREATE TRIGGER csv_insert_check BEFORE INSERT ON cohort_schedule_versions
+                WHEN NOT (
+                    NEW.status IN ('draft', 'published', 'superseded', 'withdrawn', 'discarded')
+                    AND NEW.version_number >= 1
+                    AND (NEW.effective_until_date IS NULL OR NEW.effective_from_date IS NULL OR NEW.effective_until_date > NEW.effective_from_date)
+                    AND (NEW.status <> 'published' OR (NEW.effective_from_date IS NOT NULL AND NEW.published_effective_at_utc IS NOT NULL))
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'Invalid cohort schedule version status, revision, or effective dates');
+                END"
+            );
+
+            DB::unprepared(
+                "CREATE TRIGGER csv_update_check BEFORE UPDATE ON cohort_schedule_versions
+                WHEN NOT (
+                    NEW.status IN ('draft', 'published', 'superseded', 'withdrawn', 'discarded')
+                    AND NEW.version_number >= 1
+                    AND (NEW.effective_until_date IS NULL OR NEW.effective_from_date IS NULL OR NEW.effective_until_date > NEW.effective_from_date)
+                    AND (NEW.status <> 'published' OR (NEW.effective_from_date IS NOT NULL AND NEW.published_effective_at_utc IS NOT NULL))
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'Invalid cohort schedule version status, revision, or effective dates');
+                END"
+            );
+
+            DB::unprepared(
+                "CREATE TRIGGER csv_immutability_update BEFORE UPDATE ON cohort_schedule_versions
+                WHEN OLD.status IN ('superseded', 'withdrawn', 'discarded')
+                    OR (
+                        OLD.status = 'published'
+                        AND (
+                            NEW.status NOT IN ('superseded', 'withdrawn')
+                            OR NEW.center_id <> OLD.center_id
+                            OR NEW.cohort_id <> OLD.cohort_id
+                            OR NEW.version_number <> OLD.version_number
+                            OR COALESCE(NEW.effective_from_date, '') <> COALESCE(OLD.effective_from_date, '')
+                            OR COALESCE(NEW.effective_until_date, '') <> COALESCE(OLD.effective_until_date, '')
+                            OR COALESCE(NEW.published_effective_at_utc, '') <> COALESCE(OLD.published_effective_at_utc, '')
+                            OR COALESCE(NEW.copied_from_version_id, 0) <> COALESCE(OLD.copied_from_version_id, 0)
+                        )
+                    )
+                BEGIN
+                    SELECT RAISE(ABORT, 'Published or finalized cohort schedule versions are immutable');
+                END"
+            );
+
+            DB::unprepared(
+                "CREATE TRIGGER csv_immutability_delete BEFORE DELETE ON cohort_schedule_versions
+                WHEN OLD.status IN ('published', 'superseded', 'withdrawn', 'discarded')
+                BEGIN
+                    SELECT RAISE(ABORT, 'Published or retained cohort schedule versions cannot be deleted');
+                END"
+            );
+
+            return;
+        }
+
+        DB::statement(
+            "ALTER TABLE cohort_schedule_versions ADD CONSTRAINT csv_status_check CHECK (status IN ('draft', 'published', 'superseded', 'withdrawn', 'discarded'))"
+        );
+        DB::statement(
+            'ALTER TABLE cohort_schedule_versions ADD CONSTRAINT csv_version_number_check CHECK (version_number >= 1)'
+        );
+        DB::statement(
+            'ALTER TABLE cohort_schedule_versions ADD CONSTRAINT csv_effective_dates_check CHECK (effective_until_date IS NULL OR effective_from_date IS NULL OR effective_until_date > effective_from_date)'
+        );
+        DB::statement(
+            "ALTER TABLE cohort_schedule_versions ADD CONSTRAINT csv_published_fields_check CHECK (status <> 'published' OR (effective_from_date IS NOT NULL AND published_effective_at_utc IS NOT NULL))"
+        );
+
+        DB::unprepared(
+            "CREATE TRIGGER csv_immutability_update BEFORE UPDATE ON cohort_schedule_versions FOR EACH ROW
+            BEGIN
+                IF OLD.status IN ('superseded', 'withdrawn', 'discarded') THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Finalized cohort schedule versions are immutable';
+                END IF;
+                IF OLD.status = 'published' THEN
+                    IF NEW.status NOT IN ('superseded', 'withdrawn')
+                        OR NEW.center_id <> OLD.center_id
+                        OR NEW.cohort_id <> OLD.cohort_id
+                        OR NEW.version_number <> OLD.version_number
+                        OR NOT (NEW.effective_from_date <=> OLD.effective_from_date)
+                        OR NOT (NEW.effective_until_date <=> OLD.effective_until_date)
+                        OR NOT (NEW.published_effective_at_utc <=> OLD.published_effective_at_utc)
+                        OR NOT (NEW.copied_from_version_id <=> OLD.copied_from_version_id) THEN
+                        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published cohort schedule versions only allow transition to superseded or withdrawn';
+                    END IF;
+                END IF;
+            END"
+        );
+
+        DB::unprepared(
+            "CREATE TRIGGER csv_immutability_delete BEFORE DELETE ON cohort_schedule_versions FOR EACH ROW
+            BEGIN
+                IF OLD.status IN ('published', 'superseded', 'withdrawn', 'discarded') THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published or retained cohort schedule versions cannot be deleted';
+                END IF;
+            END"
+        );
+    }
+
+    private function dropChecksAndImmutabilityTriggers(): void
+    {
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            DB::unprepared('DROP TRIGGER IF EXISTS csv_insert_check');
+            DB::unprepared('DROP TRIGGER IF EXISTS csv_update_check');
+            DB::unprepared('DROP TRIGGER IF EXISTS csv_immutability_update');
+            DB::unprepared('DROP TRIGGER IF EXISTS csv_immutability_delete');
+
+            return;
+        }
+
+        DB::unprepared('DROP TRIGGER IF EXISTS csv_immutability_update');
+        DB::unprepared('DROP TRIGGER IF EXISTS csv_immutability_delete');
+    }
+};

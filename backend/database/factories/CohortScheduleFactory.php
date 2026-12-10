@@ -4,7 +4,9 @@ namespace Database\Factories;
 
 use App\Models\Cohort;
 use App\Models\CohortSchedule;
+use App\Models\CohortScheduleVersion;
 use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Support\Str;
 
 /**
  * @extends Factory<CohortSchedule>
@@ -19,6 +21,8 @@ class CohortScheduleFactory extends Factory
             // Assigned through forCohort().
             'center_id' => null,
             'cohort_id' => null,
+            'schedule_version_id' => null,
+            'slot_key' => static fn (): string => (string) Str::uuid(),
 
             'day_of_week' => fake()->numberBetween(1, 5),
 
@@ -38,6 +42,24 @@ class CohortScheduleFactory extends Factory
         return $this->state([
             'center_id' => $cohort->center_id,
             'cohort_id' => $cohort->id,
+            'schedule_version_id' => static function () use ($cohort): int {
+                $existingId = CohortScheduleVersion::query()
+                    ->where('center_id', $cohort->center_id)
+                    ->where('cohort_id', $cohort->id)
+                    ->orderByDesc('version_number')
+                    ->value('id');
+
+                if ($existingId !== null) {
+                    return (int) $existingId;
+                }
+
+                return CohortScheduleVersion::create([
+                    'center_id' => $cohort->center_id,
+                    'cohort_id' => $cohort->id,
+                    'version_number' => 1,
+                    'status' => CohortScheduleVersion::STATUS_DRAFT,
+                ])->id;
+            },
         ]);
     }
 

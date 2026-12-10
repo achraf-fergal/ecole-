@@ -134,6 +134,19 @@ class Cohort extends Model
             ->orderBy('id');
     }
 
+    public function scheduleVersions(): HasMany
+    {
+        return $this->hasMany(CohortScheduleVersion::class)
+            ->orderBy('version_number')
+            ->orderBy('id');
+    }
+
+    public function publishedScheduleVersion(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(CohortScheduleVersion::class)
+            ->where('status', CohortScheduleVersion::STATUS_PUBLISHED);
+    }
+
     /**
      * Students enrolled in this cohort.
      */
