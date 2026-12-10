@@ -168,6 +168,9 @@ class CenterAdminTeacherDirectoryTest extends TestCase
             ->assertJsonCount(2, 'teacher.current_cohort_assignments')
             ->assertJsonCount(1, 'teacher.scheduled_assignments')
             ->assertJsonCount(1, 'teacher.historical_assignments')
+            ->assertJsonPath('teacher.current_course_assignments.0.effective_state', 'current')
+            ->assertJsonPath('teacher.scheduled_assignments.0.effective_state', 'scheduled')
+            ->assertJsonPath('teacher.historical_assignments.0.effective_state', 'ended')
             ->assertJsonPath('teacher.historical_assignments.0.end_reason', 'Reassigned to another group')
             ->assertJsonPath('teacher.historical_assignments.0.ended_by.id', $admin->id)
             ->assertJsonPath('teacher.historical_assignments.0.assigned_by.id', $admin->id);

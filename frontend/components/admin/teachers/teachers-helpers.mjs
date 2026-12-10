@@ -23,8 +23,8 @@ export function getMembershipStatusMeta(status) {
 }
 
 const ASSIGNMENT_STATUS_META = {
-  active: {
-    label: "Active",
+  current: {
+    label: "Current",
     badgeClass: "border-emerald-200 bg-emerald-50 text-emerald-800",
   },
   scheduled: {
@@ -38,6 +38,10 @@ const ASSIGNMENT_STATUS_META = {
   cancelled: {
     label: "Cancelled",
     badgeClass: "border-rose-200 bg-rose-50 text-rose-800",
+  },
+  expired: {
+    label: "Expired",
+    badgeClass: "border-slate-200 bg-slate-100 text-slate-600",
   },
 };
 
@@ -65,8 +69,8 @@ export function formatEffectiveWindow(effectiveFrom, effectiveUntil) {
   const from = typeof effectiveFrom === "string" && effectiveFrom.trim() ? effectiveFrom.trim() : null;
   const until = typeof effectiveUntil === "string" && effectiveUntil.trim() ? effectiveUntil.trim() : null;
 
-  if (from && until) return `${from} → ${until}`;
+  if (from && until) return `${from} → before ${until}`;
   if (from) return `From ${from}`;
-  if (until) return `Until ${until}`;
+  if (until) return `Before ${until}`;
   return "Open-ended";
 }

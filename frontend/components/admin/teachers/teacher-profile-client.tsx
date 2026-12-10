@@ -38,7 +38,7 @@ function AssignmentCard({
   centerSlug: string;
   centerTimezone: string;
 }) {
-  const statusMeta = getAssignmentStatusMeta(assignment.status);
+  const statusMeta = getAssignmentStatusMeta(assignment.effective_state);
   const roleLabel = getAssignmentRoleLabel(assignment.role);
   const windowLabel = formatEffectiveWindow(assignment.effective_from, assignment.effective_until);
 
@@ -157,6 +157,7 @@ export default function TeacherProfileClient({
   const canManage = Boolean(
     user && hasCenterRole(user.centers.find((center) => center.slug === centerSlug), "center_admin")
   );
+  const trainingAssignmentsHref = `/admin/training-assignments?center=${encodeURIComponent(centerSlug)}`;
 
   const loadTeacher = useCallback(async () => {
     const reqId = ++requestSeq.current;
@@ -312,7 +313,7 @@ export default function TeacherProfileClient({
                       </a>
                     )}
                     <Link
-                      href="/admin/training-assignments"
+                      href={trainingAssignmentsHref}
                       className="rounded-xl bg-[#092443] px-4 py-2 text-xs font-bold text-white hover:bg-[#123b64]"
                     >
                       Manage Assignments
@@ -353,9 +354,9 @@ export default function TeacherProfileClient({
               {/* Summary Strip */}
               <section aria-label="Assignment summary" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-                  <p className="text-xs font-bold text-slate-500">Active Courses</p>
+                  <p className="text-xs font-bold text-slate-500">Assigned Courses</p>
                   <p className="mt-1 text-2xl font-black text-[#0e8988]">
-                    {teacher.summary.active_courses}
+                    {teacher.summary.assigned_courses}
                   </p>
                 </div>
                 <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -447,7 +448,7 @@ export default function TeacherProfileClient({
                     <p className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
                       {teacher.membership.status !== "active"
                         ? "This membership is not active; teaching access is suspended even if assignment records remain."
-                        : teacher.summary.active_courses === 0
+                        : teacher.summary.assigned_courses === 0
                           ? "Membership is active, with no courses or cohorts currently assigned. Assign this teacher from Training Assignments."
                           : "Teaching permissions are governed by active course and cohort assignments below."}
                     </p>

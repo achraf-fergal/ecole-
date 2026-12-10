@@ -151,7 +151,7 @@ class CenterAdminTeacherController extends Controller
 
         foreach ($assignments as $assignment) {
             $bucket = $this->classifyAssignment($assignment, $centerDate);
-            $dto = $this->assignmentPayload($assignment);
+            $dto = $this->assignmentPayload($assignment, $centerDate);
 
             if ($bucket === 'current_course') {
                 $currentCourseAssignments[] = $dto;
@@ -274,13 +274,23 @@ class CenterAdminTeacherController extends Controller
     }
 
     /** @return array<string, mixed> */
-    private function assignmentPayload(TeachingAssignment $assignment): array
+    private function assignmentPayload(TeachingAssignment $assignment, string $centerDate): array
     {
+        $bucket = $this->classifyAssignment($assignment, $centerDate);
+        $effectiveState = match ($bucket) {
+            'current_course', 'current_cohort' => 'current',
+            'scheduled' => 'scheduled',
+            default => $assignment->status === TeachingAssignment::STATUS_CANCELLED
+                ? 'cancelled'
+                : ($assignment->status === TeachingAssignment::STATUS_ENDED ? 'ended' : 'expired'),
+        };
+
         return [
             'id' => $assignment->id,
             'assignment_scope' => $assignment->assignment_scope,
             'role' => $assignment->role,
             'status' => $assignment->status,
+            'effective_state' => $effectiveState,
             'effective_from' => $assignment->effective_from?->toDateString(),
             'effective_until' => $assignment->effective_until?->toDateString(),
             'ended_at' => $assignment->ended_at?->toIso8601String(),

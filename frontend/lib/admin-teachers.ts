@@ -4,7 +4,7 @@ import type { PaginatedResponse } from "@/lib/admin";
 export interface TeacherAssignmentCounts {
   current_course_assignments: number;
   current_cohort_assignments: number;
-  active_courses: number;
+  assigned_courses: number;
   scheduled_assignments: number;
   historical_assignments: number;
   total_assignments: number;
@@ -42,6 +42,7 @@ export interface TeacherAssignmentRecord {
   assignment_scope: "course" | "cohort" | "schedule";
   role: "course_instructor" | "lead" | "co_teacher" | "assistant" | string;
   status: "scheduled" | "active" | "ended" | "cancelled" | string;
+  effective_state: "current" | "scheduled" | "ended" | "cancelled" | "expired";
   effective_from: string | null;
   effective_until: string | null;
   ended_at: string | null;

@@ -61,6 +61,7 @@ export default function TeachersDirectoryClient({ centerSlug }: { centerSlug: st
   const canManage = Boolean(
     user && hasCenterRole(user.centers.find((center) => center.slug === centerSlug), "center_admin")
   );
+  const trainingAssignmentsHref = `/admin/training-assignments?center=${encodeURIComponent(centerSlug)}`;
 
   // Debounce searchInput changes (300ms) while preserving explicit form submit
   useEffect(() => {
@@ -170,7 +171,7 @@ export default function TeachersDirectoryClient({ centerSlug }: { centerSlug: st
               </p>
             </div>
             <Link
-              href="/admin/training-assignments"
+              href={trainingAssignmentsHref}
               className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-[#102b4c] hover:border-[#0e8988]"
             >
               Training Assignments
@@ -336,7 +337,7 @@ export default function TeachersDirectoryClient({ centerSlug }: { centerSlug: st
                       <th className="px-4 py-3.5">Membership</th>
                       <th className="px-4 py-3.5">Course Assignments</th>
                       <th className="px-4 py-3.5">Cohort Assignments</th>
-                      <th className="px-4 py-3.5">Active Courses</th>
+                      <th className="px-4 py-3.5">Assigned Courses</th>
                       <th className="px-4 py-3.5">Scheduled / History</th>
                       <th className="px-5 py-3.5 text-right">Actions</th>
                     </tr>
@@ -378,7 +379,7 @@ export default function TeachersDirectoryClient({ centerSlug }: { centerSlug: st
                             {item.assignment_counts.current_cohort_assignments}
                           </td>
                           <td className="px-4 py-4 text-xs font-bold text-[#0e8988]">
-                            {item.assignment_counts.active_courses}
+                            {item.assignment_counts.assigned_courses}
                           </td>
                           <td className="px-4 py-4 text-xs text-slate-600">
                             <span>{item.assignment_counts.scheduled_assignments} scheduled</span>
@@ -439,7 +440,7 @@ export default function TeachersDirectoryClient({ centerSlug }: { centerSlug: st
                           <strong>{item.assignment_counts.current_cohort_assignments}</strong> cohort assignments
                         </span>
                         <span>
-                          <strong>{item.assignment_counts.active_courses}</strong> active courses
+                          <strong>{item.assignment_counts.assigned_courses}</strong> assigned courses
                         </span>
                         <span>
                           <strong>{item.assignment_counts.scheduled_assignments}</strong> scheduled ·{" "}

@@ -16,10 +16,11 @@ test("getMembershipStatusMeta maps active, suspended, inactive, and unknown stat
 });
 
 test("getAssignmentStatusMeta and getAssignmentRoleLabel format assignment lifecycle and roles", () => {
-  assert.equal(getAssignmentStatusMeta("active").label, "Active");
+  assert.equal(getAssignmentStatusMeta("current").label, "Current");
   assert.equal(getAssignmentStatusMeta("scheduled").label, "Scheduled");
   assert.equal(getAssignmentStatusMeta("ended").label, "Ended");
   assert.equal(getAssignmentStatusMeta("cancelled").label, "Cancelled");
+  assert.equal(getAssignmentStatusMeta("expired").label, "Expired");
 
   assert.equal(getAssignmentRoleLabel("course_instructor"), "Course Instructor");
   assert.equal(getAssignmentRoleLabel("lead"), "Lead Teacher");
@@ -28,8 +29,8 @@ test("getAssignmentStatusMeta and getAssignmentRoleLabel format assignment lifec
 });
 
 test("formatEffectiveWindow formats bounded, one-sided, and open-ended date windows", () => {
-  assert.equal(formatEffectiveWindow("2026-09-01", "2026-12-20"), "2026-09-01 → 2026-12-20");
+  assert.equal(formatEffectiveWindow("2026-09-01", "2026-12-20"), "2026-09-01 → before 2026-12-20");
   assert.equal(formatEffectiveWindow("2026-09-01", null), "From 2026-09-01");
-  assert.equal(formatEffectiveWindow(null, "2026-12-20"), "Until 2026-12-20");
+  assert.equal(formatEffectiveWindow(null, "2026-12-20"), "Before 2026-12-20");
   assert.equal(formatEffectiveWindow(null, null), "Open-ended");
 });

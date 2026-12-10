@@ -17,20 +17,28 @@ export default function TrainingAssignmentsPage() {
       void apiGetMe().then((currentUser) => {
         if (!active) return;
         setUser(currentUser);
-        setCenterSlug(resolveInitialAdminCenterSlug(currentUser));
+        const requestedCenterSlug = new URLSearchParams(window.location.search).get("center");
+        const requestedCenter = currentUser.centers.find((center) => center.slug === requestedCenterSlug);
+        setCenterSlug(
+          requestedCenter && hasCenterRole(requestedCenter, "center_admin")
+            ? requestedCenter.slug
+            : resolveInitialAdminCenterSlug(currentUser)
+        );
       }).finally(() => { if (active) setLoading(false); });
     }, 0);
     return () => { active = false; window.clearTimeout(timer); };
   }, []);
 
-  const authorized = Boolean(user?.is_platform_admin || user?.centers.some((center) => center.roles.some((role) => role.key === "center_admin")));
+  const authorized = Boolean(
+    user?.centers.some((center) => hasCenterRole(center, "center_admin"))
+  );
 
   if (loading) return <div className="flex min-h-screen items-center justify-center text-sm font-semibold text-slate-500">Loading training assignments…</div>;
-  if (!user || !authorized) return <div className="flex min-h-screen items-center justify-center p-6"><div className="max-w-md rounded-2xl border border-amber-200 bg-white p-8 text-center"><h1 className="text-lg font-black text-slate-900">Access restricted</h1><p className="mt-2 text-sm text-slate-600">Center Admin or Platform Admin permissions are required to assign students and teachers.</p></div></div>;
+  if (!user || !authorized) return <div className="flex min-h-screen items-center justify-center p-6"><div className="max-w-md rounded-2xl border border-amber-200 bg-white p-8 text-center"><h1 className="text-lg font-black text-slate-900">Access restricted</h1><p className="mt-2 text-sm text-slate-600">Center Admin permissions are required to assign students and teachers.</p></div></div>;
 
   const activeCenter = resolveActiveCenter(user, centerSlug);
   const canManageActiveCenter = Boolean(
-    centerSlug && (user.is_platform_admin || hasCenterRole(activeCenter, "center_admin"))
+    centerSlug && hasCenterRole(activeCenter, "center_admin")
   );
 
   return <DashboardLayout user={user} activeCenterSlug={centerSlug} onCenterChange={setCenterSlug}>
