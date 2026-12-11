@@ -13,8 +13,6 @@ class CohortScheduleVersion extends Model
 
     public const STATUS_PUBLISHED = 'published';
 
-    public const STATUS_SUPERSEDED = 'superseded';
-
     public const STATUS_WITHDRAWN = 'withdrawn';
 
     public const STATUS_DISCARDED = 'discarded';
@@ -22,7 +20,6 @@ class CohortScheduleVersion extends Model
     public const STATUSES = [
         self::STATUS_DRAFT,
         self::STATUS_PUBLISHED,
-        self::STATUS_SUPERSEDED,
         self::STATUS_WITHDRAWN,
         self::STATUS_DISCARDED,
     ];
@@ -32,11 +29,15 @@ class CohortScheduleVersion extends Model
         'cohort_id',
         'version_number',
         'status',
+        'lock_version',
+        'timezone_snapshot',
         'effective_from_date',
         'effective_until_date',
-        'published_effective_at_utc',
-        'superseded_at_utc',
+        'effective_from_at_utc',
+        'effective_until_at_utc',
         'copied_from_version_id',
+        'create_request_key',
+        'create_request_hash',
         'published_at',
         'published_by_user_id',
         'withdrawn_at',
@@ -54,10 +55,11 @@ class CohortScheduleVersion extends Model
     {
         return [
             'version_number' => 'integer',
+            'lock_version' => 'integer',
             'effective_from_date' => 'date:Y-m-d',
             'effective_until_date' => 'date:Y-m-d',
-            'published_effective_at_utc' => 'datetime',
-            'superseded_at_utc' => 'datetime',
+            'effective_from_at_utc' => 'datetime:Y-m-d H:i:s.u',
+            'effective_until_at_utc' => 'datetime:Y-m-d H:i:s.u',
             'published_at' => 'datetime',
             'withdrawn_at' => 'datetime',
             'discarded_at' => 'datetime',
@@ -114,11 +116,6 @@ class CohortScheduleVersion extends Model
     }
 
     public function scopePublished(Builder $query): Builder
-    {
-        return $query->where('status', self::STATUS_PUBLISHED);
-    }
-
-    public function scopeOperational(Builder $query): Builder
     {
         return $query->where('status', self::STATUS_PUBLISHED);
     }

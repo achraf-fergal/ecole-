@@ -43,20 +43,25 @@ class CohortScheduleFactory extends Factory
             'center_id' => $cohort->center_id,
             'cohort_id' => $cohort->id,
             'schedule_version_id' => static function () use ($cohort): int {
-                $existingId = CohortScheduleVersion::query()
+                $existingDraftId = CohortScheduleVersion::query()
                     ->where('center_id', $cohort->center_id)
                     ->where('cohort_id', $cohort->id)
-                    ->orderByDesc('version_number')
+                    ->where('status', CohortScheduleVersion::STATUS_DRAFT)
                     ->value('id');
 
-                if ($existingId !== null) {
-                    return (int) $existingId;
+                if ($existingDraftId !== null) {
+                    return (int) $existingDraftId;
                 }
+
+                $nextVersion = ((int) CohortScheduleVersion::query()
+                    ->where('center_id', $cohort->center_id)
+                    ->where('cohort_id', $cohort->id)
+                    ->max('version_number')) + 1;
 
                 return CohortScheduleVersion::create([
                     'center_id' => $cohort->center_id,
                     'cohort_id' => $cohort->id,
-                    'version_number' => 1,
+                    'version_number' => $nextVersion,
                     'status' => CohortScheduleVersion::STATUS_DRAFT,
                 ])->id;
             },

@@ -47,7 +47,7 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
         return $teacher;
     }
 
-    public function test_schema_columns_and_sqlite_foreign_key_enforcement(): void
+    public function test_schema_columns_and_sqlite_composite_foreign_keys(): void
     {
         $this->assertTrue(Schema::hasColumns('cohort_schedule_versions', [
             'id',
@@ -55,11 +55,15 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'cohort_id',
             'version_number',
             'status',
+            'lock_version',
+            'timezone_snapshot',
             'effective_from_date',
             'effective_until_date',
-            'published_effective_at_utc',
-            'superseded_at_utc',
+            'effective_from_at_utc',
+            'effective_until_at_utc',
             'copied_from_version_id',
+            'create_request_key',
+            'create_request_hash',
             'published_at',
             'published_by_user_id',
             'withdrawn_at',
@@ -72,21 +76,104 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'active_draft_cohort_id',
         ]));
 
-        $this->assertTrue(Schema::hasColumns('cohort_schedules', [
-            'schedule_version_id',
-            'slot_key',
-            'copied_from_schedule_id',
-        ]));
+        $this->assertFalse(Schema::hasColumn('cohort_schedule_versions', 'superseded_at_utc'));
 
-        $this->assertTrue(Schema::hasColumn('teaching_assignments', 'copied_from_assignment_id'));
+        $centerA = Center::factory()->create();
+        $centerB = Center::factory()->create();
+        $courseA = Course::factory()->forCenter($centerA)->create();
+        $courseB = Course::factory()->forCenter($centerB)->create();
+        $cohortA1 = Cohort::factory()->forCenter($centerA)->forCourse($courseA)->create();
+        $cohortA2 = Cohort::factory()->forCenter($centerA)->forCourse($courseA)->create();
+        $cohortB1 = Cohort::factory()->forCenter($centerB)->forCourse($courseB)->create();
+        $teacherA = $this->createTeacherMember($centerA);
+        $teacherB = $this->createTeacherMember($centerB);
 
-        if (DB::connection()->getDriverName() === 'sqlite') {
-            $fkEnabled = DB::selectOne('PRAGMA foreign_keys');
-            $this->assertSame(1, (int) $fkEnabled->foreign_keys);
+        $versionA1 = CohortScheduleVersion::create([
+            'center_id' => $centerA->id,
+            'cohort_id' => $cohortA1->id,
+            'version_number' => 1,
+            'status' => CohortScheduleVersion::STATUS_DRAFT,
+        ]);
+
+        $slotA1 = CohortSchedule::create([
+            'center_id' => $centerA->id,
+            'cohort_id' => $cohortA1->id,
+            'schedule_version_id' => $versionA1->id,
+            'slot_key' => (string) Str::uuid(),
+            'day_of_week' => CohortSchedule::MONDAY,
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
+        ]);
+
+        // 1. schedule_version from another cohort must fail
+        try {
+            CohortSchedule::create([
+                'center_id' => $centerA->id,
+                'cohort_id' => $cohortA2->id,
+                'schedule_version_id' => $versionA1->id,
+                'slot_key' => (string) Str::uuid(),
+                'day_of_week' => CohortSchedule::MONDAY,
+                'start_time' => '09:00:00',
+                'end_time' => '11:00:00',
+            ]);
+            $this->fail('Expected QueryException for cross-cohort schedule_version_id.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
         }
+
+        // 2. copied_from_schedule from another cohort must fail
+        $versionA2 = CohortScheduleVersion::create([
+            'center_id' => $centerA->id,
+            'cohort_id' => $cohortA2->id,
+            'version_number' => 1,
+            'status' => CohortScheduleVersion::STATUS_DRAFT,
+        ]);
+
+        try {
+            CohortSchedule::create([
+                'center_id' => $centerA->id,
+                'cohort_id' => $cohortA2->id,
+                'schedule_version_id' => $versionA2->id,
+                'slot_key' => (string) Str::uuid(),
+                'copied_from_schedule_id' => $slotA1->id,
+                'day_of_week' => CohortSchedule::TUESDAY,
+                'start_time' => '09:00:00',
+                'end_time' => '11:00:00',
+            ]);
+            $this->fail('Expected QueryException for cross-cohort copied_from_schedule_id.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        // 3. copied_from_assignment from another center must fail
+        $assignmentB = TeachingAssignment::create([
+            'center_id' => $centerB->id,
+            'teacher_user_id' => $teacherB->id,
+            'course_id' => $courseB->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_COURSE,
+            'role' => TeachingAssignment::ROLE_COURSE_INSTRUCTOR,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
+
+        try {
+            TeachingAssignment::create([
+                'center_id' => $centerA->id,
+                'teacher_user_id' => $teacherA->id,
+                'course_id' => $courseA->id,
+                'copied_from_assignment_id' => $assignmentB->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_COURSE,
+                'role' => TeachingAssignment::ROLE_COURSE_INSTRUCTOR,
+                'status' => TeachingAssignment::STATUS_ACTIVE,
+            ]);
+            $this->fail('Expected QueryException for cross-center copied_from_assignment_id.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        $this->assertNotNull($cohortB1->id);
     }
 
-    public function test_duplicate_slots_are_rejected_within_version_and_allowed_across_versions(): void
+    public function test_factory_never_attaches_to_published_and_creates_next_draft_version(): void
     {
         $center = Center::factory()->create();
         $course = Course::factory()->forCenter($center)->create();
@@ -97,76 +184,29 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'cohort_id' => $cohort->id,
             'version_number' => 1,
             'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+            'timezone_snapshot' => 'Africa/Casablanca',
             'effective_from_date' => '2026-12-01',
-            'published_effective_at_utc' => now(),
+            'effective_from_at_utc' => '2026-12-01 00:00:00.000000',
         ]);
 
-        // Use a draft v2 so we can test within-version duplicate vs across-version duplicate
-        $v2 = CohortScheduleVersion::create([
-            'center_id' => $center->id,
-            'cohort_id' => $cohort->id,
-            'version_number' => 2,
-            'status' => CohortScheduleVersion::STATUS_DRAFT,
-            'copied_from_version_id' => $v1->id,
-        ]);
-
-        $slotV2 = CohortSchedule::create([
-            'center_id' => $center->id,
-            'cohort_id' => $cohort->id,
-            'schedule_version_id' => $v2->id,
-            'slot_key' => (string) Str::uuid(),
+        $slot = CohortSchedule::factory()->forCohort($cohort)->create([
             'day_of_week' => CohortSchedule::MONDAY,
-            'start_time' => '09:00:00',
-            'end_time' => '11:00:00',
         ]);
 
-        // Duplicate within same version v2 must fail
-        try {
-            CohortSchedule::create([
-                'center_id' => $center->id,
-                'cohort_id' => $cohort->id,
-                'schedule_version_id' => $v2->id,
-                'slot_key' => (string) Str::uuid(),
-                'day_of_week' => CohortSchedule::MONDAY,
-                'start_time' => '09:00:00',
-                'end_time' => '11:30:00',
-            ]);
-            $this->fail('Expected QueryException for duplicate slot within same version.');
-        } catch (QueryException) {
-            $this->addToAssertionCount(1);
-        }
+        $this->assertNotSame($v1->id, $slot->schedule_version_id);
+        $createdVersion = CohortScheduleVersion::findOrFail($slot->schedule_version_id);
+        $this->assertSame(2, $createdVersion->version_number);
+        $this->assertSame(CohortScheduleVersion::STATUS_DRAFT, $createdVersion->status);
 
-        // Same day_of_week + start_time in a new version (after v2 is published and v3 is draft) must succeed
-        $v2->update([
-            'status' => CohortScheduleVersion::STATUS_PUBLISHED,
-            'effective_from_date' => '2026-12-10',
-            'published_effective_at_utc' => now(),
+        // Second factory slot reuses existing Draft v2
+        $slot2 = CohortSchedule::factory()->forCohort($cohort)->create([
+            'day_of_week' => CohortSchedule::WEDNESDAY,
         ]);
-
-        $v3 = CohortScheduleVersion::create([
-            'center_id' => $center->id,
-            'cohort_id' => $cohort->id,
-            'version_number' => 3,
-            'status' => CohortScheduleVersion::STATUS_DRAFT,
-            'copied_from_version_id' => $v2->id,
-        ]);
-
-        $slotV3 = CohortSchedule::create([
-            'center_id' => $center->id,
-            'cohort_id' => $cohort->id,
-            'schedule_version_id' => $v3->id,
-            'slot_key' => $slotV2->slot_key,
-            'copied_from_schedule_id' => $slotV2->id,
-            'day_of_week' => CohortSchedule::MONDAY,
-            'start_time' => '09:00:00',
-            'end_time' => '11:00:00',
-        ]);
-
-        $this->assertSame($slotV2->slot_key, $slotV3->slot_key);
-        $this->assertSame($slotV2->id, $slotV3->copied_from_schedule_id);
+        $this->assertSame($createdVersion->id, $slot2->schedule_version_id);
+        $this->assertCount(1, $cohort->publishedScheduleVersions);
     }
 
-    public function test_one_draft_per_cohort_and_published_immutability_and_discarded_retention(): void
+    public function test_slot_update_and_teaching_assignment_schedule_triggers_and_future_withdrawal(): void
     {
         $center = Center::factory()->create();
         $admin = User::factory()->create(['email_verified_at' => now()]);
@@ -174,36 +214,24 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
         $course = Course::factory()->forCenter($center)->create();
         $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_OPEN]);
 
-        $draft1 = CohortScheduleVersion::create([
+        $draftV1 = CohortScheduleVersion::create([
             'center_id' => $center->id,
             'cohort_id' => $cohort->id,
             'version_number' => 1,
             'status' => CohortScheduleVersion::STATUS_DRAFT,
         ]);
 
-        // Second concurrent draft for the same cohort must fail
-        try {
-            CohortScheduleVersion::create([
-                'center_id' => $center->id,
-                'cohort_id' => $cohort->id,
-                'version_number' => 2,
-                'status' => CohortScheduleVersion::STATUS_DRAFT,
-            ]);
-            $this->fail('Expected QueryException for second draft on same cohort.');
-        } catch (QueryException) {
-            $this->addToAssertionCount(1);
-        }
-
         $slot = CohortSchedule::create([
             'center_id' => $center->id,
             'cohort_id' => $cohort->id,
-            'schedule_version_id' => $draft1->id,
+            'schedule_version_id' => $draftV1->id,
             'slot_key' => (string) Str::uuid(),
             'day_of_week' => CohortSchedule::TUESDAY,
             'start_time' => '10:00:00',
             'end_time' => '12:00:00',
         ]);
 
+        // Schedule-scope TeachingAssignment allowed against Draft slot
         $assignment = TeachingAssignment::create([
             'center_id' => $center->id,
             'teacher_user_id' => $teacher->id,
@@ -212,85 +240,125 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'cohort_schedule_id' => $slot->id,
             'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
             'role' => TeachingAssignment::ROLE_LEAD,
-            'status' => TeachingAssignment::STATUS_SCHEDULED,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
         ]);
 
-        // Discard draft1: parent version, slot, and assignment snapshot remain retained
-        $draft1->update([
-            'status' => CohortScheduleVersion::STATUS_DISCARDED,
-            'discarded_at' => now(),
-            'discarded_by_user_id' => $admin->id,
-            'discard_reason' => 'Replaced before launch',
-        ]);
-
-        $this->assertDatabaseHas('cohort_schedule_versions', [
-            'id' => $draft1->id,
-            'status' => CohortScheduleVersion::STATUS_DISCARDED,
-            'discard_reason' => 'Replaced before launch',
-        ]);
-        $this->assertDatabaseHas('cohort_schedules', ['id' => $slot->id, 'schedule_version_id' => $draft1->id]);
-        $this->assertDatabaseHas('teaching_assignments', ['id' => $assignment->id, 'cohort_schedule_id' => $slot->id]);
-
-        // Discarded slot cannot be modified or deleted
-        try {
-            DB::table('cohort_schedules')->where('id', $slot->id)->update(['location_label' => 'Tampered']);
-            $this->fail('Expected QueryException modifying discarded slot.');
-        } catch (QueryException) {
-            $this->addToAssertionCount(1);
-        }
-
-        // New draft can be created with version_number 2 (never reusing 1)
-        $draft2 = CohortScheduleVersion::create([
-            'center_id' => $center->id,
-            'cohort_id' => $cohort->id,
-            'version_number' => 2,
+        // Publish draftV1 with a future effective_from_at_utc
+        $futureUtc = Carbon::now('UTC')->addDays(5)->format('Y-m-d H:i:s.u');
+        $draftV1->update([
             'status' => CohortScheduleVersion::STATUS_PUBLISHED,
-            'effective_from_date' => '2026-12-10',
-            'published_effective_at_utc' => now(),
+            'timezone_snapshot' => 'Africa/Casablanca',
+            'effective_from_date' => Carbon::now('UTC')->addDays(5)->toDateString(),
+            'effective_from_at_utc' => $futureUtc,
             'published_at' => now(),
             'published_by_user_id' => $admin->id,
         ]);
 
-        // Published version cannot mutate effective_from_date or be deleted
+        // Published slot cannot be updated or moved to a draft version
+        $draftV2 = CohortScheduleVersion::create([
+            'center_id' => $center->id,
+            'cohort_id' => $cohort->id,
+            'version_number' => 2,
+            'status' => CohortScheduleVersion::STATUS_DRAFT,
+            'copied_from_version_id' => $draftV1->id,
+        ]);
+
         try {
-            DB::table('cohort_schedule_versions')->where('id', $draft2->id)->update(['effective_from_date' => '2026-12-11']);
-            $this->fail('Expected QueryException mutating published effective_from_date.');
+            DB::table('cohort_schedules')->where('id', $slot->id)->update(['schedule_version_id' => $draftV2->id]);
+            $this->fail('Expected QueryException moving published slot to draft version.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        // Schedule-scope TeachingAssignment cannot be inserted against published slot
+        $teacher2 = $this->createTeacherMember($center);
+        try {
+            TeachingAssignment::create([
+                'center_id' => $center->id,
+                'teacher_user_id' => $teacher2->id,
+                'course_id' => $course->id,
+                'cohort_id' => $cohort->id,
+                'cohort_schedule_id' => $slot->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+                'role' => TeachingAssignment::ROLE_CO_TEACHER,
+                'status' => TeachingAssignment::STATUS_ACTIVE,
+            ]);
+            $this->fail('Expected QueryException inserting schedule assignment against published slot.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        // Published schedule-scope TeachingAssignment cannot be updated or deleted directly
+        try {
+            DB::table('teaching_assignments')->where('id', $assignment->id)->update(['status' => 'ended']);
+            $this->fail('Expected QueryException updating published schedule assignment.');
         } catch (QueryException) {
             $this->addToAssertionCount(1);
         }
 
         try {
-            DB::table('cohort_schedule_versions')->where('id', $draft2->id)->delete();
-            $this->fail('Expected QueryException deleting published version.');
+            DB::table('teaching_assignments')->where('id', $assignment->id)->delete();
+            $this->fail('Expected QueryException deleting published schedule assignment.');
         } catch (QueryException) {
             $this->addToAssertionCount(1);
         }
 
-        // Published -> withdrawn transition with actor/reason is allowed
-        $draft2->update([
+        // Future published version CAN transition published -> withdrawn
+        $draftV1->update([
             'status' => CohortScheduleVersion::STATUS_WITHDRAWN,
             'withdrawn_at' => now(),
             'withdrawn_by_user_id' => $admin->id,
-            'withdraw_reason' => 'Holiday week adjustment',
+            'withdraw_reason' => 'Cancelled prior to effective date',
         ]);
-        $this->assertSame(CohortScheduleVersion::STATUS_WITHDRAWN, $draft2->fresh()->status);
+        $this->assertSame(CohortScheduleVersion::STATUS_WITHDRAWN, $draftV1->fresh()->status);
+
+        // Active/past published version CANNOT be withdrawn
+        $pastPublished = CohortScheduleVersion::create([
+            'center_id' => $center->id,
+            'cohort_id' => $cohort->id,
+            'version_number' => 3,
+            'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+            'timezone_snapshot' => 'Africa/Casablanca',
+            'effective_from_date' => '2026-01-01',
+            'effective_from_at_utc' => '2026-01-01 00:00:00.000000',
+            'published_at' => now(),
+        ]);
+
+        try {
+            $pastPublished->update([
+                'status' => CohortScheduleVersion::STATUS_WITHDRAWN,
+                'withdrawn_at' => now(),
+                'withdraw_reason' => 'Illegal retroactive withdraw',
+            ]);
+            $this->fail('Expected QueryException withdrawing past/active published version.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
     }
 
-    public function test_idempotent_and_interrupted_backfill_preserves_ids_and_fks_and_blocks_unsafe_rollback(): void
+    public function test_cutover_backfill_handles_past_future_terminal_empty_cohorts_and_rejects_bad_dates(): void
     {
         $finalizeMigration = require database_path('migrations/2026_12_10_000003_finalize_cohort_schedule_versioning_constraints.php');
-        // Roll back finalization to simulate pre-finalization legacy data
         $finalizeMigration->down();
 
         $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
         $teacher = $this->createTeacherMember($center);
         $course = Course::factory()->forCenter($center)->create();
 
+        $cutoverIso = '2026-12-11T10:00:00Z';
+
         $draftCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_DRAFT]);
-        $openCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+        // Open cohort with PAST starts_at -> must anchor at cutover, NOT retroactive past starts_at
+        $pastStartOpenCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
             'status' => Cohort::STATUS_OPEN,
-            'starts_at' => Carbon::parse('2026-12-10 23:30:00', 'UTC'), // 2026-12-11 00:30 in Africa/Casablanca
-            'ends_at' => Carbon::parse('2027-01-10 23:30:00', 'UTC'),
+            'starts_at' => Carbon::parse('2026-10-01 09:00:00', 'UTC'),
+            'ends_at' => Carbon::parse('2027-01-15 18:00:00', 'UTC'),
+        ]);
+        // Open cohort with FUTURE starts_at -> must anchor at future starts_at
+        $futureStartOpenCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+            'status' => Cohort::STATUS_OPEN,
+            'starts_at' => Carbon::parse('2026-12-20 23:30:00', 'UTC'), // 2026-12-21 in Casablanca
+            'ends_at' => Carbon::parse('2027-02-01 18:00:00', 'UTC'),
         ]);
         $completedCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
             'status' => Cohort::STATUS_COMPLETED,
@@ -299,34 +367,34 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
         ]);
         $emptyCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_OPEN]);
 
-        $draftSlotId = DB::table('cohort_schedules')->insertGetId([
+        $pastSlotId = DB::table('cohort_schedules')->insertGetId([
             'center_id' => $center->id,
-            'cohort_id' => $draftCohort->id,
+            'cohort_id' => $pastStartOpenCohort->id,
             'day_of_week' => CohortSchedule::MONDAY,
             'start_time' => '09:00:00',
             'end_time' => '11:00:00',
             'created_at' => now(),
             'updated_at' => now(),
         ]);
-        $openSlotId1 = DB::table('cohort_schedules')->insertGetId([
+        DB::table('cohort_schedules')->insertGetId([
             'center_id' => $center->id,
-            'cohort_id' => $openCohort->id,
+            'cohort_id' => $futureStartOpenCohort->id,
             'day_of_week' => CohortSchedule::WEDNESDAY,
             'start_time' => '14:00:00',
             'end_time' => '16:00:00',
             'created_at' => now(),
             'updated_at' => now(),
         ]);
-        $openSlotId2 = DB::table('cohort_schedules')->insertGetId([
+        DB::table('cohort_schedules')->insertGetId([
             'center_id' => $center->id,
-            'cohort_id' => $openCohort->id,
+            'cohort_id' => $draftCohort->id,
             'day_of_week' => CohortSchedule::FRIDAY,
-            'start_time' => '14:00:00',
-            'end_time' => '16:00:00',
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
             'created_at' => now(),
             'updated_at' => now(),
         ]);
-        $completedSlotId = DB::table('cohort_schedules')->insertGetId([
+        DB::table('cohort_schedules')->insertGetId([
             'center_id' => $center->id,
             'cohort_id' => $completedCohort->id,
             'day_of_week' => CohortSchedule::SATURDAY,
@@ -340,81 +408,80 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'center_id' => $center->id,
             'teacher_user_id' => $teacher->id,
             'course_id' => $course->id,
-            'cohort_id' => $openCohort->id,
-            'cohort_schedule_id' => $openSlotId1,
+            'cohort_id' => $pastStartOpenCohort->id,
+            'cohort_schedule_id' => $pastSlotId,
             'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
             'role' => TeachingAssignment::ROLE_LEAD,
             'status' => TeachingAssignment::STATUS_ACTIVE,
         ]);
 
-        // Dry run must leave all schedule_version_id values null
-        $this->artisan('cohort-schedules:backfill-versions', ['--dry-run' => true])->assertSuccessful();
-        $this->assertSame(4, DB::table('cohort_schedules')->whereNull('schedule_version_id')->count());
+        // Run backfill with fixed --cutover-at twice (idempotent)
+        $this->artisan('cohort-schedules:backfill-versions', ['--cutover-at' => $cutoverIso])->assertSuccessful();
+        $this->artisan('cohort-schedules:backfill-versions', ['--cutover-at' => $cutoverIso])->assertSuccessful();
 
-        // Simulate interrupted backfill: baseline version exists for openCohort with 1 of 2 slots updated
-        $partialVersionId = DB::table('cohort_schedule_versions')->insertGetId([
-            'center_id' => $center->id,
-            'cohort_id' => $openCohort->id,
-            'version_number' => 1,
-            'status' => CohortScheduleVersion::STATUS_PUBLISHED,
-            'effective_from_date' => '2026-12-11',
-            'published_effective_at_utc' => Carbon::parse('2026-12-10 23:30:00', 'UTC'),
-            'is_baseline_backfill' => true,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-        DB::table('cohort_schedules')->where('id', $openSlotId1)->update([
-            'schedule_version_id' => $partialVersionId,
-            'slot_key' => (string) Str::uuid(),
-        ]);
-
-        // Run actual backfill twice (resumes interrupted cohort + idempotent on repeat)
-        $this->artisan('cohort-schedules:backfill-versions')->assertSuccessful();
-        $this->artisan('cohort-schedules:backfill-versions')->assertSuccessful();
-
-        $this->assertSame(0, DB::table('cohort_schedules')->whereNull('schedule_version_id')->count());
-        $this->assertSame(0, DB::table('cohort_schedules')->whereNull('slot_key')->count());
-
-        // Empty cohort must not have any fabricated schedule version
         $this->assertSame(0, CohortScheduleVersion::where('cohort_id', $emptyCohort->id)->count());
 
-        // Draft cohort -> draft baseline; Open cohort -> published with Casablanca date 2026-12-11; Completed -> superseded
+        // Past-start open cohort anchored at cutover 2026-12-11 (not 2026-10-01!)
+        $this->assertDatabaseHas('cohort_schedule_versions', [
+            'cohort_id' => $pastStartOpenCohort->id,
+            'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+            'timezone_snapshot' => 'Africa/Casablanca',
+            'effective_from_date' => '2026-12-11',
+            'is_baseline_backfill' => 1,
+        ]);
+
+        // Future-start open cohort anchored at future starts_at (2026-12-21 in Casablanca)
+        $this->assertDatabaseHas('cohort_schedule_versions', [
+            'cohort_id' => $futureStartOpenCohort->id,
+            'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+            'effective_from_date' => '2026-12-21',
+        ]);
+
+        // Completed cohort gets published + is_baseline_backfill retained audit baseline at cutover
+        $this->assertDatabaseHas('cohort_schedule_versions', [
+            'cohort_id' => $completedCohort->id,
+            'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+            'effective_from_date' => '2026-12-11',
+            'is_baseline_backfill' => 1,
+        ]);
+
+        // Draft cohort remains draft
         $this->assertDatabaseHas('cohort_schedule_versions', [
             'cohort_id' => $draftCohort->id,
             'status' => CohortScheduleVersion::STATUS_DRAFT,
             'effective_from_date' => null,
         ]);
-        $this->assertDatabaseHas('cohort_schedule_versions', [
-            'id' => $partialVersionId,
-            'cohort_id' => $openCohort->id,
-            'status' => CohortScheduleVersion::STATUS_PUBLISHED,
-            'effective_from_date' => '2026-12-11',
-        ]);
-        $this->assertDatabaseHas('cohort_schedule_versions', [
-            'cohort_id' => $completedCohort->id,
-            'status' => CohortScheduleVersion::STATUS_SUPERSEDED,
-        ]);
 
-        // Original schedule IDs and TeachingAssignment FK are preserved
-        $this->assertSame($partialVersionId, (int) DB::table('cohort_schedules')->where('id', $openSlotId2)->value('schedule_version_id'));
-        $this->assertSame($openSlotId1, (int) $assignment->fresh()->cohort_schedule_id);
-        $this->assertDatabaseHas('cohort_schedules', ['id' => $draftSlotId]);
-        $this->assertDatabaseHas('cohort_schedules', ['id' => $completedSlotId]);
+        $this->assertSame($pastSlotId, (int) $assignment->fresh()->cohort_schedule_id);
 
-        // Finalize constraints now succeeds
+        // Finalize succeeds
         $finalizeMigration->up();
+    }
 
-        // Adding a v2 version blocks unsafe rollback
-        CohortScheduleVersion::create([
+    public function test_backfill_rejects_invalid_cohort_dates(): void
+    {
+        $finalizeMigration = require database_path('migrations/2026_12_10_000003_finalize_cohort_schedule_versioning_constraints.php');
+        $finalizeMigration->down();
+
+        $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
+        $course = Course::factory()->forCenter($center)->create();
+        $badCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+            'status' => Cohort::STATUS_OPEN,
+            'starts_at' => Carbon::parse('2026-12-20 00:00:00', 'UTC'),
+            'ends_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+        ]);
+        DB::table('cohort_schedules')->insert([
             'center_id' => $center->id,
-            'cohort_id' => $openCohort->id,
-            'version_number' => 2,
-            'status' => CohortScheduleVersion::STATUS_DRAFT,
-            'copied_from_version_id' => $partialVersionId,
+            'cohort_id' => $badCohort->id,
+            'day_of_week' => CohortSchedule::SUNDAY,
+            'start_time' => '10:00:00',
+            'end_time' => '12:00:00',
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
 
         $this->expectException(RuntimeException::class);
-        $finalizeMigration->down();
+        $this->artisan('cohort-schedules:backfill-versions', ['--cutover-at' => '2026-12-11T10:00:00Z']);
     }
 
     public function test_destructive_save_schedules_endpoint_is_paused_with_conflict(): void

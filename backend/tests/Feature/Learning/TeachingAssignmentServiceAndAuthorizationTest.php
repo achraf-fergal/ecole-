@@ -442,15 +442,15 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
         $courseInstructor = $this->createCenterMember($center, 'teacher');
         $cohortTeacher = $this->createCenterMember($center, 'teacher');
 
+        // 2026-12-10 02:00 UTC is still 2026-12-09 21:00 in America/New_York
+        $this->travelTo(Carbon::parse('2026-12-10 02:00:00', 'UTC'));
+
         $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
         $openCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_OPEN]);
         $inProgressCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_IN_PROGRESS]);
         Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_COMPLETED]);
         Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_DRAFT]);
         Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_CANCELLED]);
-
-        // 2026-12-10 02:00 UTC is still 2026-12-09 21:00 in America/New_York
-        $this->travelTo(Carbon::parse('2026-12-10 02:00:00', 'UTC'));
 
         /** @var TeachingAssignmentService $service */
         $service = app(TeachingAssignmentService::class);

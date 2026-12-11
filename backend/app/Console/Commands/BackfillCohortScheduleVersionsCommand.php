@@ -5,14 +5,19 @@ namespace App\Console\Commands;
 use App\Models\Center;
 use App\Models\Cohort;
 use App\Models\CohortScheduleVersion;
+use DateTimeZone;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 class BackfillCohortScheduleVersionsCommand extends Command
 {
-    protected $signature = 'cohort-schedules:backfill-versions {--dry-run : Compute counts without modifying the database} {--center= : Optional center slug}';
+    protected $signature = 'cohort-schedules:backfill-versions
+        {--dry-run : Compute counts without modifying the database}
+        {--center= : Optional center slug}
+        {--cutover-at= : Fixed UTC ISO-8601 cutover instant for repeatable/interrupted runs}';
 
     protected $description = 'Backfill baseline cohort_schedule_versions and UUID slot_keys for existing cohort_schedules without modifying row IDs';
 
@@ -20,6 +25,11 @@ class BackfillCohortScheduleVersionsCommand extends Command
     {
         $dryRun = (bool) $this->option('dry-run');
         $centerSlug = $this->option('center');
+        $cutoverOption = $this->option('cutover-at');
+
+        $cutoverUtc = is_string($cutoverOption) && trim($cutoverOption) !== ''
+            ? Carbon::parse(trim($cutoverOption), 'UTC')->setTimezone('UTC')
+            : Carbon::now('UTC');
 
         $centerQuery = Center::query()->orderBy('id');
         if (is_string($centerSlug) && $centerSlug !== '') {
@@ -41,13 +51,13 @@ class BackfillCohortScheduleVersionsCommand extends Command
             'schedules_updated' => 0,
             'draft_versions' => 0,
             'published_versions' => 0,
-            'audit_superseded_versions' => 0,
+            'terminal_audit_baselines' => 0,
         ];
 
         Cohort::query()
             ->whereIn('center_id', $centersById->keys()->all())
             ->orderBy('id')
-            ->chunkById(100, function ($cohorts) use ($centersById, $dryRun, &$stats): void {
+            ->chunkById(100, function ($cohorts) use ($centersById, $cutoverUtc, $dryRun, &$stats): void {
                 foreach ($cohorts as $cohort) {
                     $stats['cohorts_scanned']++;
 
@@ -74,7 +84,7 @@ class BackfillCohortScheduleVersionsCommand extends Command
                     }
 
                     $center = $centersById->get($cohort->center_id);
-                    $versionSpec = $this->resolveBaselineVersionSpec($cohort, $center);
+                    $versionSpec = $this->resolveBaselineVersionSpec($cohort, $center, $cutoverUtc);
 
                     $existingBaseline = DB::table('cohort_schedule_versions')
                         ->where('center_id', $cohort->center_id)
@@ -85,7 +95,7 @@ class BackfillCohortScheduleVersionsCommand extends Command
                     if ($dryRun) {
                         if (! $existingBaseline) {
                             $stats['versions_created']++;
-                            $this->incrementVersionBucket($stats, $versionSpec['status']);
+                            $this->incrementVersionBucket($stats, $cohort->status, $versionSpec['status']);
                         }
                         $stats['schedules_updated'] += $schedules->filter(
                             fn ($row): bool => $row->schedule_version_id === null || $row->slot_key === null
@@ -102,13 +112,14 @@ class BackfillCohortScheduleVersionsCommand extends Command
                                 'center_id' => $cohort->center_id,
                                 'cohort_id' => $cohort->id,
                                 'version_number' => 1,
+                                'lock_version' => 1,
                                 'is_baseline_backfill' => true,
                                 'created_at' => now(),
                                 'updated_at' => now(),
                             ]);
 
                             $stats['versions_created']++;
-                            $this->incrementVersionBucket($stats, $versionSpec['status']);
+                            $this->incrementVersionBucket($stats, $cohort->status, $versionSpec['status']);
                         }
 
                         foreach ($schedules as $row) {
@@ -131,7 +142,7 @@ class BackfillCohortScheduleVersionsCommand extends Command
             });
 
         $modeLabel = $dryRun ? 'DRY RUN' : 'APPLIED';
-        $this->info("[{$modeLabel}] Cohort schedule version backfill summary:");
+        $this->info("[{$modeLabel}] Cutover UTC: {$cutoverUtc->format('Y-m-d H:i:s.u')}");
         foreach ($stats as $key => $value) {
             $this->line("  {$key}: {$value}");
         }
@@ -140,63 +151,99 @@ class BackfillCohortScheduleVersionsCommand extends Command
     }
 
     /** @return array<string, mixed> */
-    private function resolveBaselineVersionSpec(Cohort $cohort, ?Center $center): array
+    private function resolveBaselineVersionSpec(Cohort $cohort, ?Center $center, Carbon $cutoverUtc): array
     {
+        $timezone = $this->resolveValidatedTimezone($center);
+
+        if ($cohort->starts_at !== null && $cohort->ends_at !== null && $cohort->ends_at->lt($cohort->starts_at)) {
+            throw new RuntimeException("Cohort {$cohort->id} has ends_at earlier than starts_at.");
+        }
+
         if ($cohort->status === Cohort::STATUS_DRAFT) {
             return [
                 'status' => CohortScheduleVersion::STATUS_DRAFT,
+                'timezone_snapshot' => $timezone,
                 'effective_from_date' => null,
                 'effective_until_date' => null,
-                'published_effective_at_utc' => null,
-                'superseded_at_utc' => null,
+                'effective_from_at_utc' => null,
+                'effective_until_at_utc' => null,
                 'published_at' => null,
             ];
         }
 
-        $timezone = $center?->timezone ?: 'Africa/Casablanca';
-        $anchorUtc = ($cohort->starts_at ?? $cohort->created_at ?? now())->copy()->setTimezone('UTC');
-        $effectiveFromDate = $anchorUtc->copy()->setTimezone($timezone)->toDateString();
+        // Terminal cohorts retain an audit baseline at cutover, excluded from operational/public resolution.
+        if (in_array($cohort->status, [Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED], true)) {
+            return [
+                'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+                'timezone_snapshot' => $timezone,
+                'effective_from_date' => $cutoverUtc->copy()->setTimezone($timezone)->toDateString(),
+                'effective_until_date' => null,
+                'effective_from_at_utc' => $cutoverUtc->format('Y-m-d H:i:s.u'),
+                'effective_until_at_utc' => null,
+                'published_at' => $cutoverUtc->format('Y-m-d H:i:s'),
+            ];
+        }
 
-        $effectiveUntilDate = null;
-        if ($cohort->ends_at !== null) {
-            $candidateUntil = $cohort->ends_at->copy()->setTimezone($timezone)->toDateString();
-            if ($candidateUntil > $effectiveFromDate) {
-                $effectiveUntilDate = $candidateUntil;
+        // For open/in_progress cohorts: anchor = max(cutover UTC, future starts_at UTC).
+        $anchorUtc = $cutoverUtc->copy();
+        if ($cohort->starts_at !== null) {
+            $startsAtUtc = $cohort->starts_at->copy()->setTimezone('UTC');
+            if ($startsAtUtc->gt($cutoverUtc)) {
+                $anchorUtc = $startsAtUtc;
             }
         }
 
-        if (in_array($cohort->status, [Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED], true)) {
-            $supersededAt = ($cohort->ends_at ?? $cohort->updated_at ?? now())->copy()->setTimezone('UTC');
+        $effectiveFromDate = $anchorUtc->copy()->setTimezone($timezone)->toDateString();
+        $effectiveUntilDate = null;
+        $effectiveUntilAtUtc = null;
 
-            return [
-                'status' => CohortScheduleVersion::STATUS_SUPERSEDED,
-                'effective_from_date' => $effectiveFromDate,
-                'effective_until_date' => $effectiveUntilDate,
-                'published_effective_at_utc' => $anchorUtc,
-                'superseded_at_utc' => $supersededAt,
-                'published_at' => ($cohort->updated_at ?? $cohort->created_at ?? Carbon::now('UTC'))->copy()->setTimezone('UTC'),
-            ];
+        if ($cohort->ends_at !== null) {
+            $endsAtUtc = $cohort->ends_at->copy()->setTimezone('UTC');
+            if ($endsAtUtc->lt($anchorUtc)) {
+                throw new RuntimeException("Active cohort {$cohort->id} has ends_at earlier than baseline anchor {$anchorUtc->toIso8601String()}.");
+            }
+            $candidateUntil = $endsAtUtc->copy()->setTimezone($timezone)->toDateString();
+            if ($candidateUntil > $effectiveFromDate) {
+                $effectiveUntilDate = $candidateUntil;
+                $effectiveUntilAtUtc = $endsAtUtc->format('Y-m-d H:i:s.u');
+            }
         }
 
         return [
             'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+            'timezone_snapshot' => $timezone,
             'effective_from_date' => $effectiveFromDate,
             'effective_until_date' => $effectiveUntilDate,
-            'published_effective_at_utc' => $anchorUtc,
-            'superseded_at_utc' => null,
-            'published_at' => ($cohort->updated_at ?? $cohort->created_at ?? Carbon::now('UTC'))->copy()->setTimezone('UTC'),
+            'effective_from_at_utc' => $anchorUtc->format('Y-m-d H:i:s.u'),
+            'effective_until_at_utc' => $effectiveUntilAtUtc,
+            'published_at' => $cutoverUtc->format('Y-m-d H:i:s'),
         ];
     }
 
-    /** @param array<string, int> $stats */
-    private function incrementVersionBucket(array &$stats, string $status): void
+    private function resolveValidatedTimezone(?Center $center): string
     {
-        if ($status === CohortScheduleVersion::STATUS_DRAFT) {
+        $raw = $center?->timezone;
+        if ($raw === null || trim($raw) === '') {
+            return 'Africa/Casablanca';
+        }
+
+        $tz = trim($raw);
+        if (! in_array($tz, DateTimeZone::listIdentifiers(), true)) {
+            throw new RuntimeException("Center {$center?->id} has invalid IANA timezone '{$tz}'.");
+        }
+
+        return $tz;
+    }
+
+    /** @param array<string, int> $stats */
+    private function incrementVersionBucket(array &$stats, string $cohortStatus, string $versionStatus): void
+    {
+        if ($versionStatus === CohortScheduleVersion::STATUS_DRAFT) {
             $stats['draft_versions']++;
-        } elseif ($status === CohortScheduleVersion::STATUS_PUBLISHED) {
+        } elseif (in_array($cohortStatus, [Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED], true)) {
+            $stats['terminal_audit_baselines']++;
+        } elseif ($versionStatus === CohortScheduleVersion::STATUS_PUBLISHED) {
             $stats['published_versions']++;
-        } elseif ($status === CohortScheduleVersion::STATUS_SUPERSEDED) {
-            $stats['audit_superseded_versions']++;
         }
     }
 }

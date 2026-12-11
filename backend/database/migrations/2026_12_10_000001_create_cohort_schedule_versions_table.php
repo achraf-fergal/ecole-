@@ -16,13 +16,17 @@ return new class extends Migration
             $table->unsignedBigInteger('cohort_id');
             $table->unsignedInteger('version_number');
             $table->string('status', 20)->default('draft');
+            $table->unsignedInteger('lock_version')->default(1);
 
+            $table->string('timezone_snapshot', 64)->nullable();
             $table->date('effective_from_date')->nullable();
             $table->date('effective_until_date')->nullable();
-            $table->timestamp('published_effective_at_utc')->nullable();
-            $table->timestamp('superseded_at_utc')->nullable();
+            $table->timestamp('effective_from_at_utc', 6)->nullable();
+            $table->timestamp('effective_until_at_utc', 6)->nullable();
 
             $table->unsignedBigInteger('copied_from_version_id')->nullable();
+            $table->string('create_request_key', 120)->nullable();
+            $table->char('create_request_hash', 64)->nullable();
 
             $table->timestamp('published_at')->nullable();
             $table->unsignedBigInteger('published_by_user_id')->nullable();
@@ -49,6 +53,7 @@ return new class extends Migration
             $table->unique(['center_id', 'cohort_id', 'id'], 'csv_center_cohort_id_unique');
             $table->unique(['center_id', 'cohort_id', 'version_number'], 'csv_cohort_version_number_unique');
             $table->unique(['center_id', 'active_draft_cohort_id'], 'csv_one_draft_per_cohort_unique');
+            $table->unique(['center_id', 'cohort_id', 'create_request_key'], 'csv_create_request_key_unique');
 
             $table->index(['center_id', 'cohort_id', 'status'], 'csv_cohort_status_idx');
 
@@ -104,10 +109,11 @@ return new class extends Migration
             DB::unprepared(
                 "CREATE TRIGGER csv_insert_check BEFORE INSERT ON cohort_schedule_versions
                 WHEN NOT (
-                    NEW.status IN ('draft', 'published', 'superseded', 'withdrawn', 'discarded')
+                    NEW.status IN ('draft', 'published', 'withdrawn', 'discarded')
                     AND NEW.version_number >= 1
+                    AND NEW.lock_version >= 1
                     AND (NEW.effective_until_date IS NULL OR NEW.effective_from_date IS NULL OR NEW.effective_until_date > NEW.effective_from_date)
-                    AND (NEW.status <> 'published' OR (NEW.effective_from_date IS NOT NULL AND NEW.published_effective_at_utc IS NOT NULL))
+                    AND (NEW.status <> 'published' OR (NEW.effective_from_date IS NOT NULL AND NEW.effective_from_at_utc IS NOT NULL AND NEW.timezone_snapshot IS NOT NULL))
                 )
                 BEGIN
                     SELECT RAISE(ABORT, 'Invalid cohort schedule version status, revision, or effective dates');
@@ -117,10 +123,11 @@ return new class extends Migration
             DB::unprepared(
                 "CREATE TRIGGER csv_update_check BEFORE UPDATE ON cohort_schedule_versions
                 WHEN NOT (
-                    NEW.status IN ('draft', 'published', 'superseded', 'withdrawn', 'discarded')
+                    NEW.status IN ('draft', 'published', 'withdrawn', 'discarded')
                     AND NEW.version_number >= 1
+                    AND NEW.lock_version >= 1
                     AND (NEW.effective_until_date IS NULL OR NEW.effective_from_date IS NULL OR NEW.effective_until_date > NEW.effective_from_date)
-                    AND (NEW.status <> 'published' OR (NEW.effective_from_date IS NOT NULL AND NEW.published_effective_at_utc IS NOT NULL))
+                    AND (NEW.status <> 'published' OR (NEW.effective_from_date IS NOT NULL AND NEW.effective_from_at_utc IS NOT NULL AND NEW.timezone_snapshot IS NOT NULL))
                 )
                 BEGIN
                     SELECT RAISE(ABORT, 'Invalid cohort schedule version status, revision, or effective dates');
@@ -129,18 +136,27 @@ return new class extends Migration
 
             DB::unprepared(
                 "CREATE TRIGGER csv_immutability_update BEFORE UPDATE ON cohort_schedule_versions
-                WHEN OLD.status IN ('superseded', 'withdrawn', 'discarded')
+                WHEN OLD.status IN ('withdrawn', 'discarded')
                     OR (
                         OLD.status = 'published'
                         AND (
-                            NEW.status NOT IN ('superseded', 'withdrawn')
+                            NEW.status <> 'withdrawn'
+                            OR OLD.effective_from_at_utc <= strftime('%Y-%m-%d %H:%M:%f', 'now')
                             OR NEW.center_id <> OLD.center_id
                             OR NEW.cohort_id <> OLD.cohort_id
                             OR NEW.version_number <> OLD.version_number
+                            OR COALESCE(NEW.timezone_snapshot, '') <> COALESCE(OLD.timezone_snapshot, '')
                             OR COALESCE(NEW.effective_from_date, '') <> COALESCE(OLD.effective_from_date, '')
                             OR COALESCE(NEW.effective_until_date, '') <> COALESCE(OLD.effective_until_date, '')
-                            OR COALESCE(NEW.published_effective_at_utc, '') <> COALESCE(OLD.published_effective_at_utc, '')
+                            OR COALESCE(NEW.effective_from_at_utc, '') <> COALESCE(OLD.effective_from_at_utc, '')
+                            OR COALESCE(NEW.effective_until_at_utc, '') <> COALESCE(OLD.effective_until_at_utc, '')
                             OR COALESCE(NEW.copied_from_version_id, 0) <> COALESCE(OLD.copied_from_version_id, 0)
+                            OR COALESCE(NEW.create_request_key, '') <> COALESCE(OLD.create_request_key, '')
+                            OR COALESCE(NEW.create_request_hash, '') <> COALESCE(OLD.create_request_hash, '')
+                            OR COALESCE(NEW.published_at, '') <> COALESCE(OLD.published_at, '')
+                            OR COALESCE(NEW.published_by_user_id, 0) <> COALESCE(OLD.published_by_user_id, 0)
+                            OR COALESCE(NEW.created_by_user_id, 0) <> COALESCE(OLD.created_by_user_id, 0)
+                            OR NEW.is_baseline_backfill <> OLD.is_baseline_backfill
                         )
                     )
                 BEGIN
@@ -150,7 +166,7 @@ return new class extends Migration
 
             DB::unprepared(
                 "CREATE TRIGGER csv_immutability_delete BEFORE DELETE ON cohort_schedule_versions
-                WHEN OLD.status IN ('published', 'superseded', 'withdrawn', 'discarded')
+                WHEN OLD.status IN ('published', 'withdrawn', 'discarded')
                 BEGIN
                     SELECT RAISE(ABORT, 'Published or retained cohort schedule versions cannot be deleted');
                 END"
@@ -160,34 +176,46 @@ return new class extends Migration
         }
 
         DB::statement(
-            "ALTER TABLE cohort_schedule_versions ADD CONSTRAINT csv_status_check CHECK (status IN ('draft', 'published', 'superseded', 'withdrawn', 'discarded'))"
+            "ALTER TABLE cohort_schedule_versions ADD CONSTRAINT csv_status_check CHECK (status IN ('draft', 'published', 'withdrawn', 'discarded'))"
         );
         DB::statement(
             'ALTER TABLE cohort_schedule_versions ADD CONSTRAINT csv_version_number_check CHECK (version_number >= 1)'
         );
         DB::statement(
+            'ALTER TABLE cohort_schedule_versions ADD CONSTRAINT csv_lock_version_check CHECK (lock_version >= 1)'
+        );
+        DB::statement(
             'ALTER TABLE cohort_schedule_versions ADD CONSTRAINT csv_effective_dates_check CHECK (effective_until_date IS NULL OR effective_from_date IS NULL OR effective_until_date > effective_from_date)'
         );
         DB::statement(
-            "ALTER TABLE cohort_schedule_versions ADD CONSTRAINT csv_published_fields_check CHECK (status <> 'published' OR (effective_from_date IS NOT NULL AND published_effective_at_utc IS NOT NULL))"
+            "ALTER TABLE cohort_schedule_versions ADD CONSTRAINT csv_published_fields_check CHECK (status <> 'published' OR (effective_from_date IS NOT NULL AND effective_from_at_utc IS NOT NULL AND timezone_snapshot IS NOT NULL))"
         );
 
         DB::unprepared(
             "CREATE TRIGGER csv_immutability_update BEFORE UPDATE ON cohort_schedule_versions FOR EACH ROW
             BEGIN
-                IF OLD.status IN ('superseded', 'withdrawn', 'discarded') THEN
+                IF OLD.status IN ('withdrawn', 'discarded') THEN
                     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Finalized cohort schedule versions are immutable';
                 END IF;
                 IF OLD.status = 'published' THEN
-                    IF NEW.status NOT IN ('superseded', 'withdrawn')
+                    IF NEW.status <> 'withdrawn'
+                        OR OLD.effective_from_at_utc <= UTC_TIMESTAMP(6)
                         OR NEW.center_id <> OLD.center_id
                         OR NEW.cohort_id <> OLD.cohort_id
                         OR NEW.version_number <> OLD.version_number
+                        OR NOT (NEW.timezone_snapshot <=> OLD.timezone_snapshot)
                         OR NOT (NEW.effective_from_date <=> OLD.effective_from_date)
                         OR NOT (NEW.effective_until_date <=> OLD.effective_until_date)
-                        OR NOT (NEW.published_effective_at_utc <=> OLD.published_effective_at_utc)
-                        OR NOT (NEW.copied_from_version_id <=> OLD.copied_from_version_id) THEN
-                        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published cohort schedule versions only allow transition to superseded or withdrawn';
+                        OR NOT (NEW.effective_from_at_utc <=> OLD.effective_from_at_utc)
+                        OR NOT (NEW.effective_until_at_utc <=> OLD.effective_until_at_utc)
+                        OR NOT (NEW.copied_from_version_id <=> OLD.copied_from_version_id)
+                        OR NOT (NEW.create_request_key <=> OLD.create_request_key)
+                        OR NOT (NEW.create_request_hash <=> OLD.create_request_hash)
+                        OR NOT (NEW.published_at <=> OLD.published_at)
+                        OR NOT (NEW.published_by_user_id <=> OLD.published_by_user_id)
+                        OR NOT (NEW.created_by_user_id <=> OLD.created_by_user_id)
+                        OR NEW.is_baseline_backfill <> OLD.is_baseline_backfill THEN
+                        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published cohort schedule versions only allow future withdrawal without mutating published fields';
                     END IF;
                 END IF;
             END"
@@ -196,7 +224,7 @@ return new class extends Migration
         DB::unprepared(
             "CREATE TRIGGER csv_immutability_delete BEFORE DELETE ON cohort_schedule_versions FOR EACH ROW
             BEGIN
-                IF OLD.status IN ('published', 'superseded', 'withdrawn', 'discarded') THEN
+                IF OLD.status IN ('published', 'withdrawn', 'discarded') THEN
                     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published or retained cohort schedule versions cannot be deleted';
                 END IF;
             END"

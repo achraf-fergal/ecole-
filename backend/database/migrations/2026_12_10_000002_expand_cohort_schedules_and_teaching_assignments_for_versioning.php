@@ -51,11 +51,19 @@ return new class extends Migration
                     ->restrictOnDelete();
             }
         });
+
+        if ($sqlite) {
+            $this->installSqliteCompositeForeignKeyTriggers();
+        }
     }
 
     public function down(): void
     {
         $sqlite = DB::connection()->getDriverName() === 'sqlite';
+
+        if ($sqlite) {
+            $this->dropSqliteCompositeForeignKeyTriggers();
+        }
 
         Schema::table('teaching_assignments', function (Blueprint $table) use ($sqlite): void {
             if (! $sqlite) {
@@ -74,5 +82,90 @@ return new class extends Migration
             $table->dropUnique('cs_version_slot_unique');
             $table->dropColumn(['copied_from_schedule_id', 'slot_key', 'schedule_version_id']);
         });
+    }
+
+    private function installSqliteCompositeForeignKeyTriggers(): void
+    {
+        DB::unprepared(
+            "CREATE TRIGGER cs_fk_insert_check BEFORE INSERT ON cohort_schedules
+            WHEN (
+                NEW.schedule_version_id IS NOT NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM cohort_schedule_versions
+                    WHERE center_id = NEW.center_id
+                      AND cohort_id = NEW.cohort_id
+                      AND id = NEW.schedule_version_id
+                )
+            ) OR (
+                NEW.copied_from_schedule_id IS NOT NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM cohort_schedules
+                    WHERE center_id = NEW.center_id
+                      AND cohort_id = NEW.cohort_id
+                      AND id = NEW.copied_from_schedule_id
+                )
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'Invalid cohort_schedules composite foreign key reference');
+            END"
+        );
+
+        DB::unprepared(
+            "CREATE TRIGGER cs_fk_update_check BEFORE UPDATE ON cohort_schedules
+            WHEN (
+                NEW.schedule_version_id IS NOT NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM cohort_schedule_versions
+                    WHERE center_id = NEW.center_id
+                      AND cohort_id = NEW.cohort_id
+                      AND id = NEW.schedule_version_id
+                )
+            ) OR (
+                NEW.copied_from_schedule_id IS NOT NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM cohort_schedules
+                    WHERE center_id = NEW.center_id
+                      AND cohort_id = NEW.cohort_id
+                      AND id = NEW.copied_from_schedule_id
+                )
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'Invalid cohort_schedules composite foreign key reference');
+            END"
+        );
+
+        DB::unprepared(
+            "CREATE TRIGGER ta_copied_fk_insert_check BEFORE INSERT ON teaching_assignments
+            WHEN NEW.copied_from_assignment_id IS NOT NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM teaching_assignments
+                    WHERE center_id = NEW.center_id
+                      AND id = NEW.copied_from_assignment_id
+                )
+            BEGIN
+                SELECT RAISE(ABORT, 'Invalid teaching_assignments copied_from_assignment_id reference');
+            END"
+        );
+
+        DB::unprepared(
+            "CREATE TRIGGER ta_copied_fk_update_check BEFORE UPDATE ON teaching_assignments
+            WHEN NEW.copied_from_assignment_id IS NOT NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM teaching_assignments
+                    WHERE center_id = NEW.center_id
+                      AND id = NEW.copied_from_assignment_id
+                )
+            BEGIN
+                SELECT RAISE(ABORT, 'Invalid teaching_assignments copied_from_assignment_id reference');
+            END"
+        );
+    }
+
+    private function dropSqliteCompositeForeignKeyTriggers(): void
+    {
+        DB::unprepared('DROP TRIGGER IF EXISTS cs_fk_insert_check');
+        DB::unprepared('DROP TRIGGER IF EXISTS cs_fk_update_check');
+        DB::unprepared('DROP TRIGGER IF EXISTS ta_copied_fk_insert_check');
+        DB::unprepared('DROP TRIGGER IF EXISTS ta_copied_fk_update_check');
     }
 };

@@ -72,6 +72,23 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        $teacherId = DB::table('users')->insertGetId([
+            'name' => 'MySQL Teacher',
+            'email' => 'mysql-teacher-'.Str::random(6).'@example.com',
+            'status' => 'active',
+            'email_verified_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        DB::table('center_user')->insert([
+            'center_id' => $centerId,
+            'user_id' => $teacherId,
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
         $languageId = DB::table('languages')->insertGetId([
             'center_id' => $centerId,
             'code' => 'en',
@@ -121,16 +138,63 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
             'center_id' => $centerId,
             'cohort_id' => $cohortId,
             'version_number' => 1,
-            'status' => 'published',
-            'effective_from_date' => '2026-12-10',
-            'published_effective_at_utc' => now(),
+            'status' => 'draft',
+            'lock_version' => 1,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
 
-        $this->expectException(QueryException::class);
-        DB::table('cohort_schedule_versions')->where('id', $versionId)->update([
-            'effective_from_date' => '2026-12-15',
+        $slotId = DB::table('cohort_schedules')->insertGetId([
+            'center_id' => $centerId,
+            'cohort_id' => $cohortId,
+            'schedule_version_id' => $versionId,
+            'slot_key' => (string) Str::uuid(),
+            'day_of_week' => 1,
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
+
+        $assignmentId = DB::table('teaching_assignments')->insertGetId([
+            'center_id' => $centerId,
+            'teacher_user_id' => $teacherId,
+            'course_id' => $courseId,
+            'cohort_id' => $cohortId,
+            'cohort_schedule_id' => $slotId,
+            'assignment_scope' => 'schedule',
+            'role' => 'lead',
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        DB::table('cohort_schedule_versions')->where('id', $versionId)->update([
+            'status' => 'published',
+            'timezone_snapshot' => 'Africa/Casablanca',
+            'effective_from_date' => '2026-12-10',
+            'effective_from_at_utc' => '2026-12-10 09:00:00.123456',
+            'published_at' => now(),
+        ]);
+
+        // 1. Published version cannot mutate effective_from_date
+        try {
+            DB::table('cohort_schedule_versions')->where('id', $versionId)->update([
+                'effective_from_date' => '2026-12-15',
+            ]);
+            $this->fail('Expected QueryException mutating published effective_from_date on MySQL.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        // 2. Published schedule-scope assignment cannot be updated
+        try {
+            DB::table('teaching_assignments')->where('id', $assignmentId)->update([
+                'status' => 'ended',
+            ]);
+            $this->fail('Expected QueryException updating published schedule assignment on MySQL.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
     }
 }

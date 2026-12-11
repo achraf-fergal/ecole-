@@ -141,10 +141,12 @@ class Cohort extends Model
             ->orderBy('id');
     }
 
-    public function publishedScheduleVersion(): \Illuminate\Database\Eloquent\Relations\HasOne
+    public function publishedScheduleVersions(): HasMany
     {
-        return $this->hasOne(CohortScheduleVersion::class)
-            ->where('status', CohortScheduleVersion::STATUS_PUBLISHED);
+        return $this->hasMany(CohortScheduleVersion::class)
+            ->where('status', CohortScheduleVersion::STATUS_PUBLISHED)
+            ->orderBy('version_number')
+            ->orderBy('id');
     }
 
     /**
