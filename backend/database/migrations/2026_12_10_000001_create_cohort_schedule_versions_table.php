@@ -79,13 +79,11 @@ return new class extends Migration
 
             $table->foreign('withdrawn_by_user_id', 'csv_withdrawn_by_fk')
                 ->references('id')
-                ->on('users')
-                ->nullOnDelete();
+                ->on('users');
 
             $table->foreign('discarded_by_user_id', 'csv_discarded_by_fk')
                 ->references('id')
-                ->on('users')
-                ->nullOnDelete();
+                ->on('users');
 
             $table->foreign('created_by_user_id', 'csv_created_by_fk')
                 ->references('id')

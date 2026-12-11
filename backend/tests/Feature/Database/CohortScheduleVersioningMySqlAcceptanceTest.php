@@ -200,12 +200,87 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
             $this->addToAssertionCount(1);
         }
 
+        $draftVersionId = DB::table('cohort_schedule_versions')->insertGetId([
+            'center_id' => $centerId,
+            'cohort_id' => $cohortId,
+            'version_number' => 2,
+            'status' => 'draft',
+            'lock_version' => 1,
+            'timezone_snapshot' => 'Africa/Casablanca',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $draftSlotId = DB::table('cohort_schedules')->insertGetId([
+            'center_id' => $centerId,
+            'cohort_id' => $cohortId,
+            'schedule_version_id' => $draftVersionId,
+            'slot_key' => (string) Str::uuid(),
+            'day_of_week' => 3,
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // A same-cohort cohort-scope assignment cannot be used as a copied schedule source
+        try {
+            DB::table('teaching_assignments')->insert([
+                'center_id' => $centerId,
+                'teacher_user_id' => $teacherId,
+                'course_id' => $courseId,
+                'cohort_id' => $cohortId,
+                'cohort_schedule_id' => $draftSlotId,
+                'copied_from_assignment_id' => $cohortAssignmentId,
+                'assignment_scope' => 'schedule',
+                'role' => 'assistant',
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $this->fail('Expected QueryException copying a cohort-scope assignment into a schedule assignment on MySQL.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        $copyUpdateId = DB::table('teaching_assignments')->insertGetId([
+            'center_id' => $centerId,
+            'teacher_user_id' => $teacherId,
+            'course_id' => $courseId,
+            'cohort_id' => $cohortId,
+            'cohort_schedule_id' => $draftSlotId,
+            'assignment_scope' => 'schedule',
+            'role' => 'assistant',
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        try {
+            DB::table('teaching_assignments')->where('id', $copyUpdateId)->update([
+                'copied_from_assignment_id' => $cohortAssignmentId,
+            ]);
+            $this->fail('Expected QueryException updating a copied source to a cohort-scope assignment on MySQL.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
         // A published version cannot be withdrawn without complete audit data
         try {
             DB::table('cohort_schedule_versions')->where('id', $versionId)->update([
                 'status' => 'withdrawn',
             ]);
             $this->fail('Expected QueryException withdrawing a published version without audit data on MySQL.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        // 3. A cohort assignment cannot be converted into a schedule assignment on a published slot
+        try {
+            DB::table('teaching_assignments')->where('id', $cohortAssignmentId)->update([
+                'assignment_scope' => 'schedule',
+                'cohort_schedule_id' => $slotId,
+            ]);
+            $this->fail('Expected QueryException converting a cohort assignment to a published schedule assignment on MySQL.');
         } catch (QueryException) {
             $this->addToAssertionCount(1);
         }
@@ -223,17 +298,6 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
             $this->addToAssertionCount(1);
         }
 
-        // 3. A cohort assignment cannot be converted into a schedule assignment on a published slot
-        try {
-            DB::table('teaching_assignments')->where('id', $cohortAssignmentId)->update([
-                'assignment_scope' => 'schedule',
-                'cohort_schedule_id' => $slotId,
-            ]);
-            $this->fail('Expected QueryException converting a cohort assignment to a published schedule assignment on MySQL.');
-        } catch (QueryException) {
-            $this->addToAssertionCount(1);
-        }
-
         // 2. Published schedule-scope assignment cannot be updated
         try {
             DB::table('teaching_assignments')->where('id', $assignmentId)->update([
@@ -243,5 +307,45 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
         } catch (QueryException) {
             $this->addToAssertionCount(1);
         }
+
+        $auditActorId = DB::table('users')->insertGetId([
+            'name' => 'Schedule Audit Actor',
+            'email' => 'schedule-audit-'.Str::random(8).'@example.com',
+            'status' => 'active',
+            'email_verified_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        DB::table('cohort_schedule_versions')->where('id', $versionId)->update([
+            'status' => 'withdrawn',
+            'withdrawn_at' => now(),
+            'withdrawn_by_user_id' => $auditActorId,
+            'withdraw_reason' => 'Acceptance audit retention check',
+        ]);
+        DB::table('cohort_schedule_versions')->where('id', $draftVersionId)->update([
+            'status' => 'discarded',
+            'discarded_at' => now(),
+            'discarded_by_user_id' => $auditActorId,
+            'discard_reason' => 'Acceptance audit retention check',
+        ]);
+
+        try {
+            DB::table('users')->where('id', $auditActorId)->delete();
+            $this->fail('Expected QueryException deleting a user referenced by withdrawal and discard audit records.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        $this->assertDatabaseHas('cohort_schedule_versions', [
+            'id' => $versionId,
+            'status' => 'withdrawn',
+            'withdrawn_by_user_id' => $auditActorId,
+        ]);
+        $this->assertDatabaseHas('cohort_schedule_versions', [
+            'id' => $draftVersionId,
+            'status' => 'discarded',
+            'discarded_by_user_id' => $auditActorId,
+        ]);
     }
 }

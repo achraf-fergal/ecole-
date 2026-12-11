@@ -149,6 +149,7 @@ return new class extends Migration
                       AND cohort_id = NEW.cohort_id
                       AND id = NEW.copied_from_assignment_id
                       AND assignment_scope = 'schedule'
+                      AND cohort_schedule_id IS NOT NULL
                     )
                 )
             BEGIN
@@ -168,6 +169,7 @@ return new class extends Migration
                       AND cohort_id = NEW.cohort_id
                       AND id = NEW.copied_from_assignment_id
                       AND assignment_scope = 'schedule'
+                      AND cohort_schedule_id IS NOT NULL
                     )
                 )
             BEGIN

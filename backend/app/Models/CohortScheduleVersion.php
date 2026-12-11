@@ -2,24 +2,36 @@
 
 namespace App\Models;
 
+use DateTimeZone;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 class CohortScheduleVersion extends Model
 {
     protected static function booted(): void
     {
         static::creating(function (self $version): void {
-            if (is_string($version->timezone_snapshot) && trim($version->timezone_snapshot) !== '') {
-                return;
+            $timezone = $version->timezone_snapshot;
+            if (! is_string($timezone) || trim($timezone) === '') {
+                $timezone = DB::table('centers')
+                    ->where('id', $version->center_id)
+                    ->value('timezone');
             }
 
-            $version->timezone_snapshot = DB::table('centers')
-                ->where('id', $version->center_id)
-                ->value('timezone') ?: 'Africa/Casablanca';
+            if (! is_string($timezone) || trim($timezone) === '') {
+                throw new RuntimeException("Cannot create schedule version: center {$version->center_id} has no timezone.");
+            }
+
+            $timezone = trim($timezone);
+            if (! in_array($timezone, DateTimeZone::listIdentifiers(), true)) {
+                throw new RuntimeException("Cannot create schedule version with invalid timezone '{$timezone}'.");
+            }
+
+            $version->timezone_snapshot = $timezone;
         });
     }
 

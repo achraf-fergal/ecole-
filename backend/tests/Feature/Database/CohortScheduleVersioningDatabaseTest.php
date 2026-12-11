@@ -121,6 +121,53 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             $this->addToAssertionCount(1);
         }
 
+        $cohortScopeSource = TeachingAssignment::create([
+            'center_id' => $centerA->id,
+            'teacher_user_id' => $teacherA->id,
+            'course_id' => $courseA->id,
+            'cohort_id' => $cohortA1->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+            'role' => TeachingAssignment::ROLE_ASSISTANT,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
+
+        try {
+            TeachingAssignment::create([
+                'center_id' => $centerA->id,
+                'teacher_user_id' => $teacherA->id,
+                'course_id' => $courseA->id,
+                'cohort_id' => $cohortA1->id,
+                'cohort_schedule_id' => $slotA1->id,
+                'copied_from_assignment_id' => $cohortScopeSource->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+                'role' => TeachingAssignment::ROLE_LEAD,
+                'status' => TeachingAssignment::STATUS_ACTIVE,
+            ]);
+            $this->fail('Expected QueryException for copying a cohort-scope assignment into a schedule assignment.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        $scheduleChild = TeachingAssignment::create([
+            'center_id' => $centerA->id,
+            'teacher_user_id' => $teacherA->id,
+            'course_id' => $courseA->id,
+            'cohort_id' => $cohortA1->id,
+            'cohort_schedule_id' => $slotA1->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+            'role' => TeachingAssignment::ROLE_ASSISTANT,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
+
+        try {
+            DB::table('teaching_assignments')->where('id', $scheduleChild->id)->update([
+                'copied_from_assignment_id' => $cohortScopeSource->id,
+            ]);
+            $this->fail('Expected QueryException updating a copied source to a cohort-scope assignment.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
         // 2. copied_from_schedule from another cohort must fail
         $versionA2 = CohortScheduleVersion::create([
             'center_id' => $centerA->id,
@@ -627,6 +674,45 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
         ]);
 
         $this->expectException(RuntimeException::class);
+        $this->artisan('cohort-schedules:backfill-versions', ['--cutover-at' => '2026-12-11T10:00:00Z']);
+    }
+
+    public function test_schedule_version_model_rejects_invalid_supplied_timezone_snapshot(): void
+    {
+        $center = Center::factory()->create();
+        $course = Course::factory()->forCenter($center)->create();
+        $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create();
+
+        $this->expectException(RuntimeException::class);
+
+        CohortScheduleVersion::create([
+            'center_id' => $center->id,
+            'cohort_id' => $cohort->id,
+            'version_number' => 1,
+            'status' => CohortScheduleVersion::STATUS_DRAFT,
+            'timezone_snapshot' => 'Invalid/Zone',
+        ]);
+    }
+
+    public function test_backfill_rejects_a_center_with_a_missing_timezone(): void
+    {
+        $center = Center::factory()->create(['timezone' => '']);
+        $course = Course::factory()->forCenter($center)->create();
+        $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+            'status' => Cohort::STATUS_OPEN,
+        ]);
+        DB::table('cohort_schedules')->insert([
+            'center_id' => $center->id,
+            'cohort_id' => $cohort->id,
+            'day_of_week' => CohortSchedule::MONDAY,
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->expectException(RuntimeException::class);
+
         $this->artisan('cohort-schedules:backfill-versions', ['--cutover-at' => '2026-12-11T10:00:00Z']);
     }
 

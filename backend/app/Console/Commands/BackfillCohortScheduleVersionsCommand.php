@@ -223,16 +223,16 @@ class BackfillCohortScheduleVersionsCommand extends Command
     private function resolveValidatedTimezone(?Center $center): string
     {
         $raw = $center?->timezone;
-        if ($raw === null || trim($raw) === '') {
-            return 'Africa/Casablanca';
+        if (! is_string($raw) || trim($raw) === '') {
+            throw new RuntimeException("Center {$center?->id} is missing its timezone.");
         }
 
-        $tz = trim($raw);
-        if (! in_array($tz, DateTimeZone::listIdentifiers(), true)) {
-            throw new RuntimeException("Center {$center?->id} has invalid IANA timezone '{$tz}'.");
+        $timezone = trim($raw);
+        if (! in_array($timezone, DateTimeZone::listIdentifiers(), true)) {
+            throw new RuntimeException("Center {$center?->id} has invalid IANA timezone '{$timezone}'.");
         }
 
-        return $tz;
+        return $timezone;
     }
 
     /** @param array<string, int> $stats */

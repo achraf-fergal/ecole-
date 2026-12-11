@@ -329,6 +329,44 @@ return new class extends Migration
                 END IF;
             END"
         );
+
+        DB::unprepared(
+            "CREATE TRIGGER ta_copied_source_insert BEFORE INSERT ON teaching_assignments FOR EACH ROW
+            BEGIN
+                IF NEW.copied_from_assignment_id IS NOT NULL
+                   AND NOT EXISTS (
+                        SELECT 1
+                        FROM teaching_assignments source_assignment
+                        WHERE source_assignment.id = NEW.copied_from_assignment_id
+                          AND source_assignment.center_id = NEW.center_id
+                          AND source_assignment.cohort_id = NEW.cohort_id
+                          AND source_assignment.assignment_scope = 'schedule'
+                          AND source_assignment.cohort_schedule_id IS NOT NULL
+                   ) THEN
+                    SIGNAL SQLSTATE '45000'
+                        SET MESSAGE_TEXT = 'Copied assignment source must be a schedule assignment in the same cohort';
+                END IF;
+            END"
+        );
+
+        DB::unprepared(
+            "CREATE TRIGGER ta_copied_source_update BEFORE UPDATE ON teaching_assignments FOR EACH ROW
+            BEGIN
+                IF NEW.copied_from_assignment_id IS NOT NULL
+                   AND NOT EXISTS (
+                        SELECT 1
+                        FROM teaching_assignments source_assignment
+                        WHERE source_assignment.id = NEW.copied_from_assignment_id
+                          AND source_assignment.center_id = NEW.center_id
+                          AND source_assignment.cohort_id = NEW.cohort_id
+                          AND source_assignment.assignment_scope = 'schedule'
+                          AND source_assignment.cohort_schedule_id IS NOT NULL
+                   ) THEN
+                    SIGNAL SQLSTATE '45000'
+                        SET MESSAGE_TEXT = 'Copied assignment source must be a schedule assignment in the same cohort';
+                END IF;
+            END"
+        );
     }
 
     private function dropImmutabilityTriggers(): void
@@ -339,5 +377,7 @@ return new class extends Migration
         DB::unprepared('DROP TRIGGER IF EXISTS ta_schedule_immutability_insert');
         DB::unprepared('DROP TRIGGER IF EXISTS ta_schedule_immutability_update');
         DB::unprepared('DROP TRIGGER IF EXISTS ta_schedule_immutability_delete');
+        DB::unprepared('DROP TRIGGER IF EXISTS ta_copied_source_insert');
+        DB::unprepared('DROP TRIGGER IF EXISTS ta_copied_source_update');
     }
 };
