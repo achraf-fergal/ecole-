@@ -18,7 +18,7 @@ return new class extends Migration
             $table->string('status', 20)->default('draft');
             $table->unsignedInteger('lock_version')->default(1);
 
-            $table->string('timezone_snapshot', 64)->nullable();
+            $table->string('timezone_snapshot', 64);
             $table->date('effective_from_date')->nullable();
             $table->date('effective_until_date')->nullable();
             $table->timestamp('effective_from_at_utc', 6)->nullable();
@@ -112,8 +112,11 @@ return new class extends Migration
                     NEW.status IN ('draft', 'published', 'withdrawn', 'discarded')
                     AND NEW.version_number >= 1
                     AND NEW.lock_version >= 1
+                    AND NEW.timezone_snapshot IS NOT NULL
                     AND (NEW.effective_until_date IS NULL OR NEW.effective_from_date IS NULL OR NEW.effective_until_date > NEW.effective_from_date)
                     AND (NEW.status <> 'published' OR (NEW.effective_from_date IS NOT NULL AND NEW.effective_from_at_utc IS NOT NULL AND NEW.timezone_snapshot IS NOT NULL))
+                    AND (NEW.status <> 'withdrawn' OR (NEW.withdrawn_at IS NOT NULL AND NEW.withdrawn_by_user_id IS NOT NULL AND length(trim(NEW.withdraw_reason)) > 0))
+                    AND (NEW.status <> 'discarded' OR (NEW.discarded_at IS NOT NULL AND NEW.discarded_by_user_id IS NOT NULL AND length(trim(NEW.discard_reason)) > 0))
                 )
                 BEGIN
                     SELECT RAISE(ABORT, 'Invalid cohort schedule version status, revision, or effective dates');
@@ -126,8 +129,11 @@ return new class extends Migration
                     NEW.status IN ('draft', 'published', 'withdrawn', 'discarded')
                     AND NEW.version_number >= 1
                     AND NEW.lock_version >= 1
+                    AND NEW.timezone_snapshot IS NOT NULL
                     AND (NEW.effective_until_date IS NULL OR NEW.effective_from_date IS NULL OR NEW.effective_until_date > NEW.effective_from_date)
                     AND (NEW.status <> 'published' OR (NEW.effective_from_date IS NOT NULL AND NEW.effective_from_at_utc IS NOT NULL AND NEW.timezone_snapshot IS NOT NULL))
+                    AND (NEW.status <> 'withdrawn' OR (NEW.withdrawn_at IS NOT NULL AND NEW.withdrawn_by_user_id IS NOT NULL AND length(trim(NEW.withdraw_reason)) > 0))
+                    AND (NEW.status <> 'discarded' OR (NEW.discarded_at IS NOT NULL AND NEW.discarded_by_user_id IS NOT NULL AND length(trim(NEW.discard_reason)) > 0))
                 )
                 BEGIN
                     SELECT RAISE(ABORT, 'Invalid cohort schedule version status, revision, or effective dates');
@@ -137,6 +143,9 @@ return new class extends Migration
             DB::unprepared(
                 "CREATE TRIGGER csv_immutability_update BEFORE UPDATE ON cohort_schedule_versions
                 WHEN OLD.status IN ('withdrawn', 'discarded')
+                    OR (OLD.status = 'draft' AND NEW.status NOT IN ('draft', 'published', 'discarded'))
+                    OR (OLD.status = 'published' AND NEW.status NOT IN ('published', 'withdrawn'))
+                    OR NEW.timezone_snapshot <> OLD.timezone_snapshot
                     OR (
                         OLD.status = 'published'
                         AND (
@@ -190,12 +199,24 @@ return new class extends Migration
         DB::statement(
             "ALTER TABLE cohort_schedule_versions ADD CONSTRAINT csv_published_fields_check CHECK (status <> 'published' OR (effective_from_date IS NOT NULL AND effective_from_at_utc IS NOT NULL AND timezone_snapshot IS NOT NULL))"
         );
+        DB::statement(
+            "ALTER TABLE cohort_schedule_versions ADD CONSTRAINT csv_lifecycle_audit_check CHECK ((status <> 'withdrawn' OR (withdrawn_at IS NOT NULL AND withdrawn_by_user_id IS NOT NULL AND CHAR_LENGTH(TRIM(withdraw_reason)) > 0)) AND (status <> 'discarded' OR (discarded_at IS NOT NULL AND discarded_by_user_id IS NOT NULL AND CHAR_LENGTH(TRIM(discard_reason)) > 0)))"
+        );
 
         DB::unprepared(
             "CREATE TRIGGER csv_immutability_update BEFORE UPDATE ON cohort_schedule_versions FOR EACH ROW
             BEGIN
                 IF OLD.status IN ('withdrawn', 'discarded') THEN
                     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Finalized cohort schedule versions are immutable';
+                END IF;
+                IF OLD.status = 'draft' AND NEW.status NOT IN ('draft', 'published', 'discarded') THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid cohort schedule version lifecycle transition';
+                END IF;
+                IF OLD.status = 'published' AND NEW.status NOT IN ('published', 'withdrawn') THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid cohort schedule version lifecycle transition';
+                END IF;
+                IF NOT (NEW.timezone_snapshot <=> OLD.timezone_snapshot) THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Schedule version timezone snapshot is immutable';
                 END IF;
                 IF OLD.status = 'published' THEN
                     IF NEW.status <> 'withdrawn'
@@ -244,5 +265,6 @@ return new class extends Migration
 
         DB::unprepared('DROP TRIGGER IF EXISTS csv_immutability_update');
         DB::unprepared('DROP TRIGGER IF EXISTS csv_immutability_delete');
+        DB::statement('ALTER TABLE cohort_schedule_versions DROP CHECK csv_lifecycle_audit_check');
     }
 };

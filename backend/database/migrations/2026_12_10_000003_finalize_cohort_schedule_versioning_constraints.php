@@ -148,17 +148,37 @@ return new class extends Migration
 
             DB::unprepared(
                 "CREATE TRIGGER ta_schedule_immutability_update BEFORE UPDATE ON teaching_assignments
-                WHEN (OLD.assignment_scope = 'schedule' OR OLD.cohort_schedule_id IS NOT NULL)
+                WHEN (
+                    (OLD.assignment_scope = 'schedule' OR OLD.cohort_schedule_id IS NOT NULL)
                     AND EXISTS (
                         SELECT 1
                         FROM cohort_schedules cs
                         INNER JOIN cohort_schedule_versions csv
                             ON csv.id = cs.schedule_version_id
+                           AND csv.center_id = cs.center_id
+                           AND csv.cohort_id = cs.cohort_id
                         WHERE cs.id = OLD.cohort_schedule_id
+                          AND cs.center_id = OLD.center_id
+                          AND cs.cohort_id = OLD.cohort_id
                           AND csv.status <> 'draft'
                     )
+                ) OR (
+                    (NEW.assignment_scope = 'schedule' OR NEW.cohort_schedule_id IS NOT NULL)
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM cohort_schedules cs
+                        INNER JOIN cohort_schedule_versions csv
+                            ON csv.id = cs.schedule_version_id
+                           AND csv.center_id = cs.center_id
+                           AND csv.cohort_id = cs.cohort_id
+                        WHERE cs.id = NEW.cohort_schedule_id
+                          AND cs.center_id = NEW.center_id
+                          AND cs.cohort_id = NEW.cohort_id
+                          AND csv.status = 'draft'
+                    )
+                )
                 BEGIN
-                    SELECT RAISE(ABORT, 'Published schedule-scoped teaching assignments are immutable');
+                    SELECT RAISE(ABORT, 'Schedule assignments can only target matching draft slots');
                 END"
             );
 
@@ -170,7 +190,11 @@ return new class extends Migration
                         FROM cohort_schedules cs
                         INNER JOIN cohort_schedule_versions csv
                             ON csv.id = cs.schedule_version_id
+                           AND csv.center_id = cs.center_id
+                           AND csv.cohort_id = cs.cohort_id
                         WHERE cs.id = OLD.cohort_schedule_id
+                          AND cs.center_id = OLD.center_id
+                          AND cs.cohort_id = OLD.cohort_id
                           AND csv.status <> 'draft'
                     )
                 BEGIN
@@ -262,10 +286,29 @@ return new class extends Migration
                         FROM cohort_schedules cs
                         INNER JOIN cohort_schedule_versions csv
                             ON csv.id = cs.schedule_version_id
+                           AND csv.center_id = cs.center_id
+                           AND csv.cohort_id = cs.cohort_id
                         WHERE cs.id = OLD.cohort_schedule_id
+                          AND cs.center_id = OLD.center_id
+                          AND cs.cohort_id = OLD.cohort_id
                           AND csv.status <> 'draft'
                     ) THEN
                     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published schedule-scoped teaching assignments are immutable';
+                END IF;
+                IF (NEW.assignment_scope = 'schedule' OR NEW.cohort_schedule_id IS NOT NULL)
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM cohort_schedules cs
+                        INNER JOIN cohort_schedule_versions csv
+                            ON csv.id = cs.schedule_version_id
+                           AND csv.center_id = cs.center_id
+                           AND csv.cohort_id = cs.cohort_id
+                        WHERE cs.id = NEW.cohort_schedule_id
+                          AND cs.center_id = NEW.center_id
+                          AND cs.cohort_id = NEW.cohort_id
+                          AND csv.status = 'draft'
+                    ) THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Schedule assignments can only target matching draft slots';
                 END IF;
             END"
         );

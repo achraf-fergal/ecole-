@@ -6,9 +6,23 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 class CohortScheduleVersion extends Model
 {
+    protected static function booted(): void
+    {
+        static::creating(function (self $version): void {
+            if (is_string($version->timezone_snapshot) && trim($version->timezone_snapshot) !== '') {
+                return;
+            }
+
+            $version->timezone_snapshot = DB::table('centers')
+                ->where('id', $version->center_id)
+                ->value('timezone') ?: 'Africa/Casablanca';
+        });
+    }
+
     public const STATUS_DRAFT = 'draft';
 
     public const STATUS_PUBLISHED = 'published';

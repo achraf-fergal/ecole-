@@ -199,13 +199,13 @@ class BackfillCohortScheduleVersionsCommand extends Command
 
         if ($cohort->ends_at !== null) {
             $endsAtUtc = $cohort->ends_at->copy()->setTimezone('UTC');
-            if ($endsAtUtc->lt($anchorUtc)) {
-                throw new RuntimeException("Active cohort {$cohort->id} has ends_at earlier than baseline anchor {$anchorUtc->toIso8601String()}.");
+            if ($endsAtUtc->lessThanOrEqualTo($anchorUtc)) {
+                throw new RuntimeException("Cohort {$cohort->id} has no valid active interval.");
             }
+            $effectiveUntilAtUtc = $endsAtUtc->format('Y-m-d H:i:s.u');
             $candidateUntil = $endsAtUtc->copy()->setTimezone($timezone)->toDateString();
             if ($candidateUntil > $effectiveFromDate) {
                 $effectiveUntilDate = $candidateUntil;
-                $effectiveUntilAtUtc = $endsAtUtc->format('Y-m-d H:i:s.u');
             }
         }
 

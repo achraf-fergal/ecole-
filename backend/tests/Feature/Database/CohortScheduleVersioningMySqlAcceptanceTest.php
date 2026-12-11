@@ -140,6 +140,7 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
             'version_number' => 1,
             'status' => 'draft',
             'lock_version' => 1,
+            'timezone_snapshot' => 'Africa/Casablanca',
             'created_at' => now(),
             'updated_at' => now(),
         ]);
@@ -172,9 +173,21 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
         DB::table('cohort_schedule_versions')->where('id', $versionId)->update([
             'status' => 'published',
             'timezone_snapshot' => 'Africa/Casablanca',
-            'effective_from_date' => '2026-12-10',
-            'effective_from_at_utc' => '2026-12-10 09:00:00.123456',
+            'effective_from_date' => now('UTC')->addDays(5)->toDateString(),
+            'effective_from_at_utc' => now('UTC')->addDays(5)->format('Y-m-d H:i:s.u'),
             'published_at' => now(),
+        ]);
+
+        $cohortAssignmentId = DB::table('teaching_assignments')->insertGetId([
+            'center_id' => $centerId,
+            'teacher_user_id' => $teacherId,
+            'course_id' => $courseId,
+            'cohort_id' => $cohortId,
+            'assignment_scope' => 'cohort',
+            'role' => 'assistant',
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
 
         // 1. Published version cannot mutate effective_from_date
@@ -183,6 +196,40 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
                 'effective_from_date' => '2026-12-15',
             ]);
             $this->fail('Expected QueryException mutating published effective_from_date on MySQL.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        // A published version cannot be withdrawn without complete audit data
+        try {
+            DB::table('cohort_schedule_versions')->where('id', $versionId)->update([
+                'status' => 'withdrawn',
+            ]);
+            $this->fail('Expected QueryException withdrawing a published version without audit data on MySQL.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        // A published version cannot transition directly to discarded, even with complete audit data
+        try {
+            DB::table('cohort_schedule_versions')->where('id', $versionId)->update([
+                'status' => 'discarded',
+                'discarded_at' => now(),
+                'discarded_by_user_id' => $teacherId,
+                'discard_reason' => 'Invalid lifecycle transition',
+            ]);
+            $this->fail('Expected QueryException for published -> discarded transition on MySQL.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        // 3. A cohort assignment cannot be converted into a schedule assignment on a published slot
+        try {
+            DB::table('teaching_assignments')->where('id', $cohortAssignmentId)->update([
+                'assignment_scope' => 'schedule',
+                'cohort_schedule_id' => $slotId,
+            ]);
+            $this->fail('Expected QueryException converting a cohort assignment to a published schedule assignment on MySQL.');
         } catch (QueryException) {
             $this->addToAssertionCount(1);
         }

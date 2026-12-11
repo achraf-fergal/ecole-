@@ -129,6 +129,16 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'status' => CohortScheduleVersion::STATUS_DRAFT,
         ]);
 
+        $slotA2 = CohortSchedule::create([
+            'center_id' => $centerA->id,
+            'cohort_id' => $cohortA2->id,
+            'schedule_version_id' => $versionA2->id,
+            'slot_key' => (string) Str::uuid(),
+            'day_of_week' => CohortSchedule::TUESDAY,
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
+        ]);
+
         try {
             CohortSchedule::create([
                 'center_id' => $centerA->id,
@@ -145,13 +155,14 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             $this->addToAssertionCount(1);
         }
 
-        // 3. copied_from_assignment from another center must fail
-        $assignmentB = TeachingAssignment::create([
-            'center_id' => $centerB->id,
-            'teacher_user_id' => $teacherB->id,
-            'course_id' => $courseB->id,
-            'assignment_scope' => TeachingAssignment::SCOPE_COURSE,
-            'role' => TeachingAssignment::ROLE_COURSE_INSTRUCTOR,
+        $sourceAssignment = TeachingAssignment::create([
+            'center_id' => $centerA->id,
+            'teacher_user_id' => $teacherA->id,
+            'course_id' => $courseA->id,
+            'cohort_id' => $cohortA1->id,
+            'cohort_schedule_id' => $slotA1->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+            'role' => TeachingAssignment::ROLE_LEAD,
             'status' => TeachingAssignment::STATUS_ACTIVE,
         ]);
 
@@ -160,9 +171,55 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
                 'center_id' => $centerA->id,
                 'teacher_user_id' => $teacherA->id,
                 'course_id' => $courseA->id,
+                'cohort_id' => $cohortA2->id,
+                'cohort_schedule_id' => $slotA2->id,
+                'copied_from_assignment_id' => $sourceAssignment->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+                'role' => TeachingAssignment::ROLE_ASSISTANT,
+                'status' => TeachingAssignment::STATUS_ACTIVE,
+            ]);
+            $this->fail('Expected QueryException for cross-cohort copied_from_assignment_id.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        // 3. copied_from_assignment from another center must fail
+        $versionB = CohortScheduleVersion::create([
+            'center_id' => $centerB->id,
+            'cohort_id' => $cohortB1->id,
+            'version_number' => 1,
+            'status' => CohortScheduleVersion::STATUS_DRAFT,
+        ]);
+        $slotB = CohortSchedule::create([
+            'center_id' => $centerB->id,
+            'cohort_id' => $cohortB1->id,
+            'schedule_version_id' => $versionB->id,
+            'slot_key' => (string) Str::uuid(),
+            'day_of_week' => CohortSchedule::MONDAY,
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
+        ]);
+        $assignmentB = TeachingAssignment::create([
+            'center_id' => $centerB->id,
+            'teacher_user_id' => $teacherB->id,
+            'course_id' => $courseB->id,
+            'cohort_id' => $cohortB1->id,
+            'cohort_schedule_id' => $slotB->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+            'role' => TeachingAssignment::ROLE_LEAD,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
+
+        try {
+            TeachingAssignment::create([
+                'center_id' => $centerA->id,
+                'teacher_user_id' => $teacherA->id,
+                'course_id' => $courseA->id,
+                'cohort_id' => $cohortA1->id,
+                'cohort_schedule_id' => $slotA1->id,
                 'copied_from_assignment_id' => $assignmentB->id,
-                'assignment_scope' => TeachingAssignment::SCOPE_COURSE,
-                'role' => TeachingAssignment::ROLE_COURSE_INSTRUCTOR,
+                'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+                'role' => TeachingAssignment::ROLE_ASSISTANT,
                 'status' => TeachingAssignment::STATUS_ACTIVE,
             ]);
             $this->fail('Expected QueryException for cross-center copied_from_assignment_id.');
@@ -208,7 +265,7 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
 
     public function test_slot_update_and_teaching_assignment_schedule_triggers_and_future_withdrawal(): void
     {
-        $center = Center::factory()->create();
+        $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
         $admin = User::factory()->create(['email_verified_at' => now()]);
         $teacher = $this->createTeacherMember($center);
         $course = Course::factory()->forCenter($center)->create();
@@ -220,6 +277,34 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'version_number' => 1,
             'status' => CohortScheduleVersion::STATUS_DRAFT,
         ]);
+
+        try {
+            $draftV1->update([
+                'status' => CohortScheduleVersion::STATUS_WITHDRAWN,
+                'withdrawn_at' => now(),
+                'withdrawn_by_user_id' => $admin->id,
+                'withdraw_reason' => 'Invalid draft withdrawal',
+            ]);
+            $this->fail('Expected QueryException for draft -> withdrawn transition.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        try {
+            $draftV1->update([
+                'status' => CohortScheduleVersion::STATUS_DISCARDED,
+            ]);
+            $this->fail('Expected QueryException discarding a draft without complete audit data.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        try {
+            $draftV1->update(['timezone_snapshot' => 'UTC']);
+            $this->fail('Expected QueryException changing an existing timezone snapshot.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
 
         $slot = CohortSchedule::create([
             'center_id' => $center->id,
@@ -288,6 +373,26 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             $this->addToAssertionCount(1);
         }
 
+        $cohortAssignment = TeachingAssignment::create([
+            'center_id' => $center->id,
+            'teacher_user_id' => $teacher2->id,
+            'course_id' => $course->id,
+            'cohort_id' => $cohort->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+            'role' => TeachingAssignment::ROLE_ASSISTANT,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
+
+        try {
+            DB::table('teaching_assignments')->where('id', $cohortAssignment->id)->update([
+                'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+                'cohort_schedule_id' => $slot->id,
+            ]);
+            $this->fail('Expected QueryException converting a cohort assignment to a published schedule assignment.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
         // Published schedule-scope TeachingAssignment cannot be updated or deleted directly
         try {
             DB::table('teaching_assignments')->where('id', $assignment->id)->update(['status' => 'ended']);
@@ -326,6 +431,18 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
 
         try {
             $pastPublished->update([
+                'status' => CohortScheduleVersion::STATUS_DISCARDED,
+                'discarded_at' => now(),
+                'discarded_by_user_id' => $admin->id,
+                'discard_reason' => 'Cannot discard a published version',
+            ]);
+            $this->fail('Expected QueryException for published -> discarded transition.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        try {
+            $pastPublished->update([
                 'status' => CohortScheduleVersion::STATUS_WITHDRAWN,
                 'withdrawn_at' => now(),
                 'withdraw_reason' => 'Illegal retroactive withdraw',
@@ -357,7 +474,7 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
         // Open cohort with FUTURE starts_at -> must anchor at future starts_at
         $futureStartOpenCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
             'status' => Cohort::STATUS_OPEN,
-            'starts_at' => Carbon::parse('2026-12-20 23:30:00', 'UTC'), // 2026-12-21 in Casablanca
+            'starts_at' => Carbon::parse('2026-12-20 23:30:00', 'UTC'),
             'ends_at' => Carbon::parse('2027-02-01 18:00:00', 'UTC'),
         ]);
         $completedCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
@@ -366,6 +483,11 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'ends_at' => Carbon::parse('2026-11-01 18:00:00', 'UTC'),
         ]);
         $emptyCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_OPEN]);
+        $sameDayEndCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+            'status' => Cohort::STATUS_OPEN,
+            'starts_at' => Carbon::parse('2026-12-20 00:00:00', 'UTC'),
+            'ends_at' => Carbon::parse('2026-12-20 23:00:00', 'UTC'),
+        ]);
 
         $pastSlotId = DB::table('cohort_schedules')->insertGetId([
             'center_id' => $center->id,
@@ -403,6 +525,15 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        DB::table('cohort_schedules')->insertGetId([
+            'center_id' => $center->id,
+            'cohort_id' => $sameDayEndCohort->id,
+            'day_of_week' => CohortSchedule::SUNDAY,
+            'start_time' => '10:00:00',
+            'end_time' => '12:00:00',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         $assignment = TeachingAssignment::create([
             'center_id' => $center->id,
@@ -430,11 +561,26 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'is_baseline_backfill' => 1,
         ]);
 
-        // Future-start open cohort anchored at future starts_at (2026-12-21 in Casablanca)
+        // Morocco returned to UTC+0 on 2026-09-20; this instant remains Dec 20 in Casablanca.
+        $futureStartUtc = Carbon::parse('2026-12-20 23:30:00', 'UTC');
+        $this->assertSame(
+            '2026-12-20',
+            $futureStartUtc->copy()->setTimezone('Africa/Casablanca')->toDateString()
+        );
+
+        // Future-start open cohort anchored at future starts_at (2026-12-20 in Casablanca)
         $this->assertDatabaseHas('cohort_schedule_versions', [
             'cohort_id' => $futureStartOpenCohort->id,
             'status' => CohortScheduleVersion::STATUS_PUBLISHED,
-            'effective_from_date' => '2026-12-21',
+            'effective_from_date' => '2026-12-20',
+        ]);
+
+        $this->assertDatabaseHas('cohort_schedule_versions', [
+            'cohort_id' => $sameDayEndCohort->id,
+            'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+            'effective_from_date' => '2026-12-20',
+            'effective_until_date' => null,
+            'effective_until_at_utc' => '2026-12-20 23:00:00.000000',
         ]);
 
         // Completed cohort gets published + is_baseline_backfill retained audit baseline at cutover
@@ -482,6 +628,82 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
 
         $this->expectException(RuntimeException::class);
         $this->artisan('cohort-schedules:backfill-versions', ['--cutover-at' => '2026-12-11T10:00:00Z']);
+    }
+
+    public function test_sqlite_restricts_deleting_schedule_history_references(): void
+    {
+        $center = Center::factory()->create();
+        $teacher = $this->createTeacherMember($center);
+        $course = Course::factory()->forCenter($center)->create();
+        $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create();
+        $version = CohortScheduleVersion::create([
+            'center_id' => $center->id,
+            'cohort_id' => $cohort->id,
+            'version_number' => 1,
+            'status' => CohortScheduleVersion::STATUS_DRAFT,
+        ]);
+        $sourceSlot = CohortSchedule::create([
+            'center_id' => $center->id,
+            'cohort_id' => $cohort->id,
+            'schedule_version_id' => $version->id,
+            'slot_key' => (string) Str::uuid(),
+            'day_of_week' => CohortSchedule::MONDAY,
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
+        ]);
+        $copiedSlot = CohortSchedule::create([
+            'center_id' => $center->id,
+            'cohort_id' => $cohort->id,
+            'schedule_version_id' => $version->id,
+            'slot_key' => (string) Str::uuid(),
+            'copied_from_schedule_id' => $sourceSlot->id,
+            'day_of_week' => CohortSchedule::TUESDAY,
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
+        ]);
+
+        try {
+            DB::table('cohort_schedule_versions')->where('id', $version->id)->delete();
+            $this->fail('Expected QueryException deleting a version with child slots.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        try {
+            DB::table('cohort_schedules')->where('id', $sourceSlot->id)->delete();
+            $this->fail('Expected QueryException deleting a copied-from slot.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
+
+        $sourceAssignment = TeachingAssignment::create([
+            'center_id' => $center->id,
+            'teacher_user_id' => $teacher->id,
+            'course_id' => $course->id,
+            'cohort_id' => $cohort->id,
+            'cohort_schedule_id' => $sourceSlot->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+            'role' => TeachingAssignment::ROLE_LEAD,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
+        TeachingAssignment::create([
+            'center_id' => $center->id,
+            'teacher_user_id' => $teacher->id,
+            'course_id' => $course->id,
+            'cohort_id' => $cohort->id,
+            'cohort_schedule_id' => $copiedSlot->id,
+            'copied_from_assignment_id' => $sourceAssignment->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+            'role' => TeachingAssignment::ROLE_ASSISTANT,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
+
+        try {
+            DB::table('teaching_assignments')->where('id', $sourceAssignment->id)->delete();
+            $this->fail('Expected QueryException deleting an assignment referenced by copied history.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
     }
 
     public function test_destructive_save_schedules_endpoint_is_paused_with_conflict(): void
