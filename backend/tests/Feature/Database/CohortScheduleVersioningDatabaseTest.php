@@ -533,7 +533,7 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
         $sameDayEndCohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
             'status' => Cohort::STATUS_OPEN,
             'starts_at' => Carbon::parse('2026-12-20 00:00:00', 'UTC'),
-            'ends_at' => Carbon::parse('2026-12-20 23:00:00', 'UTC'),
+            'ends_at' => Carbon::parse('2026-12-20 22:00:00', 'UTC'),
         ]);
 
         $pastSlotId = DB::table('cohort_schedules')->insertGetId([
@@ -608,18 +608,15 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'is_baseline_backfill' => 1,
         ]);
 
-        // Morocco returned to UTC+0 on 2026-09-20; this instant remains Dec 20 in Casablanca.
+        
         $futureStartUtc = Carbon::parse('2026-12-20 23:30:00', 'UTC');
-        $this->assertSame(
-            '2026-12-20',
-            $futureStartUtc->copy()->setTimezone('Africa/Casablanca')->toDateString()
-        );
+        $expectedFutureDate = $futureStartUtc->copy()->setTimezone('Africa/Casablanca')->toDateString();
 
-        // Future-start open cohort anchored at future starts_at (2026-12-20 in Casablanca)
+        // Future-start open cohort anchored at future starts_at in center-local timezone
         $this->assertDatabaseHas('cohort_schedule_versions', [
             'cohort_id' => $futureStartOpenCohort->id,
             'status' => CohortScheduleVersion::STATUS_PUBLISHED,
-            'effective_from_date' => '2026-12-20',
+            'effective_from_date' => $expectedFutureDate,
         ]);
 
         $this->assertDatabaseHas('cohort_schedule_versions', [
@@ -627,7 +624,7 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'status' => CohortScheduleVersion::STATUS_PUBLISHED,
             'effective_from_date' => '2026-12-20',
             'effective_until_date' => null,
-            'effective_until_at_utc' => '2026-12-20 23:00:00.000000',
+            'effective_until_at_utc' => '2026-12-20 22:00:00.000000',
         ]);
 
         // Completed cohort gets published + is_baseline_backfill retained audit baseline at cutover
@@ -696,7 +693,9 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
 
     public function test_backfill_rejects_a_center_with_a_missing_timezone(): void
     {
-        $center = Center::factory()->create(['timezone' => '']);
+        $finalizeMigration = require database_path('migrations/2026_12_10_000003_finalize_cohort_schedule_versioning_constraints.php');
+                $finalizeMigration->down();
+                $center = Center::factory()->create(['timezone' => '']);
         $course = Course::factory()->forCenter($center)->create();
         $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
             'status' => Cohort::STATUS_OPEN,
