@@ -222,6 +222,10 @@ class PublishCohortScheduleVersionService
             ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
             ->where('status', TeachingAssignment::STATUS_ACTIVE)
             ->where(function ($query) use ($effectiveFromDate): void {
+                $query->whereNull('effective_from')
+                    ->orWhere('effective_from', '<=', $effectiveFromDate);
+            })
+            ->where(function ($query) use ($effectiveFromDate): void {
                 $query->whereNull('effective_until')
                     ->orWhere('effective_until', '>=', $effectiveFromDate);
             })
@@ -238,6 +242,10 @@ class PublishCohortScheduleVersionService
             ->where('status', TeachingAssignment::STATUS_ACTIVE)
             ->where('cohort_id', '!=', $cohort->id)
             ->whereIn('teacher_user_id', $teacherIds)
+            ->where(function ($query) use ($effectiveFromDate): void {
+                $query->whereNull('effective_from')
+                    ->orWhere('effective_from', '<=', $effectiveFromDate);
+            })
             ->where(function ($query) use ($effectiveFromDate): void {
                 $query->whereNull('effective_until')
                     ->orWhere('effective_until', '>=', $effectiveFromDate);

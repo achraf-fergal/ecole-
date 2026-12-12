@@ -340,6 +340,15 @@ class CohortScheduleVersionService
      *     location_label: ?string
      * }>
      */
+
+
+
+
+
+
+
+
+
     public function normalizeAndValidateSlots(array $rawSlots): array
     {
         $normalized = [];
@@ -399,10 +408,52 @@ class CohortScheduleVersionService
             ];
         }
 
+
+        
+        $seenIds = [];
+        $seenSlotKeys = [];
+        
+        foreach ($normalized as $index => $slot) {
+            if ($slot['id'] !== null) {
+                if (isset($seenIds[$slot['id']])) {
+                    throw ValidationException::withMessages([
+                        "slots.{$index}.id" => [
+                            'A schedule slot id may only appear once in the request.',
+                        ],
+                    ]);
+                }
+        
+                $seenIds[$slot['id']] = true;
+            }
+        
+            if ($slot['slot_key'] !== null) {
+                if (isset($seenSlotKeys[$slot['slot_key']])) {
+                    throw ValidationException::withMessages([
+                        "slots.{$index}.slot_key" => [
+                            'A slot_key may only appear once in a schedule version.',
+                        ],
+                    ]);
+                }
+        
+                $seenSlotKeys[$slot['slot_key']] = true;
+            }
+        }
+        
+
         $this->assertNoSlotOverlaps($normalized);
 
         return $normalized;
     }
+
+
+
+
+
+
+
+
+
+
 
     /**
      * @param  array<int, array{day_of_week: int, start_time: string, end_time: string}>  $slots
