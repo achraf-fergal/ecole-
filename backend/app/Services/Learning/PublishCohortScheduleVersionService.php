@@ -163,7 +163,14 @@ class PublishCohortScheduleVersionService
             ])->all();
 
             $this->versionService->assertNoSlotOverlaps($slotArrays);
-            $this->assertNoTeacherScheduleConflicts($center, $lockedCohort, $slots, $rawEffectiveDate, $effectiveFromAtUtc);
+            $this->assertNoTeacherScheduleConflicts(
+                $center,
+                $lockedCohort,
+                $lockedVersion,
+                $slots,
+                $timezone,
+                $effectiveFromAtUtc
+            );
 
             $lockedVersion->update([
                 'status' => CohortScheduleVersion::STATUS_PUBLISHED,
@@ -201,66 +208,68 @@ class PublishCohortScheduleVersionService
     }
 
     /**
-     * Hard-block inherited Cohort teacher schedule conflicts across other active cohorts in the center.
+     * Hard-block inherited Cohort teacher schedule conflicts across other active cohorts in the center
+     * only when the cohort, teaching assignment, and published-version intervals actually intersect.
      *
      * @param  Collection<int, CohortSchedule>  $slots
      */
     private function assertNoTeacherScheduleConflicts(
         Center $center,
         Cohort $cohort,
+        CohortScheduleVersion $targetVersion,
         Collection $slots,
-        string $effectiveFromDate,
+        string $timezone,
         Carbon $effectiveFromAtUtc,
     ): void {
         if ($slots->isEmpty()) {
             return;
         }
 
-        $teacherIds = TeachingAssignment::query()
+        $targetInterval = $this->computeTargetVersionInterval($center, $cohort, $targetVersion, $effectiveFromAtUtc);
+        if ($targetInterval === null) {
+            return;
+        }
+
+        $cohortAssignments = TeachingAssignment::query()
             ->where('center_id', $center->id)
             ->where('cohort_id', $cohort->id)
             ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
-            ->where('status', TeachingAssignment::STATUS_ACTIVE)
-            ->where(function ($query) use ($effectiveFromDate): void {
-                $query->whereNull('effective_from')
-                    ->orWhere('effective_from', '<=', $effectiveFromDate);
-            })
-            ->where(function ($query) use ($effectiveFromDate): void {
-                $query->whereNull('effective_until')
-                    ->orWhere('effective_until', '>=', $effectiveFromDate);
-            })
-            ->distinct()
-            ->pluck('teacher_user_id');
+            ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
+            ->get();
 
-        if ($teacherIds->isEmpty()) {
+        /** @var array<int, array<int, array{from: ?Carbon, until: ?Carbon}>> $targetIntervalsByTeacher */
+        $targetIntervalsByTeacher = [];
+
+        foreach ($cohortAssignments as $assignment) {
+            $assignmentInterval = $this->assignmentUtcInterval($assignment, $timezone);
+            $effectiveInterval = $this->intersectIntervals($targetInterval, $assignmentInterval);
+            if ($effectiveInterval !== null) {
+                $targetIntervalsByTeacher[(int) $assignment->teacher_user_id][] = $effectiveInterval;
+            }
+        }
+
+        if ($targetIntervalsByTeacher === []) {
             return;
         }
 
         $otherAssignments = TeachingAssignment::query()
             ->where('center_id', $center->id)
             ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
-            ->where('status', TeachingAssignment::STATUS_ACTIVE)
+            ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
             ->where('cohort_id', '!=', $cohort->id)
-            ->whereIn('teacher_user_id', $teacherIds)
-            ->where(function ($query) use ($effectiveFromDate): void {
-                $query->whereNull('effective_from')
-                    ->orWhere('effective_from', '<=', $effectiveFromDate);
-            })
-            ->where(function ($query) use ($effectiveFromDate): void {
-                $query->whereNull('effective_until')
-                    ->orWhere('effective_until', '>=', $effectiveFromDate);
-            })
+            ->whereIn('teacher_user_id', array_keys($targetIntervalsByTeacher))
             ->with([
                 'teacher:id,name',
                 'cohort:id,center_id,name,status,starts_at,ends_at',
             ])
             ->get();
 
-        $effectiveKey = $effectiveFromAtUtc->format('Y-m-d H:i:s.u');
+        /** @var array<int, array<int, array{version: CohortScheduleVersion, interval: array{from: ?Carbon, until: ?Carbon}}>> $otherCohortVersionCache */
+        $otherCohortVersionCache = [];
 
-        foreach ($otherAssignments as $assignment) {
-            $otherCohort = $assignment->cohort;
-            if (! $otherCohort instanceof Cohort) {
+        foreach ($otherAssignments as $otherAssignment) {
+            $otherCohort = $otherAssignment->cohort;
+            if (! $otherCohort instanceof Cohort || (int) $otherCohort->center_id !== (int) $center->id) {
                 continue;
             }
 
@@ -268,37 +277,52 @@ class PublishCohortScheduleVersionService
                 continue;
             }
 
-            if ($otherCohort->ends_at !== null && $otherCohort->ends_at->copy()->setTimezone('UTC')->lessThanOrEqualTo($effectiveFromAtUtc)) {
+            $otherCohortBounds = $this->cohortUtcInterval($otherCohort);
+            if ($otherCohortBounds === null) {
                 continue;
             }
 
-            if (
-                $cohort->ends_at !== null
-                && $otherCohort->starts_at !== null
-                && $otherCohort->starts_at->copy()->setTimezone('UTC')->greaterThanOrEqualTo($cohort->ends_at->copy()->setTimezone('UTC'))
-            ) {
+            $otherAssignmentInterval = $this->intersectIntervals(
+                $otherCohortBounds,
+                $this->assignmentUtcInterval($otherAssignment, $timezone)
+            );
+            if ($otherAssignmentInterval === null) {
                 continue;
             }
 
-            $currentOtherVersion = $this->findEffectivePublishedAt($center, $otherCohort, $effectiveFromAtUtc);
-            $upcomingOtherVersions = CohortScheduleVersion::query()
-                ->where('center_id', $center->id)
-                ->where('cohort_id', $otherCohort->id)
-                ->where('status', CohortScheduleVersion::STATUS_PUBLISHED)
-                ->where('effective_from_at_utc', '>', $effectiveKey)
-                ->when(
-                    $cohort->ends_at !== null,
-                    fn ($q) => $q->where('effective_from_at_utc', '<', $cohort->ends_at->copy()->setTimezone('UTC')->format('Y-m-d H:i:s.u'))
-                )
-                ->with('schedules')
-                ->get();
+            $teacherId = (int) $otherAssignment->teacher_user_id;
+            $candidateTargetIntervals = [];
+            foreach ($targetIntervalsByTeacher[$teacherId] as $targetTeacherInterval) {
+                $overlapWithAssignments = $this->intersectIntervals($targetTeacherInterval, $otherAssignmentInterval);
+                if ($overlapWithAssignments !== null) {
+                    $candidateTargetIntervals[] = $overlapWithAssignments;
+                }
+            }
 
-            $versionsToCheck = collect([$currentOtherVersion])
-                ->filter()
-                ->merge($upcomingOtherVersions)
-                ->unique('id');
+            if ($candidateTargetIntervals === []) {
+                continue;
+            }
 
-            foreach ($versionsToCheck as $otherVersion) {
+            if (! array_key_exists($otherCohort->id, $otherCohortVersionCache)) {
+                $otherCohortVersionCache[$otherCohort->id] = $this->publishedVersionIntervals($center, $otherCohort);
+            }
+
+            foreach ($otherCohortVersionCache[$otherCohort->id] as $entry) {
+                $otherVersion = $entry['version'];
+                $otherVersionInterval = $entry['interval'];
+
+                $intersects = false;
+                foreach ($candidateTargetIntervals as $candidateInterval) {
+                    if ($this->intersectIntervals($candidateInterval, $otherVersionInterval) !== null) {
+                        $intersects = true;
+                        break;
+                    }
+                }
+
+                if (! $intersects) {
+                    continue;
+                }
+
                 $otherVersion->loadMissing('schedules');
                 foreach ($otherVersion->schedules as $otherSlot) {
                     foreach ($slots as $slot) {
@@ -307,13 +331,13 @@ class PublishCohortScheduleVersionService
                         }
 
                         if ($slot->start_time < $otherSlot->end_time && $otherSlot->start_time < $slot->end_time) {
-                            $teacherName = $assignment->teacher?->name ?? "Teacher #{$assignment->teacher_user_id}";
+                            $teacherName = $otherAssignment->teacher?->name ?? "Teacher #{$otherAssignment->teacher_user_id}";
                             throw new ScheduleVersionConflictException(
                                 'teacher_schedule_conflict',
                                 "Teacher {$teacherName} has a schedule conflict with cohort '{$otherCohort->name}' on day {$slot->day_of_week}.",
                                 409,
                                 [
-                                    'teacher_user_id' => $assignment->teacher_user_id,
+                                    'teacher_user_id' => $otherAssignment->teacher_user_id,
                                     'conflicting_cohort_id' => $otherCohort->id,
                                     'day_of_week' => (int) $slot->day_of_week,
                                 ]
@@ -323,6 +347,156 @@ class PublishCohortScheduleVersionService
                 }
             }
         }
+    }
+
+    /**
+     * @return ?array{from: ?Carbon, until: ?Carbon}
+     */
+    private function computeTargetVersionInterval(
+        Center $center,
+        Cohort $cohort,
+        CohortScheduleVersion $targetVersion,
+        Carbon $effectiveFromAtUtc,
+    ): ?array {
+        $cohortBounds = $this->cohortUtcInterval($cohort);
+        if ($cohortBounds === null) {
+            return null;
+        }
+
+        $nextEffectiveFromRaw = CohortScheduleVersion::query()
+            ->where('center_id', $center->id)
+            ->where('cohort_id', $cohort->id)
+            ->where('status', CohortScheduleVersion::STATUS_PUBLISHED)
+            ->where('id', '!=', $targetVersion->id)
+            ->where('effective_from_at_utc', '>', $effectiveFromAtUtc->format('Y-m-d H:i:s.u'))
+            ->orderBy('effective_from_at_utc')
+            ->value('effective_from_at_utc');
+
+        $versionUntil = $targetVersion->effective_until_at_utc?->copy()->setTimezone('UTC');
+        if ($nextEffectiveFromRaw !== null) {
+            $nextEffectiveFrom = Carbon::parse($nextEffectiveFromRaw, 'UTC');
+            if ($versionUntil === null || $nextEffectiveFrom->lt($versionUntil)) {
+                $versionUntil = $nextEffectiveFrom;
+            }
+        }
+
+        return $this->intersectIntervals(
+            ['from' => $effectiveFromAtUtc->copy()->setTimezone('UTC'), 'until' => $versionUntil],
+            $cohortBounds
+        );
+    }
+
+    /**
+     * @return array<int, array{version: CohortScheduleVersion, interval: array{from: ?Carbon, until: ?Carbon}}>
+     */
+    private function publishedVersionIntervals(Center $center, Cohort $cohort): array
+    {
+        $cohortBounds = $this->cohortUtcInterval($cohort);
+        if ($cohortBounds === null) {
+            return [];
+        }
+
+        $versions = CohortScheduleVersion::query()
+            ->where('center_id', $center->id)
+            ->where('cohort_id', $cohort->id)
+            ->where('status', CohortScheduleVersion::STATUS_PUBLISHED)
+            ->whereNotNull('effective_from_at_utc')
+            ->orderBy('effective_from_at_utc')
+            ->orderBy('version_number')
+            ->orderBy('id')
+            ->with('schedules')
+            ->get()
+            ->values();
+
+        $results = [];
+        $count = $versions->count();
+
+        for ($i = 0; $i < $count; $i++) {
+            /** @var CohortScheduleVersion $current */
+            $current = $versions[$i];
+            $from = $current->effective_from_at_utc->copy()->setTimezone('UTC');
+            $until = $current->effective_until_at_utc?->copy()->setTimezone('UTC');
+
+            // Any subsequent published version (or higher revision at the exact same instant) supersedes $current.
+            if ($i + 1 < $count) {
+                /** @var CohortScheduleVersion $next */
+                $next = $versions[$i + 1];
+                $nextFrom = $next->effective_from_at_utc->copy()->setTimezone('UTC');
+                if ($until === null || $nextFrom->lt($until)) {
+                    $until = $nextFrom;
+                }
+            }
+
+            $interval = $this->intersectIntervals(['from' => $from, 'until' => $until], $cohortBounds);
+            if ($interval !== null) {
+                $results[] = [
+                    'version' => $current,
+                    'interval' => $interval,
+                ];
+            }
+        }
+
+        return $results;
+    }
+
+    /**
+     * @return ?array{from: ?Carbon, until: ?Carbon}
+     */
+    private function cohortUtcInterval(Cohort $cohort): ?array
+    {
+        $from = $cohort->starts_at?->copy()->setTimezone('UTC');
+        $until = $cohort->ends_at?->copy()->setTimezone('UTC');
+
+        if ($from !== null && $until !== null && $until->lessThanOrEqualTo($from)) {
+            return null;
+        }
+
+        return ['from' => $from, 'until' => $until];
+    }
+
+    /**
+     * Aligns with TeachingAssignment::scopeEffectiveOn(): effective_from inclusive, effective_until exclusive.
+     *
+     * @return array{from: ?Carbon, until: ?Carbon}
+     */
+    private function assignmentUtcInterval(TeachingAssignment $assignment, string $timezone): array
+    {
+        $from = $assignment->effective_from !== null
+            ? Carbon::createFromFormat('!Y-m-d', $assignment->effective_from->toDateString(), $timezone)->setTimezone('UTC')
+            : null;
+        $until = $assignment->effective_until !== null
+            ? Carbon::createFromFormat('!Y-m-d', $assignment->effective_until->toDateString(), $timezone)->setTimezone('UTC')
+            : null;
+
+        return ['from' => $from, 'until' => $until];
+    }
+
+    /**
+     * @param  array{from: ?Carbon, until: ?Carbon}  $a
+     * @param  array{from: ?Carbon, until: ?Carbon}  $b
+     * @return ?array{from: ?Carbon, until: ?Carbon}
+     */
+    private function intersectIntervals(array $a, array $b): ?array
+    {
+        $from = $a['from'];
+        if ($b['from'] !== null && ($from === null || $b['from']->gt($from))) {
+            $from = $b['from']->copy();
+        } elseif ($from !== null) {
+            $from = $from->copy();
+        }
+
+        $until = $a['until'];
+        if ($b['until'] !== null && ($until === null || $b['until']->lt($until))) {
+            $until = $b['until']->copy();
+        } elseif ($until !== null) {
+            $until = $until->copy();
+        }
+
+        if ($from !== null && $until !== null && $until->lessThanOrEqualTo($from)) {
+            return null;
+        }
+
+        return ['from' => $from, 'until' => $until];
     }
 
     private function resolveValidatedTimezone(Center $center, CohortScheduleVersion $version): string
