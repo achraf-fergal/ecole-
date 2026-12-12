@@ -15,23 +15,41 @@ class CohortScheduleVersion extends Model
     protected static function booted(): void
     {
         static::creating(function (self $version): void {
-            $timezone = $version->timezone_snapshot;
-            if (! is_string($timezone) || trim($timezone) === '') {
-                $timezone = DB::table('centers')
-                    ->where('id', $version->center_id)
-                    ->value('timezone');
+            $centerTimezone = DB::table('centers')
+                ->where('id', $version->center_id)
+                ->value('timezone');
+
+            if (! is_string($centerTimezone) || trim($centerTimezone) === '') {
+                throw new RuntimeException(
+                    "Center {$version->center_id} has no timezone."
+                );
             }
 
-            if (! is_string($timezone) || trim($timezone) === '') {
-                throw new RuntimeException("Cannot create schedule version: center {$version->center_id} has no timezone.");
+            $centerTimezone = trim($centerTimezone);
+
+            if (! in_array(
+                $centerTimezone,
+                DateTimeZone::listIdentifiers(),
+                true
+            )) {
+                throw new RuntimeException(
+                    "Center {$version->center_id} has invalid IANA timezone '{$centerTimezone}'."
+                );
             }
 
-            $timezone = trim($timezone);
-            if (! in_array($timezone, DateTimeZone::listIdentifiers(), true)) {
-                throw new RuntimeException("Cannot create schedule version with invalid timezone '{$timezone}'.");
+            $providedTimezone = $version->timezone_snapshot;
+
+            if (
+                is_string($providedTimezone)
+                && trim($providedTimezone) !== ''
+                && trim($providedTimezone) !== $centerTimezone
+            ) {
+                throw new RuntimeException(
+                    'Schedule version timezone must match its Center timezone at creation.'
+                );
             }
 
-            $version->timezone_snapshot = $timezone;
+            $version->timezone_snapshot = $centerTimezone;
         });
     }
 

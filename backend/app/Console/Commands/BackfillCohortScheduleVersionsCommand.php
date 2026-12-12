@@ -25,11 +25,24 @@ class BackfillCohortScheduleVersionsCommand extends Command
     {
         $dryRun = (bool) $this->option('dry-run');
         $centerSlug = $this->option('center');
-        $cutoverOption = $this->option('cutover-at');
+        $cutoverOption = trim((string) $this->option('cutover-at'));
 
-        $cutoverUtc = is_string($cutoverOption) && trim($cutoverOption) !== ''
-            ? Carbon::parse(trim($cutoverOption), 'UTC')->setTimezone('UTC')
-            : Carbon::now('UTC');
+        if ($cutoverOption === '') {
+            $this->error(
+                'The --cutover-at option is required. Reuse the exact same UTC instant for dry-run, apply and retries.'
+            );
+
+            return self::FAILURE;
+        }
+
+        try {
+            $cutoverUtc = Carbon::parse($cutoverOption, 'UTC')
+                ->setTimezone('UTC');
+        } catch (\Throwable $exception) {
+            $this->error('Invalid --cutover-at UTC value.');
+
+            return self::FAILURE;
+        }
 
         $centerQuery = Center::query()->orderBy('id');
         if (is_string($centerSlug) && $centerSlug !== '') {

@@ -690,6 +690,40 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
         ]);
     }
 
+    public function test_schedule_version_rejects_timezone_different_from_center(): void
+    {
+        $center = Center::factory()->create([
+            'timezone' => 'Africa/Casablanca',
+        ]);
+        $course = Course::factory()->forCenter($center)->create();
+        $cohort = Cohort::factory()
+            ->forCenter($center)
+            ->forCourse($course)
+            ->create();
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage(
+            'Schedule version timezone must match its Center timezone at creation.'
+        );
+
+        CohortScheduleVersion::create([
+            'center_id' => $center->id,
+            'cohort_id' => $cohort->id,
+            'version_number' => 1,
+            'status' => CohortScheduleVersion::STATUS_DRAFT,
+            'timezone_snapshot' => 'UTC',
+        ]);
+    }
+
+    public function test_backfill_requires_an_explicit_cutover_timestamp(): void
+    {
+        $this->artisan('cohort-schedules:backfill-versions')
+            ->expectsOutput(
+                'The --cutover-at option is required. Reuse the exact same UTC instant for dry-run, apply and retries.'
+            )
+            ->assertExitCode(1);
+    }
+
     public function test_backfill_rejects_a_center_with_a_missing_timezone(): void
     {
         $finalizeMigration = require database_path('migrations/2026_12_10_000003_finalize_cohort_schedule_versioning_constraints.php');
@@ -713,6 +747,74 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
         $this->expectException(RuntimeException::class);
 
         $this->artisan('cohort-schedules:backfill-versions', ['--cutover-at' => '2026-12-11T10:00:00Z']);
+    }
+
+    public function test_sqlite_allows_future_withdrawal_without_mutating_published_fields(): void
+    {
+        $center = Center::factory()->create([
+            'timezone' => 'Africa/Casablanca',
+        ]);
+        $actor = User::factory()->create(['email_verified_at' => now()]);
+        $course = Course::factory()->forCenter($center)->create();
+        $cohort = Cohort::factory()
+            ->forCenter($center)
+            ->forCourse($course)
+            ->create();
+        $version = CohortScheduleVersion::create([
+            'center_id' => $center->id,
+            'cohort_id' => $cohort->id,
+            'version_number' => 1,
+            'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+            'effective_from_date' => '2099-12-06',
+            'effective_from_at_utc' => '2099-12-06 10:00:00.000000',
+            'published_at' => now(),
+            'notes' => 'Original notes',
+        ]);
+
+        foreach ([
+            ['notes' => 'Changed notes'],
+            ['lock_version' => 2],
+        ] as $mutation) {
+            try {
+                DB::table('cohort_schedule_versions')
+                    ->where('id', $version->id)
+                    ->update($mutation + [
+                        'status' => CohortScheduleVersion::STATUS_WITHDRAWN,
+                        'withdrawn_at' => now(),
+                        'withdrawn_by_user_id' => $actor->id,
+                        'withdraw_reason' => 'Valid future withdrawal',
+                    ]);
+                $this->fail('Expected QueryException when a future withdrawal mutates published fields.');
+            } catch (QueryException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        $this->assertDatabaseHas('cohort_schedule_versions', [
+            'id' => $version->id,
+            'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+            'lock_version' => 1,
+            'notes' => 'Original notes',
+        ]);
+
+        DB::table('cohort_schedule_versions')
+            ->where('id', $version->id)
+            ->update([
+                'status' => CohortScheduleVersion::STATUS_WITHDRAWN,
+                'withdrawn_at' => now(),
+                'withdrawn_by_user_id' => $actor->id,
+                'withdraw_reason' => 'Valid future withdrawal',
+                'updated_at' => now(),
+            ]);
+
+        $this->assertDatabaseHas('cohort_schedule_versions', [
+            'id' => $version->id,
+            'status' => CohortScheduleVersion::STATUS_WITHDRAWN,
+            'lock_version' => 1,
+            'notes' => 'Original notes',
+            'withdrawn_by_user_id' => $actor->id,
+            'withdraw_reason' => 'Valid future withdrawal',
+        ]);
     }
 
     public function test_sqlite_restricts_deleting_schedule_history_references(): void
@@ -791,9 +893,9 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
         }
     }
 
-    public function test_destructive_save_schedules_endpoint_is_paused_with_conflict(): void
+    public function test_save_schedules_compatibility_adapter_preserves_published_slots_and_publishes_new_version(): void
     {
-        $center = Center::factory()->create();
+        $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
         $admin = User::factory()->create(['email_verified_at' => now()]);
         $membership = CenterUser::create([
             'center_id' => $center->id,
@@ -805,7 +907,19 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
 
         $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
         $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create(['status' => Cohort::STATUS_OPEN]);
-        $schedule = CohortSchedule::factory()->forCohort($cohort)->create();
+        $schedule = CohortSchedule::factory()->forCohort($cohort)->create([
+            'day_of_week' => CohortSchedule::MONDAY,
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
+        ]);
+        CohortScheduleVersion::query()
+            ->whereKey($schedule->schedule_version_id)
+            ->update([
+                'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+                'effective_from_date' => now('Africa/Casablanca')->toDateString(),
+                'effective_from_at_utc' => now('UTC')->subMinute()->format('Y-m-d H:i:s.u'),
+                'published_at' => now('UTC')->subMinute()->format('Y-m-d H:i:s'),
+            ]);
 
         $token = auth('api')->login($admin);
 
@@ -817,7 +931,9 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
                     'end_time' => '12:00',
                 ]],
             ])
-            ->assertStatus(409);
+            ->assertOk()
+            ->assertJsonPath('schedule_version.version_number', 2)
+            ->assertJsonPath('schedule_version.status', CohortScheduleVersion::STATUS_PUBLISHED);
 
         $this->assertDatabaseHas('cohort_schedules', ['id' => $schedule->id]);
     }

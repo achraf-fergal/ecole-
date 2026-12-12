@@ -286,6 +286,18 @@ Route::prefix('centers/{center}')
                     ->middleware('csrf.api')->name('api.tenant.cohorts.update');
                 Route::put('/cohorts/{cohort}/schedules', [TenantLearningAssignmentController::class, 'saveCohortSchedules'])
                     ->middleware('csrf.api')->name('api.tenant.cohorts.schedules.update');
+                Route::get('/cohorts/{cohort}/schedule-versions', [TenantLearningAssignmentController::class, 'listScheduleVersions'])
+                    ->whereNumber('cohort')->name('api.tenant.cohorts.schedule-versions.index');
+                Route::post('/cohorts/{cohort}/schedule-versions', [TenantLearningAssignmentController::class, 'createScheduleVersionDraft'])
+                    ->whereNumber('cohort')->middleware('csrf.api')->name('api.tenant.cohorts.schedule-versions.store');
+                Route::put('/cohorts/{cohort}/schedule-versions/{version}', [TenantLearningAssignmentController::class, 'updateScheduleVersionDraft'])
+                    ->whereNumber(['cohort', 'version'])->middleware('csrf.api')->name('api.tenant.cohorts.schedule-versions.update');
+                Route::post('/cohorts/{cohort}/schedule-versions/{version}/publish', [TenantLearningAssignmentController::class, 'publishScheduleVersion'])
+                    ->whereNumber(['cohort', 'version'])->middleware('csrf.api')->name('api.tenant.cohorts.schedule-versions.publish');
+                Route::post('/cohorts/{cohort}/schedule-versions/{version}/withdraw', [TenantLearningAssignmentController::class, 'withdrawScheduleVersion'])
+                    ->whereNumber(['cohort', 'version'])->middleware('csrf.api')->name('api.tenant.cohorts.schedule-versions.withdraw');
+                Route::post('/cohorts/{cohort}/schedule-versions/{version}/discard', [TenantLearningAssignmentController::class, 'discardScheduleVersion'])
+                    ->whereNumber(['cohort', 'version'])->middleware('csrf.api')->name('api.tenant.cohorts.schedule-versions.discard');
                 Route::post('/cohorts/{cohort}/students', [TenantLearningAssignmentController::class, 'enrollStudent'])
                     ->middleware('csrf.api')
                     ->name('api.tenant.cohorts.students.store');

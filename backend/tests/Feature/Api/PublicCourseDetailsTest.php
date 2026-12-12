@@ -6,6 +6,7 @@ use App\Models\Center;
 use App\Models\CenterUser;
 use App\Models\Cohort;
 use App\Models\CohortSchedule;
+use App\Models\CohortScheduleVersion;
 use App\Models\Course;
 use App\Models\CourseModule;
 use App\Models\CourseOutcome;
@@ -74,9 +75,26 @@ class PublicCourseDetailsTest extends TestCase
         Cohort $cohort,
         array $attributes = []
     ): CohortSchedule {
-        return CohortSchedule::factory()
+        $schedule = CohortSchedule::factory()
             ->forCohort($cohort)
             ->create($attributes);
+
+        $version = CohortScheduleVersion::query()->find($schedule->schedule_version_id);
+        if ($version !== null && $version->status === CohortScheduleVersion::STATUS_DRAFT && $cohort->status === Cohort::STATUS_OPEN) {
+            $anchorUtc = $cohort->starts_at?->copy()->setTimezone('UTC') ?? now('UTC');
+            if ($anchorUtc->lt(now('UTC'))) {
+                $anchorUtc = now('UTC');
+            }
+            $timezone = $version->timezone_snapshot ?: 'Africa/Casablanca';
+            $version->update([
+                'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+                'effective_from_date' => $anchorUtc->copy()->setTimezone($timezone)->toDateString(),
+                'effective_from_at_utc' => $anchorUtc->format('Y-m-d H:i:s.u'),
+                'published_at' => now('UTC')->format('Y-m-d H:i:s'),
+            ]);
+        }
+
+        return $schedule->fresh();
     }
 
     private function createCohortLeadAssignment(Cohort $cohort, int $teacherUserId): TeachingAssignment

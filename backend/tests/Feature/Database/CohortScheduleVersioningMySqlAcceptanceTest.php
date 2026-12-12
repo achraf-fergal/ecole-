@@ -317,12 +317,37 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        DB::table('cohort_schedule_versions')->where('id', $versionId)->update([
+        $validWithdrawal = [
             'status' => 'withdrawn',
             'withdrawn_at' => now(),
             'withdrawn_by_user_id' => $auditActorId,
             'withdraw_reason' => 'Acceptance audit retention check',
+        ];
+
+        foreach ([
+            'notes' => 'Mutated while withdrawing',
+            'lock_version' => 2,
+        ] as $column => $value) {
+            try {
+                DB::table('cohort_schedule_versions')
+                    ->where('id', $versionId)
+                    ->update($validWithdrawal + [$column => $value]);
+                $this->fail("Expected QueryException mutating {$column} during future withdrawal on MySQL.");
+            } catch (QueryException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        $this->assertDatabaseHas('cohort_schedule_versions', [
+            'id' => $versionId,
+            'status' => 'published',
+            'lock_version' => 1,
+            'notes' => null,
         ]);
+
+        DB::table('cohort_schedule_versions')
+            ->where('id', $versionId)
+            ->update($validWithdrawal);
         DB::table('cohort_schedule_versions')->where('id', $draftVersionId)->update([
             'status' => 'discarded',
             'discarded_at' => now(),

@@ -74,8 +74,7 @@ return new class extends Migration
 
             $table->foreign('published_by_user_id', 'csv_published_by_fk')
                 ->references('id')
-                ->on('users')
-                ->nullOnDelete();
+                ->on('users');
 
             $table->foreign('withdrawn_by_user_id', 'csv_withdrawn_by_fk')
                 ->references('id')
@@ -87,8 +86,7 @@ return new class extends Migration
 
             $table->foreign('created_by_user_id', 'csv_created_by_fk')
                 ->references('id')
-                ->on('users')
-                ->nullOnDelete();
+                ->on('users');
         });
 
         $this->installChecksAndImmutabilityTriggers();
@@ -163,6 +161,12 @@ return new class extends Migration
                             OR COALESCE(NEW.published_at, '') <> COALESCE(OLD.published_at, '')
                             OR COALESCE(NEW.published_by_user_id, 0) <> COALESCE(OLD.published_by_user_id, 0)
                             OR COALESCE(NEW.created_by_user_id, 0) <> COALESCE(OLD.created_by_user_id, 0)
+                            OR NEW.lock_version <> OLD.lock_version
+                            OR COALESCE(NEW.notes, '') <> COALESCE(OLD.notes, '')
+                            OR COALESCE(NEW.created_at, '') <> COALESCE(OLD.created_at, '')
+                            OR COALESCE(NEW.discarded_at, '') <> COALESCE(OLD.discarded_at, '')
+                            OR COALESCE(NEW.discarded_by_user_id, 0) <> COALESCE(OLD.discarded_by_user_id, 0)
+                            OR COALESCE(NEW.discard_reason, '') <> COALESCE(OLD.discard_reason, '')
                             OR NEW.is_baseline_backfill <> OLD.is_baseline_backfill
                         )
                     )
@@ -233,6 +237,12 @@ return new class extends Migration
                         OR NOT (NEW.published_at <=> OLD.published_at)
                         OR NOT (NEW.published_by_user_id <=> OLD.published_by_user_id)
                         OR NOT (NEW.created_by_user_id <=> OLD.created_by_user_id)
+                        OR NEW.lock_version <> OLD.lock_version
+                        OR NOT (NEW.notes <=> OLD.notes)
+                        OR NOT (NEW.created_at <=> OLD.created_at)
+                        OR NOT (NEW.discarded_at <=> OLD.discarded_at)
+                        OR NOT (NEW.discarded_by_user_id <=> OLD.discarded_by_user_id)
+                        OR NOT (NEW.discard_reason <=> OLD.discard_reason)
                         OR NEW.is_baseline_backfill <> OLD.is_baseline_backfill THEN
                         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published cohort schedule versions only allow future withdrawal without mutating published fields';
                     END IF;

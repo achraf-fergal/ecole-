@@ -6,14 +6,22 @@ use App\Http\Controllers\Controller;
 use App\Models\Center;
 use App\Models\Cohort;
 use App\Models\CohortSchedule;
+use App\Models\CohortScheduleVersion;
 use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\TeachingAssignment;
 use App\Models\User;
 use App\Services\Admissions\StudentEnrollmentHandoffService;
+use App\Services\Learning\CohortScheduleCompatibilityService;
+use App\Services\Learning\CohortScheduleVersionService;
+use App\Services\Learning\DiscardCohortScheduleVersionService;
+use App\Services\Learning\EffectiveCohortScheduleResolver;
+use App\Services\Learning\PublishCohortScheduleVersionService;
 use App\Services\Learning\TeachingAssignmentService;
+use App\Services\Learning\WithdrawCohortScheduleVersionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -23,6 +31,12 @@ class TenantLearningAssignmentController extends Controller
     public function __construct(
         private StudentEnrollmentHandoffService $enrollmentHandoff,
         private TeachingAssignmentService $teachingAssignments,
+        private EffectiveCohortScheduleResolver $scheduleResolver,
+        private CohortScheduleVersionService $scheduleVersionService,
+        private PublishCohortScheduleVersionService $publishScheduleService,
+        private WithdrawCohortScheduleVersionService $withdrawScheduleService,
+        private DiscardCohortScheduleVersionService $discardScheduleService,
+        private CohortScheduleCompatibilityService $scheduleCompatibilityService,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -30,6 +44,7 @@ class TenantLearningAssignmentController extends Controller
         /** @var Center $center */
         $center = $request->attributes->get('current_center');
         $centerDate = now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
+        $nowUtc = now('UTC');
 
         $courses = Course::query()
             ->forCenter($center->id)
@@ -41,7 +56,6 @@ class TenantLearningAssignmentController extends Controller
                     ->with('teacher:id,name,email'),
                 'cohorts' => function ($query) use ($center, $centerDate) {
                     $query->with([
-                        'schedules',
                         'teachingAssignments' => fn ($assignments) => $assignments
                             ->forCenter($center->id)
                             ->effectiveOn($centerDate)
@@ -53,7 +67,7 @@ class TenantLearningAssignmentController extends Controller
             ->withCount(['enrollments as active_student_count' => fn ($enrollments) => $enrollments->activeAt()])
             ->orderBy('title')
             ->get(['id', 'center_id', 'title', 'slug', 'study_format', 'enrollment_mode', 'pricing_mode'])
-            ->map(function (Course $course): array {
+            ->map(function (Course $course) use ($center, $nowUtc): array {
                 $courseTeachers = $course->teachingAssignments
                     ->where('assignment_scope', TeachingAssignment::SCOPE_COURSE)
                     ->filter(fn (TeachingAssignment $assignment) => $assignment->teacher !== null)
@@ -75,13 +89,15 @@ class TenantLearningAssignmentController extends Controller
                     'pricing_mode' => $course->pricing_mode ?? Course::PRICING_UPON_REQUEST,
                     'active_student_count' => $course->active_student_count,
                     'teachers' => $courseTeachers,
-                    'cohorts' => $course->cohorts->map(function (Cohort $cohort): array {
+                    'cohorts' => $course->cohorts->map(function (Cohort $cohort) use ($center, $nowUtc): array {
                         $cohortTeachers = $cohort->teachingAssignments
                             ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
                             ->filter(fn (TeachingAssignment $assignment) => $assignment->teacher !== null)
                             ->values();
                         $lead = $cohortTeachers->firstWhere('role', TeachingAssignment::ROLE_LEAD)
                             ?? $cohortTeachers->first();
+                        $timeline = $this->scheduleResolver->resolveTimeline($center, $cohort, $nowUtc);
+                        $currentSlots = $timeline['current']?->schedules ?? collect();
 
                         return [
                             'id' => $cohort->id,
@@ -92,7 +108,15 @@ class TenantLearningAssignmentController extends Controller
                             'starts_at' => $cohort->starts_at?->toIso8601String(),
                             'ends_at' => $cohort->ends_at?->toIso8601String(),
                             'location_label' => $cohort->location_label,
-                            'schedules' => $cohort->schedules->map(fn (CohortSchedule $schedule) => ['day_of_week' => $schedule->day_of_week, 'start_time' => $schedule->start_time, 'end_time' => $schedule->end_time, 'location_label' => $schedule->location_label])->values(),
+                            'schedules' => $currentSlots->map(fn (CohortSchedule $schedule) => [
+                                'id' => $schedule->id,
+                                'slot_key' => $schedule->slot_key,
+                                'day_of_week' => $schedule->day_of_week,
+                                'start_time' => $schedule->start_time,
+                                'end_time' => $schedule->end_time,
+                                'location_label' => $schedule->location_label,
+                            ])->values(),
+                            'schedule_timeline' => $this->scheduleTimelinePayload($timeline),
                             'active_enrollment_count' => $cohort->active_enrollment_count,
                             'teacher' => $lead?->teacher ? [
                                 'id' => $lead->teacher->id,
@@ -330,11 +354,201 @@ class TenantLearningAssignmentController extends Controller
     public function saveCohortSchedules(Request $request, string $center, int $cohort): JsonResponse
     {
         $centerModel = $request->attributes->get('current_center');
-        Cohort::query()->forCenter($centerModel->id)->whereKey($cohort)->firstOrFail();
+        abort_unless($centerModel instanceof Center, 404);
+        $cohortModel = Cohort::query()->forCenter($centerModel->id)->whereKey($cohort)->firstOrFail();
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401, 'Authentication required.');
+
+        $validated = $request->validate([
+            'schedules' => ['present', 'array'],
+            'schedules.*.id' => ['nullable', 'integer'],
+            'schedules.*.slot_key' => ['nullable', 'uuid'],
+            'schedules.*.day_of_week' => ['required', 'integer', 'between:1,7'],
+            'schedules.*.start_time' => ['required', 'string'],
+            'schedules.*.end_time' => ['required', 'string'],
+            'schedules.*.location_label' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        $version = $this->scheduleCompatibilityService->saveSchedules(
+            center: $centerModel,
+            cohort: $cohortModel,
+            actor: $actor,
+            rawSlots: $validated['schedules'],
+        );
 
         return response()->json([
-            'message' => 'Cohort schedule writes are paused until PR-4C versioned schedule editing is deployed.',
-        ], 409);
+            'message' => 'Cohort schedules saved.',
+            'schedule_version' => $this->scheduleVersionPayload($version),
+            'schedules' => $version->schedules->map(fn (CohortSchedule $schedule): array => $this->scheduleSlotPayload($schedule))->values(),
+        ]);
+    }
+
+    public function listScheduleVersions(Request $request, string $center, int $cohort): JsonResponse
+    {
+        $centerModel = $request->attributes->get('current_center');
+        abort_unless($centerModel instanceof Center, 404);
+        $cohortModel = Cohort::query()->forCenter($centerModel->id)->whereKey($cohort)->firstOrFail();
+
+        $timeline = $this->scheduleResolver->resolveTimeline($centerModel, $cohortModel, now('UTC'));
+
+        return response()->json([
+            'cohort_id' => $cohortModel->id,
+            'timeline' => $this->scheduleTimelinePayload($timeline),
+        ]);
+    }
+
+    public function createScheduleVersionDraft(Request $request, string $center, int $cohort): JsonResponse
+    {
+        $centerModel = $request->attributes->get('current_center');
+        abort_unless($centerModel instanceof Center, 404);
+        $cohortModel = Cohort::query()->forCenter($centerModel->id)->whereKey($cohort)->firstOrFail();
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401, 'Authentication required.');
+
+        $idempotencyKey = (string) $request->header('Idempotency-Key', '');
+        $validated = $request->validate([
+            'effective_from_date' => ['nullable', 'date_format:Y-m-d'],
+            'base_version_id' => ['nullable', 'integer'],
+            'notes' => ['nullable', 'string', 'max:500'],
+            'slots' => ['sometimes', 'array'],
+        ]);
+
+        $draft = $this->scheduleVersionService->createDraft(
+            center: $centerModel,
+            cohort: $cohortModel,
+            actor: $actor,
+            idempotencyKey: $idempotencyKey,
+            payload: $validated,
+        );
+
+        return response()->json([
+            'schedule_version' => $this->scheduleVersionPayload($draft),
+        ], $draft->wasRecentlyCreated ? 201 : 200);
+    }
+
+    public function updateScheduleVersionDraft(Request $request, string $center, int $cohort, int $version): JsonResponse
+    {
+        $centerModel = $request->attributes->get('current_center');
+        abort_unless($centerModel instanceof Center, 404);
+        $cohortModel = Cohort::query()->forCenter($centerModel->id)->whereKey($cohort)->firstOrFail();
+        $versionModel = CohortScheduleVersion::query()
+            ->where('center_id', $centerModel->id)
+            ->where('cohort_id', $cohortModel->id)
+            ->whereKey($version)
+            ->firstOrFail();
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401, 'Authentication required.');
+
+        $validated = $request->validate([
+            'lock_version' => ['required', 'integer', 'min:1'],
+            'effective_from_date' => ['nullable', 'date_format:Y-m-d'],
+            'notes' => ['nullable', 'string', 'max:500'],
+            'slots' => ['sometimes', 'array'],
+        ]);
+
+        $updated = $this->scheduleVersionService->updateDraft(
+            center: $centerModel,
+            cohort: $cohortModel,
+            draft: $versionModel,
+            actor: $actor,
+            payload: $validated,
+        );
+
+        return response()->json([
+            'schedule_version' => $this->scheduleVersionPayload($updated),
+        ]);
+    }
+
+    public function publishScheduleVersion(Request $request, string $center, int $cohort, int $version): JsonResponse
+    {
+        $centerModel = $request->attributes->get('current_center');
+        abort_unless($centerModel instanceof Center, 404);
+        $cohortModel = Cohort::query()->forCenter($centerModel->id)->whereKey($cohort)->firstOrFail();
+        $versionModel = CohortScheduleVersion::query()
+            ->where('center_id', $centerModel->id)
+            ->where('cohort_id', $cohortModel->id)
+            ->whereKey($version)
+            ->firstOrFail();
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401, 'Authentication required.');
+
+        $validated = $request->validate([
+            'lock_version' => ['sometimes', 'integer', 'min:1'],
+            'effective_from_date' => ['sometimes', 'date_format:Y-m-d'],
+            'expected_base_version_id' => ['sometimes', 'nullable', 'integer'],
+        ]);
+
+        $published = $this->publishScheduleService->publish(
+            center: $centerModel,
+            cohort: $cohortModel,
+            version: $versionModel,
+            actor: $actor,
+            payload: $validated,
+        );
+
+        return response()->json([
+            'schedule_version' => $this->scheduleVersionPayload($published),
+        ]);
+    }
+
+    public function withdrawScheduleVersion(Request $request, string $center, int $cohort, int $version): JsonResponse
+    {
+        $centerModel = $request->attributes->get('current_center');
+        abort_unless($centerModel instanceof Center, 404);
+        $cohortModel = Cohort::query()->forCenter($centerModel->id)->whereKey($cohort)->firstOrFail();
+        $versionModel = CohortScheduleVersion::query()
+            ->where('center_id', $centerModel->id)
+            ->where('cohort_id', $cohortModel->id)
+            ->whereKey($version)
+            ->firstOrFail();
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401, 'Authentication required.');
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'max:500'],
+        ]);
+
+        $withdrawn = $this->withdrawScheduleService->withdraw(
+            center: $centerModel,
+            cohort: $cohortModel,
+            version: $versionModel,
+            actor: $actor,
+            reason: $validated['reason'],
+        );
+
+        return response()->json([
+            'schedule_version' => $this->scheduleVersionPayload($withdrawn),
+        ]);
+    }
+
+    public function discardScheduleVersion(Request $request, string $center, int $cohort, int $version): JsonResponse
+    {
+        $centerModel = $request->attributes->get('current_center');
+        abort_unless($centerModel instanceof Center, 404);
+        $cohortModel = Cohort::query()->forCenter($centerModel->id)->whereKey($cohort)->firstOrFail();
+        $versionModel = CohortScheduleVersion::query()
+            ->where('center_id', $centerModel->id)
+            ->where('cohort_id', $cohortModel->id)
+            ->whereKey($version)
+            ->firstOrFail();
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401, 'Authentication required.');
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'max:500'],
+        ]);
+
+        $discarded = $this->discardScheduleService->discard(
+            center: $centerModel,
+            cohort: $cohortModel,
+            version: $versionModel,
+            actor: $actor,
+            reason: $validated['reason'],
+        );
+
+        return response()->json([
+            'schedule_version' => $this->scheduleVersionPayload($discarded),
+        ]);
     }
 
     public function assignTeacher(Request $request, string $center, int $cohort): JsonResponse
@@ -463,6 +677,72 @@ class TenantLearningAssignmentController extends Controller
             'message' => 'Teaching assignment cancelled.',
             'teaching_assignment' => $this->teachingAssignmentPayload($updated->loadMissing(['teacher:id,name,email', 'cohort:id,name,status'])),
         ]);
+    }
+
+    /**
+     * @param  array{
+     *     current: ?CohortScheduleVersion,
+     *     upcoming: Collection<int, CohortScheduleVersion>,
+     *     draft: ?CohortScheduleVersion,
+     *     historical: Collection<int, CohortScheduleVersion>
+     * }  $timeline
+     * @return array<string, mixed>
+     */
+    private function scheduleTimelinePayload(array $timeline): array
+    {
+        return [
+            'current' => $timeline['current'] ? $this->scheduleVersionPayload($timeline['current']) : null,
+            'upcoming' => $timeline['upcoming']->map(fn (CohortScheduleVersion $version): array => $this->scheduleVersionPayload($version))->values()->all(),
+            'draft' => $timeline['draft'] ? $this->scheduleVersionPayload($timeline['draft']) : null,
+            'historical' => $timeline['historical']->map(fn (CohortScheduleVersion $version): array => $this->scheduleVersionPayload($version))->values()->all(),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function scheduleVersionPayload(CohortScheduleVersion $version): array
+    {
+        $version->loadMissing('schedules');
+
+        return [
+            'id' => $version->id,
+            'center_id' => $version->center_id,
+            'cohort_id' => $version->cohort_id,
+            'version_number' => $version->version_number,
+            'status' => $version->status,
+            'lock_version' => $version->lock_version,
+            'timezone_snapshot' => $version->timezone_snapshot,
+            'effective_from_date' => $version->effective_from_date?->format('Y-m-d'),
+            'effective_until_date' => $version->effective_until_date?->format('Y-m-d'),
+            'effective_from_at_utc' => $version->effective_from_at_utc?->copy()->setTimezone('UTC')->toIso8601String(),
+            'effective_until_at_utc' => $version->effective_until_at_utc?->copy()->setTimezone('UTC')->toIso8601String(),
+            'copied_from_version_id' => $version->copied_from_version_id,
+            'published_at' => $version->published_at?->toIso8601String(),
+            'published_by_user_id' => $version->published_by_user_id,
+            'withdrawn_at' => $version->withdrawn_at?->toIso8601String(),
+            'withdrawn_by_user_id' => $version->withdrawn_by_user_id,
+            'withdraw_reason' => $version->withdraw_reason,
+            'discarded_at' => $version->discarded_at?->toIso8601String(),
+            'discarded_by_user_id' => $version->discarded_by_user_id,
+            'discard_reason' => $version->discard_reason,
+            'notes' => $version->notes,
+            'is_baseline_backfill' => $version->is_baseline_backfill,
+            'slots' => $version->schedules->map(fn (CohortSchedule $slot): array => $this->scheduleSlotPayload($slot))->values()->all(),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function scheduleSlotPayload(CohortSchedule $slot): array
+    {
+        return [
+            'id' => $slot->id,
+            'slot_key' => $slot->slot_key,
+            'schedule_version_id' => $slot->schedule_version_id,
+            'copied_from_schedule_id' => $slot->copied_from_schedule_id,
+            'day_of_week' => $slot->day_of_week,
+            'start_time' => $slot->start_time,
+            'end_time' => $slot->end_time,
+            'location_label' => $slot->location_label,
+        ];
     }
 
     /** @return array<string, mixed> */

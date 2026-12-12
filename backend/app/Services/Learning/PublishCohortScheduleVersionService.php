@@ -1,0 +1,338 @@
+<?php
+
+namespace App\Services\Learning;
+
+use App\Exceptions\ScheduleVersionConflictException;
+use App\Models\Center;
+use App\Models\Cohort;
+use App\Models\CohortSchedule;
+use App\Models\CohortScheduleVersion;
+use App\Models\TeachingAssignment;
+use App\Models\User;
+use DateTimeZone;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class PublishCohortScheduleVersionService
+{
+    public function __construct(
+        private CohortScheduleVersionService $versionService,
+    ) {}
+
+    /**
+     * Atomically validate and publish a Draft schedule version.
+     * Repeated publish calls on an already-published version return it idempotently.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function publish(
+        Center $center,
+        Cohort $cohort,
+        CohortScheduleVersion $version,
+        User $actor,
+        array $payload = [],
+    ): CohortScheduleVersion {
+        if ((int) $cohort->center_id !== (int) $center->id) {
+            throw ValidationException::withMessages([
+                'cohort_id' => ['Cohort does not belong to this center.'],
+            ]);
+        }
+
+        return DB::transaction(function () use ($center, $cohort, $version, $actor, $payload): CohortScheduleVersion {
+            /** @var Cohort $lockedCohort */
+            $lockedCohort = Cohort::query()
+                ->forCenter($center->id)
+                ->whereKey($cohort->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            /** @var CohortScheduleVersion $lockedVersion */
+            $lockedVersion = CohortScheduleVersion::query()
+                ->where('center_id', $center->id)
+                ->where('cohort_id', $lockedCohort->id)
+                ->whereKey($version->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedVersion->status === CohortScheduleVersion::STATUS_PUBLISHED) {
+                return $lockedVersion->load('schedules');
+            }
+
+            if ($lockedVersion->status !== CohortScheduleVersion::STATUS_DRAFT) {
+                throw new ScheduleVersionConflictException(
+                    'invalid_lifecycle_state',
+                    'Only a draft schedule version can be published.',
+                    409
+                );
+            }
+
+            if (in_array($lockedCohort->status, [Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED], true)) {
+                throw ValidationException::withMessages([
+                    'cohort' => ['Schedule versions cannot be published for completed or cancelled cohorts.'],
+                ]);
+            }
+
+            if (isset($payload['lock_version']) && (int) $payload['lock_version'] !== (int) $lockedVersion->lock_version) {
+                throw new ScheduleVersionConflictException(
+                    'stale_version',
+                    'The draft schedule version has been modified by another request.',
+                    409,
+                    ['current_lock_version' => (int) $lockedVersion->lock_version]
+                );
+            }
+
+            $timezone = $this->resolveValidatedTimezone($center, $lockedVersion);
+            $nowUtc = Carbon::now('UTC');
+            $todayLocal = $nowUtc->copy()->setTimezone($timezone)->toDateString();
+
+            $rawEffectiveDate = $payload['effective_from_date']
+                ?? $lockedVersion->effective_from_date?->format('Y-m-d')
+                ?? $todayLocal;
+
+            if (! is_string($rawEffectiveDate)) {
+                throw ValidationException::withMessages([
+                    'effective_from_date' => ['Effective date must be formatted as Y-m-d.'],
+                ]);
+            }
+
+            $parsedDate = Carbon::createFromFormat('!Y-m-d', $rawEffectiveDate);
+            if (! $parsedDate || $parsedDate->format('Y-m-d') !== $rawEffectiveDate) {
+                throw ValidationException::withMessages([
+                    'effective_from_date' => ['Effective date must be a valid Y-m-d calendar date.'],
+                ]);
+            }
+
+            if ($rawEffectiveDate < $todayLocal) {
+                throw ValidationException::withMessages([
+                    'effective_from_date' => ['Effective date cannot be in the past relative to the center timezone.'],
+                ]);
+            }
+
+            $effectiveFromAtUtc = $rawEffectiveDate === $todayLocal
+                ? $nowUtc->copy()
+                : Carbon::createFromFormat('!Y-m-d', $rawEffectiveDate, $timezone)->setTimezone('UTC');
+
+            if ($lockedCohort->ends_at !== null && $effectiveFromAtUtc->greaterThanOrEqualTo($lockedCohort->ends_at->copy()->setTimezone('UTC'))) {
+                throw ValidationException::withMessages([
+                    'effective_from_date' => ['Effective date must be before the cohort end date.'],
+                ]);
+            }
+
+            $currentBaseAtAnchor = $this->findEffectivePublishedAt($center, $lockedCohort, $effectiveFromAtUtc);
+
+            if (array_key_exists('expected_base_version_id', $payload)) {
+                $expectedBase = $payload['expected_base_version_id'] !== null
+                    ? (int) $payload['expected_base_version_id']
+                    : null;
+                if ($expectedBase !== $currentBaseAtAnchor?->id) {
+                    throw new ScheduleVersionConflictException(
+                        'stale_base',
+                        'A newer schedule version became effective since this draft was created.',
+                        409,
+                        ['current_base_version_id' => $currentBaseAtAnchor?->id]
+                    );
+                }
+            } elseif (
+                $lockedVersion->copied_from_version_id !== null
+                && $currentBaseAtAnchor !== null
+                && (int) $currentBaseAtAnchor->id !== (int) $lockedVersion->copied_from_version_id
+            ) {
+                throw new ScheduleVersionConflictException(
+                    'stale_base',
+                    'A newer schedule version was published after this draft was branched.',
+                    409,
+                    ['current_base_version_id' => $currentBaseAtAnchor->id]
+                );
+            }
+
+            $slots = CohortSchedule::query()
+                ->where('center_id', $center->id)
+                ->where('cohort_id', $lockedCohort->id)
+                ->where('schedule_version_id', $lockedVersion->id)
+                ->orderBy('day_of_week')
+                ->orderBy('start_time')
+                ->orderBy('id')
+                ->get();
+
+            $slotArrays = $slots->map(static fn (CohortSchedule $slot): array => [
+                'day_of_week' => (int) $slot->day_of_week,
+                'start_time' => (string) $slot->start_time,
+                'end_time' => (string) $slot->end_time,
+            ])->all();
+
+            $this->versionService->assertNoSlotOverlaps($slotArrays);
+            $this->assertNoTeacherScheduleConflicts($center, $lockedCohort, $slots, $rawEffectiveDate, $effectiveFromAtUtc);
+
+            $lockedVersion->update([
+                'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+                'effective_from_date' => $rawEffectiveDate,
+                'effective_from_at_utc' => $effectiveFromAtUtc->format('Y-m-d H:i:s.u'),
+                'published_at' => $nowUtc->format('Y-m-d H:i:s'),
+                'published_by_user_id' => $actor->id,
+                'lock_version' => ((int) $lockedVersion->lock_version) + 1,
+            ]);
+
+            return $lockedVersion->fresh(['schedules']);
+        }, 3);
+    }
+
+    private function findEffectivePublishedAt(
+        Center $center,
+        Cohort $cohort,
+        Carbon $instantUtc,
+    ): ?CohortScheduleVersion {
+        $instantKey = $instantUtc->format('Y-m-d H:i:s.u');
+
+        return CohortScheduleVersion::query()
+            ->where('center_id', $center->id)
+            ->where('cohort_id', $cohort->id)
+            ->where('status', CohortScheduleVersion::STATUS_PUBLISHED)
+            ->where('effective_from_at_utc', '<=', $instantKey)
+            ->where(function ($query) use ($instantKey): void {
+                $query->whereNull('effective_until_at_utc')
+                    ->orWhere('effective_until_at_utc', '>', $instantKey);
+            })
+            ->orderByDesc('effective_from_at_utc')
+            ->orderByDesc('version_number')
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /**
+     * Hard-block inherited Cohort teacher schedule conflicts across other active cohorts in the center.
+     *
+     * @param  Collection<int, CohortSchedule>  $slots
+     */
+    private function assertNoTeacherScheduleConflicts(
+        Center $center,
+        Cohort $cohort,
+        Collection $slots,
+        string $effectiveFromDate,
+        Carbon $effectiveFromAtUtc,
+    ): void {
+        if ($slots->isEmpty()) {
+            return;
+        }
+
+        $teacherIds = TeachingAssignment::query()
+            ->where('center_id', $center->id)
+            ->where('cohort_id', $cohort->id)
+            ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+            ->where('status', TeachingAssignment::STATUS_ACTIVE)
+            ->where(function ($query) use ($effectiveFromDate): void {
+                $query->whereNull('effective_until')
+                    ->orWhere('effective_until', '>=', $effectiveFromDate);
+            })
+            ->distinct()
+            ->pluck('teacher_user_id');
+
+        if ($teacherIds->isEmpty()) {
+            return;
+        }
+
+        $otherAssignments = TeachingAssignment::query()
+            ->where('center_id', $center->id)
+            ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+            ->where('status', TeachingAssignment::STATUS_ACTIVE)
+            ->where('cohort_id', '!=', $cohort->id)
+            ->whereIn('teacher_user_id', $teacherIds)
+            ->where(function ($query) use ($effectiveFromDate): void {
+                $query->whereNull('effective_until')
+                    ->orWhere('effective_until', '>=', $effectiveFromDate);
+            })
+            ->with([
+                'teacher:id,name',
+                'cohort:id,center_id,name,status,starts_at,ends_at',
+            ])
+            ->get();
+
+        $effectiveKey = $effectiveFromAtUtc->format('Y-m-d H:i:s.u');
+
+        foreach ($otherAssignments as $assignment) {
+            $otherCohort = $assignment->cohort;
+            if (! $otherCohort instanceof Cohort) {
+                continue;
+            }
+
+            if (in_array($otherCohort->status, [Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED], true)) {
+                continue;
+            }
+
+            if ($otherCohort->ends_at !== null && $otherCohort->ends_at->copy()->setTimezone('UTC')->lessThanOrEqualTo($effectiveFromAtUtc)) {
+                continue;
+            }
+
+            if (
+                $cohort->ends_at !== null
+                && $otherCohort->starts_at !== null
+                && $otherCohort->starts_at->copy()->setTimezone('UTC')->greaterThanOrEqualTo($cohort->ends_at->copy()->setTimezone('UTC'))
+            ) {
+                continue;
+            }
+
+            $currentOtherVersion = $this->findEffectivePublishedAt($center, $otherCohort, $effectiveFromAtUtc);
+            $upcomingOtherVersions = CohortScheduleVersion::query()
+                ->where('center_id', $center->id)
+                ->where('cohort_id', $otherCohort->id)
+                ->where('status', CohortScheduleVersion::STATUS_PUBLISHED)
+                ->where('effective_from_at_utc', '>', $effectiveKey)
+                ->when(
+                    $cohort->ends_at !== null,
+                    fn ($q) => $q->where('effective_from_at_utc', '<', $cohort->ends_at->copy()->setTimezone('UTC')->format('Y-m-d H:i:s.u'))
+                )
+                ->with('schedules')
+                ->get();
+
+            $versionsToCheck = collect([$currentOtherVersion])
+                ->filter()
+                ->merge($upcomingOtherVersions)
+                ->unique('id');
+
+            foreach ($versionsToCheck as $otherVersion) {
+                $otherVersion->loadMissing('schedules');
+                foreach ($otherVersion->schedules as $otherSlot) {
+                    foreach ($slots as $slot) {
+                        if ((int) $slot->day_of_week !== (int) $otherSlot->day_of_week) {
+                            continue;
+                        }
+
+                        if ($slot->start_time < $otherSlot->end_time && $otherSlot->start_time < $slot->end_time) {
+                            $teacherName = $assignment->teacher?->name ?? "Teacher #{$assignment->teacher_user_id}";
+                            throw new ScheduleVersionConflictException(
+                                'teacher_schedule_conflict',
+                                "Teacher {$teacherName} has a schedule conflict with cohort '{$otherCohort->name}' on day {$slot->day_of_week}.",
+                                409,
+                                [
+                                    'teacher_user_id' => $assignment->teacher_user_id,
+                                    'conflicting_cohort_id' => $otherCohort->id,
+                                    'day_of_week' => (int) $slot->day_of_week,
+                                ]
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private function resolveValidatedTimezone(Center $center, CohortScheduleVersion $version): string
+    {
+        $timezone = $version->timezone_snapshot ?: $center->timezone;
+        if (! is_string($timezone) || trim($timezone) === '') {
+            throw ValidationException::withMessages([
+                'timezone' => ['Center timezone is required to publish a schedule version.'],
+            ]);
+        }
+
+        $timezone = trim($timezone);
+        if (! in_array($timezone, DateTimeZone::listIdentifiers(), true)) {
+            throw ValidationException::withMessages([
+                'timezone' => ["Invalid IANA timezone '{$timezone}'."],
+            ]);
+        }
+
+        return $timezone;
+    }
+}
