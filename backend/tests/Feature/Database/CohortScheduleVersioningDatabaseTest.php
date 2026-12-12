@@ -608,7 +608,6 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'is_baseline_backfill' => 1,
         ]);
 
-        
         $futureStartUtc = Carbon::parse('2026-12-20 23:30:00', 'UTC');
         $expectedFutureDate = $futureStartUtc->copy()->setTimezone('Africa/Casablanca')->toDateString();
 
@@ -694,8 +693,9 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
     public function test_backfill_rejects_a_center_with_a_missing_timezone(): void
     {
         $finalizeMigration = require database_path('migrations/2026_12_10_000003_finalize_cohort_schedule_versioning_constraints.php');
-                $finalizeMigration->down();
-                $center = Center::factory()->create(['timezone' => '']);
+        $finalizeMigration->down();
+
+        $center = Center::factory()->create(['timezone' => '']);
         $course = Course::factory()->forCenter($center)->create();
         $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
             'status' => Cohort::STATUS_OPEN,
