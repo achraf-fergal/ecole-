@@ -120,6 +120,25 @@ class PublishCohortScheduleVersionService
                 ]);
             }
 
+            if ($rawEffectiveDate > $todayLocal) {
+                $duplicateFutureExists = CohortScheduleVersion::query()
+                    ->where('center_id', $center->id)
+                    ->where('cohort_id', $lockedCohort->id)
+                    ->where('id', '!=', $lockedVersion->id)
+                    ->where('status', CohortScheduleVersion::STATUS_PUBLISHED)
+                    ->whereDate('effective_from_date', $rawEffectiveDate)
+                    ->lockForUpdate()
+                    ->exists();
+
+                if ($duplicateFutureExists) {
+                    throw new ScheduleVersionConflictException(
+                        'duplicate_future_effective_date',
+                        "A published schedule version already exists for future effective date {$rawEffectiveDate}.",
+                        409
+                    );
+                }
+            }
+
             $currentBaseAtAnchor = $this->findEffectivePublishedAt($center, $lockedCohort, $effectiveFromAtUtc);
 
             if (array_key_exists('expected_base_version_id', $payload)) {
@@ -208,8 +227,9 @@ class PublishCohortScheduleVersionService
     }
 
     /**
-     * Hard-block inherited Cohort teacher schedule conflicts across other active cohorts in the center
-     * only when the cohort, teaching assignment, and published-version intervals actually intersect.
+     * Hard-block teacher schedule conflicts across other active cohorts in the center
+     * by resolving each recurring slot's teacher team (schedule-level overrides replace
+     * inherited cohort-level assignments) and intersecting [from, until) UTC intervals.
      *
      * @param  Collection<int, CohortSchedule>  $slots
      */
@@ -230,123 +250,194 @@ class PublishCohortScheduleVersionService
             return;
         }
 
-        $cohortAssignments = TeachingAssignment::query()
+        $targetAssignments = TeachingAssignment::query()
             ->where('center_id', $center->id)
             ->where('cohort_id', $cohort->id)
-            ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+            ->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE])
             ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
             ->get();
 
-        /** @var array<int, array<int, array{from: ?Carbon, until: ?Carbon}>> $targetIntervalsByTeacher */
-        $targetIntervalsByTeacher = [];
+        // Map each target slot_id => [teacher_user_id => list of effective UTC intervals].
+        $targetSlotTeachers = [];
+        $allTargetTeacherIds = [];
 
-        foreach ($cohortAssignments as $assignment) {
-            $assignmentInterval = $this->assignmentUtcInterval($assignment, $timezone);
-            $effectiveInterval = $this->intersectIntervals($targetInterval, $assignmentInterval);
-            if ($effectiveInterval !== null) {
-                $targetIntervalsByTeacher[(int) $assignment->teacher_user_id][] = $effectiveInterval;
+        foreach ($slots as $slot) {
+            $resolved = $this->resolveSlotTeacherIntervals($slot, $targetAssignments, $targetInterval, $timezone);
+            if ($resolved !== []) {
+                $targetSlotTeachers[(int) $slot->id] = $resolved;
+                foreach (array_keys($resolved) as $tid) {
+                    $allTargetTeacherIds[$tid] = true;
+                }
             }
         }
 
-        if ($targetIntervalsByTeacher === []) {
+        if ($allTargetTeacherIds === []) {
             return;
         }
 
-        $otherAssignments = TeachingAssignment::query()
+        $otherCohorts = Cohort::query()
             ->where('center_id', $center->id)
-            ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+            ->where('id', '!=', $cohort->id)
+            ->whereNotIn('status', [Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED])
+            ->whereHas('teachingAssignments', function ($query) use ($center, $allTargetTeacherIds): void {
+                $query->where('center_id', $center->id)
+                    ->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE])
+                    ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
+                    ->whereIn('teacher_user_id', array_keys($allTargetTeacherIds));
+            })
+            ->get(['id', 'center_id', 'name', 'status', 'starts_at', 'ends_at']);
+
+        if ($otherCohorts->isEmpty()) {
+            return;
+        }
+
+        $otherCohortIds = $otherCohorts->pluck('id')->all();
+        $otherAssignmentsByCohort = TeachingAssignment::query()
+            ->where('center_id', $center->id)
+            ->whereIn('cohort_id', $otherCohortIds)
+            ->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE])
             ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
-            ->where('cohort_id', '!=', $cohort->id)
-            ->whereIn('teacher_user_id', array_keys($targetIntervalsByTeacher))
-            ->with([
-                'teacher:id,name',
-                'cohort:id,center_id,name,status,starts_at,ends_at',
-            ])
-            ->get();
+            ->with('teacher:id,name')
+            ->get()
+            ->groupBy('cohort_id');
 
-        /** @var array<int, array<int, array{version: CohortScheduleVersion, interval: array{from: ?Carbon, until: ?Carbon}}>> $otherCohortVersionCache */
-        $otherCohortVersionCache = [];
-
-        foreach ($otherAssignments as $otherAssignment) {
-            $otherCohort = $otherAssignment->cohort;
-            if (! $otherCohort instanceof Cohort || (int) $otherCohort->center_id !== (int) $center->id) {
+        foreach ($otherCohorts as $otherCohort) {
+            $otherCohortAssignments = $otherAssignmentsByCohort->get($otherCohort->id, collect());
+            if ($otherCohortAssignments->isEmpty()) {
                 continue;
             }
 
-            if (in_array($otherCohort->status, [Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED], true)) {
-                continue;
-            }
-
-            $otherCohortBounds = $this->cohortUtcInterval($otherCohort);
-            if ($otherCohortBounds === null) {
-                continue;
-            }
-
-            $otherAssignmentInterval = $this->intersectIntervals(
-                $otherCohortBounds,
-                $this->assignmentUtcInterval($otherAssignment, $timezone)
-            );
-            if ($otherAssignmentInterval === null) {
-                continue;
-            }
-
-            $teacherId = (int) $otherAssignment->teacher_user_id;
-            $candidateTargetIntervals = [];
-            foreach ($targetIntervalsByTeacher[$teacherId] as $targetTeacherInterval) {
-                $overlapWithAssignments = $this->intersectIntervals($targetTeacherInterval, $otherAssignmentInterval);
-                if ($overlapWithAssignments !== null) {
-                    $candidateTargetIntervals[] = $overlapWithAssignments;
-                }
-            }
-
-            if ($candidateTargetIntervals === []) {
-                continue;
-            }
-
-            if (! array_key_exists($otherCohort->id, $otherCohortVersionCache)) {
-                $otherCohortVersionCache[$otherCohort->id] = $this->publishedVersionIntervals($center, $otherCohort);
-            }
-
-            foreach ($otherCohortVersionCache[$otherCohort->id] as $entry) {
+            $versionEntries = $this->publishedVersionIntervals($center, $otherCohort);
+            foreach ($versionEntries as $entry) {
+                /** @var CohortScheduleVersion $otherVersion */
                 $otherVersion = $entry['version'];
                 $otherVersionInterval = $entry['interval'];
 
-                $intersects = false;
-                foreach ($candidateTargetIntervals as $candidateInterval) {
-                    if ($this->intersectIntervals($candidateInterval, $otherVersionInterval) !== null) {
-                        $intersects = true;
-                        break;
-                    }
-                }
-
-                if (! $intersects) {
+                if ($this->intersectIntervals($targetInterval, $otherVersionInterval) === null) {
                     continue;
                 }
 
+                $otherTimezone = $this->resolveVersionTimezone($otherVersion, $center);
                 $otherVersion->loadMissing('schedules');
+
                 foreach ($otherVersion->schedules as $otherSlot) {
+                    $otherSlotTeachers = $this->resolveSlotTeacherIntervals(
+                        $otherSlot,
+                        $otherCohortAssignments,
+                        $otherVersionInterval,
+                        $otherTimezone
+                    );
+
+                    if ($otherSlotTeachers === []) {
+                        continue;
+                    }
+
                     foreach ($slots as $slot) {
+                        $slotTeachers = $targetSlotTeachers[(int) $slot->id] ?? [];
+                        if ($slotTeachers === []) {
+                            continue;
+                        }
+
                         if ((int) $slot->day_of_week !== (int) $otherSlot->day_of_week) {
                             continue;
                         }
 
-                        if ($slot->start_time < $otherSlot->end_time && $otherSlot->start_time < $slot->end_time) {
-                            $teacherName = $otherAssignment->teacher?->name ?? "Teacher #{$otherAssignment->teacher_user_id}";
-                            throw new ScheduleVersionConflictException(
-                                'teacher_schedule_conflict',
-                                "Teacher {$teacherName} has a schedule conflict with cohort '{$otherCohort->name}' on day {$slot->day_of_week}.",
-                                409,
-                                [
-                                    'teacher_user_id' => $otherAssignment->teacher_user_id,
-                                    'conflicting_cohort_id' => $otherCohort->id,
-                                    'day_of_week' => (int) $slot->day_of_week,
-                                ]
-                            );
+                        if (! ($slot->start_time < $otherSlot->end_time && $otherSlot->start_time < $slot->end_time)) {
+                            continue;
+                        }
+
+                        $sharedTeacherIds = array_intersect(array_keys($slotTeachers), array_keys($otherSlotTeachers));
+                        foreach ($sharedTeacherIds as $teacherId) {
+                            if ($this->intervalsListIntersect($slotTeachers[$teacherId], $otherSlotTeachers[$teacherId])) {
+                                $teacherName = $otherCohortAssignments
+                                    ->firstWhere('teacher_user_id', $teacherId)
+                                    ?->teacher?->name ?? "Teacher #{$teacherId}";
+
+                                throw new ScheduleVersionConflictException(
+                                    'teacher_schedule_conflict',
+                                    "Teacher {$teacherName} has a schedule conflict with cohort '{$otherCohort->name}' on day {$slot->day_of_week}.",
+                                    409,
+                                    [
+                                        'teacher_user_id' => $teacherId,
+                                        'conflicting_cohort_id' => $otherCohort->id,
+                                        'day_of_week' => (int) $slot->day_of_week,
+                                    ]
+                                );
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    /**
+     * Resolve effective [from, until) UTC intervals per teacher for a single recurring slot.
+     * Schedule-level overrides on the slot replace the entire inherited Cohort-level team.
+     *
+     * @param  Collection<int, TeachingAssignment>  $assignments
+     * @param  array{from: ?Carbon, until: ?Carbon}  $versionInterval
+     * @return array<int, array<int, array{from: ?Carbon, until: ?Carbon}>>
+     */
+    private function resolveSlotTeacherIntervals(
+        CohortSchedule $slot,
+        Collection $assignments,
+        array $versionInterval,
+        string $timezone,
+    ): array {
+        $slotOverrides = [];
+        $cohortInherited = [];
+
+        foreach ($assignments as $assignment) {
+            $assignmentInterval = $this->intersectIntervals(
+                $versionInterval,
+                $this->assignmentUtcInterval($assignment, $timezone)
+            );
+
+            if ($assignmentInterval === null) {
+                continue;
+            }
+
+            if (
+                $assignment->assignment_scope === TeachingAssignment::SCOPE_SCHEDULE
+                && (int) $assignment->cohort_schedule_id === (int) $slot->id
+            ) {
+                $slotOverrides[(int) $assignment->teacher_user_id][] = $assignmentInterval;
+            } elseif ($assignment->assignment_scope === TeachingAssignment::SCOPE_COHORT) {
+                $cohortInherited[(int) $assignment->teacher_user_id][] = $assignmentInterval;
+            }
+        }
+
+        return $slotOverrides !== [] ? $slotOverrides : $cohortInherited;
+    }
+
+    /**
+     * @param  array<int, array{from: ?Carbon, until: ?Carbon}>  $listA
+     * @param  array<int, array{from: ?Carbon, until: ?Carbon}>  $listB
+     */
+    private function intervalsListIntersect(array $listA, array $listB): bool
+    {
+        foreach ($listA as $a) {
+            foreach ($listB as $b) {
+                if ($this->intersectIntervals($a, $b) !== null) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function resolveVersionTimezone(CohortScheduleVersion $version, Center $center): string
+    {
+        $timezone = $version->timezone_snapshot ?: $center->timezone;
+        if (! is_string($timezone) || trim($timezone) === '') {
+            return 'UTC';
+        }
+
+        $timezone = trim($timezone);
+
+        return in_array($timezone, DateTimeZone::listIdentifiers(), true) ? $timezone : 'UTC';
     }
 
     /**
