@@ -320,17 +320,28 @@ class TeachingAssignmentService
                 ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
                 ->where('role', TeachingAssignment::ROLE_LEAD)
                 ->whereIn('status', [TeachingAssignment::STATUS_SCHEDULED, TeachingAssignment::STATUS_ACTIVE])
-                ->lockForUpdate()
                 ->get();
 
             $affectedTeacherIds = $leadAssignments->pluck('teacher_user_id')->map(static fn ($id): int => (int) $id)->all();
             if ($teacher !== null) {
                 $affectedTeacherIds[] = (int) $teacher->id;
             }
-            $this->membershipLocks->lockMemberships($center, $affectedTeacherIds);
+            $this->membershipLocks->lockTeacherRows($center, $affectedTeacherIds);
             if ($teacher !== null) {
                 $this->membershipLocks->assertActiveTeachers($center, [(int) $teacher->id]);
             }
+
+            $leadAssignments = TeachingAssignment::query()
+                ->forCenter($center->id)
+                ->where('course_id', $course->id)
+                ->where('cohort_id', $cohort->id)
+                ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+                ->where('role', TeachingAssignment::ROLE_LEAD)
+                ->whereIn('status', [TeachingAssignment::STATUS_SCHEDULED, TeachingAssignment::STATUS_ACTIVE])
+                ->orderBy('teacher_user_id')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
 
             $hasFutureLead = $leadAssignments->contains(
                 fn (TeachingAssignment $assignment): bool => $assignment->effective_from?->toDateString() > $centerDate
@@ -392,7 +403,7 @@ class TeachingAssignmentService
             $this->syncLegacyCompatibility($center, $course, $cohort);
 
             return $created?->fresh(['teacher:id,name,email', 'course:id,title,slug', 'cohort:id,name,status']);
-        });
+        }, 3);
     }
 
     /**
@@ -443,23 +454,24 @@ class TeachingAssignmentService
         }
 
         return DB::transaction(function () use ($center, $assignment, $actor, $targetStatus, $endReason): TeachingAssignment {
-            $snapshot = TeachingAssignment::query()
+            Course::query()->forCenter($center->id)->whereKey($assignment->course_id)->lockForUpdate()->firstOrFail();
+            if ($assignment->cohort_id !== null) {
+                Cohort::query()->forCenter($center->id)->whereKey($assignment->cohort_id)->lockForUpdate()->firstOrFail();
+            }
+
+            // First consistent read occurs after Course/Cohort locks, so it sees the latest assignment row.
+            $current = TeachingAssignment::query()
                 ->forCenter($center->id)
                 ->whereKey($assignment->id)
                 ->firstOrFail();
 
-            Course::query()->forCenter($center->id)->whereKey($snapshot->course_id)->lockForUpdate()->firstOrFail();
-            if ($snapshot->cohort_id !== null) {
-                Cohort::query()->forCenter($center->id)->whereKey($snapshot->cohort_id)->lockForUpdate()->firstOrFail();
-            }
+            $this->membershipLocks->lockTeacherRows($center, [(int) $current->teacher_user_id]);
 
             $locked = TeachingAssignment::query()
                 ->forCenter($center->id)
                 ->whereKey($assignment->id)
                 ->lockForUpdate()
                 ->firstOrFail();
-
-            $this->membershipLocks->lockMemberships($center, [(int) $locked->teacher_user_id]);
 
             if ($locked->status === $targetStatus) {
                 return $locked;
@@ -494,7 +506,7 @@ class TeachingAssignmentService
             }
 
             return $locked->fresh();
-        });
+        }, 3);
     }
 
     /**

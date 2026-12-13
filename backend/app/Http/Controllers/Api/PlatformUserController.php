@@ -8,12 +8,16 @@ use App\Models\CenterUser;
 use App\Models\PlatformAdmin;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Learning\TeacherMembershipLockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class PlatformUserController extends Controller
 {
+    public function __construct(private TeacherMembershipLockService $membershipLocks) {}
+
     /**
      * List all platform users with center memberships and platform admin state.
      */
@@ -112,26 +116,31 @@ class PlatformUserController extends Controller
         ]);
 
         $currentUser = $request->user();
-
-        // Cannot disable your own account
         if ($currentUser && $currentUser->id === $user->id && $validated['status'] !== User::STATUS_ACTIVE) {
             throw ValidationException::withMessages([
                 'status' => ['Cannot deactivate your own account.'],
             ]);
         }
 
-        $user->status = $validated['status'];
+        $lockedUser = DB::transaction(function () use ($user, $validated): User {
+            $lockedUser = $this->membershipLocks->lockUsers([(int) $user->id])->get($user->id);
+            if ($lockedUser === null) {
+                abort(404);
+            }
 
-        // If disabling or suspending, increment token_version to invalidate all existing sessions immediately
-        if ($user->status !== User::STATUS_ACTIVE) {
-            $user->token_version = (int) ($user->token_version ?? 1) + 1;
-        }
+            $this->membershipLocks->lockMembershipsForUser((int) $lockedUser->id);
+            $lockedUser->status = $validated['status'];
+            if ($lockedUser->status !== User::STATUS_ACTIVE) {
+                $lockedUser->token_version = (int) ($lockedUser->token_version ?? 1) + 1;
+            }
+            $lockedUser->save();
 
-        $user->save();
+            return $lockedUser;
+        }, 3);
 
         return response()->json([
             'message' => 'User status updated successfully.',
-            'status' => $user->status,
+            'status' => $lockedUser->status,
         ]);
     }
 
@@ -147,19 +156,29 @@ class PlatformUserController extends Controller
         ]);
 
         $center = Center::findOrFail($validated['center_id']);
+        $roleIds = Role::query()->whereIn('key', $validated['roles'])->pluck('id')->all();
 
-        $centerUser = CenterUser::firstOrCreate(
-            [
-                'center_id' => $center->id,
-                'user_id' => $user->id,
-            ],
-            [
-                'status' => 'active',
-            ]
-        );
+        DB::transaction(function () use ($center, $user, $roleIds): void {
+            $lockedUser = $this->membershipLocks->lockUsers([(int) $user->id])->get($user->id);
+            if ($lockedUser === null) {
+                abort(404);
+            }
 
-        $roleIds = Role::whereIn('key', $validated['roles'])->pluck('id')->all();
-        $centerUser->roles()->sync($roleIds);
+            $centerUser = $this->membershipLocks
+                ->lockMemberships($center, [(int) $lockedUser->id])
+                ->get($lockedUser->id);
+
+            if ($centerUser === null) {
+                $centerUser = CenterUser::create([
+                    'center_id' => $center->id,
+                    'user_id' => $lockedUser->id,
+                    'status' => 'active',
+                ]);
+            }
+
+            // Platform assignment intentionally replaces the membership role set.
+            $centerUser->roles()->sync($roleIds);
+        }, 3);
 
         return response()->json([
             'message' => "User successfully assigned to center '{$center->name}'.",

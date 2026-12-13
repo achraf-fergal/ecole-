@@ -215,6 +215,30 @@ class UserRoleManagementTest extends TestCase
         $response->assertJsonValidationErrors(['roles']);
     }
 
+    public function test_center_admin_cannot_suspend_or_remove_the_last_active_center_admin(): void
+    {
+        [$center, $admin] = $this->createCenterWithAdmin('center-last-admin-status');
+        $token = auth('api')->login($admin);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->putJson("/api/centers/{$center->slug}/admin/users/{$admin->id}/status", [
+                'status' => 'suspended',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['status']);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->deleteJson("/api/centers/{$center->slug}/admin/users/{$admin->id}")
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['roles']);
+
+        $this->assertDatabaseHas('center_user', [
+            'center_id' => $center->id,
+            'user_id' => $admin->id,
+            'status' => 'active',
+        ]);
+    }
+
     public function test_malformed_digit_prefixed_slug_does_not_resolve_center_by_id(): void
     {
         [$center, $admin] = $this->createCenterWithAdmin('center-strict-slug');

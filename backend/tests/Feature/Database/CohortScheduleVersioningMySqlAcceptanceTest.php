@@ -2,7 +2,19 @@
 
 namespace Tests\Feature\Database;
 
+use App\Models\Center;
+use App\Models\CenterUser;
+use App\Models\Cohort;
+use App\Models\CohortSchedule;
+use App\Models\CohortScheduleVersion;
+use App\Models\Course;
+use App\Models\Language;
+use App\Models\Level;
+use App\Models\Role;
+use App\Models\TeachingAssignment;
+use App\Models\User;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
@@ -372,5 +384,344 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
             'status' => 'discarded',
             'discarded_by_user_id' => $auditActorId,
         ]);
+    }
+
+    /**
+     * @return array{center: Center, teacher: User, admin: User, effective_date: string, cohorts: array<int, array{cohort: Cohort, version: CohortScheduleVersion}>}
+     */
+    private function createConcurrentPublicationFixture(int $cohortCount): array
+    {
+        Artisan::call('migrate:fresh', ['--database' => 'mysql_acceptance', '--force' => true]);
+        $version = (string) DB::selectOne('SELECT VERSION() AS version')->version;
+        $this->assertStringStartsWith('8.', $version, 'Concurrency acceptance requires MySQL 8.');
+
+        $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
+        $teacher = User::factory()->create(['email_verified_at' => now()]);
+        $admin = User::factory()->create(['email_verified_at' => now()]);
+        $teacherMembership = CenterUser::create([
+            'center_id' => $center->id,
+            'user_id' => $teacher->id,
+            'status' => 'active',
+        ]);
+        $teacherRole = Role::firstOrCreate(['key' => 'teacher'], ['name' => 'Teacher']);
+        $studentRole = Role::firstOrCreate(['key' => 'student'], ['name' => 'Student']);
+        $teacherMembership->roles()->syncWithoutDetaching([$teacherRole->id, $studentRole->id]);
+        $adminMembership = CenterUser::create([
+            'center_id' => $center->id,
+            'user_id' => $admin->id,
+            'status' => 'active',
+        ]);
+        $adminRole = Role::firstOrCreate(['key' => 'center_admin'], ['name' => 'Center Admin']);
+        $adminMembership->roles()->syncWithoutDetaching([$adminRole->id]);
+
+        $effectiveDate = now('Africa/Casablanca')->addDays(7)->toDateString();
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+        $effectiveLocalStart = Carbon::parse($effectiveDate, 'Africa/Casablanca')->startOfDay();
+        $endUtc = $effectiveLocalStart->copy()->addMonths(2)->utc();
+        $dayOfWeek = $effectiveLocalStart->dayOfWeekIso;
+        $cohorts = [];
+
+        for ($index = 0; $index < $cohortCount; $index++) {
+            $course = Course::factory()
+                ->forCenter($center)
+                ->withLanguage($language)
+                ->withLevel($level)
+                ->create();
+            $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => $effectiveLocalStart->copy()->utc(),
+                'ends_at' => $endUtc,
+                'name' => 'Concurrent cohort '.$index,
+            ]);
+            $scheduleVersion = CohortScheduleVersion::create([
+                'center_id' => $center->id,
+                'cohort_id' => $cohort->id,
+                'version_number' => 1,
+                'status' => CohortScheduleVersion::STATUS_DRAFT,
+                'timezone_snapshot' => $center->timezone,
+            ]);
+            CohortSchedule::create([
+                'center_id' => $center->id,
+                'cohort_id' => $cohort->id,
+                'schedule_version_id' => $scheduleVersion->id,
+                'slot_key' => (string) Str::uuid(),
+                'day_of_week' => $dayOfWeek,
+                'start_time' => '10:00:00',
+                'end_time' => '11:00:00',
+            ]);
+            TeachingAssignment::create([
+                'center_id' => $center->id,
+                'teacher_user_id' => $teacher->id,
+                'course_id' => $course->id,
+                'cohort_id' => $cohort->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+                'role' => TeachingAssignment::ROLE_LEAD,
+                'status' => TeachingAssignment::STATUS_SCHEDULED,
+                'effective_from' => $effectiveDate,
+                'assigned_by_user_id' => $admin->id,
+            ]);
+            $cohorts[] = ['cohort' => $cohort, 'version' => $scheduleVersion];
+        }
+
+        return [
+            'center' => $center,
+            'teacher' => $teacher,
+            'admin' => $admin,
+            'effective_date' => $effectiveDate,
+            'cohorts' => $cohorts,
+        ];
+    }
+
+    /**
+     * @param  array<int, array{action: string, center_id: int, cohort_id: ?int, version_id: ?int, target_user_id: int, actor_id: int, effective_date: ?string}>  $workers
+     * @return array<int, array<string, mixed>>
+     */
+    private function runConcurrentWorkers(array $workers): array
+    {
+        $workerPath = dirname(__DIR__, 2).'/fixtures/concurrent_membership_schedule_worker.php';
+        $releaseFile = sys_get_temp_dir().DIRECTORY_SEPARATOR.'pr4c-release-'.Str::uuid();
+        $processes = [];
+
+        try {
+            foreach ($workers as $index => $worker) {
+                $readyFile = sys_get_temp_dir().DIRECTORY_SEPARATOR.'pr4c-ready-'.Str::uuid();
+                $command = [
+                    PHP_BINARY,
+                    $workerPath,
+                    $worker['action'],
+                    (string) $worker['center_id'],
+                    (string) ($worker['cohort_id'] ?? ''),
+                    (string) ($worker['version_id'] ?? ''),
+                    (string) $worker['target_user_id'],
+                    (string) $worker['actor_id'],
+                    (string) ($worker['effective_date'] ?? ''),
+                    $readyFile,
+                    $releaseFile,
+                ];
+                $pipes = [];
+                $process = proc_open($command, [
+                    0 => ['pipe', 'r'],
+                    1 => ['pipe', 'w'],
+                    2 => ['pipe', 'w'],
+                ], $pipes, base_path());
+
+                if (! is_resource($process)) {
+                    throw new RuntimeException('Unable to start a MySQL concurrency worker.');
+                }
+
+                fclose($pipes[0]);
+                stream_set_blocking($pipes[1], true);
+                stream_set_blocking($pipes[2], true);
+                $processes[] = [
+                    'process' => $process,
+                    'pipes' => $pipes,
+                    'ready_file' => $readyFile,
+                    'index' => $index,
+                ];
+            }
+
+            $deadline = microtime(true) + 20;
+            while (microtime(true) < $deadline) {
+                $allReady = true;
+                foreach ($processes as $process) {
+                    $allReady = $allReady && file_exists($process['ready_file']);
+                }
+                if ($allReady) {
+                    break;
+                }
+                usleep(10000);
+            }
+
+            foreach ($processes as $process) {
+                $this->assertFileExists($process['ready_file'], 'Concurrency worker did not reach the start barrier.');
+            }
+
+            touch($releaseFile);
+            $results = [];
+            foreach ($processes as $process) {
+                $stdout = stream_get_contents($process['pipes'][1]);
+                $stderr = stream_get_contents($process['pipes'][2]);
+                fclose($process['pipes'][1]);
+                fclose($process['pipes'][2]);
+                $exitCode = proc_close($process['process']);
+                $this->assertSame(0, $exitCode, 'Worker failed: '.$stderr.' '.$stdout);
+                $decoded = json_decode((string) $stdout, true);
+                $this->assertIsArray($decoded, 'Worker returned invalid JSON: '.$stdout.' '.$stderr);
+                $results[$process['index']] = $decoded;
+            }
+
+            ksort($results);
+
+            return array_values($results);
+        } finally {
+            touch($releaseFile);
+            foreach ($processes as $process) {
+                if (is_resource($process['process'])) {
+                    @proc_terminate($process['process']);
+                    @proc_close($process['process']);
+                }
+                @unlink($process['ready_file']);
+            }
+            @unlink($releaseFile);
+        }
+    }
+
+    public function test_mysql_concurrent_publication_rejects_one_conflicting_teacher_schedule(): void
+    {
+        $fixture = $this->createConcurrentPublicationFixture(2);
+        $workers = [];
+        foreach ($fixture['cohorts'] as $cohortFixture) {
+            $workers[] = [
+                'action' => 'publish',
+                'center_id' => $fixture['center']->id,
+                'cohort_id' => $cohortFixture['cohort']->id,
+                'version_id' => $cohortFixture['version']->id,
+                'target_user_id' => $fixture['teacher']->id,
+                'actor_id' => $fixture['admin']->id,
+                'effective_date' => $fixture['effective_date'],
+            ];
+        }
+
+        $results = $this->runConcurrentWorkers($workers);
+        $this->assertCount(1, array_filter($results, fn ($result) => $result['status'] === 'success'));
+        $this->assertCount(1, array_filter(
+            $results,
+            fn ($result) => $result['status'] === 'conflict'
+                && $result['http_status'] === 409
+                && $result['error_code'] === 'teacher_schedule_conflict'
+        ));
+    }
+
+    public function test_mysql_concurrent_teacher_suspension_and_publication_are_serialized(): void
+    {
+        $fixture = $this->createConcurrentPublicationFixture(1);
+        $target = $fixture['cohorts'][0];
+        $results = $this->runConcurrentWorkers([
+            [
+                'action' => 'publish',
+                'center_id' => $fixture['center']->id,
+                'cohort_id' => $target['cohort']->id,
+                'version_id' => $target['version']->id,
+                'target_user_id' => $fixture['teacher']->id,
+                'actor_id' => $fixture['admin']->id,
+                'effective_date' => $fixture['effective_date'],
+            ],
+            [
+                'action' => 'suspend_teacher',
+                'center_id' => $fixture['center']->id,
+                'cohort_id' => null,
+                'version_id' => null,
+                'target_user_id' => $fixture['teacher']->id,
+                'actor_id' => $fixture['admin']->id,
+                'effective_date' => null,
+            ],
+        ]);
+
+        $this->assertSame('response', $results[1]['status']);
+        $this->assertSame(200, $results[1]['http_status']);
+        $this->assertSame('disabled', $fixture['teacher']->fresh()->status);
+        $this->assertContains($results[0]['status'], ['success', 'validation']);
+        if ($results[0]['status'] === 'validation') {
+            $this->assertSame(422, $results[0]['http_status']);
+            $this->assertDatabaseHas('cohort_schedule_versions', [
+                'id' => $target['version']->id,
+                'status' => CohortScheduleVersion::STATUS_DRAFT,
+            ]);
+        } else {
+            $this->assertDatabaseHas('cohort_schedule_versions', [
+                'id' => $target['version']->id,
+                'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+            ]);
+        }
+    }
+
+    public function test_mysql_concurrent_removal_of_two_different_center_admins_keeps_one_active(): void
+    {
+        Artisan::call('migrate:fresh', ['--database' => 'mysql_acceptance', '--force' => true]);
+        $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
+        $role = Role::firstOrCreate(['key' => 'center_admin'], ['name' => 'Center Admin']);
+        $admins = [];
+        foreach (range(1, 2) as $index) {
+            $user = User::factory()->create(['email_verified_at' => now()]);
+            $membership = CenterUser::create([
+                'center_id' => $center->id,
+                'user_id' => $user->id,
+                'status' => 'active',
+            ]);
+            $membership->roles()->syncWithoutDetaching([$role->id]);
+            $admins[] = ['user' => $user, 'membership' => $membership];
+        }
+
+        $results = $this->runConcurrentWorkers([
+            [
+                'action' => 'remove_admin',
+                'center_id' => $center->id,
+                'cohort_id' => null,
+                'version_id' => null,
+                'target_user_id' => $admins[0]['user']->id,
+                'actor_id' => $admins[0]['user']->id,
+                'effective_date' => null,
+            ],
+            [
+                'action' => 'remove_admin',
+                'center_id' => $center->id,
+                'cohort_id' => null,
+                'version_id' => null,
+                'target_user_id' => $admins[1]['user']->id,
+                'actor_id' => $admins[1]['user']->id,
+                'effective_date' => null,
+            ],
+        ]);
+
+        $this->assertCount(1, array_filter($results, fn ($result) => $result['status'] === 'response' && $result['http_status'] === 200));
+        $this->assertCount(1, array_filter($results, fn ($result) => $result['status'] === 'validation' && $result['http_status'] === 422));
+        $this->assertSame(1, CenterUser::query()
+            ->where('center_id', $center->id)
+            ->where('status', 'active')
+            ->whereHas('roles', fn ($query) => $query->where('key', 'center_admin'))
+            ->count());
+    }
+
+    public function test_mysql_concurrent_teacher_role_change_and_publication_are_serialized(): void
+    {
+        $fixture = $this->createConcurrentPublicationFixture(1);
+        $target = $fixture['cohorts'][0];
+        $results = $this->runConcurrentWorkers([
+            [
+                'action' => 'publish',
+                'center_id' => $fixture['center']->id,
+                'cohort_id' => $target['cohort']->id,
+                'version_id' => $target['version']->id,
+                'target_user_id' => $fixture['teacher']->id,
+                'actor_id' => $fixture['admin']->id,
+                'effective_date' => $fixture['effective_date'],
+            ],
+            [
+                'action' => 'remove_teacher_role',
+                'center_id' => $fixture['center']->id,
+                'cohort_id' => null,
+                'version_id' => null,
+                'target_user_id' => $fixture['teacher']->id,
+                'actor_id' => $fixture['admin']->id,
+                'effective_date' => null,
+            ],
+        ]);
+
+        $this->assertSame('response', $results[1]['status']);
+        $this->assertSame(200, $results[1]['http_status']);
+        $this->assertContains($results[0]['status'], ['success', 'validation']);
+        if ($results[0]['status'] === 'validation') {
+            $this->assertSame(422, $results[0]['http_status']);
+            $this->assertDatabaseHas('cohort_schedule_versions', [
+                'id' => $target['version']->id,
+                'status' => CohortScheduleVersion::STATUS_DRAFT,
+            ]);
+        } else {
+            $this->assertDatabaseHas('cohort_schedule_versions', [
+                'id' => $target['version']->id,
+                'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+            ]);
+        }
     }
 }

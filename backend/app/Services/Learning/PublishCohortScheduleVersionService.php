@@ -7,6 +7,7 @@ use App\Models\Center;
 use App\Models\Cohort;
 use App\Models\CohortSchedule;
 use App\Models\CohortScheduleVersion;
+use App\Models\Course;
 use App\Models\TeachingAssignment;
 use App\Models\User;
 use DateTimeZone;
@@ -44,7 +45,27 @@ class PublishCohortScheduleVersionService
             ]);
         }
 
-        return DB::transaction(function () use ($center, $cohort, $version, $actor, $payload): CohortScheduleVersion {
+        $candidateTeacherIds = TeachingAssignment::query()
+            ->where('center_id', $center->id)
+            ->where('cohort_id', $cohort->id)
+            ->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE])
+            ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
+            ->orderBy('teacher_user_id')
+            ->pluck('teacher_user_id')
+            ->map(static fn ($teacherId): int => (int) $teacherId)
+            ->unique()
+            ->values()
+            ->all();
+
+        // Lock order: Course, Cohort, target Version, User IDs, CenterUser rows,
+        // TeachingAssignment rows, then competing published Version rows.
+        return DB::transaction(function () use ($center, $cohort, $version, $actor, $payload, $candidateTeacherIds): CohortScheduleVersion {
+            Course::query()
+                ->forCenter($center->id)
+                ->whereKey($cohort->course_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
             /** @var Cohort $lockedCohort */
             $lockedCohort = Cohort::query()
                 ->forCenter($center->id)
@@ -193,6 +214,7 @@ class PublishCohortScheduleVersionService
                 $lockedVersion,
                 $slots,
                 $timezone,
+                $candidateTeacherIds,
                 $effectiveFromAtUtc
             );
 
@@ -228,6 +250,7 @@ class PublishCohortScheduleVersionService
             ->orderByDesc('effective_from_at_utc')
             ->orderByDesc('version_number')
             ->orderByDesc('id')
+            ->lockForUpdate()
             ->first();
     }
 
@@ -244,6 +267,7 @@ class PublishCohortScheduleVersionService
         CohortScheduleVersion $targetVersion,
         Collection $slots,
         string $timezone,
+        array $candidateTeacherIds,
         Carbon $effectiveFromAtUtc,
     ): void {
         if ($slots->isEmpty()) {
@@ -255,38 +279,10 @@ class PublishCohortScheduleVersionService
             return;
         }
 
-        $targetAssignments = TeachingAssignment::query()
-            ->where('center_id', $center->id)
-            ->where('cohort_id', $cohort->id)
-            ->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE])
-            ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
-            ->orderBy('teacher_user_id')
-            ->orderBy('id')
-            ->lockForUpdate()
-            ->get();
+        // Course and Cohort locks prevent assignment writers from changing the target set.
+        // Candidate IDs were read before the transaction so User and CenterUser locks come first.
+        $this->membershipLocks->lockTeacherRows($center, $candidateTeacherIds);
 
-        // Map each target slot_id => [teacher_user_id => list of effective UTC intervals].
-        $targetSlotTeachers = [];
-        $allTargetTeacherIds = [];
-
-        foreach ($slots as $slot) {
-            $resolved = $this->resolveSlotTeacherIntervals($slot, $targetAssignments, $targetInterval, $timezone);
-            if ($resolved !== []) {
-                $targetSlotTeachers[(int) $slot->id] = $resolved;
-                foreach (array_keys($resolved) as $tid) {
-                    $allTargetTeacherIds[$tid] = true;
-                }
-            }
-        }
-
-        if ($allTargetTeacherIds === []) {
-            return;
-        }
-
-        $this->membershipLocks->lockMemberships($center, array_keys($allTargetTeacherIds));
-        $this->membershipLocks->assertActiveTeachers($center, array_keys($allTargetTeacherIds));
-
-        // Current locking read after acquiring membership locks; assignment writers use these same locks.
         $targetAssignments = TeachingAssignment::query()
             ->where('center_id', $center->id)
             ->where('cohort_id', $cohort->id)
@@ -303,8 +299,29 @@ class PublishCohortScheduleVersionService
             ->unique()
             ->values()
             ->all();
-        $this->membershipLocks->lockMemberships($center, $allTargetTeacherIds);
+
+        if (array_diff($allTargetTeacherIds, $candidateTeacherIds) !== []) {
+            throw new ScheduleVersionConflictException(
+                'teacher_assignments_changed',
+                'Teacher assignments changed while the schedule was being published. Retry publication.',
+                409
+            );
+        }
+
         $this->membershipLocks->assertActiveTeachers($center, $allTargetTeacherIds);
+
+        // Resolve every slot from the final, locked assignment set.
+        $targetSlotTeachers = [];
+        foreach ($slots as $slot) {
+            $resolved = $this->resolveSlotTeacherIntervals($slot, $targetAssignments, $targetInterval, $timezone);
+            if ($resolved !== []) {
+                $targetSlotTeachers[(int) $slot->id] = $resolved;
+            }
+        }
+
+        if ($allTargetTeacherIds === []) {
+            return;
+        }
 
         $competingAssignments = TeachingAssignment::query()
             ->where('center_id', $center->id)
@@ -323,7 +340,6 @@ class PublishCohortScheduleVersionService
             ->whereIn('id', $competingAssignments->pluck('cohort_id')->unique()->values())
             ->whereNotIn('status', [Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED])
             ->orderBy('id')
-            ->lockForUpdate()
             ->get(['id', 'center_id', 'name', 'status', 'starts_at', 'ends_at']);
 
         if ($otherCohorts->isEmpty()) {
@@ -765,6 +781,7 @@ class PublishCohortScheduleVersionService
             ->where('id', '!=', $targetVersion->id)
             ->where('effective_from_at_utc', '>', $effectiveFromAtUtc->format('Y-m-d H:i:s.u'))
             ->orderBy('effective_from_at_utc')
+            ->lockForUpdate()
             ->value('effective_from_at_utc');
 
         /** @var Carbon|null $versionUntil */
@@ -800,6 +817,7 @@ class PublishCohortScheduleVersionService
             ->orderBy('effective_from_at_utc')
             ->orderBy('version_number')
             ->orderBy('id')
+            ->lockForUpdate()
             ->with('schedules')
             ->get()
             ->values();

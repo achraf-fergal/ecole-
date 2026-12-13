@@ -260,12 +260,9 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
         }
 
         // 3. copied_from_assignment from another center must fail
-        $versionB = CohortScheduleVersion::create([
-            'center_id' => $centerB->id,
-            'cohort_id' => $cohortB1->id,
-            'version_number' => 1,
-            'status' => CohortScheduleVersion::STATUS_DRAFT,
-        ]);
+        // Reuse the existing Draft.
+        // One Cohort may only have one active Draft.
+        $versionB = $versionB1;
         $slotB = CohortSchedule::create([
             'center_id' => $centerB->id,
             'cohort_id' => $cohortB1->id,
@@ -304,6 +301,32 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
         }
 
         $this->assertNotNull($cohortB1->id);
+    }
+
+    public function test_database_rejects_a_second_active_draft_for_one_cohort(): void
+    {
+        $center = Center::factory()->create();
+        $course = Course::factory()->forCenter($center)->create();
+        $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create();
+
+        CohortScheduleVersion::create([
+            'center_id' => $center->id,
+            'cohort_id' => $cohort->id,
+            'version_number' => 1,
+            'status' => CohortScheduleVersion::STATUS_DRAFT,
+        ]);
+
+        try {
+            CohortScheduleVersion::create([
+                'center_id' => $center->id,
+                'cohort_id' => $cohort->id,
+                'version_number' => 2,
+                'status' => CohortScheduleVersion::STATUS_DRAFT,
+            ]);
+            $this->fail('Expected QueryException for a second active draft in one cohort.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
     }
 
     public function test_factory_never_attaches_to_published_and_creates_next_draft_version(): void
