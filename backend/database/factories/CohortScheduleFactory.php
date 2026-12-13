@@ -63,6 +63,7 @@ class CohortScheduleFactory extends Factory
                     'cohort_id' => $cohort->id,
                     'version_number' => $nextVersion,
                     'status' => CohortScheduleVersion::STATUS_DRAFT,
+                    'timezone_snapshot' => $cohort->center?->timezone ?: 'Africa/Casablanca',
                 ])->id;
             },
         ]);

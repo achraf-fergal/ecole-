@@ -3,7 +3,6 @@
 namespace App\Services\Learning;
 
 use App\Models\Center;
-use App\Models\CenterUser;
 use App\Models\Cohort;
 use App\Models\Course;
 use App\Models\TeachingAssignment;
@@ -15,6 +14,8 @@ use Illuminate\Validation\ValidationException;
 
 class TeachingAssignmentService
 {
+    public function __construct(private TeacherMembershipLockService $membershipLocks) {}
+
     /**
      * Assign a teacher at the course scope (course_instructor).
      *
@@ -174,7 +175,8 @@ class TeachingAssignmentService
                 Cohort::query()->forCenter($center->id)->whereKey($cohort->id)->lockForUpdate()->firstOrFail();
             }
 
-            $this->assertActiveTeacherInCenter($center, $teacher);
+            $this->membershipLocks->lockMemberships($center, [(int) $teacher->id]);
+            $this->membershipLocks->assertActiveTeachers($center, [(int) $teacher->id]);
 
             $scopeAssignments = TeachingAssignment::query()
                 ->forCenter($center->id)
@@ -311,10 +313,6 @@ class TeachingAssignmentService
             Course::query()->forCenter($center->id)->whereKey($course->id)->lockForUpdate()->firstOrFail();
             Cohort::query()->forCenter($center->id)->whereKey($cohort->id)->lockForUpdate()->firstOrFail();
 
-            if ($teacher !== null) {
-                $this->assertActiveTeacherInCenter($center, $teacher);
-            }
-
             $leadAssignments = TeachingAssignment::query()
                 ->forCenter($center->id)
                 ->where('course_id', $course->id)
@@ -324,6 +322,15 @@ class TeachingAssignmentService
                 ->whereIn('status', [TeachingAssignment::STATUS_SCHEDULED, TeachingAssignment::STATUS_ACTIVE])
                 ->lockForUpdate()
                 ->get();
+
+            $affectedTeacherIds = $leadAssignments->pluck('teacher_user_id')->map(static fn ($id): int => (int) $id)->all();
+            if ($teacher !== null) {
+                $affectedTeacherIds[] = (int) $teacher->id;
+            }
+            $this->membershipLocks->lockMemberships($center, $affectedTeacherIds);
+            if ($teacher !== null) {
+                $this->membershipLocks->assertActiveTeachers($center, [(int) $teacher->id]);
+            }
 
             $hasFutureLead = $leadAssignments->contains(
                 fn (TeachingAssignment $assignment): bool => $assignment->effective_from?->toDateString() > $centerDate
@@ -436,11 +443,23 @@ class TeachingAssignmentService
         }
 
         return DB::transaction(function () use ($center, $assignment, $actor, $targetStatus, $endReason): TeachingAssignment {
+            $snapshot = TeachingAssignment::query()
+                ->forCenter($center->id)
+                ->whereKey($assignment->id)
+                ->firstOrFail();
+
+            Course::query()->forCenter($center->id)->whereKey($snapshot->course_id)->lockForUpdate()->firstOrFail();
+            if ($snapshot->cohort_id !== null) {
+                Cohort::query()->forCenter($center->id)->whereKey($snapshot->cohort_id)->lockForUpdate()->firstOrFail();
+            }
+
             $locked = TeachingAssignment::query()
                 ->forCenter($center->id)
                 ->whereKey($assignment->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            $this->membershipLocks->lockMemberships($center, [(int) $locked->teacher_user_id]);
 
             if ($locked->status === $targetStatus) {
                 return $locked;
@@ -578,28 +597,6 @@ class TeachingAssignmentService
     private function centerDate(Center $center): string
     {
         return now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
-    }
-
-    private function assertActiveTeacherInCenter(Center $center, User $teacher): void
-    {
-        if (! $teacher->isActive()) {
-            throw ValidationException::withMessages([
-                'teacher_user_id' => ['Select an active user account with the teacher role in this center.'],
-            ]);
-        }
-
-        $hasActiveTeacherMembership = CenterUser::query()
-            ->where('center_id', $center->id)
-            ->where('user_id', $teacher->id)
-            ->where('status', 'active')
-            ->whereHas('roles', fn ($roles) => $roles->where('key', 'teacher'))
-            ->exists();
-
-        if (! $hasActiveTeacherMembership) {
-            throw ValidationException::withMessages([
-                'teacher_user_id' => ['Select an active center member with the teacher role.'],
-            ]);
-        }
     }
 
     /**

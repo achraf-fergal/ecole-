@@ -1229,9 +1229,7 @@ class CohortScheduleVersioningApiTest extends TestCase
             $token = auth('api')->login($admin);
             $auth = ['Authorization' => "Bearer {$token}"];
 
-            // Unbounded cohorts: UTC Monday 18:00-19:00 vs America/New_York Monday 14:00-15:00.
-            // In winter (EST UTC-5), 14:00-15:00 EST = 19:00-20:00 UTC (no conflict).
-            // After March 14, 2027 DST spring-forward (EDT UTC-4), 14:00-15:00 EDT = 18:00-19:00 UTC (CONFLICT!).
+            // Open-ended shared windows fail closed because future timezone rules cannot be proven conflict-free.
             $cUtc = Cohort::factory()->forCenter($center)->forCourse($course)->create([
                 'status' => Cohort::STATUS_OPEN,
                 'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
@@ -1296,7 +1294,7 @@ class CohortScheduleVersioningApiTest extends TestCase
             $this->withHeaders($auth)
                 ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cNy->id}/schedule-versions/{$vNy->id}/publish", [])
                 ->assertStatus(409)
-                ->assertJsonPath('error_code', 'teacher_schedule_conflict');
+                ->assertJsonPath('error_code', 'unbounded_teacher_conflict_window');
 
             // Exclusive assignment/version end on Monday 2026-12-21 does NOT conflict with Monday 2026-12-21 start.
             $center->update(['timezone' => 'UTC']);

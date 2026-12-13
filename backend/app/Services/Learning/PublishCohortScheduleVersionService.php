@@ -4,7 +4,6 @@ namespace App\Services\Learning;
 
 use App\Exceptions\ScheduleVersionConflictException;
 use App\Models\Center;
-use App\Models\CenterUser;
 use App\Models\Cohort;
 use App\Models\CohortSchedule;
 use App\Models\CohortScheduleVersion;
@@ -18,8 +17,12 @@ use Illuminate\Validation\ValidationException;
 
 class PublishCohortScheduleVersionService
 {
+    private const MAX_SLOT_DURATION_MINUTES = 1440;
+
     public function __construct(
         private CohortScheduleVersionService $versionService,
+        private LocalOccurrenceResolver $occurrenceResolver,
+        private TeacherMembershipLockService $membershipLocks,
     ) {}
 
     /**
@@ -89,7 +92,7 @@ class PublishCohortScheduleVersionService
             $todayLocal = $nowUtc->copy()->setTimezone($timezone)->toDateString();
 
             $rawEffectiveDate = $payload['effective_from_date']
-                ?? $lockedVersion->effective_from_date?->format('Y-m-d')
+                ?? $lockedVersion->getRawOriginal('effective_from_date')
                 ?? $todayLocal;
 
             if (! is_string($rawEffectiveDate)) {
@@ -167,6 +170,7 @@ class PublishCohortScheduleVersionService
                 );
             }
 
+            /** @var Collection<int, CohortSchedule> $slots */
             $slots = CohortSchedule::query()
                 ->where('center_id', $center->id)
                 ->where('cohort_id', $lockedCohort->id)
@@ -256,6 +260,9 @@ class PublishCohortScheduleVersionService
             ->where('cohort_id', $cohort->id)
             ->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE])
             ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
+            ->orderBy('teacher_user_id')
+            ->orderBy('id')
+            ->lockForUpdate()
             ->get();
 
         // Map each target slot_id => [teacher_user_id => list of effective UTC intervals].
@@ -276,18 +283,47 @@ class PublishCohortScheduleVersionService
             return;
         }
 
-        $this->assertActiveCenterTeacherMemberships($center, array_keys($allTargetTeacherIds));
+        $this->membershipLocks->lockMemberships($center, array_keys($allTargetTeacherIds));
+        $this->membershipLocks->assertActiveTeachers($center, array_keys($allTargetTeacherIds));
+
+        // Current locking read after acquiring membership locks; assignment writers use these same locks.
+        $targetAssignments = TeachingAssignment::query()
+            ->where('center_id', $center->id)
+            ->where('cohort_id', $cohort->id)
+            ->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE])
+            ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
+            ->orderBy('teacher_user_id')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        $allTargetTeacherIds = $targetAssignments
+            ->pluck('teacher_user_id')
+            ->map(static fn ($teacherId): int => (int) $teacherId)
+            ->unique()
+            ->values()
+            ->all();
+        $this->membershipLocks->lockMemberships($center, $allTargetTeacherIds);
+        $this->membershipLocks->assertActiveTeachers($center, $allTargetTeacherIds);
+
+        $competingAssignments = TeachingAssignment::query()
+            ->where('center_id', $center->id)
+            ->where('cohort_id', '!=', $cohort->id)
+            ->whereIn('teacher_user_id', $allTargetTeacherIds)
+            ->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE])
+            ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
+            ->orderBy('cohort_id')
+            ->orderBy('teacher_user_id')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
 
         $otherCohorts = Cohort::query()
             ->where('center_id', $center->id)
-            ->where('id', '!=', $cohort->id)
+            ->whereIn('id', $competingAssignments->pluck('cohort_id')->unique()->values())
             ->whereNotIn('status', [Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED])
-            ->whereHas('teachingAssignments', function ($query) use ($center, $allTargetTeacherIds): void {
-                $query->where('center_id', $center->id)
-                    ->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE])
-                    ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
-                    ->whereIn('teacher_user_id', array_keys($allTargetTeacherIds));
-            })
+            ->orderBy('id')
+            ->lockForUpdate()
             ->get(['id', 'center_id', 'name', 'status', 'starts_at', 'ends_at']);
 
         if ($otherCohorts->isEmpty()) {
@@ -300,8 +336,12 @@ class PublishCohortScheduleVersionService
             ->whereIn('cohort_id', $otherCohortIds)
             ->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE])
             ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
-            ->with('teacher:id,name')
+            ->orderBy('cohort_id')
+            ->orderBy('teacher_user_id')
+            ->orderBy('id')
+            ->lockForUpdate()
             ->get()
+            ->load('teacher:id,name')
             ->groupBy('cohort_id');
 
         foreach ($otherCohorts as $otherCohort) {
@@ -395,8 +435,8 @@ class PublishCohortScheduleVersionService
      * schedule overrides replace inherited cohort teachers only
      * while at least one override assignment is effective.
      *
-     * @param Collection<int, TeachingAssignment> $assignments
-     * @param array{from: ?Carbon, until: ?Carbon} $versionInterval
+     * @param  Collection<int, TeachingAssignment>  $assignments
+     * @param  array{from: ?Carbon, until: ?Carbon}  $versionInterval
      * @return array<int, array<int, array{from: ?Carbon, until: ?Carbon}>>
      */
     private function resolveSlotTeacherIntervals(
@@ -407,19 +447,19 @@ class PublishCohortScheduleVersionService
     ): array {
         $overrides = [];
         $inherited = [];
-    
+
         foreach ($assignments as $assignment) {
             $interval = $this->intersectIntervals(
                 $versionInterval,
                 $this->assignmentUtcInterval($assignment, $timezone)
             );
-    
+
             if ($interval === null) {
                 continue;
             }
-    
+
             $teacherId = (int) $assignment->teacher_user_id;
-    
+
             if (
                 $assignment->assignment_scope === TeachingAssignment::SCOPE_SCHEDULE
                 && (int) $assignment->cohort_schedule_id === (int) $slot->id
@@ -431,19 +471,19 @@ class PublishCohortScheduleVersionService
                 $inherited[$teacherId][] = $interval;
             }
         }
-    
+
         if ($overrides === []) {
             return $inherited;
         }
-    
+
         // Union of all periods during which any slot override is active.
         $overrideCoverage = $this->mergeIntervals(
             array_merge(...array_values($overrides))
         );
-    
+
         // Overrides are authoritative during their coverage.
         $resolved = $overrides;
-    
+
         // Outside override coverage, restore the inherited Cohort team.
         foreach ($inherited as $teacherId => $intervals) {
             foreach ($intervals as $inheritedInterval) {
@@ -451,7 +491,7 @@ class PublishCohortScheduleVersionService
                     $inheritedInterval,
                     $overrideCoverage
                 );
-    
+
                 if ($remaining !== []) {
                     $resolved[$teacherId] = array_merge(
                         $resolved[$teacherId] ?? [],
@@ -460,34 +500,8 @@ class PublishCohortScheduleVersionService
                 }
             }
         }
-    
-        return $resolved;
-    }
-    
-    /**
-     * Verify every resolved slot teacher has an active User account and active CenterUser
-     * membership with the 'teacher' role in the center.
-     *
-     * @param  array<int, int>  $teacherIds
-     */
-    private function assertActiveCenterTeacherMemberships(Center $center, array $teacherIds): void
-    {
-        $activeTeacherIds = CenterUser::query()
-            ->where('center_id', $center->id)
-            ->whereIn('user_id', $teacherIds)
-            ->where('status', 'active')
-            ->whereHas('user', fn ($q) => $q->where('status', 'active'))
-            ->whereHas('roles', fn ($roles) => $roles->where('key', 'teacher'))
-            ->pluck('user_id')
-            ->map(static fn ($id): int => (int) $id)
-            ->all();
 
-        $missing = array_values(array_diff($teacherIds, $activeTeacherIds));
-        if ($missing !== []) {
-            throw ValidationException::withMessages([
-                'teacher_user_id' => ['All assigned slot teachers must have an active center membership with the teacher role.'],
-            ]);
-        }
+        return $resolved;
     }
 
     /**
@@ -513,44 +527,57 @@ class PublishCohortScheduleVersionService
             return false;
         }
 
-        $evalEndUtc = $this->resolveRecurrenceEvaluationEnd($tzA, $tzB, $overlapFrom, $overlapUntil);
+        if ($overlapUntil === null) {
+            throw new ScheduleVersionConflictException(
+                'unbounded_teacher_conflict_window',
+                'Teacher schedule conflicts cannot be proven for an unbounded interval. Set an end date on the cohort and assignment, or publish a version with a finite end before retrying.',
+                409,
+                ['cohort_end_date_required_for_conflict_check' => true],
+            );
+        }
 
-        $cursorLocal = $overlapFrom->copy()->setTimezone($tzA)->startOfDay()->subDay();
+        $cursorLocal = $overlapFrom->copy()->subDay()->setTimezone($tzA)->startOfDay();
         while ((int) $cursorLocal->dayOfWeekIso !== (int) $slotA->day_of_week) {
             $cursorLocal->addDay();
         }
 
-        $endLocal = $evalEndUtc->copy()->setTimezone($tzA)->startOfDay()->addDay();
+        $endLocal = $overlapUntil->copy()->setTimezone($tzA)->startOfDay()->addDay();
 
         while ($cursorLocal->lte($endLocal)) {
             $dateA = $cursorLocal->toDateString();
-            $occStartA = Carbon::createFromFormat('Y-m-d H:i:s', "{$dateA} {$slotA->start_time}", $tzA)->setTimezone('UTC');
-            $occEndA = Carbon::createFromFormat('Y-m-d H:i:s', "{$dateA} {$slotA->end_time}", $tzA)->setTimezone('UTC');
+            $occStartA = $this->occurrenceResolver->resolve($dateA, (string) $slotA->start_time, $tzA);
+            $occEndA = $this->occurrenceResolver->resolve($dateA, (string) $slotA->end_time, $tzA);
 
-            if (
-                $occEndA->gt($occStartA)
-                && $occStartA->greaterThanOrEqualTo($overlapFrom)
-                && ($overlapUntil === null || $occStartA->lt($overlapUntil))
-            ) {
-                $bRefDate = $occStartA->copy()->setTimezone($tzB)->startOfDay();
+            if ($occStartA === null || $occEndA === null || $occEndA->lessThanOrEqualTo($occStartA)) {
+                $cursorLocal->addWeek();
 
-                for ($delta = -1; $delta <= 1; $delta++) {
-                    $bDate = $bRefDate->copy()->addDays($delta);
+                continue;
+            }
+
+            $clippedAStart = $occStartA->greaterThan($overlapFrom) ? $occStartA : $overlapFrom;
+            $clippedAEnd = $occEndA->lessThan($overlapUntil) ? $occEndA : $overlapUntil;
+
+            if ($clippedAStart->lessThan($clippedAEnd)) {
+                $candidateBStart = $clippedAStart->copy()->subMinutes(self::MAX_SLOT_DURATION_MINUTES)->setTimezone($tzB)->startOfDay();
+                $candidateBEnd = $clippedAEnd->copy()->setTimezone($tzB)->startOfDay();
+
+                for ($bDate = $candidateBStart->copy(); $bDate->lte($candidateBEnd); $bDate->addDay()) {
                     if ((int) $bDate->dayOfWeekIso !== (int) $slotB->day_of_week) {
                         continue;
                     }
 
-                    $dateBStr = $bDate->toDateString();
-                    $occStartB = Carbon::createFromFormat('Y-m-d H:i:s', "{$dateBStr} {$slotB->start_time}", $tzB)->setTimezone('UTC');
-                    $occEndB = Carbon::createFromFormat('Y-m-d H:i:s', "{$dateBStr} {$slotB->end_time}", $tzB)->setTimezone('UTC');
+                    $dateB = $bDate->toDateString();
+                    $occStartB = $this->occurrenceResolver->resolve($dateB, (string) $slotB->start_time, $tzB);
+                    $occEndB = $this->occurrenceResolver->resolve($dateB, (string) $slotB->end_time, $tzB);
 
-                    if (
-                        $occEndB->gt($occStartB)
-                        && $occStartB->greaterThanOrEqualTo($overlapFrom)
-                        && ($overlapUntil === null || $occStartB->lt($overlapUntil))
-                        && $occStartA->lt($occEndB)
-                        && $occStartB->lt($occEndA)
-                    ) {
+                    if ($occStartB === null || $occEndB === null || $occEndB->lessThanOrEqualTo($occStartB)) {
+                        continue;
+                    }
+
+                    $clippedBStart = $occStartB->greaterThan($overlapFrom) ? $occStartB : $overlapFrom;
+                    $clippedBEnd = $occEndB->lessThan($overlapUntil) ? $occEndB : $overlapUntil;
+
+                    if ($clippedAStart->lessThan($clippedBEnd) && $clippedBStart->lessThan($clippedAEnd)) {
                         return true;
                     }
                 }
@@ -560,43 +587,6 @@ class PublishCohortScheduleVersionService
         }
 
         return false;
-    }
-
-    private function resolveRecurrenceEvaluationEnd(
-        string $tzA,
-        string $tzB,
-        Carbon $overlapFrom,
-        ?Carbon $overlapUntil,
-    ): Carbon {
-        $annualCycleEnd = $overlapFrom->copy()->addDays(378);
-        $maxCap = $overlapFrom->copy()->addYears(2);
-
-        if ($overlapUntil !== null && $overlapUntil->lte($maxCap)) {
-            return $overlapUntil->copy();
-        }
-
-        $targetEnd = $annualCycleEnd->copy();
-        $fromTs = $overlapFrom->getTimestamp();
-        $maxTs = $maxCap->getTimestamp();
-
-        foreach ([$tzA, $tzB] as $tz) {
-            $transitions = (new DateTimeZone($tz))->getTransitions($fromTs, $maxTs);
-            if (is_array($transitions) && $transitions !== []) {
-                $lastTransition = end($transitions);
-                if (is_array($lastTransition) && isset($lastTransition['ts'])) {
-                    $afterLastTransition = Carbon::createFromTimestampUTC((int) $lastTransition['ts'])->addDays(14);
-                    if ($afterLastTransition->gt($targetEnd)) {
-                        $targetEnd = $afterLastTransition->min($maxCap);
-                    }
-                }
-            }
-        }
-
-        if ($overlapUntil !== null && $overlapUntil->lt($targetEnd)) {
-            return $overlapUntil->copy();
-        }
-
-        return $targetEnd;
     }
 
     /**
@@ -627,32 +617,42 @@ class PublishCohortScheduleVersionService
     private function mergeIntervals(array $intervals): array
     {
         usort($intervals, static function ($a, $b): int {
-            if ($a['from'] === null) return $b['from'] === null ? 0 : -1;
-            if ($b['from'] === null) return 1;
-    
-            return $a['from']->getTimestamp() <=> $b['from']->getTimestamp();
+            if ($a['from'] === null) {
+                return $b['from'] === null ? 0 : -1;
+            }
+            if ($b['from'] === null) {
+                return 1;
+            }
+
+            if ($a['from']->lessThan($b['from'])) {
+                return -1;
+            }
+
+            return $a['from']->greaterThan($b['from']) ? 1 : 0;
         });
-    
+
         $merged = [];
-    
+
         foreach ($intervals as $interval) {
             if ($merged === []) {
                 $merged[] = $interval;
+
                 continue;
             }
-    
+
             $lastIndex = count($merged) - 1;
             $last = $merged[$lastIndex];
-    
+
             $touches = $last['until'] === null
                 || $interval['from'] === null
                 || $interval['from']->lessThanOrEqualTo($last['until']);
-    
-            if (!$touches) {
+
+            if (! $touches) {
                 $merged[] = $interval;
+
                 continue;
             }
-    
+
             if (
                 $last['until'] !== null
                 && (
@@ -663,7 +663,7 @@ class PublishCohortScheduleVersionService
                 $merged[$lastIndex]['until'] = $interval['until']?->copy();
             }
         }
-    
+
         return $merged;
     }
 
@@ -671,24 +671,25 @@ class PublishCohortScheduleVersionService
      * Subtract a sorted, disjoint list of override intervals from a single base interval.
      *
      * @param  array{from: ?Carbon, until: ?Carbon}  $base
-     * @param  array<int, array{from: ?Carbon, until: ?Carbon}>  $sortedDisjointOverrides
+     * @param  array<int, array{from: ?Carbon, until: ?Carbon}>  $coverage
      * @return array<int, array{from: ?Carbon, until: ?Carbon}>
      */
     private function subtractIntervals(array $base, array $coverage): array
     {
         $remaining = [$base];
-    
+
         foreach ($coverage as $cut) {
             $next = [];
-    
+
             foreach ($remaining as $part) {
                 $overlap = $this->intersectIntervals($part, $cut);
-    
+
                 if ($overlap === null) {
                     $next[] = $part;
+
                     continue;
                 }
-    
+
                 // Left remainder: [part.from, overlap.from)
                 if (
                     $overlap['from'] !== null
@@ -702,7 +703,7 @@ class PublishCohortScheduleVersionService
                         'until' => $overlap['from']->copy(),
                     ];
                 }
-    
+
                 // Right remainder: [overlap.until, part.until)
                 if (
                     $overlap['until'] !== null
@@ -717,27 +718,30 @@ class PublishCohortScheduleVersionService
                     ];
                 }
             }
-    
+
             $remaining = $next;
-    
+
             if ($remaining === []) {
                 break;
             }
         }
-    
+
         return $remaining;
     }
 
     private function resolveVersionTimezone(CohortScheduleVersion $version, Center $center): string
     {
-        $timezone = $version->timezone_snapshot ?: $center->timezone;
-        if (! is_string($timezone) || trim($timezone) === '') {
-            return 'UTC';
+        $timezone = $version->timezone_snapshot;
+        if (! is_string($timezone) || trim($timezone) === '' || ! in_array(trim($timezone), DateTimeZone::listIdentifiers(), true)) {
+            throw new ScheduleVersionConflictException(
+                'corrupted_timezone_snapshot',
+                "Published schedule version {$version->id} has an invalid timezone snapshot. Repair the stored version data before retrying publication.",
+                409,
+                ['schedule_version_id' => $version->id],
+            );
         }
 
-        $timezone = trim($timezone);
-
-        return in_array($timezone, DateTimeZone::listIdentifiers(), true) ? $timezone : 'UTC';
+        return trim($timezone);
     }
 
     /**
@@ -763,6 +767,7 @@ class PublishCohortScheduleVersionService
             ->orderBy('effective_from_at_utc')
             ->value('effective_from_at_utc');
 
+        /** @var Carbon|null $versionUntil */
         $versionUntil = $targetVersion->effective_until_at_utc?->copy()->setTimezone('UTC');
         if ($nextEffectiveFromRaw !== null) {
             $nextEffectiveFrom = Carbon::parse($nextEffectiveFromRaw, 'UTC');
@@ -806,6 +811,7 @@ class PublishCohortScheduleVersionService
             /** @var CohortScheduleVersion $current */
             $current = $versions[$i];
             $from = $current->effective_from_at_utc->copy()->setTimezone('UTC');
+            /** @var Carbon|null $until */
             $until = $current->effective_until_at_utc?->copy()->setTimezone('UTC');
 
             // Any subsequent published version (or higher revision at the exact same instant) supersedes $current.
@@ -852,11 +858,14 @@ class PublishCohortScheduleVersionService
      */
     private function assignmentUtcInterval(TeachingAssignment $assignment, string $timezone): array
     {
-        $from = $assignment->effective_from !== null
-            ? Carbon::createFromFormat('!Y-m-d', $assignment->effective_from->toDateString(), $timezone)->setTimezone('UTC')
+        $effectiveFrom = $assignment->getRawOriginal('effective_from');
+        $effectiveUntil = $assignment->getRawOriginal('effective_until');
+
+        $from = $effectiveFrom !== null
+            ? Carbon::createFromFormat('!Y-m-d', (string) $effectiveFrom, $timezone)->setTimezone('UTC')
             : null;
-        $until = $assignment->effective_until !== null
-            ? Carbon::createFromFormat('!Y-m-d', $assignment->effective_until->toDateString(), $timezone)->setTimezone('UTC')
+        $until = $effectiveUntil !== null
+            ? Carbon::createFromFormat('!Y-m-d', (string) $effectiveUntil, $timezone)->setTimezone('UTC')
             : null;
 
         return ['from' => $from, 'until' => $until];

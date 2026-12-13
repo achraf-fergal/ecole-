@@ -7,6 +7,7 @@ use App\Models\Center;
 use App\Models\CenterUser;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Learning\TeacherMembershipLockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,6 +15,8 @@ use Illuminate\Validation\ValidationException;
 
 class TenantUserController extends Controller
 {
+    public function __construct(private TeacherMembershipLockService $membershipLocks) {}
+
     /**
      * Resolve the center from request attributes or route parameter.
      */
@@ -175,9 +178,19 @@ class TenantUserController extends Controller
             'roles.*' => ['required', 'string', 'exists:roles,key'],
         ]);
 
-        $centerUser = CenterUser::where('center_id', $center->id)
-            ->where('user_id', $user->id)
-            ->first();
+        $centerUser = DB::transaction(function () use ($center, $user, $validated): ?CenterUser {
+            $lockedMemberships = $this->membershipLocks->lockMemberships($center, [(int) $user->id]);
+            $centerUser = $lockedMemberships->get($user->id);
+
+            if ($centerUser === null) {
+                return null;
+            }
+
+            $roleIds = Role::whereIn('key', $validated['roles'])->pluck('id')->all();
+            $centerUser->roles()->sync($roleIds);
+
+            return $centerUser->load('roles');
+        }, 3);
 
         if (! $centerUser) {
             return response()->json([
@@ -208,11 +221,6 @@ class TenantUserController extends Controller
             }
         }
 
-        $roleIds = Role::whereIn('key', $validated['roles'])->pluck('id')->all();
-        $centerUser->roles()->sync($roleIds);
-
-        $centerUser->load('roles');
-
         return response()->json([
             'message' => 'Roles updated successfully.',
             'user' => [
@@ -239,10 +247,12 @@ class TenantUserController extends Controller
         ]);
 
         $centerUser = DB::transaction(function () use ($center, $user, $validated): CenterUser {
-            $centerUser = CenterUser::where('center_id', $center->id)
-                ->where('user_id', $user->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+            $centerUser = $this->membershipLocks
+                ->lockMemberships($center, [(int) $user->id])
+                ->get($user->id);
+            if ($centerUser === null) {
+                abort(404);
+            }
             $centerUser->status = $validated['status'];
             $centerUser->save();
 
@@ -282,7 +292,14 @@ class TenantUserController extends Controller
             }
         }
 
-        DB::transaction(function () use ($centerUser): void {
+        DB::transaction(function () use ($center, $user, $centerUser): void {
+            $lockedMembership = $this->membershipLocks
+                ->lockMemberships($center, [(int) $user->id])
+                ->get($user->id);
+            if ($lockedMembership === null) {
+                abort(404);
+            }
+            $centerUser = $lockedMembership;
             $centerUser->status = 'suspended';
             $centerUser->save();
         });

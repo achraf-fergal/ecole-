@@ -21,11 +21,11 @@ return new class extends Migration
             $table->string('timezone_snapshot', 64);
             $table->date('effective_from_date')->nullable();
             $table->date('effective_until_date')->nullable();
-            $table->timestamp('effective_from_at_utc', 6)->nullable();
-            $table->timestamp('effective_until_at_utc', 6)->nullable();
+            $table->dateTime('effective_from_at_utc', 6)->nullable();
+            $table->dateTime('effective_until_at_utc', 6)->nullable();
 
             $table->unsignedBigInteger('copied_from_version_id')->nullable();
-            $table->string('create_request_key', 120)->nullable();
+            $table->string('create_request_key', 100)->nullable();
             $table->char('create_request_hash', 64)->nullable();
 
             $table->timestamp('published_at')->nullable();
@@ -53,7 +53,7 @@ return new class extends Migration
             $table->unique(['center_id', 'cohort_id', 'id'], 'csv_center_cohort_id_unique');
             $table->unique(['center_id', 'cohort_id', 'version_number'], 'csv_cohort_version_number_unique');
             $table->unique(['center_id', 'active_draft_cohort_id'], 'csv_one_draft_per_cohort_unique');
-            $table->unique(['center_id', 'cohort_id', 'create_request_key'], 'csv_create_request_key_unique');
+            $table->unique(['center_id', 'cohort_id', 'create_request_key'], 'csv_create_request_unique');
 
             $table->index(['center_id', 'cohort_id', 'status'], 'csv_cohort_status_idx');
 

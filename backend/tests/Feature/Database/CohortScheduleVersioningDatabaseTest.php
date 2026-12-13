@@ -78,6 +78,13 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
 
         $this->assertFalse(Schema::hasColumn('cohort_schedule_versions', 'superseded_at_utc'));
 
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            $timezoneColumn = collect(DB::select('PRAGMA table_info(cohort_schedule_versions)'))
+                ->firstWhere('name', 'timezone_snapshot');
+
+            $this->assertSame(1, (int) $timezoneColumn->notnull);
+        }
+
         $centerA = Center::factory()->create();
         $centerB = Center::factory()->create();
         $courseA = Course::factory()->forCenter($centerA)->create();
@@ -94,6 +101,28 @@ class CohortScheduleVersioningDatabaseTest extends TestCase
             'version_number' => 1,
             'status' => CohortScheduleVersion::STATUS_DRAFT,
         ]);
+
+        $versionB1 = CohortScheduleVersion::create([
+            'center_id' => $centerB->id,
+            'cohort_id' => $cohortB1->id,
+            'version_number' => 1,
+            'status' => CohortScheduleVersion::STATUS_DRAFT,
+        ]);
+
+        try {
+            CohortSchedule::create([
+                'center_id' => $centerA->id,
+                'cohort_id' => $cohortA1->id,
+                'schedule_version_id' => $versionB1->id,
+                'slot_key' => (string) Str::uuid(),
+                'day_of_week' => CohortSchedule::MONDAY,
+                'start_time' => '08:00:00',
+                'end_time' => '09:00:00',
+            ]);
+            $this->fail('Expected QueryException for cross-center schedule_version_id.');
+        } catch (QueryException) {
+            $this->addToAssertionCount(1);
+        }
 
         $slotA1 = CohortSchedule::create([
             'center_id' => $centerA->id,
