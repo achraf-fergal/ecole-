@@ -933,7 +933,7 @@ class CohortScheduleVersioningApiTest extends TestCase
         }
     }
 
-    public function test_different_version_timezone_snapshots_and_duplicate_future_effective_date_with_withdrawal(): void
+    public function test_assignment_window_overlap_without_recurring_occurrence_does_not_conflict(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-12-12 10:00:00', 'UTC'));
 
@@ -954,10 +954,10 @@ class CohortScheduleVersioningApiTest extends TestCase
                 'ends_at' => Carbon::parse('2027-03-01 00:00:00', 'UTC'),
             ]);
 
-            // Cohort 1 assignment effective_from 2026-12-20 in Asia/Tokyo (starts 2026-12-19 15:00:00 UTC).
-            // Cohort 2 assignment effective_until 2026-12-20 in Africa/Casablanca (ends 2026-12-19 23:00:00 UTC).
-            // Notice: under a single timezone they'd look disjoint at Dec 20, but with per-version timezone_snapshot
-            // Tokyo's Dec 20 (15:00 UTC) overlaps Casablanca's Dec 20 exclusive end (23:00 UTC) by 8 hours!
+            // Cohort 1 ends Dec 20 in Africa/Casablanca (2026-12-19 23:00Z).
+            // Cohort 2 starts Dec 20 in Asia/Tokyo (2026-12-19 15:00Z).
+            // The 8-hour overlap [2026-12-19 15:00Z, 2026-12-19 23:00Z) falls on Saturday,
+            // so Thursday slots have NO recurring occurrence in that overlap -> 200 OK.
             TeachingAssignment::query()->create([
                 'center_id' => $center->id,
                 'teacher_user_id' => $teacher->id,
@@ -1005,14 +1005,7 @@ class CohortScheduleVersioningApiTest extends TestCase
                 'published_at' => '2026-12-12 09:00:00',
             ]);
 
-            $token = auth('api')->login($admin);
-            $auth = ['Authorization' => "Bearer {$token}"];
-
-            // Center timezone changes to Asia/Tokyo before Cohort 2's version is created;
-            // Cohort 1's version keeps its immutable Africa/Casablanca snapshot, while Cohort 2 gets Asia/Tokyo.
-            // Effective_from 2026-12-20 in Tokyo starts 2026-12-19 15:00Z, overlapping Cohort 1's Casablanca assignment ending 2026-12-19 23:00Z -> 409 conflict!
             $center->update(['timezone' => 'Asia/Tokyo']);
-
             $tokyoDraft = CohortScheduleVersion::query()->create([
                 'center_id' => $center->id,
                 'cohort_id' => $cohort2->id,
@@ -1031,60 +1024,480 @@ class CohortScheduleVersioningApiTest extends TestCase
                 'end_time' => '12:00:00',
             ]);
 
-            $this->withHeaders($auth)
+            $token = auth('api')->login($admin);
+            $this->withHeader('Authorization', "Bearer {$token}")
                 ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort2->id}/schedule-versions/{$tokyoDraft->id}/publish", [])
+                ->assertOk();
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_utc_occurrence_overlap_timezone_snapshots_and_weekday_rollover(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-12 10:00:00', 'UTC'));
+
+        try {
+            $center = Center::factory()->create(['timezone' => 'UTC']);
+            $admin = $this->createCenterAdmin($center);
+            $teacher1 = $this->createTeacher($center);
+            $teacher2 = $this->createTeacher($center);
+            $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
+            $token = auth('api')->login($admin);
+            $auth = ['Authorization' => "Bearer {$token}"];
+
+            // Part A: Same UTC occurrence across UTC vs America/New_York (EST UTC-5).
+            $cUtc = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2027-02-01 00:00:00', 'UTC'),
+            ]);
+            $cNy = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2027-02-01 00:00:00', 'UTC'),
+            ]);
+            foreach ([$cUtc, $cNy] as $c) {
+                TeachingAssignment::query()->create([
+                    'center_id' => $center->id,
+                    'teacher_user_id' => $teacher1->id,
+                    'course_id' => $course->id,
+                    'cohort_id' => $c->id,
+                    'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+                    'role' => TeachingAssignment::ROLE_LEAD,
+                    'status' => TeachingAssignment::STATUS_ACTIVE,
+                    'effective_from' => '2026-12-10',
+                    'assigned_by_user_id' => $admin->id,
+                ]);
+            }
+
+            $vUtc = CohortScheduleVersion::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cUtc->id,
+                'version_number' => 1,
+                'status' => CohortScheduleVersion::STATUS_DRAFT,
+                'timezone_snapshot' => 'UTC',
+            ]);
+            CohortSchedule::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cUtc->id,
+                'schedule_version_id' => $vUtc->id,
+                'slot_key' => (string) Str::uuid(),
+                'day_of_week' => CohortSchedule::MONDAY,
+                'start_time' => '14:00:00',
+                'end_time' => '16:00:00',
+            ]);
+            $vUtc->update([
+                'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+                'effective_from_date' => '2026-12-12',
+                'effective_from_at_utc' => '2026-12-12 09:00:00.000000',
+                'published_at' => '2026-12-12 09:00:00',
+            ]);
+
+            $center->update(['timezone' => 'America/New_York']);
+            $vNy = CohortScheduleVersion::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cNy->id,
+                'version_number' => 1,
+                'status' => CohortScheduleVersion::STATUS_DRAFT,
+                'timezone_snapshot' => 'America/New_York',
+                'effective_from_date' => '2026-12-12',
+            ]);
+            // Monday 09:30-11:00 EST = 14:30-16:00 UTC -> overlaps 14:00-16:00 UTC!
+            CohortSchedule::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cNy->id,
+                'schedule_version_id' => $vNy->id,
+                'slot_key' => (string) Str::uuid(),
+                'day_of_week' => CohortSchedule::MONDAY,
+                'start_time' => '09:30:00',
+                'end_time' => '11:00:00',
+            ]);
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cNy->id}/schedule-versions/{$vNy->id}/publish", [])
+                ->assertStatus(409)
+                ->assertJsonPath('error_code', 'teacher_schedule_conflict');
+
+            // Part B: UTC weekday rollover (Sunday 20:00-22:00 America/Los_Angeles = Monday 04:00-06:00 UTC).
+            $cLa = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2027-02-01 00:00:00', 'UTC'),
+            ]);
+            $cUtcMon = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2027-02-01 00:00:00', 'UTC'),
+            ]);
+            $cUtcSun = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2027-02-01 00:00:00', 'UTC'),
+            ]);
+            foreach ([$cLa, $cUtcMon, $cUtcSun] as $c) {
+                TeachingAssignment::query()->create([
+                    'center_id' => $center->id,
+                    'teacher_user_id' => $teacher2->id,
+                    'course_id' => $course->id,
+                    'cohort_id' => $c->id,
+                    'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+                    'role' => TeachingAssignment::ROLE_LEAD,
+                    'status' => TeachingAssignment::STATUS_ACTIVE,
+                    'effective_from' => '2026-12-10',
+                    'assigned_by_user_id' => $admin->id,
+                ]);
+            }
+
+            $center->update(['timezone' => 'America/Los_Angeles']);
+            $vLa = CohortScheduleVersion::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cLa->id,
+                'version_number' => 1,
+                'status' => CohortScheduleVersion::STATUS_DRAFT,
+                'timezone_snapshot' => 'America/Los_Angeles',
+                'effective_from_date' => '2026-12-12',
+            ]);
+            CohortSchedule::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cLa->id,
+                'schedule_version_id' => $vLa->id,
+                'slot_key' => (string) Str::uuid(),
+                'day_of_week' => CohortSchedule::SUNDAY,
+                'start_time' => '20:00:00',
+                'end_time' => '22:00:00',
+            ]);
+            $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cLa->id}/schedule-versions/{$vLa->id}/publish", [])->assertOk();
+
+            $center->update(['timezone' => 'UTC']);
+            // Same local Sunday 20:00-22:00 in UTC is 20:00-22:00 UTC Sunday (does NOT overlap Monday 04:00-06:00 UTC).
+            $vUtcSun = CohortScheduleVersion::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cUtcSun->id,
+                'version_number' => 1,
+                'status' => CohortScheduleVersion::STATUS_DRAFT,
+                'timezone_snapshot' => 'UTC',
+                'effective_from_date' => '2026-12-12',
+            ]);
+            CohortSchedule::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cUtcSun->id,
+                'schedule_version_id' => $vUtcSun->id,
+                'slot_key' => (string) Str::uuid(),
+                'day_of_week' => CohortSchedule::SUNDAY,
+                'start_time' => '20:00:00',
+                'end_time' => '22:00:00',
+            ]);
+            $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cUtcSun->id}/schedule-versions/{$vUtcSun->id}/publish", [])->assertOk();
+
+            // Monday 05:00-07:00 UTC DOES overlap Sunday 20:00-22:00 PST (= Monday 04:00-06:00 UTC)!
+            $vUtcMon = CohortScheduleVersion::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cUtcMon->id,
+                'version_number' => 1,
+                'status' => CohortScheduleVersion::STATUS_DRAFT,
+                'timezone_snapshot' => 'UTC',
+                'effective_from_date' => '2026-12-12',
+            ]);
+            CohortSchedule::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cUtcMon->id,
+                'schedule_version_id' => $vUtcMon->id,
+                'slot_key' => (string) Str::uuid(),
+                'day_of_week' => CohortSchedule::MONDAY,
+                'start_time' => '05:00:00',
+                'end_time' => '07:00:00',
+            ]);
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cUtcMon->id}/schedule-versions/{$vUtcMon->id}/publish", [])
+                ->assertStatus(409)
+                ->assertJsonPath('error_code', 'teacher_schedule_conflict');
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_dst_transition_detects_unbounded_overlap_and_exclusive_end_avoids_conflict(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-12 10:00:00', 'UTC'));
+
+        try {
+            $center = Center::factory()->create(['timezone' => 'UTC']);
+            $admin = $this->createCenterAdmin($center);
+            $dstTeacher = $this->createTeacher($center);
+            $boundaryTeacher = $this->createTeacher($center);
+            $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
+            $token = auth('api')->login($admin);
+            $auth = ['Authorization' => "Bearer {$token}"];
+
+            // Unbounded cohorts: UTC Monday 18:00-19:00 vs America/New_York Monday 14:00-15:00.
+            // In winter (EST UTC-5), 14:00-15:00 EST = 19:00-20:00 UTC (no conflict).
+            // After March 14, 2027 DST spring-forward (EDT UTC-4), 14:00-15:00 EDT = 18:00-19:00 UTC (CONFLICT!).
+            $cUtc = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                'ends_at' => null,
+            ]);
+            $cNy = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                'ends_at' => null,
+            ]);
+            foreach ([$cUtc, $cNy] as $c) {
+                TeachingAssignment::query()->create([
+                    'center_id' => $center->id,
+                    'teacher_user_id' => $dstTeacher->id,
+                    'course_id' => $course->id,
+                    'cohort_id' => $c->id,
+                    'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+                    'role' => TeachingAssignment::ROLE_LEAD,
+                    'status' => TeachingAssignment::STATUS_ACTIVE,
+                    'effective_from' => '2026-12-10',
+                    'assigned_by_user_id' => $admin->id,
+                ]);
+            }
+
+            $vUtc = CohortScheduleVersion::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cUtc->id,
+                'version_number' => 1,
+                'status' => CohortScheduleVersion::STATUS_DRAFT,
+                'timezone_snapshot' => 'UTC',
+                'effective_from_date' => '2026-12-12',
+            ]);
+            CohortSchedule::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cUtc->id,
+                'schedule_version_id' => $vUtc->id,
+                'slot_key' => (string) Str::uuid(),
+                'day_of_week' => CohortSchedule::MONDAY,
+                'start_time' => '18:00:00',
+                'end_time' => '19:00:00',
+            ]);
+            $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cUtc->id}/schedule-versions/{$vUtc->id}/publish", [])->assertOk();
+
+            $center->update(['timezone' => 'America/New_York']);
+            $vNy = CohortScheduleVersion::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cNy->id,
+                'version_number' => 1,
+                'status' => CohortScheduleVersion::STATUS_DRAFT,
+                'timezone_snapshot' => 'America/New_York',
+                'effective_from_date' => '2026-12-12',
+            ]);
+            CohortSchedule::query()->create([
+                'center_id' => $center->id,
+                'cohort_id' => $cNy->id,
+                'schedule_version_id' => $vNy->id,
+                'slot_key' => (string) Str::uuid(),
+                'day_of_week' => CohortSchedule::MONDAY,
+                'start_time' => '14:00:00',
+                'end_time' => '15:00:00',
+            ]);
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cNy->id}/schedule-versions/{$vNy->id}/publish", [])
+                ->assertStatus(409)
+                ->assertJsonPath('error_code', 'teacher_schedule_conflict');
+
+            // Exclusive assignment/version end on Monday 2026-12-21 does NOT conflict with Monday 2026-12-21 start.
+            $center->update(['timezone' => 'UTC']);
+            $cEnd = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2026-12-21 00:00:00', 'UTC'),
+            ]);
+            $cNext = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-21 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2027-02-01 00:00:00', 'UTC'),
+            ]);
+            TeachingAssignment::query()->create([
+                'center_id' => $center->id,
+                'teacher_user_id' => $boundaryTeacher->id,
+                'course_id' => $course->id,
+                'cohort_id' => $cEnd->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+                'role' => TeachingAssignment::ROLE_LEAD,
+                'status' => TeachingAssignment::STATUS_ACTIVE,
+                'effective_from' => '2026-12-10',
+                'effective_until' => '2026-12-21',
+                'assigned_by_user_id' => $admin->id,
+            ]);
+            TeachingAssignment::query()->create([
+                'center_id' => $center->id,
+                'teacher_user_id' => $boundaryTeacher->id,
+                'course_id' => $course->id,
+                'cohort_id' => $cNext->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+                'role' => TeachingAssignment::ROLE_LEAD,
+                'status' => TeachingAssignment::STATUS_SCHEDULED,
+                'effective_from' => '2026-12-21',
+                'assigned_by_user_id' => $admin->id,
+            ]);
+
+            $vEnd = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'excl-1']))
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cEnd->id}/schedule-versions", [
+                    'effective_from_date' => '2026-12-12',
+                    'slots' => [['day_of_week' => CohortSchedule::MONDAY, 'start_time' => '09:00', 'end_time' => '11:00']],
+                ])->assertCreated()->json('schedule_version.id');
+            $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cEnd->id}/schedule-versions/{$vEnd}/publish", [])->assertOk();
+
+            $vNext = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'excl-2']))
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cNext->id}/schedule-versions", [
+                    'effective_from_date' => '2026-12-21',
+                    'slots' => [['day_of_week' => CohortSchedule::MONDAY, 'start_time' => '09:00', 'end_time' => '11:00']],
+                ])->assertCreated()->json('schedule_version.id');
+            $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cNext->id}/schedule-versions/{$vNext}/publish", [])->assertOk();
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_temporal_override_inheritance_and_membership_validation_and_duplicate_future_date(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-12 10:00:00', 'UTC'));
+
+        try {
+            $center = Center::factory()->create(['timezone' => 'UTC']);
+            $admin = $this->createCenterAdmin($center);
+            $cohortTeacher = $this->createTeacher($center);
+            $overrideTeacher = $this->createTeacher($center);
+            $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
+            $token = auth('api')->login($admin);
+            $auth = ['Authorization' => "Bearer {$token}"];
+
+            $cohortA = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2027-03-01 00:00:00', 'UTC'),
+            ]);
+            TeachingAssignment::query()->create([
+                'center_id' => $center->id,
+                'teacher_user_id' => $cohortTeacher->id,
+                'course_id' => $course->id,
+                'cohort_id' => $cohortA->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+                'role' => TeachingAssignment::ROLE_LEAD,
+                'status' => TeachingAssignment::STATUS_ACTIVE,
+                'effective_from' => '2026-12-10',
+                'assigned_by_user_id' => $admin->id,
+            ]);
+
+            $aDraft = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'temp-a']))
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions", [
+                    'effective_from_date' => '2026-12-12',
+                    'slots' => [['day_of_week' => CohortSchedule::MONDAY, 'start_time' => '09:00', 'end_time' => '11:00']],
+                ])->assertCreated();
+            $aDraftId = $aDraft->json('schedule_version.id');
+            $aSlotId = $aDraft->json('schedule_version.slots.0.id');
+
+            // Override replaces cohortTeacher ONLY during [2026-12-21, 2026-12-28).
+            DB::table('teaching_assignments')->insert([
+                'center_id' => $center->id,
+                'teacher_user_id' => $overrideTeacher->id,
+                'course_id' => $course->id,
+                'cohort_id' => $cohortA->id,
+                'cohort_schedule_id' => $aSlotId,
+                'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+                'role' => TeachingAssignment::ROLE_LEAD,
+                'status' => TeachingAssignment::STATUS_SCHEDULED,
+                'effective_from' => '2026-12-21',
+                'effective_until' => '2026-12-28',
+                'assigned_by_user_id' => $admin->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions/{$aDraftId}/publish", [])->assertOk();
+
+            // Cohort B uses cohortTeacher ONLY during [2026-12-21, 2026-12-28) -> NO conflict (override suppressed cohortTeacher)!
+            $cohortB = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-21 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2026-12-28 00:00:00', 'UTC'),
+            ]);
+            TeachingAssignment::query()->create([
+                'center_id' => $center->id,
+                'teacher_user_id' => $cohortTeacher->id,
+                'course_id' => $course->id,
+                'cohort_id' => $cohortB->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+                'role' => TeachingAssignment::ROLE_LEAD,
+                'status' => TeachingAssignment::STATUS_SCHEDULED,
+                'effective_from' => '2026-12-21',
+                'effective_until' => '2026-12-28',
+                'assigned_by_user_id' => $admin->id,
+            ]);
+            $bDraft = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'temp-b']))
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortB->id}/schedule-versions", [
+                    'effective_from_date' => '2026-12-21',
+                    'slots' => [['day_of_week' => CohortSchedule::MONDAY, 'start_time' => '09:00', 'end_time' => '11:00']],
+                ])->assertCreated()->json('schedule_version.id');
+            $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortB->id}/schedule-versions/{$bDraft}/publish", [])->assertOk();
+
+            // Cohort C uses cohortTeacher from 2026-12-28 onward (after override ends!) -> 409 conflict (inherited again)!
+            $cohortC = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-28 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2027-02-01 00:00:00', 'UTC'),
+            ]);
+            TeachingAssignment::query()->create([
+                'center_id' => $center->id,
+                'teacher_user_id' => $cohortTeacher->id,
+                'course_id' => $course->id,
+                'cohort_id' => $cohortC->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+                'role' => TeachingAssignment::ROLE_LEAD,
+                'status' => TeachingAssignment::STATUS_SCHEDULED,
+                'effective_from' => '2026-12-28',
+                'assigned_by_user_id' => $admin->id,
+            ]);
+            $cDraft = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'temp-c']))
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortC->id}/schedule-versions", [
+                    'effective_from_date' => '2026-12-28',
+                    'slots' => [['day_of_week' => CohortSchedule::MONDAY, 'start_time' => '09:00', 'end_time' => '11:00']],
+                ])->assertCreated()->json('schedule_version.id');
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortC->id}/schedule-versions/{$cDraft}/publish", [])
                 ->assertStatus(409)
                 ->assertJsonPath('error_code', 'teacher_schedule_conflict');
 
             // Duplicate future effective date guard + withdrawn replacement:
             $futureV2 = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'dup-f1']))
-                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort1->id}/schedule-versions", [
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions", [
                     'effective_from_date' => '2026-12-25',
                     'slots' => [['day_of_week' => CohortSchedule::FRIDAY, 'start_time' => '09:00', 'end_time' => '11:00']],
-                ])
-                ->assertCreated()
-                ->json('schedule_version.id');
-            $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort1->id}/schedule-versions/{$futureV2}/publish", [])->assertOk();
+                ])->assertCreated()->json('schedule_version.id');
+            $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions/{$futureV2}/publish", [])->assertOk();
 
             $futureV3 = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'dup-f2']))
-                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort1->id}/schedule-versions", [
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions", [
                     'effective_from_date' => '2026-12-25',
                     'slots' => [['day_of_week' => CohortSchedule::FRIDAY, 'start_time' => '14:00', 'end_time' => '16:00']],
-                ])
-                ->assertCreated()
-                ->json('schedule_version.id');
-
-            // Rejected while futureV2 is still published on 2026-12-25.
+                ])->assertCreated()->json('schedule_version.id');
             $this->withHeaders($auth)
-                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort1->id}/schedule-versions/{$futureV3}/publish", [])
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions/{$futureV3}/publish", [])
                 ->assertStatus(409)
                 ->assertJsonPath('error_code', 'duplicate_future_effective_date');
 
-            // Discard futureV3, withdraw futureV2 -> replacement futureV4 for 2026-12-25 succeeds!
-            $this->withHeaders($auth)
-                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort1->id}/schedule-versions/{$futureV3}/discard", [
-                    'reason' => 'Blocked by existing future version',
-                ])
-                ->assertOk();
-
-            $this->withHeaders($auth)
-                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort1->id}/schedule-versions/{$futureV2}/withdraw", [
-                    'reason' => 'Replaced by afternoon slot',
-                ])
-                ->assertOk();
+            $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions/{$futureV3}/discard", ['reason' => 'Blocked'])->assertOk();
+            $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions/{$futureV2}/withdraw", ['reason' => 'Replaced'])->assertOk();
 
             $futureV4 = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'dup-f4']))
-                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort1->id}/schedule-versions", [
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions", [
                     'effective_from_date' => '2026-12-25',
                     'slots' => [['day_of_week' => CohortSchedule::FRIDAY, 'start_time' => '14:00', 'end_time' => '16:00']],
-                ])
-                ->assertCreated()
-                ->json('schedule_version.id');
+                ])->assertCreated()->json('schedule_version.id');
+            $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions/{$futureV4}/publish", [])->assertOk();
+
+            // Membership validation: suspended teacher membership is rejected on publish.
+            CenterUser::query()
+                ->where('center_id', $center->id)
+                ->where('user_id', $cohortTeacher->id)
+                ->update(['status' => 'suspended']);
 
             $this->withHeaders($auth)
-                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort1->id}/schedule-versions/{$futureV4}/publish", [])
-                ->assertOk()
-                ->assertJsonPath('schedule_version.status', 'published');
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortC->id}/schedule-versions/{$cDraft}/publish", [])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['teacher_user_id']);
         } finally {
             Carbon::setTestNow();
         }
