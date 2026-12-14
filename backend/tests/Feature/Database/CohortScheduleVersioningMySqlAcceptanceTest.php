@@ -10,9 +10,11 @@ use App\Models\CohortScheduleVersion;
 use App\Models\Course;
 use App\Models\Language;
 use App\Models\Level;
+use App\Models\PlatformAdmin;
 use App\Models\Role;
 use App\Models\TeachingAssignment;
 use App\Models\User;
+use App\Services\Learning\PublishCohortScheduleVersionService;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -412,6 +414,7 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
             'status' => 'active',
         ]);
         $adminRole = Role::firstOrCreate(['key' => 'center_admin'], ['name' => 'Center Admin']);
+        Role::firstOrCreate(['key' => 'student'], ['name' => 'Student']);
         $adminMembership->roles()->syncWithoutDetaching([$adminRole->id]);
 
         $effectiveDate = now('Africa/Casablanca')->addDays(7)->toDateString();
@@ -593,6 +596,58 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
         ));
     }
 
+    public function test_mysql_concurrent_cohort_assignment_and_publication_cannot_both_book_the_teacher(): void
+    {
+        $fixture = $this->createConcurrentPublicationFixture(2);
+        $targetToAssign = $fixture['cohorts'][1];
+        $assignment = TeachingAssignment::query()
+            ->where('cohort_id', $targetToAssign['cohort']->id)
+            ->where('teacher_user_id', $fixture['teacher']->id)
+            ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+            ->firstOrFail();
+        $assignment->update(['status' => TeachingAssignment::STATUS_ENDED]);
+
+        app(PublishCohortScheduleVersionService::class)->publish(
+            $fixture['center'],
+            $targetToAssign['cohort'],
+            $targetToAssign['version'],
+            $fixture['admin'],
+            ['effective_from_date' => $fixture['effective_date']],
+        );
+
+        $results = $this->runConcurrentWorkers([
+            [
+                'action' => 'publish',
+                'center_id' => $fixture['center']->id,
+                'cohort_id' => $fixture['cohorts'][0]['cohort']->id,
+                'version_id' => $fixture['cohorts'][0]['version']->id,
+                'target_user_id' => $fixture['teacher']->id,
+                'actor_id' => $fixture['admin']->id,
+                'effective_date' => $fixture['effective_date'],
+            ],
+            [
+                'action' => 'assign_cohort_teacher',
+                'center_id' => $fixture['center']->id,
+                'cohort_id' => $targetToAssign['cohort']->id,
+                'version_id' => null,
+                'target_user_id' => $fixture['teacher']->id,
+                'actor_id' => $fixture['admin']->id,
+                'effective_date' => $fixture['effective_date'],
+            ],
+        ]);
+
+        $this->assertCount(1, array_filter(
+            $results,
+            fn ($result) => in_array($result['status'], ['success', 'response'], true)
+        ));
+        $this->assertCount(1, array_filter(
+            $results,
+            fn ($result) => $result['status'] === 'conflict'
+                && $result['http_status'] === 409
+                && $result['error_code'] === 'teacher_schedule_conflict'
+        ));
+    }
+
     public function test_mysql_concurrent_teacher_suspension_and_publication_are_serialized(): void
     {
         $fixture = $this->createConcurrentPublicationFixture(1);
@@ -676,6 +731,66 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
 
         $this->assertCount(1, array_filter($results, fn ($result) => $result['status'] === 'response' && $result['http_status'] === 200));
         $this->assertCount(1, array_filter($results, fn ($result) => $result['status'] === 'validation' && $result['http_status'] === 422));
+        $this->assertSame(1, CenterUser::query()
+            ->where('center_id', $center->id)
+            ->where('status', 'active')
+            ->whereHas('roles', fn ($query) => $query->where('key', 'center_admin'))
+            ->count());
+    }
+
+    public function test_mysql_concurrent_platform_role_replacement_cannot_remove_the_last_center_admin(): void
+    {
+        Artisan::call('migrate:fresh', ['--database' => 'mysql_acceptance', '--force' => true]);
+        $version = (string) DB::selectOne('SELECT VERSION() AS version')->version;
+        $this->assertStringStartsWith('8.', $version, 'Concurrency acceptance requires MySQL 8.');
+
+        $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
+        $adminRole = Role::firstOrCreate(['key' => 'center_admin'], ['name' => 'Center Admin']);
+        Role::firstOrCreate(['key' => 'student'], ['name' => 'Student']);
+        $admins = [];
+        foreach (range(1, 2) as $index) {
+            $user = User::factory()->create(['email_verified_at' => now()]);
+            $membership = CenterUser::create([
+                'center_id' => $center->id,
+                'user_id' => $user->id,
+                'status' => 'active',
+            ]);
+            $membership->roles()->syncWithoutDetaching([$adminRole->id]);
+            $admins[] = $user;
+        }
+
+        $platformAdmin = User::factory()->create(['email_verified_at' => now()]);
+        PlatformAdmin::create(['user_id' => $platformAdmin->id]);
+
+        $results = $this->runConcurrentWorkers([
+            [
+                'action' => 'platform_assign_center',
+                'center_id' => $center->id,
+                'cohort_id' => null,
+                'version_id' => null,
+                'target_user_id' => $admins[0]->id,
+                'actor_id' => $platformAdmin->id,
+                'effective_date' => null,
+            ],
+            [
+                'action' => 'platform_assign_center',
+                'center_id' => $center->id,
+                'cohort_id' => null,
+                'version_id' => null,
+                'target_user_id' => $admins[1]->id,
+                'actor_id' => $platformAdmin->id,
+                'effective_date' => null,
+            ],
+        ]);
+
+        $this->assertCount(1, array_filter(
+            $results,
+            fn ($result) => $result['status'] === 'response' && $result['http_status'] === 200
+        ));
+        $this->assertCount(1, array_filter(
+            $results,
+            fn ($result) => $result['status'] === 'validation' && $result['http_status'] === 422
+        ));
         $this->assertSame(1, CenterUser::query()
             ->where('center_id', $center->id)
             ->where('status', 'active')

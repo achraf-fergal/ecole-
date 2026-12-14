@@ -7,49 +7,22 @@ use App\Models\Center;
 use App\Models\CenterUser;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\CenterAdminIntegrityService;
 use App\Services\Learning\TeacherMembershipLockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 
 class TenantUserController extends Controller
 {
-    public function __construct(private TeacherMembershipLockService $membershipLocks) {}
+    public function __construct(
+        private TeacherMembershipLockService $membershipLocks,
+        private CenterAdminIntegrityService $centerAdminIntegrity,
+    ) {}
 
     /**
      * Resolve the center from request attributes or route parameter.
      */
-    private function assertAnotherActiveCenterAdminRemains(
-        Center $center,
-        CenterUser $membership,
-        string $field,
-        bool $platformOverride,
-    ): void {
-        if (
-            $platformOverride
-            || $membership->status !== 'active'
-            || ! $membership->roles()->where('key', 'center_admin')->lockForUpdate()->exists()
-        ) {
-            return;
-        }
-
-        $otherAdmins = CenterUser::query()
-            ->where('center_id', $center->id)
-            ->where('user_id', '!=', $membership->user_id)
-            ->where('status', 'active')
-            ->whereHas('roles', fn ($query) => $query->where('key', 'center_admin'))
-            ->orderBy('user_id')
-            ->lockForUpdate()
-            ->get(['id', 'user_id']);
-
-        if ($otherAdmins->isEmpty()) {
-            throw ValidationException::withMessages([
-                $field => ['Cannot remove the only remaining Center Admin for this center.'],
-            ]);
-        }
-    }
-
     protected function resolveCenter(Request $request, Center|string $center): Center
     {
         if ($center instanceof Center) {
@@ -252,7 +225,7 @@ class TenantUserController extends Controller
             );
 
             if (! $willRemainAdmin) {
-                $this->assertAnotherActiveCenterAdminRemains(
+                $this->centerAdminIntegrity->assertAnotherActiveCenterAdminRemains(
                     $center,
                     $centerUser,
                     'roles',
@@ -316,7 +289,7 @@ class TenantUserController extends Controller
             }
 
             if ($validated['status'] !== 'active') {
-                $this->assertAnotherActiveCenterAdminRemains(
+                $this->centerAdminIntegrity->assertAnotherActiveCenterAdminRemains(
                     $center,
                     $centerUser,
                     'status',
@@ -361,7 +334,7 @@ class TenantUserController extends Controller
                 abort(404);
             }
 
-            $this->assertAnotherActiveCenterAdminRemains(
+            $this->centerAdminIntegrity->assertAnotherActiveCenterAdminRemains(
                 $center,
                 $membership,
                 'roles',

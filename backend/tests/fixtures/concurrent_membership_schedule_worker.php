@@ -8,8 +8,10 @@ use App\Http\Controllers\Api\TenantUserController;
 use App\Models\Center;
 use App\Models\Cohort;
 use App\Models\CohortScheduleVersion;
+use App\Models\TeachingAssignment;
 use App\Models\User;
 use App\Services\Learning\PublishCohortScheduleVersionService;
+use App\Services\Learning\TeachingAssignmentService;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -87,6 +89,19 @@ try {
         exit(0);
     }
 
+    if ($action === 'assign_cohort_teacher') {
+        app(TeachingAssignmentService::class)->assignCohortTeacher(
+            $center,
+            $cohort,
+            $target,
+            $actor,
+            TeachingAssignment::ROLE_CO_TEACHER,
+            ['effective_from' => $effectiveDate]
+        );
+        echo json_encode(['status' => 'response', 'http_status' => 201]);
+        exit(0);
+    }
+
     if ($action === 'suspend_teacher') {
         $request = Request::create('/', 'PUT', ['status' => 'disabled']);
         $request->setUserResolver(static fn () => $actor);
@@ -99,6 +114,13 @@ try {
         $request = Request::create('/', 'DELETE', []);
         $request->setUserResolver(static fn () => $actor);
         $response = app(TenantUserController::class)->destroy($request, $center, $target);
+    } elseif ($action === 'platform_assign_center') {
+        $request = Request::create('/', 'POST', [
+            'center_id' => (int) $centerId,
+            'roles' => ['student'],
+        ]);
+        $request->setUserResolver(static fn () => $actor);
+        $response = app(PlatformUserController::class)->assignCenter($request, $target);
     } else {
         echo json_encode(['status' => 'error', 'message' => 'Unknown worker action.']);
         exit(1);

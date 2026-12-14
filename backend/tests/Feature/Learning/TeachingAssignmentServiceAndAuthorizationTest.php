@@ -2,9 +2,12 @@
 
 namespace Tests\Feature\Learning;
 
+use App\Exceptions\ScheduleVersionConflictException;
 use App\Models\Center;
 use App\Models\CenterUser;
 use App\Models\Cohort;
+use App\Models\CohortSchedule;
+use App\Models\CohortScheduleVersion;
 use App\Models\Course;
 use App\Models\CourseModule;
 use App\Models\Enrollment;
@@ -18,6 +21,7 @@ use App\Services\Learning\TeachingAssignmentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -42,6 +46,85 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
     private function asUser(User $user): array
     {
         return ['Authorization' => 'Bearer '.auth('api')->login($user)];
+    }
+
+    /**
+     * @param  array{day_of_week: int, start_time: string, end_time: string}  $slot
+     */
+    private function createPublishedScheduleVersion(
+        Center $center,
+        Cohort $cohort,
+        User $actor,
+        int $versionNumber,
+        string $effectiveFromDate,
+        array $slot,
+    ): CohortScheduleVersion {
+        $version = CohortScheduleVersion::query()->create([
+            'center_id' => $center->id,
+            'cohort_id' => $cohort->id,
+            'version_number' => $versionNumber,
+            'status' => CohortScheduleVersion::STATUS_DRAFT,
+            'timezone_snapshot' => $center->timezone,
+        ]);
+
+        CohortSchedule::query()->create([
+            'center_id' => $center->id,
+            'cohort_id' => $cohort->id,
+            'schedule_version_id' => $version->id,
+            'slot_key' => (string) Str::uuid(),
+            'day_of_week' => $slot['day_of_week'],
+            'start_time' => $slot['start_time'],
+            'end_time' => $slot['end_time'],
+        ]);
+
+        $effectiveFromAtUtc = Carbon::createFromFormat(
+            '!Y-m-d',
+            $effectiveFromDate,
+            $center->timezone
+        )->utc();
+
+        $version->update([
+            'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+            'effective_from_date' => $effectiveFromDate,
+            'effective_from_at_utc' => $effectiveFromAtUtc,
+            'published_at' => now('UTC'),
+            'published_by_user_id' => $actor->id,
+        ]);
+
+        return $version->fresh('schedules');
+    }
+
+    private function createCohort(
+        Center $center,
+        Course $course,
+        string $name,
+    ): Cohort {
+        return Cohort::factory()->forCenter($center)->forCourse($course)->create([
+            'name' => $name,
+            'status' => Cohort::STATUS_OPEN,
+            'starts_at' => Carbon::parse('2026-12-13 00:00:00', 'UTC'),
+            'ends_at' => Carbon::parse('2027-03-01 00:00:00', 'UTC'),
+        ]);
+    }
+
+    private function createAssignedCohortTeacher(
+        Center $center,
+        Course $course,
+        Cohort $cohort,
+        User $teacher,
+        User $actor,
+    ): TeachingAssignment {
+        return TeachingAssignment::query()->create([
+            'center_id' => $center->id,
+            'teacher_user_id' => $teacher->id,
+            'course_id' => $course->id,
+            'cohort_id' => $cohort->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+            'role' => TeachingAssignment::ROLE_LEAD,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+            'effective_from' => '2026-12-13',
+            'assigned_by_user_id' => $actor->id,
+        ]);
     }
 
     public function test_course_assignment_cohort_lead_multiple_co_teachers_and_idempotency(): void
@@ -567,5 +650,171 @@ class TeachingAssignmentServiceAndAuthorizationTest extends TestCase
         $this->withHeaders($this->asUser($cohortTeacher))
             ->getJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/certificates")
             ->assertForbidden();
+    }
+
+    public function test_cohort_assignment_locks_users_before_center_memberships(): void
+    {
+        $center = Center::factory()->create();
+        $admin = $this->createCenterMember($center, 'center_admin');
+        $teacher = $this->createCenterMember($center, 'teacher');
+        $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
+        $cohort = $this->createCohort($center, $course, 'Lock order cohort');
+
+        DB::connection()->flushQueryLog();
+        DB::connection()->enableQueryLog();
+
+        app(TeachingAssignmentService::class)->assignCohortTeacher(
+            $center,
+            $cohort,
+            $teacher,
+            $admin,
+            TeachingAssignment::ROLE_CO_TEACHER,
+            ['effective_from' => '2026-12-13'],
+        );
+
+        $queries = DB::connection()->getQueryLog();
+        DB::connection()->disableQueryLog();
+        $userLockIndex = null;
+        $membershipLockIndex = null;
+
+        foreach ($queries as $index => $query) {
+            $sql = strtolower(str_replace(['"', '`'], '', $query['query']));
+            if ($userLockIndex === null && str_contains($sql, 'from users') && str_contains($sql, 'where id in')) {
+                $userLockIndex = $index;
+            }
+            if ($membershipLockIndex === null && str_contains($sql, 'from center_user') && str_contains($sql, 'where center_id')) {
+                $membershipLockIndex = $index;
+            }
+        }
+
+        $this->assertNotNull($userLockIndex, 'Expected a locked User query.');
+        $this->assertNotNull($membershipLockIndex, 'Expected a locked CenterUser query.');
+        $this->assertLessThan($membershipLockIndex, $userLockIndex, 'User rows must be locked before CenterUser rows.');
+    }
+
+    public function test_adding_a_cohort_teacher_is_rejected_for_an_overlapping_published_slot(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-12 10:00:00', 'UTC'));
+
+        try {
+            $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
+            $admin = $this->createCenterMember($center, 'center_admin');
+            $teacher = $this->createCenterMember($center, 'teacher');
+            $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
+            $targetCohort = $this->createCohort($center, $course, 'Assignment target');
+            $otherCohort = $this->createCohort($center, $course, 'Already booked');
+
+            $this->createPublishedScheduleVersion($center, $targetCohort, $admin, 1, '2026-12-13', [
+                'day_of_week' => CohortSchedule::MONDAY,
+                'start_time' => '10:00:00',
+                'end_time' => '11:00:00',
+            ]);
+            $this->createPublishedScheduleVersion($center, $otherCohort, $admin, 1, '2026-12-13', [
+                'day_of_week' => CohortSchedule::MONDAY,
+                'start_time' => '10:30:00',
+                'end_time' => '11:30:00',
+            ]);
+            $this->createAssignedCohortTeacher($center, $course, $otherCohort, $teacher, $admin);
+
+            try {
+                app(TeachingAssignmentService::class)->assignCohortTeacher(
+                    $center,
+                    $targetCohort,
+                    $teacher,
+                    $admin,
+                    TeachingAssignment::ROLE_CO_TEACHER,
+                    ['effective_from' => '2026-12-13'],
+                );
+                $this->fail('Expected an overlapping published schedule to reject the Cohort assignment.');
+            } catch (ScheduleVersionConflictException $exception) {
+                $this->assertSame('teacher_schedule_conflict', $exception->errorCode);
+                $this->assertSame(409, $exception->statusCode);
+            }
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_adding_a_cohort_teacher_succeeds_without_an_overlapping_slot(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-12 10:00:00', 'UTC'));
+
+        try {
+            $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
+            $admin = $this->createCenterMember($center, 'center_admin');
+            $teacher = $this->createCenterMember($center, 'teacher');
+            $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
+            $targetCohort = $this->createCohort($center, $course, 'Non-overlapping target');
+            $otherCohort = $this->createCohort($center, $course, 'Different weekday');
+
+            $this->createPublishedScheduleVersion($center, $targetCohort, $admin, 1, '2026-12-13', [
+                'day_of_week' => CohortSchedule::TUESDAY,
+                'start_time' => '10:00:00',
+                'end_time' => '11:00:00',
+            ]);
+            $this->createPublishedScheduleVersion($center, $otherCohort, $admin, 1, '2026-12-13', [
+                'day_of_week' => CohortSchedule::MONDAY,
+                'start_time' => '10:00:00',
+                'end_time' => '11:00:00',
+            ]);
+            $this->createAssignedCohortTeacher($center, $course, $otherCohort, $teacher, $admin);
+
+            $assignment = app(TeachingAssignmentService::class)->assignCohortTeacher(
+                $center,
+                $targetCohort,
+                $teacher,
+                $admin,
+                TeachingAssignment::ROLE_CO_TEACHER,
+                ['effective_from' => '2026-12-13'],
+            );
+
+            $this->assertSame($teacher->id, $assignment->teacher_user_id);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_assignment_starting_at_a_new_version_does_not_conflict_with_the_superseded_version(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-12 10:00:00', 'UTC'));
+
+        try {
+            $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
+            $admin = $this->createCenterMember($center, 'center_admin');
+            $teacher = $this->createCenterMember($center, 'teacher');
+            $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
+            $targetCohort = $this->createCohort($center, $course, 'Version boundary target');
+            $otherCohort = $this->createCohort($center, $course, 'Monday booking');
+
+            $this->createPublishedScheduleVersion($center, $targetCohort, $admin, 1, '2026-12-13', [
+                'day_of_week' => CohortSchedule::MONDAY,
+                'start_time' => '10:00:00',
+                'end_time' => '11:00:00',
+            ]);
+            $this->createPublishedScheduleVersion($center, $targetCohort, $admin, 2, '2026-12-20', [
+                'day_of_week' => CohortSchedule::TUESDAY,
+                'start_time' => '10:00:00',
+                'end_time' => '11:00:00',
+            ]);
+            $this->createPublishedScheduleVersion($center, $otherCohort, $admin, 1, '2026-12-13', [
+                'day_of_week' => CohortSchedule::MONDAY,
+                'start_time' => '10:00:00',
+                'end_time' => '11:00:00',
+            ]);
+            $this->createAssignedCohortTeacher($center, $course, $otherCohort, $teacher, $admin);
+
+            $assignment = app(TeachingAssignmentService::class)->assignCohortTeacher(
+                $center,
+                $targetCohort,
+                $teacher,
+                $admin,
+                TeachingAssignment::ROLE_CO_TEACHER,
+                ['effective_from' => '2026-12-20'],
+            );
+
+            $this->assertSame('2026-12-20', $assignment->effective_from->toDateString());
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 }

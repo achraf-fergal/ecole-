@@ -8,6 +8,7 @@ use App\Models\CenterUser;
 use App\Models\PlatformAdmin;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\CenterAdminIntegrityService;
 use App\Services\Learning\TeacherMembershipLockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,7 +17,10 @@ use Illuminate\Validation\ValidationException;
 
 class PlatformUserController extends Controller
 {
-    public function __construct(private TeacherMembershipLockService $membershipLocks) {}
+    public function __construct(
+        private TeacherMembershipLockService $membershipLocks,
+        private CenterAdminIntegrityService $centerAdminIntegrity,
+    ) {}
 
     /**
      * List all platform users with center memberships and platform admin state.
@@ -158,7 +162,12 @@ class PlatformUserController extends Controller
         $center = Center::findOrFail($validated['center_id']);
         $roleIds = Role::query()->whereIn('key', $validated['roles'])->pluck('id')->all();
 
-        DB::transaction(function () use ($center, $user, $roleIds): void {
+        DB::transaction(function () use ($center, $user, $roleIds, $validated): void {
+            Center::query()
+                ->whereKey($center->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
             $lockedUser = $this->membershipLocks->lockUsers([(int) $user->id])->get($user->id);
             if ($lockedUser === null) {
                 abort(404);
@@ -174,6 +183,15 @@ class PlatformUserController extends Controller
                     'user_id' => $lockedUser->id,
                     'status' => 'active',
                 ]);
+            }
+
+            $willRemainAdmin = in_array('center_admin', $validated['roles'], true);
+            if (! $willRemainAdmin) {
+                $this->centerAdminIntegrity->assertAnotherActiveCenterAdminRemains(
+                    $center,
+                    $centerUser,
+                    'roles',
+                );
             }
 
             // Platform assignment intentionally replaces the membership role set.

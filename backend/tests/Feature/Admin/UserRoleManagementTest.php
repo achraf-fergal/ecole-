@@ -239,6 +239,24 @@ class UserRoleManagementTest extends TestCase
         ]);
     }
 
+    public function test_platform_admin_cannot_replace_roles_of_the_last_active_center_admin(): void
+    {
+        [$center, $centerAdmin] = $this->createCenterWithAdmin('center-platform-last-admin');
+        $platformAdmin = User::factory()->create(['email_verified_at' => now()]);
+        PlatformAdmin::create(['user_id' => $platformAdmin->id]);
+        $token = auth('api')->login($platformAdmin);
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("/api/platform-admin/users/{$centerAdmin->id}/centers", [
+                'center_id' => $center->id,
+                'roles' => ['student'],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['roles']);
+
+        $this->assertTrue($centerAdmin->hasRoleInCenter($center, 'center_admin'));
+    }
+
     public function test_malformed_digit_prefixed_slug_does_not_resolve_center_by_id(): void
     {
         [$center, $admin] = $this->createCenterWithAdmin('center-strict-slug');

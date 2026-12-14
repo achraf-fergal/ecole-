@@ -14,7 +14,10 @@ use Illuminate\Validation\ValidationException;
 
 class TeachingAssignmentService
 {
-    public function __construct(private TeacherMembershipLockService $membershipLocks) {}
+    public function __construct(
+        private TeacherMembershipLockService $membershipLocks,
+        private TeacherScheduleConflictService $teacherScheduleConflicts,
+    ) {}
 
     /**
      * Assign a teacher at the course scope (course_instructor).
@@ -175,20 +178,43 @@ class TeachingAssignmentService
                 Cohort::query()->forCenter($center->id)->whereKey($cohort->id)->lockForUpdate()->firstOrFail();
             }
 
-            $this->membershipLocks->lockMemberships($center, [(int) $teacher->id]);
-            $this->membershipLocks->assertActiveTeachers($center, [(int) $teacher->id]);
+            if ($cohort !== null) {
+                $targetAssignmentCandidates = TeachingAssignment::query()
+                    ->forCenter($center->id)
+                    ->where('cohort_id', $cohort->id)
+                    ->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE])
+                    ->whereIn('status', [TeachingAssignment::STATUS_SCHEDULED, TeachingAssignment::STATUS_ACTIVE])
+                    ->get();
 
-            $scopeAssignments = TeachingAssignment::query()
-                ->forCenter($center->id)
-                ->where('course_id', $course->id)
-                ->when(
-                    $cohort === null,
-                    fn ($q) => $q->whereNull('cohort_id'),
-                    fn ($q) => $q->where('cohort_id', $cohort->id)
-                )
-                ->whereIn('status', [TeachingAssignment::STATUS_SCHEDULED, TeachingAssignment::STATUS_ACTIVE])
-                ->lockForUpdate()
-                ->get();
+                $candidateTeacherIds = $targetAssignmentCandidates
+                    ->pluck('teacher_user_id')
+                    ->map(static fn ($teacherId): int => (int) $teacherId)
+                    ->push((int) $teacher->id)
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                $this->membershipLocks->assertActiveTeachers($center, $candidateTeacherIds);
+                $lockedAssignments = $this->teacherScheduleConflicts
+                    ->lockAssignmentsForTeacherIds($center, $candidateTeacherIds);
+
+                $scopeAssignments = $lockedAssignments
+                    ->filter(fn (TeachingAssignment $assignment): bool => (int) $assignment->course_id === (int) $course->id)
+                    ->filter(fn (TeachingAssignment $assignment): bool => (int) $assignment->cohort_id === (int) $cohort->id)
+                    ->values();
+            } else {
+                $this->membershipLocks->assertActiveTeachers($center, [(int) $teacher->id]);
+                $lockedAssignments = collect();
+                $scopeAssignments = TeachingAssignment::query()
+                    ->forCenter($center->id)
+                    ->where('course_id', $course->id)
+                    ->whereNull('cohort_id')
+                    ->whereIn('status', [TeachingAssignment::STATUS_SCHEDULED, TeachingAssignment::STATUS_ACTIVE])
+                    ->orderBy('teacher_user_id')
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get();
+            }
 
             // Idempotent match for repeated identical assignment requests.
             $existingSame = $scopeAssignments->first(function (TeachingAssignment $row) use (
@@ -259,7 +285,7 @@ class TeachingAssignmentService
                 }
             }
 
-            $assignment = TeachingAssignment::create([
+            $assignmentAttributes = [
                 'center_id' => $center->id,
                 'teacher_user_id' => $teacher->id,
                 'course_id' => $course->id,
@@ -272,12 +298,23 @@ class TeachingAssignmentService
                 'effective_until' => $effectiveUntil,
                 'assigned_by_user_id' => $actor->id,
                 'notes' => $notes,
-            ]);
+            ];
+
+            if ($cohort !== null) {
+                $this->teacherScheduleConflicts->assertCohortAssignmentHasNoConflicts(
+                    $center,
+                    $cohort,
+                    new TeachingAssignment($assignmentAttributes),
+                    $lockedAssignments,
+                );
+            }
+
+            $assignment = TeachingAssignment::create($assignmentAttributes);
 
             $this->syncLegacyCompatibility($center, $course, $cohort);
 
             return $assignment->fresh(['teacher:id,name,email', 'course:id,title,slug', 'cohort:id,name,status']);
-        });
+        }, 3);
     }
 
     /**
@@ -313,35 +350,31 @@ class TeachingAssignmentService
             Course::query()->forCenter($center->id)->whereKey($course->id)->lockForUpdate()->firstOrFail();
             Cohort::query()->forCenter($center->id)->whereKey($cohort->id)->lockForUpdate()->firstOrFail();
 
-            $leadAssignments = TeachingAssignment::query()
+            $assignmentCandidates = TeachingAssignment::query()
                 ->forCenter($center->id)
                 ->where('course_id', $course->id)
                 ->where('cohort_id', $cohort->id)
-                ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
-                ->where('role', TeachingAssignment::ROLE_LEAD)
+                ->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE])
                 ->whereIn('status', [TeachingAssignment::STATUS_SCHEDULED, TeachingAssignment::STATUS_ACTIVE])
                 ->get();
 
-            $affectedTeacherIds = $leadAssignments->pluck('teacher_user_id')->map(static fn ($id): int => (int) $id)->all();
+            $affectedTeacherIds = $assignmentCandidates
+                ->pluck('teacher_user_id')
+                ->map(static fn ($id): int => (int) $id)
+                ->all();
             if ($teacher !== null) {
                 $affectedTeacherIds[] = (int) $teacher->id;
             }
-            $this->membershipLocks->lockTeacherRows($center, $affectedTeacherIds);
-            if ($teacher !== null) {
-                $this->membershipLocks->assertActiveTeachers($center, [(int) $teacher->id]);
-            }
+            $this->membershipLocks->assertActiveTeachers($center, $affectedTeacherIds);
+            $lockedAssignments = $this->teacherScheduleConflicts
+                ->lockAssignmentsForTeacherIds($center, $affectedTeacherIds);
 
-            $leadAssignments = TeachingAssignment::query()
-                ->forCenter($center->id)
-                ->where('course_id', $course->id)
-                ->where('cohort_id', $cohort->id)
-                ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
-                ->where('role', TeachingAssignment::ROLE_LEAD)
-                ->whereIn('status', [TeachingAssignment::STATUS_SCHEDULED, TeachingAssignment::STATUS_ACTIVE])
-                ->orderBy('teacher_user_id')
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get();
+            $leadAssignments = $lockedAssignments
+                ->filter(fn (TeachingAssignment $assignment): bool => (int) $assignment->course_id === (int) $course->id)
+                ->filter(fn (TeachingAssignment $assignment): bool => (int) $assignment->cohort_id === (int) $cohort->id)
+                ->filter(fn (TeachingAssignment $assignment): bool => $assignment->assignment_scope === TeachingAssignment::SCOPE_COHORT)
+                ->filter(fn (TeachingAssignment $assignment): bool => $assignment->role === TeachingAssignment::ROLE_LEAD)
+                ->values();
 
             $hasFutureLead = $leadAssignments->contains(
                 fn (TeachingAssignment $assignment): bool => $assignment->effective_from?->toDateString() > $centerDate
@@ -373,6 +406,24 @@ class TeachingAssignmentService
 
                     return $alreadyLead;
                 }
+
+                $this->teacherScheduleConflicts->assertCohortAssignmentHasNoConflicts(
+                    $center,
+                    $cohort,
+                    new TeachingAssignment([
+                        'center_id' => $center->id,
+                        'teacher_user_id' => $teacher->id,
+                        'course_id' => $course->id,
+                        'cohort_id' => $cohort->id,
+                        'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+                        'role' => TeachingAssignment::ROLE_LEAD,
+                        'status' => TeachingAssignment::STATUS_ACTIVE,
+                        'effective_from' => $centerDate,
+                        'assigned_by_user_id' => $actor->id,
+                    ]),
+                    $lockedAssignments,
+                    $activeLeads->modelKeys(),
+                );
             }
 
             foreach ($activeLeads as $lead) {
