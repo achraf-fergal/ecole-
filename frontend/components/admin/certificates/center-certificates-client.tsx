@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
 import { hasCenterRole } from "@/components/dashboard/dashboard-navigation.mjs";
@@ -35,6 +35,7 @@ export default function CenterCertificatesClient({ centerSlug }: { centerSlug: s
   );
   const [courseId] = useState(Number.isSafeInteger(requestedCourseId) && requestedCourseId > 0 ? requestedCourseId : 0);
   const [page, setPage] = useState(1);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [loading, setLoading] = useState(true);
   const [revokingId, setRevokingId] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -54,37 +55,40 @@ export default function CenterCertificatesClient({ centerSlug }: { centerSlug: s
     "center_admin"
   ));
 
-  const loadCertificates = useCallback(async () => {
-    const requestId = ++requestSequence.current;
-    setLoading(true);
-    try {
-      const response = await apiGetCenterAdminCertificates(centerSlug, {
-        search,
-        status,
-        period: period || undefined,
-        courseId: courseId || undefined,
-        page,
-        perPage: 20,
-      });
-      if (requestId === requestSequence.current) {
-        setData(response);
-        setError("");
-      }
-    } catch (reason: unknown) {
-      if (requestId === requestSequence.current) {
-        setError(reason instanceof Error ? reason.message : "Failed to load certificates.");
-        setData(null);
-      }
-    } finally {
-      if (requestId === requestSequence.current) setLoading(false);
-    }
-  }, [centerSlug, courseId, page, period, search, status]);
-
   useEffect(() => {
     if (!ready || !user || !allowed) return;
-    void loadCertificates();
-    return () => { requestSequence.current += 1; };
-  }, [allowed, loadCertificates, ready, user]);
+    let alive = true;
+    const requestId = ++requestSequence.current;
+
+    void apiGetCenterAdminCertificates(centerSlug, {
+      search,
+      status,
+      period: period || undefined,
+      courseId: courseId || undefined,
+      page,
+      perPage: 20,
+    })
+      .then((response) => {
+        if (alive && requestId === requestSequence.current) {
+          setData(response);
+          setError("");
+        }
+      })
+      .catch((reason: unknown) => {
+        if (alive && requestId === requestSequence.current) {
+          setError(reason instanceof Error ? reason.message : "Failed to load certificates.");
+          setData(null);
+        }
+      })
+      .finally(() => {
+        if (alive && requestId === requestSequence.current) setLoading(false);
+      });
+
+    return () => {
+      alive = false;
+      requestSequence.current += 1;
+    };
+  }, [allowed, centerSlug, courseId, page, period, ready, refreshVersion, search, status]);
 
   async function revokeCertificate(certificateId: number): Promise<void> {
     const reason = window.prompt("Reason for revocation (optional):");
@@ -95,7 +99,8 @@ export default function CenterCertificatesClient({ centerSlug }: { centerSlug: s
     setError("");
     try {
       await apiRevokeCenterAdminCertificate(centerSlug, certificateId, reason);
-      await loadCertificates();
+      setLoading(true);
+      setRefreshVersion((current) => current + 1);
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Failed to revoke certificate.");
     } finally {
@@ -120,20 +125,20 @@ export default function CenterCertificatesClient({ centerSlug }: { centerSlug: s
 
         {!allowed ? <p className="rounded-xl border p-5">Center administrator access required.</p> : (
           <>
-            <form className="flex flex-wrap items-end gap-3 rounded-xl border bg-white p-4" onSubmit={(event) => { event.preventDefault(); setSearch(searchInput.trim()); setPage(1); }}>
+            <form className="flex flex-wrap items-end gap-3 rounded-xl border bg-white p-4" onSubmit={(event) => { event.preventDefault(); setSearch(searchInput.trim()); setLoading(true); setPage(1); }}>
               <label className="min-w-[220px] flex-1 text-xs font-bold">
                 Search student, course or certificate
                 <input value={searchInput} onChange={(event) => setSearchInput(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm font-normal" placeholder="Name, course, certificate number…" />
               </label>
               <button className="rounded-lg bg-[#092443] px-4 py-2 text-sm font-bold text-white">Search</button>
               <label className="text-xs font-bold">Status
-                <select value={status} onChange={(event) => { setStatus(event.target.value as "issued" | "revoked"); setPage(1); }} className="mt-1 block rounded-lg border bg-white px-3 py-2 text-sm">
+                <select value={status} onChange={(event) => { setStatus(event.target.value as "issued" | "revoked"); setLoading(true); setPage(1); }} className="mt-1 block rounded-lg border bg-white px-3 py-2 text-sm">
                   <option value="issued">Valid / issued</option>
                   <option value="revoked">Revoked</option>
                 </select>
               </label>
               <label className="text-xs font-bold">Period
-                <select value={period} onChange={(event) => { setPeriod(event.target.value as CertificatePeriod | ""); setPage(1); }} className="mt-1 block rounded-lg border bg-white px-3 py-2 text-sm">
+                <select value={period} onChange={(event) => { setPeriod(event.target.value as CertificatePeriod | ""); setLoading(true); setPage(1); }} className="mt-1 block rounded-lg border bg-white px-3 py-2 text-sm">
                   <option value="">All time</option>
                   <option value="7d">Last 7 days</option>
                   <option value="30d">Last 30 days</option>
@@ -179,9 +184,9 @@ export default function CenterCertificatesClient({ centerSlug }: { centerSlug: s
               <div className="flex items-center justify-between border-t px-4 py-3 text-xs">
                 <span>{data?.certificates.total ?? 0} certificates</span>
                 <div className="flex gap-2">
-                  <button disabled={page <= 1 || loading} onClick={() => setPage((current) => current - 1)} className="rounded border px-3 py-1 disabled:opacity-40">Previous</button>
+                  <button disabled={page <= 1 || loading} onClick={() => { setLoading(true); setPage((current) => current - 1); }} className="rounded border px-3 py-1 disabled:opacity-40">Previous</button>
                   <span>Page {page}/{lastPage}</span>
-                  <button disabled={page >= lastPage || loading} onClick={() => setPage((current) => current + 1)} className="rounded border px-3 py-1 disabled:opacity-40">Next</button>
+                  <button disabled={page >= lastPage || loading} onClick={() => { setLoading(true); setPage((current) => current + 1); }} className="rounded border px-3 py-1 disabled:opacity-40">Next</button>
                 </div>
               </div>
             </section>

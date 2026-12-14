@@ -46,7 +46,6 @@ export default function CenterEnrollmentsClient({ centerSlug }: { centerSlug: st
   useEffect(() => {
     if (!ready || !allowed) return;
     let alive = true;
-    setLoading(true);
     void apiGetCenterAdminEnrollments(centerSlug, {
       search: query,
       activeAt,
@@ -88,18 +87,18 @@ export default function CenterEnrollmentsClient({ centerSlug }: { centerSlug: st
           <p className="rounded-xl border p-5">Center administrator access required.</p>
         ) : (
           <>
-            <form className="flex flex-wrap items-end gap-3 rounded-xl border bg-white p-4" onSubmit={(event) => { event.preventDefault(); setQuery(searchInput.trim()); setPage(1); }}>
+            <form className="flex flex-wrap items-end gap-3 rounded-xl border bg-white p-4" onSubmit={(event) => { event.preventDefault(); setLoading(true); setQuery(searchInput.trim()); setPage(1); }}>
               <label className="min-w-[220px] flex-1 text-xs font-bold">
                 Search student or course
                 <input value={searchInput} onChange={(event) => setSearchInput(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm font-normal" placeholder="Name, email, code, course…" />
               </label>
               <button className="rounded-lg bg-[#092443] px-4 py-2 text-sm font-bold text-white">Search</button>
               <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={activeAt} onChange={(event) => { setActiveAt(event.target.checked); setPage(1); }} />
+                <input type="checkbox" checked={activeAt} onChange={(event) => { setLoading(true); setActiveAt(event.target.checked); setPage(1); }} />
                 Active now
               </label>
               {hasFilters && (
-                <button type="button" onClick={() => { setSearchInput(""); setQuery(""); setActiveAt(false); setCourseId(0); setCohortId(0); setPage(1); }} className="rounded-lg border px-3 py-2 text-xs font-bold text-slate-600">
+                <button type="button" onClick={() => { setLoading(true); setSearchInput(""); setQuery(""); setActiveAt(false); setCourseId(0); setCohortId(0); setPage(1); }} className="rounded-lg border px-3 py-2 text-xs font-bold text-slate-600">
                   Clear filters
                 </button>
               )}
@@ -143,9 +142,9 @@ export default function CenterEnrollmentsClient({ centerSlug }: { centerSlug: st
               <div className="flex items-center justify-between border-t px-4 py-3 text-xs">
                 <span>{data?.enrollments.total ?? 0} records</span>
                 <div className="flex gap-2">
-                  <button disabled={page <= 1 || loading} onClick={() => setPage((current) => current - 1)} className="rounded border px-3 py-1 disabled:opacity-40">Previous</button>
+                  <button disabled={page <= 1 || loading} onClick={() => { setLoading(true); setPage((current) => current - 1); }} className="rounded border px-3 py-1 disabled:opacity-40">Previous</button>
                   <span>Page {page}/{lastPage}</span>
-                  <button disabled={page >= lastPage || loading} onClick={() => setPage((current) => current + 1)} className="rounded border px-3 py-1 disabled:opacity-40">Next</button>
+                  <button disabled={page >= lastPage || loading} onClick={() => { setLoading(true); setPage((current) => current + 1); }} className="rounded border px-3 py-1 disabled:opacity-40">Next</button>
                 </div>
               </div>
             </section>
