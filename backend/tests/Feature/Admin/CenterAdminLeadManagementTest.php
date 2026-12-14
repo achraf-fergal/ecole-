@@ -117,6 +117,20 @@ class CenterAdminLeadManagementTest extends TestCase
             ->assertJsonPath('counts.follow_up_due', 1);
     }
 
+    public function test_needs_follow_up_filter_returns_new_and_follow_up_statuses(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+
+        Lead::factory()->create(['center_id' => $center->id, 'status' => Lead::STATUS_NEW]);
+        Lead::factory()->create(['center_id' => $center->id, 'status' => Lead::STATUS_FOLLOW_UP]);
+        Lead::factory()->create(['center_id' => $center->id, 'status' => Lead::STATUS_CONTACTED]);
+
+        $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads?needs_follow_up=1"))
+            ->assertOk()
+            ->assertJsonPath('leads.total', 2)
+            ->assertJsonCount(2, 'leads.data');
+    }
+
     public function test_pagination(): void
     {
         [$center, $admin] = $this->createCenterWithRole('center_admin');
