@@ -2,7 +2,7 @@
  * Pure view-model helpers for the Center Admin Operational Dashboard.
  */
 export const REPORTING_PERIODS=[{key:"7d",label:"Last 7 days"},{key:"30d",label:"Last 30 days"},{key:"90d",label:"Last 90 days"}];
-export function buildDashboardKpiCards(centerSlug,kpis,periodLabel="Last 30 days",learningOverview=[],periodKey="30d"){
+export function buildDashboardKpiCards(centerSlug,kpis,periodLabel="Last 30 days",periodKey="30d"){
  const slug=encodeURIComponent(centerSlug||""),safe=kpis||{};
  return [
  {id:"new_leads_follow_up",label:"Leads Needing Follow-Up",value:Number(safe.new_leads_follow_up??0),scope:"snapshot",scopeLabel:"Current snapshot",hint:"New and follow-up admissions leads",href:"/admin/centers/"+slug+"/admissions?needs_follow_up=1"},

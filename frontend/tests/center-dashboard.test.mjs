@@ -4,7 +4,7 @@ import {buildDashboardKpiCards,buildNeedsAttentionItems,buildQuickActions,isCent
 import {buildAdmissionsQuery} from "../components/admin/admissions/admissions-helpers.mjs";
 import {COURSE_WORKSPACE_SECTIONS,getFinalExamPolicyMeta,resolveCourseWorkspaceSection} from "../components/admin/course-details/course-workspace-sections.mjs";
 test("dashboard KPI drilldowns preserve each metric exact scope",()=>{
- const cards=buildDashboardKpiCards("atlas-center",{new_leads_follow_up:4,active_students:19,active_enrollments:23,published_courses:5,certificates_issued_period:3,certificates_total_valid:11},"Last 7 days",[{id:10,slug:"english-b2"}],"7d");
+ const cards=buildDashboardKpiCards("atlas-center",{new_leads_follow_up:4,active_students:19,active_enrollments:23,published_courses:5,certificates_issued_period:3,certificates_total_valid:11},"Last 7 days","7d");
  assert.equal(cards.length,5);
  assert.deepEqual(cards.map(c=>[c.id,c.value,c.scope,c.href]),[
  ["new_leads_follow_up",4,"snapshot","/admin/centers/atlas-center/admissions?needs_follow_up=1"],

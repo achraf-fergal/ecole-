@@ -155,7 +155,6 @@ export default function CenterDashboardClient({
     centerSlug,
     dashboard?.kpis,
     dashboard?.reporting_period.label,
-    dashboard?.learning_overview,
     dashboard?.reporting_period.key
   );
   const attentionItems = buildNeedsAttentionItems(

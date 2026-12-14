@@ -104,7 +104,7 @@ export default function AdmissionsInboxClient({ centerSlug }: { centerSlug: stri
     } finally {
       if (requestId === requestSequence.current) setIsLoading(false);
     }
-  }, [assignedToUserId, centerSlug, courseId, followUpDue, page, search, source, status]);
+  }, [assignedToUserId, centerSlug, courseId, followUpDue, needsFollowUp, page, search, source, status]);
 
   useEffect(() => {
     if (!authResolved || !user || !canManage) {
