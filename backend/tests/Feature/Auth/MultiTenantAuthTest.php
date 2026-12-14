@@ -50,6 +50,66 @@ class MultiTenantAuthTest extends TestCase
         ]);
     }
 
+    public function test_inactive_center_is_read_only_for_members_and_platform_admins(): void
+    {
+        $center = Center::factory()->inactive()->create();
+
+        $admin = User::factory()->create(['email_verified_at' => now()]);
+        $adminMembership = CenterUser::create([
+            'center_id' => $center->id,
+            'user_id' => $admin->id,
+            'status' => 'active',
+        ]);
+        $adminMembership->roles()->attach($this->centerAdminRole->id);
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
+            ->getJson(route('api.centers.context', ['center' => $center->slug]))
+            ->assertOk();
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
+            ->postJson(route('api.centers.admin.courses.store', ['center' => $center->slug]), [])
+            ->assertStatus(423)
+            ->assertJsonPath('code', 'center_read_only');
+
+        $platformAdmin = User::factory()->create(['email_verified_at' => now()]);
+        PlatformAdmin::create(['user_id' => $platformAdmin->id]);
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($platformAdmin))
+            ->getJson(route('api.centers.context', ['center' => $center->slug]))
+            ->assertOk();
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($platformAdmin))
+            ->postJson(route('api.centers.admin.courses.store', ['center' => $center->slug]), [])
+            ->assertStatus(423)
+            ->assertJsonPath('code', 'center_read_only');
+
+        $teacher = User::factory()->create(['email_verified_at' => now()]);
+        $teacherMembership = CenterUser::create([
+            'center_id' => $center->id,
+            'user_id' => $teacher->id,
+            'status' => 'active',
+        ]);
+        $teacherMembership->roles()->attach($this->teacherRole->id);
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($teacher))
+            ->getJson(route('api.centers.context', ['center' => $center->slug]))
+            ->assertForbidden()
+            ->assertJsonPath('code', 'center_historical_access_admin_only');
+
+        $student = User::factory()->create(['email_verified_at' => now()]);
+        $studentMembership = CenterUser::create([
+            'center_id' => $center->id,
+            'user_id' => $student->id,
+            'status' => 'active',
+        ]);
+        $studentMembership->roles()->attach($this->studentRole->id);
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($student))
+            ->getJson(route('api.centers.context', ['center' => $center->slug]))
+            ->assertForbidden()
+            ->assertJsonPath('code', 'center_historical_access_admin_only');
+    }
+
     public function test_user_cannot_access_unauthorized_center(): void
     {
         $centerA = Center::factory()->create();

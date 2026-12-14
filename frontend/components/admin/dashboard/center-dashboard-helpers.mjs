@@ -60,8 +60,7 @@ export function buildDashboardKpiCards(
       scope: "snapshot",
       scopeLabel: "Current snapshot",
       hint: "Valid active course enrollments",
-      href: `/admin/centers/${encodedSlug}/students?status=active`,
-    },
+      href: `/admin/centers/${encodedSlug}/students?inactive_days=14`,    },
     {
       id: "published_courses",
       label: "Published Courses",

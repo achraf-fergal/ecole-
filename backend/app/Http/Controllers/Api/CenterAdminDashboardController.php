@@ -9,7 +9,6 @@ use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\Lead;
 use App\Models\LeadActivity;
-use App\Models\Lesson;
 use App\Models\LessonProgress;
 use App\Models\StudentProfile;
 use App\Models\User;
@@ -248,6 +247,25 @@ class CenterAdminDashboardController extends Controller
                             ->where('sp.center_id', '=', $center->id)
                             ->where('sp.status', '=', StudentProfile::STATUS_ACTIVE);
                     })
+                    // Match the exact student eligibility used by CenterActiveEnrollmentQuery.
+                    ->join('users as eligible_users', function ($join): void {
+                        $join->on('eligible_users.id', '=', 'sp.user_id')
+                            ->where('eligible_users.status', '=', User::STATUS_ACTIVE);
+                    })
+                    ->whereExists(function ($membership) use ($center): void {
+                        $membership->selectRaw('1')
+                            ->from('center_user as cu')
+                            ->whereColumn('cu.user_id', 'sp.user_id')
+                            ->where('cu.center_id', $center->id)
+                            ->where('cu.status', 'active')
+                            ->whereExists(function ($studentRole): void {
+                                $studentRole->selectRaw('1')
+                                    ->from('center_user_role as cur')
+                                    ->join('roles as r', 'r.id', '=', 'cur.role_id')
+                                    ->whereColumn('cur.center_user_id', 'cu.id')
+                                    ->where('r.key', 'student');
+                            });
+                    })
                     ->where('lsp.center_id', $center->id)
                     ->where('lrs.center_id', $center->id)
                     ->where('lrs.is_required', true)
@@ -287,6 +305,29 @@ class CenterAdminDashboardController extends Controller
                             ->where('e.start_at', '<=', $now)
                             ->where(function ($sub) use ($now): void {
                                 $sub->whereNull('e.end_at')->orWhere('e.end_at', '>=', $now);
+                            });
+                    })
+                    ->join('student_profiles as sp', function ($join) use ($center): void {
+                        $join->on('sp.id', '=', 'e.student_profile_id')
+                            ->where('sp.center_id', '=', $center->id)
+                            ->where('sp.status', '=', StudentProfile::STATUS_ACTIVE);
+                    })
+                    ->join('users as eligible_users', function ($join): void {
+                        $join->on('eligible_users.id', '=', 'sp.user_id')
+                            ->where('eligible_users.status', '=', User::STATUS_ACTIVE);
+                    })
+                    ->whereExists(function ($membership) use ($center): void {
+                        $membership->selectRaw('1')
+                            ->from('center_user as cu')
+                            ->whereColumn('cu.user_id', 'sp.user_id')
+                            ->where('cu.center_id', $center->id)
+                            ->where('cu.status', 'active')
+                            ->whereExists(function ($studentRole): void {
+                                $studentRole->selectRaw('1')
+                                    ->from('center_user_role as cur')
+                                    ->join('roles as r', 'r.id', '=', 'cur.role_id')
+                                    ->whereColumn('cur.center_user_id', 'cu.id')
+                                    ->where('r.key', 'student');
                             });
                     })
                     ->where('lp.center_id', $center->id)
@@ -431,8 +472,8 @@ class CenterAdminDashboardController extends Controller
                 'id' => "lead-act-{$activity->id}",
                 'type' => $activity->type,
                 'title' => $activity->type === LeadActivity::TYPE_STUDENT_CONVERTED
-                    ? 'Student converted: ' . ($activity->lead?->name ?? 'Lead')
-                    : 'Enrollment activated: ' . ($activity->lead?->name ?? 'Student'),
+                    ? 'Student converted: '.($activity->lead?->name ?? 'Lead')
+                    : 'Enrollment activated: '.($activity->lead?->name ?? 'Student'),
                 'subtitle' => (string) ($activity->body ?? ''),
                 'timestamp' => $activity->created_at?->toIso8601String(),
                 'href' => $activity->lead_id ? "/admin/centers/{$center->slug}/admissions/{$activity->lead_id}" : null,
@@ -473,7 +514,7 @@ class CenterAdminDashboardController extends Controller
                 'id' => "cert-{$cert->id}",
                 'type' => 'certificate_issued',
                 'title' => "Certificate issued: {$cert->certificate_number}",
-                'subtitle' => ($cert->course?->title ?? 'Course') . ($cert->studentProfile ? " · {$cert->studentProfile->student_code}" : ''),
+                'subtitle' => ($cert->course?->title ?? 'Course').($cert->studentProfile ? " · {$cert->studentProfile->student_code}" : ''),
                 'timestamp' => Carbon::parse($cert->issued_at)->toIso8601String(),
                 'href' => "/admin/centers/{$center->slug}/students",
             ]);

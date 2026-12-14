@@ -34,7 +34,9 @@ class TenantUserController extends Controller
             return $current;
         }
 
-        return Center::where('slug', (string) $center)->firstOrFail();
+        return Center::query()
+            ->where('slug', (string) $center)
+            ->firstOrFail();
     }
 
     /**

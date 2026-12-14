@@ -6,6 +6,7 @@ use App\Models\Center;
 use App\Models\CenterUser;
 use App\Models\Certificate;
 use App\Models\Course;
+use App\Models\CourseModule;
 use App\Models\Enrollment;
 use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
@@ -19,7 +20,6 @@ use App\Models\LessonRevision;
 use App\Models\LessonRevisionStep;
 use App\Models\LessonStepProgress;
 use App\Models\Level;
-use App\Models\CourseModule;
 use App\Models\Role;
 use App\Models\StudentProfile;
 use App\Models\User;
@@ -254,14 +254,54 @@ class CenterAdminDashboardTest extends TestCase
             'enrolled_at' => now()->subDays(25),
             'granted_by_user_id' => $adminA->id,
         ]);
+        // Keep a separate suspended student for the cancelled enrollment case.
+        [, $cancelledUser, $cancelledProfile] = $this->createStudent(
+            $centerA,
+            'suspended',
+            StudentProfile::STATUS_ACTIVE
+        );
+
         // Cancelled enrollment for suspended student (must NOT count in enrollments or completion)
         $cancelledEnrollment = Enrollment::create([
             'center_id' => $centerA->id,
             'course_id' => $publishedCourse->id,
-            'student_profile_id' => $suspendedProfile->id,
-            'user_id' => $suspendedUser->id,
+            'student_profile_id' => $cancelledProfile->id,
+            'user_id' => $cancelledUser->id,
             'status' => Enrollment::STATUS_CANCELLED,
             'enrolled_at' => now()->subDays(25),
+            'granted_by_user_id' => $adminA->id,
+        ]);
+
+        // This enrollment is active in the database, but its CenterUser
+        // membership is suspended. It must never enter dashboard aggregates.
+        $suspendedMembershipEnrollment = Enrollment::create([
+            'center_id' => $centerA->id,
+            'course_id' => $publishedCourse->id,
+            'student_profile_id' => $suspendedProfile->id,
+            'status' => Enrollment::STATUS_ACTIVE,
+            'start_at' => now()->subDays(25),
+            'end_at' => null,
+            'granted_by_user_id' => $adminA->id,
+        ]);
+
+        // This student has an active membership but a disabled global account.
+        [, $disabledStudentUser, $disabledStudentProfile] = $this->createStudent(
+            $centerA,
+            'active',
+            StudentProfile::STATUS_ACTIVE
+        );
+
+        $disabledStudentUser->forceFill([
+            'status' => User::STATUS_DISABLED,
+        ])->save();
+
+        $disabledStudentEnrollment = Enrollment::create([
+            'center_id' => $centerA->id,
+            'course_id' => $publishedCourse->id,
+            'student_profile_id' => $disabledStudentProfile->id,
+            'status' => Enrollment::STATUS_ACTIVE,
+            'start_at' => now()->subDays(25),
+            'end_at' => null,
             'granted_by_user_id' => $adminA->id,
         ]);
 
@@ -277,6 +317,25 @@ class CenterAdminDashboardTest extends TestCase
             'completed_at' => now()->subDays(2),
             'last_accessed_at' => now()->subDays(2),
         ]);
+
+        $ineligibleProgressFixtures = [
+            [$suspendedProfile, $suspendedUser, $suspendedMembershipEnrollment],
+            [$disabledStudentProfile, $disabledStudentUser, $disabledStudentEnrollment],
+        ];
+
+        foreach ($ineligibleProgressFixtures as [$ineligibleProfile]) {
+            LessonStepProgress::create([
+                'center_id' => $centerA->id,
+                'student_profile_id' => $ineligibleProfile->id,
+                'lesson_id' => $lesson1->id,
+                'lesson_revision_id' => $rev1->id,
+                'lesson_revision_step_id' => $step1Req->id,
+                'status' => LessonStepProgress::STATUS_COMPLETED,
+                'completion_source' => 'text_viewed',
+                'completed_at' => now()->subDays(2),
+                'last_accessed_at' => now()->subDays(2),
+            ]);
+        }
         // Superseded revision progress for Student 2 (must NOT count!)
         LessonStepProgress::create([
             'center_id' => $centerA->id,
@@ -300,14 +359,28 @@ class CenterAdminDashboardTest extends TestCase
             'completed_at' => now()->subDays(2),
             'last_accessed_at' => now()->subDays(2),
         ]);
+
+        foreach ($ineligibleProgressFixtures as [$ineligibleProfile, $ineligibleUser, $ineligibleEnrollment]) {
+            LessonProgress::create([
+                'center_id' => $centerA->id,
+                'course_id' => $publishedCourse->id,
+                'lesson_id' => $lesson1->id,
+                'enrollment_id' => $ineligibleEnrollment->id,
+                'student_profile_id' => $ineligibleProfile->id,
+                'user_id' => $ineligibleUser->id,
+                'status' => LessonProgress::STATUS_COMPLETED,
+                'completed_at' => now()->subDays(2),
+                'last_accessed_at' => now()->subDays(2),
+            ]);
+        }
         // Cancelled enrollment lesson progress (must NOT count!)
         LessonProgress::create([
             'center_id' => $centerA->id,
             'course_id' => $publishedCourse->id,
             'lesson_id' => $lesson1->id,
             'enrollment_id' => $cancelledEnrollment->id,
-            'student_profile_id' => $suspendedProfile->id,
-            'user_id' => $suspendedUser->id,
+            'student_profile_id' => $cancelledProfile->id,
+            'user_id' => $cancelledUser->id,
             'status' => 'completed',
             'completed_at' => now()->subDays(2),
             'last_accessed_at' => now()->subDays(2),
@@ -437,7 +510,7 @@ class CenterAdminDashboardTest extends TestCase
         $profile = StudentProfile::create([
             'center_id' => $center->id,
             'user_id' => $user->id,
-            'student_code' => 'STU-' . Str::upper(Str::random(6)),
+            'student_code' => 'STU-'.Str::upper(Str::random(6)),
             'status' => $profileStatus,
         ]);
 
@@ -455,7 +528,7 @@ class CenterAdminDashboardTest extends TestCase
             'level_id' => $level->id,
             'source_locale' => $center->default_locale,
             'title' => 'Sample Course',
-            'slug' => 'course-' . Str::lower(Str::random(8)),
+            'slug' => 'course-'.Str::lower(Str::random(8)),
             'status' => 'draft',
         ], $overrides));
     }
@@ -505,7 +578,7 @@ class CenterAdminDashboardTest extends TestCase
             'student_profile_id' => $profile->id,
             'user_id' => $user->id,
             'final_exam_attempt_id' => $attempt->id,
-            'certificate_number' => 'CERT-' . Str::upper(Str::random(10)),
+            'certificate_number' => 'CERT-'.Str::upper(Str::random(10)),
             'verification_token' => hash('sha256', Str::random(32)),
             'student_name_snapshot' => $user->name,
             'course_title_snapshot' => $course->title,
