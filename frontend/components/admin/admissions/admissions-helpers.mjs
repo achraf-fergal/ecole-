@@ -82,6 +82,9 @@ export function buildAdmissionsQuery(filters = {}) {
   if (filters.followUpDue) {
     query.set("follow_up_due", "1");
   }
+  if (filters.needsFollowUp) {
+    query.set("needs_follow_up", "1");
+  }
   if (filters.page) {
     query.set("page", String(filters.page));
   }

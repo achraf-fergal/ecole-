@@ -37,6 +37,9 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
   const initialStatusFilter = ["active", "suspended", "archived"].includes(initialStatusParam)
     ? initialStatusParam
     : "";
+  const initialEnrolled = searchParams.get("enrolled") === "1";
+  const initialEligible = searchParams.get("eligible") === "1";
+  const initialInactiveDays = Number(searchParams.get("inactive_days") || 0);
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
@@ -44,6 +47,11 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
+  const [enrolledOnly, setEnrolledOnly] = useState(initialEnrolled);
+  const [eligibleOnly, setEligibleOnly] = useState(initialEligible);
+  const [inactiveDays, setInactiveDays] = useState(
+    Number.isInteger(initialInactiveDays) && initialInactiveDays >= 1 && initialInactiveDays <= 365 ? initialInactiveDays : 0
+  );
   const [page, setPage] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
@@ -95,6 +103,9 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
       const response = await apiGetCenterAdminStudents(centerSlug, {
         search,
         status: statusFilter,
+        enrolled: enrolledOnly,
+        eligible: eligibleOnly,
+        inactiveDays: inactiveDays || undefined,
         page,
         perPage: PAGE_SIZE,
       });
@@ -120,7 +131,7 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
     } finally {
       if (reqId === requestSeq.current) setIsLoading(false);
     }
-  }, [centerSlug, openEnrollModal, page, preselectedCourseId, preselectedStudentId, search, statusFilter]);
+  }, [centerSlug, enrolledOnly, eligibleOnly, inactiveDays, openEnrollModal, page, preselectedCourseId, preselectedStudentId, search, statusFilter]);
 
   useEffect(() => {
     if (!authResolved || !user || !canManage) return;
@@ -137,6 +148,9 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
     setSearchInput("");
     setSearch("");
     setStatusFilter("");
+    setEnrolledOnly(false);
+    setEligibleOnly(false);
+    setInactiveDays(0);
     setPage(1);
   }
 
@@ -164,7 +178,7 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
   const students = data?.students.data ?? [];
   const totalPages = data?.students.last_page ?? 1;
   const totalStudents = data?.students.total ?? 0;
-  const hasActiveFilters = Boolean(search || statusFilter);
+  const hasActiveFilters = Boolean(search || statusFilter || enrolledOnly || eligibleOnly || inactiveDays);
 
   return (
     <DashboardLayout
@@ -199,6 +213,16 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
               Admissions Inbox
             </Link>
           </header>
+
+          {(inactiveDays > 0 || enrolledOnly || eligibleOnly) && (
+            <section className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900">
+              {inactiveDays > 0
+                ? "Showing active enrollments with no recorded lesson or step activity for " + inactiveDays + "+ days."
+                : enrolledOnly
+                  ? "Showing students with at least one currently active enrollment."
+                  : "Showing active profiles with an active center membership."}
+            </section>
+          )}
 
           {/* Search & Status Filters */}
           <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
