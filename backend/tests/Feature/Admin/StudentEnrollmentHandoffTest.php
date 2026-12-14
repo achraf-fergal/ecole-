@@ -110,7 +110,46 @@ class StudentEnrollmentHandoffTest extends TestCase
             'course_id' => $course->id,
         ])->assertForbidden();
     }
-
+    public function test_active_student_directory_matches_operational_dashboard_student_scope(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+    
+        [, $activeUser, $activeProfile] = $this->createActiveStudent($center);
+    
+        [, $disabledUser, $disabledProfile] = $this->createActiveStudent($center);
+    
+        $disabledUser->update([
+            'status' => User::STATUS_DISABLED,
+        ]);
+    
+        $dashboard = $this->getJson(
+            $this->asUser($admin, "/api/centers/{$center->slug}/admin/dashboard")
+        )
+            ->assertOk();
+    
+        $students = $this->getJson(
+            $this->asUser(
+                $admin,
+                "/api/centers/{$center->slug}/admin/students?status=active"
+            )
+        )
+            ->assertOk();
+    
+        $this->assertSame(
+            $dashboard->json('kpis.active_students'),
+            $students->json('students.total')
+        );
+    
+        $this->assertSame(
+            [$activeProfile->id],
+            $students->json('students.data.*.id')
+        );
+    
+        $this->assertNotContains(
+            $disabledProfile->id,
+            $students->json('students.data.*.id')
+        );
+    }
     public function test_student_profile_and_membership_must_be_active(): void
     {
         [$center, $admin] = $this->createCenterWithRole('center_admin');

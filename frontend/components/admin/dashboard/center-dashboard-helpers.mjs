@@ -30,8 +30,9 @@ export function buildDashboardKpiCards(
 ) {
   const encodedSlug = encodeURIComponent(centerSlug || "");
   const safeKpis = kpis || {};
-  const certificatesHref = `/admin/centers/${encodedSlug}/certificates?period=${encodeURIComponent(periodKey)}`;
-
+  const certificatesHref =
+  `/admin/centers/${encodedSlug}/certificates` +
+  `?period=${encodeURIComponent(periodKey)}&status=issued`;
   return [
     {
       id: "new_leads_follow_up",

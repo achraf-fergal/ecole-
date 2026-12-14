@@ -89,10 +89,10 @@ test("center timezone datetime-local conversion handles round-trips, null, inval
   assert.equal(toCenterDateTimeLocal(null, "Africa/Casablanca"), "");
   assert.equal(fromCenterDateTimeLocal("", "Africa/Casablanca"), null);
 
-  // Morocco returned to GMT/UTC on 20 September 2026.
+  // Africa/Casablanca is UTC+1 in December 2026 under current IANA tzdata.
   const casablancaIso = "2026-12-07T09:30:00.000Z";
   const localCasablanca = toCenterDateTimeLocal(casablancaIso, "Africa/Casablanca");
-  assert.equal(localCasablanca, "2026-12-07T09:30");
+  assert.equal(localCasablanca, "2026-12-07T10:30");
   assert.equal(fromCenterDateTimeLocal(localCasablanca, "Africa/Casablanca"), casablancaIso);
 
   // Before 20 September 2026, Morocco was on GMT+1.

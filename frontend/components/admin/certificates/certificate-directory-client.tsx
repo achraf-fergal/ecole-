@@ -1,26 +1,37 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
 import { hasCenterRole, resolveActiveCenter } from "@/components/dashboard/dashboard-navigation.mjs";
 import { apiGetCenterAdminCertificates, type CertificatePeriod, type CertificateStatus, type CenterAdminCertificatesResponse } from "@/lib/admin-certificates";
 import { apiGetMe, type AuthUser } from "@/lib/auth";
-
+import { useCallback, useEffect, useRef, useState } from "react";
 const PAGE_SIZE = 15;
 
 export default function CertificateDirectoryClient({ centerSlug }: { centerSlug: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawPeriod = searchParams.get("period") ?? "30d";
-  const initialPeriod: CertificatePeriod = ["7d", "30d", "90d", "all"].includes(rawPeriod) ? rawPeriod as CertificatePeriod : "30d";
+
+  const initialPeriod: CertificatePeriod =
+    ["7d", "30d", "90d", "all"].includes(rawPeriod)
+      ? rawPeriod as CertificatePeriod
+      : "30d";
+  
+  const rawStatus = searchParams.get("status") ?? "all";
+  
+  const initialStatus: CertificateStatus =
+    ["all", "issued", "revoked"].includes(rawStatus)
+      ? rawStatus as CertificateStatus
+      : "all";
   const [user, setUser] = useState<AuthUser | null>(null);
+  const requestSequence = useRef(0);
   const [authResolved, setAuthResolved] = useState(false);
   const [data, setData] = useState<CenterAdminCertificatesResponse | null>(null);
   const [period, setPeriod] = useState<CertificatePeriod>(initialPeriod);
-  const [status, setStatus] = useState<CertificateStatus>("all");
-  const [courseId, setCourseId] = useState("");
+  const [status, setStatus] = useState<CertificateStatus>(initialStatus);
+    const [courseId, setCourseId] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -41,18 +52,56 @@ export default function CertificateDirectoryClient({ centerSlug }: { centerSlug:
   }, [centerSlug, router]);
 
   const load = useCallback(async () => {
+    const requestId = ++requestSequence.current;
+  
     setLoading(true);
+  
     try {
-      const result = await apiGetCenterAdminCertificates(centerSlug, { search, status, period, courseId: courseId ? Number(courseId) : undefined, page, perPage: PAGE_SIZE });
-      setData(result); setError("");
+      const result = await apiGetCenterAdminCertificates(
+        centerSlug,
+        {
+          search,
+          status,
+          period,
+          courseId: courseId ? Number(courseId) : undefined,
+          page,
+          perPage: PAGE_SIZE,
+        }
+      );
+  
+      if (requestId !== requestSequence.current) {
+        return;
+      }
+  
+      setData(result);
+      setError("");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Unable to load center certificates."); setData(null);
-    } finally { setLoading(false); }
+      if (requestId !== requestSequence.current) {
+        return;
+      }
+  
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "Unable to load center certificates."
+      );
+  
+      setData(null);
+    } finally {
+      if (requestId === requestSequence.current) {
+        setLoading(false);
+      }
+    }
   }, [centerSlug, courseId, page, period, search, status]);
   useEffect(() => {
     if (!authResolved) return;
+    const sequenceRef = requestSequence;
     const timer = window.setTimeout(() => { void load(); }, 0);
-    return () => window.clearTimeout(timer);
+
+    return () => {
+      window.clearTimeout(timer);
+      sequenceRef.current++;
+    };
   }, [authResolved, load]);
 
   if (!authResolved || !user) return <div className="flex min-h-screen items-center justify-center text-sm text-slate-600">Loading certificates…</div>;

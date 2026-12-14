@@ -45,11 +45,29 @@ class CenterAdminStudentController extends Controller
         $enrolledOnly = filter_var($validated['enrolled'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $inactiveDays = isset($validated['inactive_days']) ? (int) $validated['inactive_days'] : null;
         $courseId = isset($validated['course_id']) ? (int) $validated['course_id'] : null;
-        $requiresActiveEnrollment = $enrolledOnly || $inactiveDays !== null || $courseId !== null;
-
-        $studentQuery = StudentProfile::query()->forCenter($center->id);
+        $requiresActiveEnrollment = (
+            $enrolledOnly
+            || $inactiveDays !== null
+            || $courseId !== null
+        );
+        
+        $requiresOperationalStudent = (
+            ($validated['status'] ?? null) === StudentProfile::STATUS_ACTIVE
+            || $requiresActiveEnrollment
+        );
+        
+        $studentQuery = StudentProfile::query()
+            ->forCenter($center->id);
+        
+        if ($requiresOperationalStudent) {
+            $studentQuery->activeCenterStudent($center->id);
+        }
+        
         if ($requiresActiveEnrollment) {
-            $studentQuery->activeCenterStudent($center->id)->withActiveEnrollmentAt($center->id, $nowUtc);
+            $studentQuery->withActiveEnrollmentAt(
+                $center->id,
+                $nowUtc
+            );
         }
         if ($courseId !== null) {
             $studentQuery->whereHas('enrollments', function ($query) use ($center, $courseId, $nowUtc): void {

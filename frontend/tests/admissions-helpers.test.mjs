@@ -74,9 +74,9 @@ test("buildAdmissionsQuery serializes search, filters, follow-up due and paginat
 });
 
 test("converts admissions follow-up dates using Africa/Casablanca and rejects invalid values", () => {
-  // Morocco returned to GMT/UTC on 20 September 2026.
-  assert.equal(toCasablancaDateTimeLocal("2026-12-04T09:30:00.000Z"), "2026-12-04T09:30");
-  assert.equal(fromCasablancaDateTimeLocal("2026-12-04T09:30"), "2026-12-04T09:30:00.000Z");
+  // Africa/Casablanca is UTC+1 in December 2026 under current IANA tzdata.
+  assert.equal(toCasablancaDateTimeLocal("2026-12-04T09:30:00.000Z"), "2026-12-04T10:30");
+  assert.equal(fromCasablancaDateTimeLocal("2026-12-04T10:30"), "2026-12-04T09:30:00.000Z");
 
   // Before 20 September 2026, Morocco was on GMT+1.
   assert.equal(toCasablancaDateTimeLocal("2026-07-04T09:30:00.000Z"), "2026-07-04T10:30");

@@ -38,7 +38,7 @@ test("buildDashboardKpiCards produces 5 clickable KPI drilldowns with explicit s
       ["active_students", 19, "snapshot", "/admin/centers/atlas-center/students?status=active"],
       ["active_enrolled_students", 17, "snapshot", "/admin/centers/atlas-center/students?status=active&enrolled=1"],
       ["published_courses", 5, "snapshot", "/admin/centers/atlas-center/courses?status=published"],
-      ["certificates_issued_period", 3, "period", "/admin/centers/atlas-center/certificates?period=7d"],
+      ["certificates_issued_period", 3, "period", "/admin/centers/atlas-center/certificates?period=7d&status=issued"],
     ]
   );
   assert.match(cards[4].hint, /11 valid total/);
@@ -64,7 +64,26 @@ test("buildNeedsAttentionItems links to due admissions, draft courses, and inact
   assert.match(items[2].label, /14\+ days/);
   assert.equal(items[2].href, "/admin/centers/atlas-center/students?status=active&enrolled=1&inactive_days=14");
 });
+test("certificate KPI opens issued-only center certificate directory", () => {
+  const cards = buildDashboardKpiCards(
+    "atlas-center",
+    {
+      certificates_issued_period: 4,
+      certificates_total_valid: 20,
+    },
+    "Last 30 days",
+    "30d"
+  );
 
+  const certificateCard = cards.find(
+    (card) => card.id === "certificates_issued_period"
+  );
+
+  assert.equal(
+    certificateCard.href,
+    "/admin/centers/atlas-center/certificates?period=30d&status=issued"
+  );
+});
 test("buildQuickActions returns center-scoped entry points including create, assessments, and certificates", () => {
   const actions = buildQuickActions("atlas-center", [{ id: 10, slug: "english-b2" }]);
   assert.equal(actions.length, 6);
@@ -93,7 +112,7 @@ test("dashboard cards use center-wide drilldowns", () => {
   );
   assert.equal(cards.find((card) => card.id === "new_leads_follow_up").href, "/admin/centers/atlas-center/admissions?needs_follow_up=1");
   assert.equal(cards.find((card) => card.id === "active_enrolled_students").href, "/admin/centers/atlas-center/students?status=active&enrolled=1");
-  assert.equal(cards.find((card) => card.id === "certificates_issued_period").href, "/admin/centers/atlas-center/certificates?period=30d");
+  assert.equal(cards.find((card) => card.id === "certificates_issued_period").href, "/admin/centers/atlas-center/certificates?period=30d&status=issued");
 });
 
 test("certificates quick action opens center-wide directory", () => {

@@ -14,7 +14,7 @@ import {
   getActiveBlockStyle,
   getBlockStyleOptions,
   getBlockStyleTriggerLabel,
-} from "../lib/rich-text-block-styles.ts";
+} from "../lib/rich-text-block-styles.mjs";
 
 const schema = getSchema([
   StarterKit.configure({

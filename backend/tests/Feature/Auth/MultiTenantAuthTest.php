@@ -106,8 +106,12 @@ class MultiTenantAuthTest extends TestCase
         $teacherMembership->roles()->attach($this->teacherRole->id);
 
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($teacher))
-            ->getJson(route('api.centers.context', ['center' => $center->slug]))
-            ->assertOk();
+        ->getJson(route('api.centers.context', ['center' => $center->slug]))
+        ->assertForbidden()
+        ->assertJsonPath(
+            'code',
+            'center_historical_access_admin_only'
+        );
 
         $student = User::factory()->create(['email_verified_at' => now()]);
         $studentMembership = CenterUser::create([
@@ -118,8 +122,12 @@ class MultiTenantAuthTest extends TestCase
         $studentMembership->roles()->attach($this->studentRole->id);
 
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($student))
-            ->getJson(route('api.centers.context', ['center' => $center->slug]))
-            ->assertOk();
+        ->getJson(route('api.centers.context', ['center' => $center->slug]))
+        ->assertForbidden()
+        ->assertJsonPath(
+            'code',
+            'center_historical_access_admin_only'
+        );
     }
 
     public function test_user_cannot_access_unauthorized_center(): void

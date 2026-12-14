@@ -67,14 +67,32 @@ class ValidateTenantAccess
         $request->attributes->set('current_center', $center);
 
         if (! $center->isActive()) {
-            if (! in_array(strtoupper($request->method()), ['GET', 'HEAD', 'OPTIONS'], true)) {
+            $method = strtoupper($request->method());
+        
+            // A suspended/inactive center is strictly read-only.
+            if (! in_array($method, ['GET', 'HEAD', 'OPTIONS'], true)) {
                 return response()->json([
                     'message' => 'This center is inactive and is available in read-only mode.',
                     'code' => 'center_read_only',
                 ], 423);
             }
+        
+            // Historical center data is visible only to Center Admin
+            // or explicitly authorized Platform Admin users.
+            if (! $isPlatformAdmin) {
+                $isCenterAdmin = $membership !== null
+                    && $membership->roles()
+                        ->where('key', 'center_admin')
+                        ->exists();
+        
+                if (! $isCenterAdmin) {
+                    return response()->json([
+                        'message' => 'Historical center access is restricted to Center Admins.',
+                        'code' => 'center_historical_access_admin_only',
+                    ], 403);
+                }
+            }
         }
-
         return $next($request);
     }
 }

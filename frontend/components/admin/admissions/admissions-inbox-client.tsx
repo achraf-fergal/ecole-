@@ -48,8 +48,9 @@ export default function AdmissionsInboxClient({ centerSlug }: { centerSlug: stri
   const [courseId, setCourseId] = useState("");
   const [assignedToUserId, setAssignedToUserId] = useState("");
   const [followUpDue, setFollowUpDue] = useState(initialFollowUpDue);
-  const [needsFollowUp] = useState(initialNeedsFollowUp);
-  const [page, setPage] = useState(1);
+  const [needsFollowUp, setNeedsFollowUp] =
+  useState(initialNeedsFollowUp);
+    const [page, setPage] = useState(1);
   const [retryKey, setRetryKey] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
@@ -126,7 +127,12 @@ export default function AdmissionsInboxClient({ centerSlug }: { centerSlug: stri
     setCourseId("");
     setAssignedToUserId("");
     setFollowUpDue(false);
+    setNeedsFollowUp(false);
     setPage(1);
+  
+    router.replace(
+      `/admin/centers/${encodeURIComponent(centerSlug)}/admissions`
+    );
   }
 
   if (!authResolved) {
