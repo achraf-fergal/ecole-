@@ -310,6 +310,12 @@ class MultiTenantAuthTest extends TestCase
 
         $platformAdmin = User::factory()->create();
         PlatformAdmin::create(['user_id' => $platformAdmin->id]);
+        $platformMembership = CenterUser::create([
+            'center_id' => $center->id,
+            'user_id' => $platformAdmin->id,
+            'status' => 'active',
+        ]);
+        $platformMembership->roles()->attach($this->centerAdminRole->id);
         $platformToken = $this->tokenFor($platformAdmin);
 
         $this->withHeader('Authorization', "Bearer {$platformToken}")
