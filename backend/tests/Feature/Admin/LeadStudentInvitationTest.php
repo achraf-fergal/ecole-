@@ -336,26 +336,23 @@ class LeadStudentInvitationTest extends TestCase
             ->assertJsonValidationErrors(['lead']);
     }
 
-    public function test_inactive_center_rejects_acceptance_without_creating_membership_or_profile(): void
+    public function test_inactive_center_is_read_only_for_center_admin_but_remains_available_for_historical_reads(): void
     {
         $inactiveCenter = Center::factory()->inactive()->create();
         [, $admin] = $this->createCenterWithRole('center_admin', $inactiveCenter);
         $lead = Lead::factory()->create(['center_id' => $inactiveCenter->id, 'email' => 'inactive-center@example.com']);
 
+        $this->getJson($this->asUser($admin, "/api/centers/{$inactiveCenter->slug}/admin/dashboard"))
+            ->assertOk()
+            ->assertJsonPath('center.status', $inactiveCenter->status);
+
         $this->postJson($this->asUser($admin, "/api/centers/{$inactiveCenter->slug}/admin/leads/{$lead->id}/student-invitations"))
-            ->assertCreated();
-        $rawToken = $this->extractLatestRawTokenFor('inactive-center@example.com');
+            ->assertStatus(423)
+            ->assertJsonPath('code', 'center_read_only');
 
-        $user = User::factory()->create(['email' => 'inactive-center@example.com', 'email_verified_at' => now()]);
-
-        $this->postJson($this->asUser($user, "/api/student-invitations/{$rawToken}/accept"))
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors(['center']);
-
+        $this->assertDatabaseCount('lead_student_invitations', 0);
         $this->assertSame(Lead::STATUS_NEW, $lead->fresh()->status);
-        $this->assertNull($lead->fresh()->converted_student_profile_id);
         $this->assertDatabaseCount('student_profiles', 0);
-        $this->assertDatabaseMissing('center_user', ['center_id' => $inactiveCenter->id, 'user_id' => $user->id]);
     }
 
     public function test_center_deactivated_after_invitation_creation_rejects_acceptance(): void

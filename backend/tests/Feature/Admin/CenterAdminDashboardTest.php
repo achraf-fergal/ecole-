@@ -287,7 +287,7 @@ class CenterAdminDashboardTest extends TestCase
             'status' => LessonStepProgress::STATUS_COMPLETED,
             'completion_source' => 'text_viewed',
             'completed_at' => now()->subDays(10),
-            'last_accessed_at' => now()->subDays(10),
+            'last_accessed_at' => now()->subDays(20),
         ]);
         LessonProgress::create([
             'center_id' => $centerA->id,
