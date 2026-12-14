@@ -36,6 +36,7 @@ export default function AdmissionsInboxClient({ centerSlug }: { centerSlug: stri
   const initialStatus = initialStatusParam in LEAD_STATUS_META ? initialStatusParam : "";
   const initialFollowUpDue =
     searchParams.get("follow_up_due") === "1" || searchParams.get("follow_up_due") === "true";
+  const initialNeedsFollowUp = searchParams.get("needs_follow_up") === "1" || searchParams.get("needs_follow_up") === "true";
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
@@ -47,6 +48,7 @@ export default function AdmissionsInboxClient({ centerSlug }: { centerSlug: stri
   const [courseId, setCourseId] = useState("");
   const [assignedToUserId, setAssignedToUserId] = useState("");
   const [followUpDue, setFollowUpDue] = useState(initialFollowUpDue);
+  const [needsFollowUp] = useState(initialNeedsFollowUp);
   const [page, setPage] = useState(1);
   const [retryKey, setRetryKey] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -85,6 +87,7 @@ export default function AdmissionsInboxClient({ centerSlug }: { centerSlug: stri
         courseId,
         assignedToUserId,
         followUpDue,
+        needsFollowUp,
         page,
         perPage: PAGE_SIZE,
       });
@@ -100,7 +103,7 @@ export default function AdmissionsInboxClient({ centerSlug }: { centerSlug: stri
     } finally {
       if (requestId === requestSequence.current) setIsLoading(false);
     }
-  }, [assignedToUserId, centerSlug, courseId, followUpDue, page, search, source, status]);
+  }, [assignedToUserId, centerSlug, courseId, followUpDue, needsFollowUp, page, search, source, status]);
 
   useEffect(() => {
     if (!authResolved || !user || !canManage) {
@@ -150,7 +153,7 @@ export default function AdmissionsInboxClient({ centerSlug }: { centerSlug: stri
 
   const leads = data?.leads.data ?? [];
   const totalPages = data?.leads.last_page ?? 1;
-  const hasFilters = Boolean(search || status || source || courseId || assignedToUserId || followUpDue);
+  const hasFilters = Boolean(search || status || source || courseId || assignedToUserId || followUpDue || needsFollowUp);
 
   return (
     <DashboardLayout

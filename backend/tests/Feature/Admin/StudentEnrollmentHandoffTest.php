@@ -48,6 +48,52 @@ class StudentEnrollmentHandoffTest extends TestCase
         $this->assertDatabaseCount('enrollments', 0);
     }
 
+    public function test_student_directory_enrollment_and_course_filters_use_active_eligible_memberships(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        [$otherCenter] = $this->createCenterWithRole('center_admin');
+        $course = $this->createCourse($center, ['status' => 'published', 'published_at' => now()]);
+        $otherCenterCourse = $this->createCourse($otherCenter, ['status' => 'published', 'published_at' => now()]);
+        [, $eligibleUser, $eligibleProfile] = $this->createActiveStudent($center);
+        [, , $unmatchedProfile] = $this->createActiveStudent($center);
+        Enrollment::create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'student_profile_id' => $eligibleProfile->id,
+            'user_id' => $eligibleUser->id,
+            'status' => Enrollment::STATUS_ACTIVE,
+            'start_at' => now()->subDay(),
+            'enrolled_at' => now()->subDay(),
+        ]);
+
+        $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/students?enrolled=1"))
+            ->assertOk()
+            ->assertJsonPath('students.total', 1)
+            ->assertJsonPath('students.data.0.id', $eligibleProfile->id);
+
+        $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/students?course_id={$course->id}"))
+            ->assertOk()
+            ->assertJsonPath('students.total', 1)
+            ->assertJsonPath('students.data.0.id', $eligibleProfile->id);
+
+        $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/students?status=active&enrolled=1&inactive_days=14"))
+            ->assertOk()
+            ->assertJsonPath('students.total', 1)
+            ->assertJsonPath('students.data.0.id', $eligibleProfile->id);
+
+        $crossCenterCourseResponse = $this->getJson($this->asUser(
+            $admin,
+            "/api/centers/{$center->slug}/admin/students?course_id={$otherCenterCourse->id}"
+        ))->assertOk();
+        $crossCenterCourseResponse->assertJsonPath('students.total', 0)
+            ->assertJsonMissing(['id' => $otherCenterCourse->id]);
+        $this->assertNotContains(
+            $otherCenterCourse->id,
+            array_column($crossCenterCourseResponse->json('course_options'), 'id')
+        );
+        $this->assertDatabaseHas('courses', ['id' => $otherCenterCourse->id, 'center_id' => $otherCenter->id]);
+    }
+
     public function test_teacher_and_student_cannot_access_enrollment_administration(): void
     {
         [$center, $teacher] = $this->createCenterWithRole('teacher');
@@ -309,7 +355,7 @@ class StudentEnrollmentHandoffTest extends TestCase
         $profile = StudentProfile::create([
             'center_id' => $center->id,
             'user_id' => $user->id,
-            'student_code' => 'STU-' . uniqid(),
+            'student_code' => 'STU-'.uniqid(),
             'status' => $overrides['profile_status'] ?? StudentProfile::STATUS_ACTIVE,
         ]);
 
@@ -328,7 +374,7 @@ class StudentEnrollmentHandoffTest extends TestCase
             'level_id' => $level->id,
             'source_locale' => $center->default_locale,
             'title' => 'Course Title',
-            'slug' => 'course-' . uniqid(),
+            'slug' => 'course-'.uniqid(),
             'status' => 'draft',
         ], $attributes));
     }

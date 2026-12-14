@@ -14,25 +14,23 @@ export const REPORTING_PERIODS = [
  *   new_leads_follow_up?: number,
  *   active_students?: number,
  *   active_enrollments?: number,
+ *   active_enrolled_students?: number,
  *   published_courses?: number,
  *   certificates_issued_period?: number,
  *   certificates_total_valid?: number,
  * } | null | undefined} kpis
  * @param {string} periodLabel
- * @param {Array<{ id: number, slug: string }>} [learningOverview]
+ * @param {string} [periodKey]
  */
 export function buildDashboardKpiCards(
   centerSlug,
   kpis,
   periodLabel = "Last 30 days",
-  learningOverview = []
+  periodKey = "30d"
 ) {
   const encodedSlug = encodeURIComponent(centerSlug || "");
   const safeKpis = kpis || {};
-  const primaryCourseSlug = learningOverview?.[0]?.slug;
-  const certificatesHref = primaryCourseSlug
-    ? `/admin/centers/${encodedSlug}/courses/${encodeURIComponent(primaryCourseSlug)}?section=certificates`
-    : `/admin/centers/${encodedSlug}/courses?status=published`;
+  const certificatesHref = `/admin/centers/${encodedSlug}/certificates?period=${encodeURIComponent(periodKey)}`;
 
   return [
     {
@@ -42,7 +40,7 @@ export function buildDashboardKpiCards(
       scope: "snapshot",
       scopeLabel: "Current snapshot",
       hint: "New or follow-up admissions leads",
-      href: `/admin/centers/${encodedSlug}/admissions?status=new`,
+      href: `/admin/centers/${encodedSlug}/admissions?needs_follow_up=1`,
     },
     {
       id: "active_students",
@@ -50,17 +48,18 @@ export function buildDashboardKpiCards(
       value: Number(safeKpis.active_students ?? 0),
       scope: "snapshot",
       scopeLabel: "Current snapshot",
-      hint: "Active profiles & center memberships",
+      hint: "Active profiles and student memberships",
       href: `/admin/centers/${encodedSlug}/students?status=active`,
     },
     {
-      id: "active_enrollments",
-      label: "Active Enrollments",
-      value: Number(safeKpis.active_enrollments ?? 0),
+      id: "active_enrolled_students",
+      label: "Students with Active Enrollments",
+      value: Number(safeKpis.active_enrolled_students ?? 0),
       scope: "snapshot",
       scopeLabel: "Current snapshot",
-      hint: "Valid active course enrollments",
-      href: `/admin/centers/${encodedSlug}/students?inactive_days=14`,    },
+      hint: "Distinct students with at least one valid enrollment",
+      href: `/admin/centers/${encodedSlug}/students?status=active&enrolled=1`,
+    },
     {
       id: "published_courses",
       label: "Published Courses",
@@ -121,8 +120,8 @@ export function buildNeedsAttentionItems(
       id: "inactive_students",
       label: `Enrolled students inactive for ${inactiveDays}+ days`,
       count: Number(safe.inactive_students_count ?? 0),
-      href: `/admin/centers/${encodedSlug}/students?status=active`,
-      actionLabel: "View students",
+      href: `/admin/centers/${encodedSlug}/students?status=active&enrolled=1&inactive_days=${inactiveDays}`,
+      actionLabel: "View inactive students",
     },
   ];
 }
@@ -168,9 +167,7 @@ export function buildQuickActions(centerSlug, learningOverview = []) {
     {
       id: "certificate_records",
       label: "Certificates",
-      href: encodedCourseSlug
-        ? `/admin/centers/${encodedSlug}/courses/${encodedCourseSlug}?section=certificates`
-        : `/admin/centers/${encodedSlug}/courses`,
+      href: `/admin/centers/${encodedSlug}/certificates`,
       primary: false,
     },
     {

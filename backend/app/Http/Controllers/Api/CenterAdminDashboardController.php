@@ -12,6 +12,7 @@ use App\Models\LeadActivity;
 use App\Models\LessonProgress;
 use App\Models\StudentProfile;
 use App\Models\User;
+use DateTimeZone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -49,9 +50,16 @@ class CenterAdminDashboardController extends Controller
             '90d' => 'Last 90 days',
             default => 'Last 30 days',
         };
-        $now = now();
-        $periodStart = $now->copy()->subDays($days);
-        $inactiveCutoff = $now->copy()->subDays(self::INACTIVE_STUDENT_DAYS);
+        $timezone = is_string($center->timezone) ? trim($center->timezone) : '';
+        if ($timezone === '' || ! in_array($timezone, DateTimeZone::listIdentifiers(), true)) {
+            report(new \InvalidArgumentException("Center {$center->id} has an invalid IANA timezone."));
+            abort(500, 'Center timezone configuration is invalid.');
+        }
+
+        $centerNow = Carbon::now($timezone);
+        $now = $centerNow->copy()->utc();
+        $periodStart = $centerNow->copy()->subDays($days)->utc();
+        $inactiveCutoff = $centerNow->copy()->subDays(self::INACTIVE_STUDENT_DAYS)->utc();
 
         // 1. KPIs (aggregate SQL only, strictly center-scoped)
         $newLeadsCount = Lead::query()
@@ -61,15 +69,12 @@ class CenterAdminDashboardController extends Controller
 
         $activeStudentsQuery = StudentProfile::query()
             ->forCenter($center->id)
-            ->where('status', StudentProfile::STATUS_ACTIVE)
-            ->whereHas('user', fn ($q) => $q->where('status', User::STATUS_ACTIVE))
-            ->whereHas('user.centerMemberships', function ($q) use ($center): void {
-                $q->where('center_id', $center->id)
-                    ->where('status', 'active')
-                    ->whereHas('roles', fn ($rq) => $rq->where('key', 'student'));
-            });
+            ->activeCenterStudent($center->id);
 
         $activeStudentsCount = (clone $activeStudentsQuery)->count();
+        $activeEnrolledStudentsCount = (clone $activeStudentsQuery)
+            ->withActiveEnrollmentAt($center->id, $now)
+            ->count();
 
         $activeEnrollmentsCount = Enrollment::query()
             ->forCenter($center->id)
@@ -120,17 +125,8 @@ class CenterAdminDashboardController extends Controller
             ->count();
 
         $inactiveStudentsCount = (clone $activeStudentsQuery)
-            ->whereHas('enrollments', fn ($q) => $q->forCenter($center->id)->activeAt($now))
-            ->whereDoesntHave('user', function ($uq) use ($center, $inactiveCutoff): void {
-                $uq->whereIn('id', function ($sub) use ($center, $inactiveCutoff): void {
-                    $sub->select('sp.user_id')
-                        ->from('lesson_progresses as lp')
-                        ->join('student_profiles as sp', 'sp.id', '=', 'lp.student_profile_id')
-                        ->where('lp.center_id', $center->id)
-                        ->where('sp.center_id', $center->id)
-                        ->where('lp.last_accessed_at', '>=', $inactiveCutoff);
-                });
-            })
+            ->withActiveEnrollmentAt($center->id, $now)
+            ->withoutRecentLearningActivity($center->id, $inactiveCutoff)
             ->count();
 
         // 3. Learning Overview (per-course aggregate SQL, zero N+1)
@@ -380,8 +376,12 @@ class CenterAdminDashboardController extends Controller
             $totalRequiredSteps = (int) ($requiredStepCounts->get($course->id) ?? 0);
             $completedRequiredSteps = (int) ($completedRequiredStepCounts->get($course->id) ?? 0);
             $possibleRequiredSteps = $activeEnrollments * $totalRequiredSteps;
-            $completionRate = $possibleRequiredSteps > 0
+            $requiredStepCompletionRate = $possibleRequiredSteps > 0
                 ? round(($completedRequiredSteps / $possibleRequiredSteps) * 100, 1)
+                : 0.0;
+            $possibleLessons = $activeEnrollments * $totalLessons;
+            $lessonCompletionRate = $possibleLessons > 0
+                ? round(($completedLessons / $possibleLessons) * 100, 1)
                 : 0.0;
 
             return [
@@ -391,7 +391,13 @@ class CenterAdminDashboardController extends Controller
                 'active_enrollments_count' => $activeEnrollments,
                 'total_lessons_count' => $totalLessons,
                 'completed_lessons_count' => $completedLessons,
-                'completion_rate' => $completionRate,
+                'possible_lessons_count' => $possibleLessons,
+                'lesson_completion_rate' => $lessonCompletionRate,
+                'total_required_steps' => $totalRequiredSteps,
+                'completed_required_steps' => $completedRequiredSteps,
+                'possible_required_steps' => $possibleRequiredSteps,
+                'required_step_completion_rate' => $requiredStepCompletionRate,
+                'completion_rate' => $requiredStepCompletionRate,
                 'valid_certificates_count' => (int) $course->valid_certificates_count,
             ];
         })->values()->all();
@@ -418,6 +424,7 @@ class CenterAdminDashboardController extends Controller
                 'new_leads_follow_up' => $newLeadsCount,
                 'active_students' => $activeStudentsCount,
                 'active_enrollments' => $activeEnrollmentsCount,
+                'active_enrolled_students' => $activeEnrolledStudentsCount,
                 'published_courses' => $publishedCoursesCount,
                 'certificates_issued_period' => $certificatesIssuedCount,
                 'certificates_total_valid' => $certificatesTotalValidCount,
@@ -428,6 +435,11 @@ class CenterAdminDashboardController extends Controller
                 'inactive_students_count' => $inactiveStudentsCount,
             ],
             'learning_overview' => $learningOverview,
+            'learning_overview_meta' => [
+                'total_courses' => $publishedCoursesCount,
+                'shown_courses' => count($learningOverview),
+                'has_more' => $publishedCoursesCount > count($learningOverview),
+            ],
             'recent_activity' => $recentActivity,
         ]);
     }

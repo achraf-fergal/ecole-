@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\CarbonInterface;
 use Database\Factories\StudentProfileFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -76,6 +77,49 @@ class StudentProfile extends Model
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('status', self::STATUS_ACTIVE);
+    }
+
+    public function scopeActiveCenterStudent(Builder $query, int $centerId): Builder
+    {
+        return $query
+            ->where('student_profiles.center_id', $centerId)
+            ->where('student_profiles.status', self::STATUS_ACTIVE)
+            ->whereHas('user', function (Builder $userQuery) use ($centerId): void {
+                $userQuery->where('status', User::STATUS_ACTIVE)
+                    ->whereHas('centerMemberships', function (Builder $membershipQuery) use ($centerId): void {
+                        $membershipQuery->where('center_id', $centerId)
+                            ->where('status', 'active')
+                            ->whereHas('roles', fn (Builder $roleQuery) => $roleQuery->where('key', 'student'));
+                    });
+            });
+    }
+
+    public function scopeWithActiveEnrollmentAt(Builder $query, int $centerId, CarbonInterface $at): Builder
+    {
+        return $query->whereHas('enrollments', function (Builder $enrollmentQuery) use ($centerId, $at): void {
+            $enrollmentQuery->forCenter($centerId)->activeAt($at);
+        });
+    }
+
+    public function scopeWithoutRecentLearningActivity(Builder $query, int $centerId, CarbonInterface $cutoffUtc): Builder
+    {
+        $cutoff = $cutoffUtc->copy()->utc()->format('Y-m-d H:i:s');
+
+        return $query
+            ->whereNotExists(function ($activityQuery) use ($centerId, $cutoff): void {
+                $activityQuery->selectRaw('1')->from('lesson_progresses as lp')
+                    ->whereColumn('lp.student_profile_id', 'student_profiles.id')
+                    ->whereColumn('lp.center_id', 'student_profiles.center_id')
+                    ->where('lp.center_id', $centerId)->whereNotNull('lp.last_accessed_at')
+                    ->where('lp.last_accessed_at', '>=', $cutoff);
+            })
+            ->whereNotExists(function ($activityQuery) use ($centerId, $cutoff): void {
+                $activityQuery->selectRaw('1')->from('lesson_step_progresses as lsp')
+                    ->whereColumn('lsp.student_profile_id', 'student_profiles.id')
+                    ->whereColumn('lsp.center_id', 'student_profiles.center_id')
+                    ->where('lsp.center_id', $centerId)->whereNotNull('lsp.last_accessed_at')
+                    ->where('lsp.last_accessed_at', '>=', $cutoff);
+            });
     }
 
     public function isActive(): bool

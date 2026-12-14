@@ -10,8 +10,6 @@ use Symfony\Component\HttpFoundation\Response;
 
 class ValidateTenantAccess
 {
-    private const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
-
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
@@ -29,12 +27,12 @@ class ValidateTenantAccess
         } elseif (is_string($centerParam) || is_numeric($centerParam)) {
             // Tenant routes use the center slug. Never cast a slug to an ID.
             $center = Center::query()
-                ->where('slug', (string) $centerParam)
+                ->where('slug', trim((string) $centerParam))
                 ->first();
         } else {
-            $headerSlug = $request->header('X-Center-Slug');
+            $headerSlug = trim((string) $request->header('X-Center-Slug'));
 
-            $center = $headerSlug
+            $center = $headerSlug !== ''
                 ? Center::query()
                     ->where('slug', $headerSlug)
                     ->first()
@@ -69,19 +67,7 @@ class ValidateTenantAccess
         $request->attributes->set('current_center', $center);
 
         if (! $center->isActive()) {
-            $isCenterAdmin = $membership instanceof CenterUser
-                && $membership->roles()
-                    ->where('key', 'center_admin')
-                    ->exists();
-
-            if (! $isPlatformAdmin && ! $isCenterAdmin) {
-                return response()->json([
-                    'message' => 'Historical access to an inactive center is restricted to its administrators.',
-                    'code' => 'center_historical_access_admin_only',
-                ], 403);
-            }
-
-            if (! in_array($request->method(), self::SAFE_METHODS, true)) {
+            if (! in_array(strtoupper($request->method()), ['GET', 'HEAD', 'OPTIONS'], true)) {
                 return response()->json([
                     'message' => 'This center is inactive and is available in read-only mode.',
                     'code' => 'center_read_only',

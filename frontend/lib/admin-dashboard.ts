@@ -21,6 +21,7 @@ export interface CenterAdminDashboardResponse {
     new_leads_follow_up: number;
     active_students: number;
     active_enrollments: number;
+    active_enrolled_students: number;
     published_courses: number;
     certificates_issued_period: number;
     certificates_total_valid?: number;
@@ -37,9 +38,20 @@ export interface CenterAdminDashboardResponse {
     active_enrollments_count: number;
     total_lessons_count: number;
     completed_lessons_count: number;
+    possible_lessons_count: number;
+    lesson_completion_rate: number;
+    total_required_steps: number;
+    completed_required_steps: number;
+    possible_required_steps: number;
+    required_step_completion_rate: number;
     completion_rate: number;
     valid_certificates_count: number;
   }>;
+  learning_overview_meta: {
+    total_courses: number;
+    shown_courses: number;
+    has_more: boolean;
+  };
   recent_activity: Array<{
     id: string;
     type: string;

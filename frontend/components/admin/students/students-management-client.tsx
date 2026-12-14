@@ -37,6 +37,15 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
   const initialStatusFilter = ["active", "suspended", "archived"].includes(initialStatusParam)
     ? initialStatusParam
     : "";
+  const initialEnrolledOnly = searchParams.get("enrolled") === "1";
+  const inactiveDaysParam = Number(searchParams.get("inactive_days") ?? "");
+  const initialInactiveDays = Number.isInteger(inactiveDaysParam) && inactiveDaysParam >= 1 && inactiveDaysParam <= 365
+    ? inactiveDaysParam
+    : undefined;
+  const courseFilterParam = Number(searchParams.get("course_id"));
+  const initialCourseFilter = Number.isInteger(courseFilterParam) && courseFilterParam > 0
+    ? courseFilterParam
+    : undefined;
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
@@ -44,6 +53,9 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
+  const [enrolledOnly, setEnrolledOnly] = useState(initialEnrolledOnly);
+  const [inactiveDaysFilter, setInactiveDaysFilter] = useState(initialInactiveDays);
+  const [courseFilterId, setCourseFilterId] = useState(initialCourseFilter);
   const [page, setPage] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
@@ -95,6 +107,9 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
       const response = await apiGetCenterAdminStudents(centerSlug, {
         search,
         status: statusFilter,
+        enrolled: enrolledOnly,
+        inactiveDays: inactiveDaysFilter,
+        courseId: courseFilterId,
         page,
         perPage: PAGE_SIZE,
       });
@@ -120,7 +135,7 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
     } finally {
       if (reqId === requestSeq.current) setIsLoading(false);
     }
-  }, [centerSlug, openEnrollModal, page, preselectedCourseId, preselectedStudentId, search, statusFilter]);
+  }, [centerSlug, enrolledOnly, inactiveDaysFilter, courseFilterId, openEnrollModal, page, preselectedCourseId, preselectedStudentId, search, statusFilter]);
 
   useEffect(() => {
     if (!authResolved || !user || !canManage) return;
@@ -137,7 +152,11 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
     setSearchInput("");
     setSearch("");
     setStatusFilter("");
+    setEnrolledOnly(false);
+    setInactiveDaysFilter(undefined);
+    setCourseFilterId(undefined);
     setPage(1);
+    router.replace(`/admin/centers/${encodeURIComponent(centerSlug)}/students`);
   }
 
   if (!authResolved) {
@@ -164,7 +183,7 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
   const students = data?.students.data ?? [];
   const totalPages = data?.students.last_page ?? 1;
   const totalStudents = data?.students.total ?? 0;
-  const hasActiveFilters = Boolean(search || statusFilter);
+  const hasActiveFilters = Boolean(search || statusFilter || enrolledOnly || inactiveDaysFilter || courseFilterId);
 
   return (
     <DashboardLayout
@@ -265,6 +284,17 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
                   ))}
                 </select>
               </div>
+              {hasActiveFilters && (
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    onClick={handleClearFilters}
+                    className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                  >
+                    Clear all filters
+                  </button>
+                </div>
+              )}
             </form>
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">

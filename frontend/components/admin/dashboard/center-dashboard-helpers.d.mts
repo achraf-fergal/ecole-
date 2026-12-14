@@ -31,7 +31,7 @@ export function buildDashboardKpiCards(
   centerSlug: string,
   kpis: CenterAdminDashboardResponse["kpis"] | null | undefined,
   periodLabel?: string,
-  learningOverview?: CenterAdminDashboardResponse["learning_overview"]
+  periodKey?: DashboardPeriodKey
 ): DashboardKpiCard[];
 
 export function buildNeedsAttentionItems(

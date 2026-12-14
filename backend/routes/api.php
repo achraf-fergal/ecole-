@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\Auth\AuthController;
 use App\Http\Controllers\Api\Auth\EmailVerificationController;
 use App\Http\Controllers\Api\Auth\GoogleAuthController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
+use App\Http\Controllers\Api\CenterAdminCertificateController;
 use App\Http\Controllers\Api\CenterAdminCourseController;
 use App\Http\Controllers\Api\CenterAdminDashboardController;
 use App\Http\Controllers\Api\CenterAdminLeadController;
@@ -179,6 +180,8 @@ Route::prefix('centers/{center}')
         Route::prefix('admin')
             ->middleware('role:center_admin')
             ->group(function () {
+                Route::get('/certificates', [CenterAdminCertificateController::class, 'index'])
+                    ->name('api.centers.admin.certificates.index');
                 Route::get('/courses', [CenterAdminCourseController::class, 'index'])
                     ->name('api.centers.admin.courses.index');
 

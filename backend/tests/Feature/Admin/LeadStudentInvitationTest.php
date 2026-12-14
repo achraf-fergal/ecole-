@@ -338,24 +338,20 @@ class LeadStudentInvitationTest extends TestCase
 
     public function test_inactive_center_rejects_acceptance_without_creating_membership_or_profile(): void
     {
-        $inactiveCenter = Center::factory()->inactive()->create();
-        [, $admin] = $this->createCenterWithRole('center_admin', $inactiveCenter);
-        $lead = Lead::factory()->create(['center_id' => $inactiveCenter->id, 'email' => 'inactive-center@example.com']);
+        $center = Center::factory()->inactive()->create();
+        [, $admin] = $this->createCenterWithRole('center_admin', $center);
+        $lead = Lead::factory()->create(['center_id' => $center->id, 'email' => 'inactive-center@example.com']);
+        $membershipCount = CenterUser::query()->count();
 
-        $this->postJson($this->asUser($admin, "/api/centers/{$inactiveCenter->slug}/admin/leads/{$lead->id}/student-invitations"))
-            ->assertCreated();
-        $rawToken = $this->extractLatestRawTokenFor('inactive-center@example.com');
-
-        $user = User::factory()->create(['email' => 'inactive-center@example.com', 'email_verified_at' => now()]);
-
-        $this->postJson($this->asUser($user, "/api/student-invitations/{$rawToken}/accept"))
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors(['center']);
+        $this->postJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/leads/{$lead->id}/student-invitations"))
+            ->assertStatus(423)
+            ->assertJsonPath('code', 'center_read_only');
 
         $this->assertSame(Lead::STATUS_NEW, $lead->fresh()->status);
         $this->assertNull($lead->fresh()->converted_student_profile_id);
         $this->assertDatabaseCount('student_profiles', 0);
-        $this->assertDatabaseMissing('center_user', ['center_id' => $inactiveCenter->id, 'user_id' => $user->id]);
+        $this->assertSame($membershipCount, CenterUser::query()->count());
+        $this->assertDatabaseMissing('lead_student_invitations', ['lead_id' => $lead->id]);
     }
 
     public function test_center_deactivated_after_invitation_creation_rejects_acceptance(): void
@@ -367,7 +363,7 @@ class LeadStudentInvitationTest extends TestCase
             ->assertCreated();
         $rawToken = $this->extractLatestRawTokenFor('deactivated@example.com');
 
-        $center->update(['status' => 'inactive']);
+        $center->update(['status' => 'suspended']);
         $user = User::factory()->create(['email' => 'deactivated@example.com', 'email_verified_at' => now()]);
 
         $this->postJson($this->asUser($user, "/api/student-invitations/{$rawToken}/accept"))
@@ -384,10 +380,12 @@ class LeadStudentInvitationTest extends TestCase
         [$center, $admin] = $this->createCenterWithRole('center_admin');
         $lead = Lead::factory()->create(['center_id' => $center->id, 'email' => 'mailfail@example.com']);
 
-        Notification::swap(new class {
+        Notification::swap(new class
+        {
             public function route(string $channel, mixed $route): object
             {
-                return new class {
+                return new class
+                {
                     public function notify(object $notification): void
                     {
                         throw new \RuntimeException('SMTP connection refused');
@@ -467,7 +465,7 @@ class LeadStudentInvitationTest extends TestCase
             'level_id' => $level->id,
             'source_locale' => $center->default_locale,
             'title' => 'English A1',
-            'slug' => 'english-a1-' . uniqid(),
+            'slug' => 'english-a1-'.uniqid(),
             'status' => 'published',
             'published_at' => now(),
         ]);

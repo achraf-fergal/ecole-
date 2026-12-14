@@ -150,6 +150,7 @@ export async function apiGetCenterAdminLeads(
     courseId?: string;
     assignedToUserId?: string;
     followUpDue?: boolean;
+    needsFollowUp?: boolean;
     page?: number;
     perPage?: number;
   } = {}

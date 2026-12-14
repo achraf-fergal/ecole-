@@ -14,8 +14,10 @@ use App\Models\TeachingAssignment;
 use App\Models\User;
 use App\Services\Admissions\StudentEnrollmentHandoffService;
 use App\Services\Learning\LearningAccessService;
+use DateTimeZone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 
 class CenterAdminStudentController extends Controller
 {
@@ -31,12 +33,35 @@ class CenterAdminStudentController extends Controller
         $validated = $request->validate([
             'search' => ['nullable', 'string', 'max:150'],
             'status' => ['nullable', 'string', 'in:active,suspended,archived'],
+            'enrolled' => ['nullable', 'boolean'],
+            'inactive_days' => ['nullable', 'integer', 'min:1', 'max:365'],
+            'course_id' => ['nullable', 'integer', 'min:1'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
-        $students = StudentProfile::query()
-            ->forCenter($center->id)
+        $centerNow = $this->centerNow($center);
+        $nowUtc = $centerNow->copy()->utc();
+        $enrolledOnly = filter_var($validated['enrolled'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $inactiveDays = isset($validated['inactive_days']) ? (int) $validated['inactive_days'] : null;
+        $courseId = isset($validated['course_id']) ? (int) $validated['course_id'] : null;
+        $requiresActiveEnrollment = $enrolledOnly || $inactiveDays !== null || $courseId !== null;
+
+        $studentQuery = StudentProfile::query()->forCenter($center->id);
+        if ($requiresActiveEnrollment) {
+            $studentQuery->activeCenterStudent($center->id)->withActiveEnrollmentAt($center->id, $nowUtc);
+        }
+        if ($courseId !== null) {
+            $studentQuery->whereHas('enrollments', function ($query) use ($center, $courseId, $nowUtc): void {
+                $query->forCenter($center->id)->where('course_id', $courseId)->activeAt($nowUtc);
+            });
+        }
+        if ($inactiveDays !== null) {
+            $cutoffUtc = $centerNow->copy()->subDays($inactiveDays)->utc();
+            $studentQuery->withoutRecentLearningActivity($center->id, $cutoffUtc);
+        }
+
+        $students = $studentQuery
             ->with([
                 'user:id,name,email,status',
                 'enrollments' => fn ($query) => $query
@@ -293,7 +318,7 @@ class CenterAdminStudentController extends Controller
 
     private function courseOptions(Center $center): array
     {
-        $centerDate = now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
+        $centerDate = $this->centerNow($center)->toDateString();
 
         return Course::query()
             ->forCenter($center->id)
@@ -358,5 +383,16 @@ class CenterAdminStudentController extends Controller
             ])
             ->values()
             ->all();
+    }
+
+    private function centerNow(Center $center): Carbon
+    {
+        $timezone = is_string($center->timezone) ? trim($center->timezone) : '';
+        if ($timezone === '' || ! in_array($timezone, DateTimeZone::listIdentifiers(), true)) {
+            report(new \InvalidArgumentException("Center {$center->id} has an invalid IANA timezone."));
+            abort(500, 'Center timezone configuration is invalid.');
+        }
+
+        return Carbon::now($timezone);
     }
 }

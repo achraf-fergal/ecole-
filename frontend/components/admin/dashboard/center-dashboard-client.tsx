@@ -155,7 +155,7 @@ export default function CenterDashboardClient({
     centerSlug,
     dashboard?.kpis,
     dashboard?.reporting_period.label,
-    dashboard?.learning_overview
+    dashboard?.reporting_period.key
   );
   const attentionItems = buildNeedsAttentionItems(
     centerSlug,
@@ -482,6 +482,11 @@ export default function CenterDashboardClient({
                 Manage all courses →
               </Link>
             </div>
+            {dashboard?.learning_overview_meta?.has_more && (
+              <p className="mt-1 text-xs text-slate-500">
+                Showing the top {dashboard?.learning_overview_meta?.shown_courses} of {dashboard?.learning_overview_meta?.total_courses} published courses. Open the full catalog to view the rest.
+              </p>
+            )}
 
             {!dashboard?.learning_overview || dashboard.learning_overview.length === 0 ? (
               <p className="mt-5 rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">
@@ -489,13 +494,15 @@ export default function CenterDashboardClient({
               </p>
             ) : (
               <div className="mt-4 overflow-x-auto">
-                <table className="w-full min-w-[600px] text-left text-sm">
+                <table className="w-full min-w-[800px] text-left text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 text-xs font-bold tracking-wide text-slate-600 uppercase">
                       <th scope="col" className="py-3 pr-4">Course</th>
                       <th scope="col" className="px-4 py-3">Active Enrollments</th>
                       <th scope="col" className="px-4 py-3">Completed Lessons</th>
-                      <th scope="col" className="px-4 py-3">Completion Rate</th>
+                      <th scope="col" className="px-4 py-3">Published Lessons</th>
+                      <th scope="col" className="px-4 py-3">Total Required Steps</th>
+                      <th scope="col" className="px-4 py-3">Required-Step Completion</th>
                       <th scope="col" className="py-3 pl-4">Valid Certificates</th>
                     </tr>
                   </thead>
@@ -512,17 +519,19 @@ export default function CenterDashboardClient({
                         </td>
                         <td className="px-4 py-3 font-semibold text-slate-700">
                           <Link
-                            href={`/admin/centers/${encodeURIComponent(centerSlug)}/students?course=${row.id}`}
+                            href={`/admin/centers/${encodeURIComponent(centerSlug)}/students?course_id=${row.id}`}
                             className="hover:text-teal-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
                           >
                             {row.active_enrollments_count}
                           </Link>
                         </td>
                         <td className="px-4 py-3 text-slate-600">
-                          {row.completed_lessons_count} / {row.total_lessons_count * Math.max(1, row.active_enrollments_count)}
+                          {row.completed_lessons_count} / {row.possible_lessons_count}
                         </td>
-                        <td className="px-4 py-3 font-semibold text-teal-700">
-                          {row.completion_rate}%
+                        <td className="px-4 py-3 text-slate-600">{row.total_lessons_count}</td>
+                        <td className="px-4 py-3 text-slate-600">{row.total_required_steps}</td>
+                        <td className="px-4 py-3 font-semibold text-teal-700" title={`${row.completed_required_steps} / ${row.possible_required_steps} required steps completed`}>
+                          {row.required_step_completion_rate}%
                         </td>
                         <td className="py-3 pl-4 font-semibold text-slate-700">
                           <Link

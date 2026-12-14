@@ -75,7 +75,7 @@ class CenterAdminDashboardTest extends TestCase
         // Students in Center A:
         // 1 active + active membership (recent activity -> active)
         [, $studentUser1, $profile1] = $this->createStudent($centerA, 'active', StudentProfile::STATUS_ACTIVE);
-        // 1 active + active membership (no recent activity -> counted as active student AND inactive 14+ days)
+        // 1 active + active membership (recent step-only activity keeps student off the inactive list)
         [, $studentUser2, $profile2] = $this->createStudent($centerA, 'active', StudentProfile::STATUS_ACTIVE);
         // 1 suspended membership (must NOT count in active_students)
         [, $suspendedUser, $suspendedProfile] = $this->createStudent($centerA, 'suspended', StudentProfile::STATUS_ACTIVE);
@@ -159,6 +159,12 @@ class CenterAdminDashboardTest extends TestCase
             'published_at' => now()->subDays(5),
         ]);
         $lesson2->forceFill(['published_revision_id' => $rev2->id])->save();
+
+        [, $notEnrolledUser, $notEnrolledProfile] = $this->createStudent(
+            $centerA,
+            'active',
+            StudentProfile::STATUS_ACTIVE
+        );
 
         $block1Old = LessonBlock::create([
             'center_id' => $centerA->id,
@@ -306,7 +312,7 @@ class CenterAdminDashboardTest extends TestCase
         ]);
 
         // Student 1 completed Lesson 1 required step on current published revision (1/4 total required steps = 25%)
-        LessonStepProgress::create([
+        $recentStepOnlyActivity = LessonStepProgress::create([
             'center_id' => $centerA->id,
             'student_profile_id' => $profile1->id,
             'lesson_id' => $lesson1->id,
@@ -346,9 +352,9 @@ class CenterAdminDashboardTest extends TestCase
             'status' => LessonStepProgress::STATUS_COMPLETED,
             'completion_source' => 'text_viewed',
             'completed_at' => now()->subDays(10),
-            'last_accessed_at' => now()->subDays(10),
+            'last_accessed_at' => now()->subDays(20),
         ]);
-        LessonProgress::create([
+        $oldLessonOnlyActivity = LessonProgress::create([
             'center_id' => $centerA->id,
             'course_id' => $publishedCourse->id,
             'lesson_id' => $lesson1->id,
@@ -357,7 +363,18 @@ class CenterAdminDashboardTest extends TestCase
             'user_id' => $studentUser1->id,
             'status' => 'completed',
             'completed_at' => now()->subDays(2),
-            'last_accessed_at' => now()->subDays(2),
+            'last_accessed_at' => now()->subDays(20),
+        ]);
+        LessonProgress::create([
+            'center_id' => $centerA->id,
+            'course_id' => $publishedCourse->id,
+            'lesson_id' => $lesson1->id,
+            'enrollment_id' => null,
+            'student_profile_id' => $notEnrolledProfile->id,
+            'user_id' => $notEnrolledUser->id,
+            'status' => 'completed',
+            'completed_at' => now()->subDays(20),
+            'last_accessed_at' => now()->subDays(20),
         ]);
 
         foreach ($ineligibleProgressFixtures as [$ineligibleProfile, $ineligibleUser, $ineligibleEnrollment]) {
@@ -404,8 +421,9 @@ class CenterAdminDashboardTest extends TestCase
             ->assertJsonPath('center.logo_url', 'https://example.com/atlas-logo.png')
             ->assertJsonPath('reporting_period.key', '30d')
             ->assertJsonPath('kpis.new_leads_follow_up', 2)
-            ->assertJsonPath('kpis.active_students', 2)
+            ->assertJsonPath('kpis.active_students', 3)
             ->assertJsonPath('kpis.active_enrollments', 2)
+            ->assertJsonPath('kpis.active_enrolled_students', 2)
             ->assertJsonPath('kpis.published_courses', 1)
             ->assertJsonPath('kpis.certificates_issued_period', 1)
             ->assertJsonPath('needs_attention.leads_due_count', 2)
@@ -418,9 +436,44 @@ class CenterAdminDashboardTest extends TestCase
         $this->assertSame(2, $overview[0]['active_enrollments_count']);
         $this->assertSame(2, $overview[0]['total_lessons_count']);
         $this->assertSame(1, $overview[0]['completed_lessons_count']);
+        $this->assertSame(4, $overview[0]['possible_lessons_count']);
+        $this->assertEquals(25.0, $overview[0]['lesson_completion_rate']);
+        $this->assertEquals(25.0, $overview[0]['required_step_completion_rate']);
         $this->assertEquals(25.0, $overview[0]['completion_rate']);
+        $this->assertSame(1, $response->json('learning_overview_meta.total_courses'));
+        $this->assertFalse($response->json('learning_overview_meta.has_more'));
         $this->assertSame(1, $overview[0]['valid_certificates_count']);
         $this->assertNotEmpty($response->json('recent_activity'));
+
+        $inactiveResponse = $this->getJson($this->asUser(
+            $adminA,
+            "/api/centers/{$centerA->slug}/admin/students?status=active&enrolled=1&inactive_days=14"
+        ))->assertOk();
+        $this->assertCount(1, $inactiveResponse->json('students.data'));
+        $this->assertSame($profile2->id, $inactiveResponse->json('students.data.0.id'));
+
+        $recentStepOnlyActivity->update(['last_accessed_at' => now()->subDays(20)]);
+        $this->getJson($this->asUser($adminA, "/api/centers/{$centerA->slug}/admin/dashboard"))
+            ->assertOk()
+            ->assertJsonPath('needs_attention.inactive_students_count', 2);
+        $bothOldDirectory = $this->getJson($this->asUser(
+            $adminA,
+            "/api/centers/{$centerA->slug}/admin/students?status=active&enrolled=1&inactive_days=14"
+        ))->assertOk();
+        $this->assertEqualsCanonicalizing(
+            [$profile1->id, $profile2->id],
+            $bothOldDirectory->json('students.data.*.id')
+        );
+
+        $oldLessonOnlyActivity->update(['last_accessed_at' => now()->subDays(2)]);
+        $this->getJson($this->asUser($adminA, "/api/centers/{$centerA->slug}/admin/dashboard"))
+            ->assertOk()
+            ->assertJsonPath('needs_attention.inactive_students_count', 1);
+        $lessonProgressFreshDirectory = $this->getJson($this->asUser(
+            $adminA,
+            "/api/centers/{$centerA->slug}/admin/students?status=active&enrolled=1&inactive_days=14"
+        ))->assertOk();
+        $this->assertSame([$profile2->id], $lessonProgressFreshDirectory->json('students.data.*.id'));
     }
 
     public function test_non_center_admin_and_cross_center_admin_receive_forbidden(): void
@@ -477,6 +530,86 @@ class CenterAdminDashboardTest extends TestCase
 
         $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/dashboard?period=invalid"))
             ->assertUnprocessable();
+    }
+
+    public function test_dashboard_and_student_directory_reject_invalid_center_timezones(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin', ['timezone' => 'Invalid/Center']);
+
+        $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/dashboard"))
+            ->assertStatus(500)
+            ->assertJsonPath('message', 'Center timezone configuration is invalid.');
+
+        $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/students?enrolled=1&inactive_days=14"))
+            ->assertStatus(500)
+            ->assertJsonPath('message', 'Center timezone configuration is invalid.');
+
+        $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/certificates"))
+            ->assertStatus(500)
+            ->assertJsonPath('message', 'Center timezone configuration is invalid.');
+    }
+
+    public function test_center_wide_certificates_directory_is_center_scoped_and_never_exposes_verification_tokens(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        [$otherCenter] = $this->createCenterWithRole('center_admin');
+        [, $user, $profile] = $this->createStudent($center, 'active', StudentProfile::STATUS_ACTIVE);
+        [, $recentUser, $recentProfile] = $this->createStudent($center, 'active', StudentProfile::STATUS_ACTIVE);
+        [, $revokedUser, $revokedProfile] = $this->createStudent($center, 'active', StudentProfile::STATUS_ACTIVE);
+        [, $oldUser, $oldProfile] = $this->createStudent($center, 'active', StudentProfile::STATUS_ACTIVE);
+        [, $otherUser, $otherProfile] = $this->createStudent($otherCenter, 'active', StudentProfile::STATUS_ACTIVE);
+        $course = $this->createCourse($center, ['title' => 'Directory course']);
+        $otherCourse = $this->createCourse($otherCenter, ['title' => 'Other center course']);
+        $certificate = $this->createCertificate($center, $course, $profile, $user, [
+            'certificate_number' => 'CERT-DIRECTORY-1',
+            'issued_at' => now()->subDay(),
+        ]);
+        $this->createCertificate($otherCenter, $otherCourse, $otherProfile, $otherUser, [
+            'certificate_number' => 'CERT-OTHER-1',
+            'issued_at' => now()->subDay(),
+        ]);
+        $this->createCertificate($center, $course, $recentProfile, $recentUser, [
+            'certificate_number' => 'CERT-DIRECTORY-2',
+            'issued_at' => now()->subDays(2),
+        ]);
+        $this->createCertificate($center, $course, $revokedProfile, $revokedUser, [
+            'certificate_number' => 'CERT-REVOKED-1',
+            'status' => Certificate::STATUS_REVOKED,
+            'revoked_at' => now()->subDay(),
+        ]);
+        $this->createCertificate($center, $course, $oldProfile, $oldUser, [
+            'certificate_number' => 'CERT-OLD-1',
+            'issued_at' => now()->subDays(45),
+        ]);
+
+        $response = $this->getJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/certificates?period=all&search=CERT-DIRECTORY-1"))
+            ->assertOk()
+            ->assertJsonPath('certificates.total', 1)
+            ->assertJsonPath('certificates.data.0.id', $certificate->id)
+            ->assertJsonPath('certificates.data.0.certificate_number', 'CERT-DIRECTORY-1');
+
+        $this->assertArrayNotHasKey('verification_token', $response->json('certificates.data.0'));
+
+        $this->getJson($this->asUser(
+            $admin,
+            "/api/centers/{$center->slug}/admin/certificates?period=7d&status=issued&course_id={$course->id}&search=CERT-DIRECTORY"
+        ))->assertOk()
+            ->assertJsonPath('certificates.total', 2);
+
+        $this->getJson($this->asUser(
+            $admin,
+            "/api/centers/{$center->slug}/admin/certificates?period=all&status=revoked&course_id={$course->id}"
+        ))->assertOk()
+            ->assertJsonPath('certificates.total', 1)
+            ->assertJsonPath('certificates.data.0.certificate_number', 'CERT-REVOKED-1');
+
+        $this->getJson($this->asUser(
+            $admin,
+            "/api/centers/{$center->slug}/admin/certificates?period=all&course_id={$course->id}&per_page=1&page=2"
+        ))->assertOk()
+            ->assertJsonPath('certificates.total', 4)
+            ->assertJsonPath('certificates.current_page', 2)
+            ->assertJsonCount(1, 'certificates.data');
     }
 
     /** @return array{Center, User} */

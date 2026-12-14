@@ -7,6 +7,7 @@ import {
   buildQuickActions,
   isCenterDashboardEmpty,
 } from "../components/admin/dashboard/center-dashboard-helpers.mjs";
+import { buildAdmissionsQuery } from "../components/admin/admissions/admissions-helpers.mjs";
 import {
   COURSE_WORKSPACE_SECTIONS,
   getFinalExamPolicyMeta,
@@ -20,29 +21,30 @@ test("buildDashboardKpiCards produces 5 clickable KPI drilldowns with explicit s
       new_leads_follow_up: 4,
       active_students: 19,
       active_enrollments: 23,
+      active_enrolled_students: 17,
       published_courses: 5,
       certificates_issued_period: 3,
       certificates_total_valid: 11,
     },
     "Last 7 days",
-    [{ id: 10, slug: "english-b2" }]
+    "7d"
   );
 
   assert.equal(cards.length, 5);
   assert.deepEqual(
     cards.map((c) => [c.id, c.value, c.scope, c.href]),
     [
-      ["new_leads_follow_up", 4, "snapshot", "/admin/centers/atlas-center/admissions?status=new"],
+      ["new_leads_follow_up", 4, "snapshot", "/admin/centers/atlas-center/admissions?needs_follow_up=1"],
       ["active_students", 19, "snapshot", "/admin/centers/atlas-center/students?status=active"],
-      ["active_enrollments", 23, "snapshot", "/admin/centers/atlas-center/students?status=active"],
+      ["active_enrolled_students", 17, "snapshot", "/admin/centers/atlas-center/students?status=active&enrolled=1"],
       ["published_courses", 5, "snapshot", "/admin/centers/atlas-center/courses?status=published"],
-      ["certificates_issued_period", 3, "period", "/admin/centers/atlas-center/courses/english-b2?section=certificates"],
+      ["certificates_issued_period", 3, "period", "/admin/centers/atlas-center/certificates?period=7d"],
     ]
   );
   assert.match(cards[4].hint, /11 valid total/);
 });
 
-test("buildNeedsAttentionItems links to due admissions, draft courses, and active students", () => {
+test("buildNeedsAttentionItems links to due admissions, draft courses, and inactive enrolled students", () => {
   const items = buildNeedsAttentionItems(
     "atlas-center",
     {
@@ -60,6 +62,7 @@ test("buildNeedsAttentionItems links to due admissions, draft courses, and activ
   assert.equal(items[1].href, "/admin/centers/atlas-center/courses?status=draft");
   assert.equal(items[2].count, 3);
   assert.match(items[2].label, /14\+ days/);
+  assert.equal(items[2].href, "/admin/centers/atlas-center/students?status=active&enrolled=1&inactive_days=14");
 });
 
 test("buildQuickActions returns center-scoped entry points including create, assessments, and certificates", () => {
@@ -69,8 +72,33 @@ test("buildQuickActions returns center-scoped entry points including create, ass
   assert.equal(actions[1].href, "/admin/centers/atlas-center/courses");
   assert.equal(actions[2].href, "/admin/centers/atlas-center/students");
   assert.equal(actions[3].href, "/admin/centers/atlas-center/courses/english-b2?section=assessments");
-  assert.equal(actions[4].href, "/admin/centers/atlas-center/courses/english-b2?section=certificates");
+  assert.equal(actions[4].href, "/admin/centers/atlas-center/certificates");
   assert.equal(actions[5].href, "/admin/centers/atlas-center/admissions");
+});
+
+test("dashboard cards use center-wide drilldowns", () => {
+  const cards = buildDashboardKpiCards(
+    "atlas-center",
+    {
+      new_leads_follow_up: 4,
+      active_students: 20,
+      active_enrollments: 24,
+      active_enrolled_students: 18,
+      published_courses: 12,
+      certificates_issued_period: 5,
+      certificates_total_valid: 33,
+    },
+    "Last 30 days",
+    "30d"
+  );
+  assert.equal(cards.find((card) => card.id === "new_leads_follow_up").href, "/admin/centers/atlas-center/admissions?needs_follow_up=1");
+  assert.equal(cards.find((card) => card.id === "active_enrolled_students").href, "/admin/centers/atlas-center/students?status=active&enrolled=1");
+  assert.equal(cards.find((card) => card.id === "certificates_issued_period").href, "/admin/centers/atlas-center/certificates?period=30d");
+});
+
+test("certificates quick action opens center-wide directory", () => {
+  const actions = buildQuickActions("atlas-center", [{ id: 10, slug: "english-b2" }]);
+  assert.equal(actions.find((action) => action.id === "certificate_records").href, "/admin/centers/atlas-center/certificates");
 });
 
 test("isCenterDashboardEmpty detects empty vs populated center data", () => {
@@ -115,4 +143,8 @@ test("course workspace sections and final exam policy metadata resolve safely", 
   assert.equal(getFinalExamPolicyMeta("required").key, "required");
   assert.equal(getFinalExamPolicyMeta("optional").key, "optional");
   assert.equal(getFinalExamPolicyMeta(null).key, "none");
+});
+
+test("admissions follow-up drilldown filters the combined new and follow-up worklist", () => {
+  assert.equal(buildAdmissionsQuery({ needsFollowUp: true }).toString(), "needs_follow_up=1");
 });
