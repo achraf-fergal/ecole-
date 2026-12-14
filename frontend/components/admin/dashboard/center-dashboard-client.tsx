@@ -155,7 +155,8 @@ export default function CenterDashboardClient({
     centerSlug,
     dashboard?.kpis,
     dashboard?.reporting_period.label,
-    dashboard?.learning_overview
+    dashboard?.learning_overview,
+    dashboard?.reporting_period.key
   );
   const attentionItems = buildNeedsAttentionItems(
     centerSlug,
@@ -472,7 +473,7 @@ export default function CenterDashboardClient({
                   Learning Overview
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-600">
-                  Published courses, active enrollments, lesson completion, and valid certificates.
+                  Published courses, active enrollments, required-step completion, and valid certificates.
                 </p>
               </div>
               <Link
@@ -495,7 +496,7 @@ export default function CenterDashboardClient({
                       <th scope="col" className="py-3 pr-4">Course</th>
                       <th scope="col" className="px-4 py-3">Active Enrollments</th>
                       <th scope="col" className="px-4 py-3">Completed Lessons</th>
-                      <th scope="col" className="px-4 py-3">Completion Rate</th>
+                      <th scope="col" className="px-4 py-3">Required-step completion</th>
                       <th scope="col" className="py-3 pl-4">Valid Certificates</th>
                     </tr>
                   </thead>
