@@ -73,23 +73,51 @@ test("buildAdmissionsQuery serializes search, filters, follow-up due and paginat
   assert.equal(query.get("per_page"), "15");
 });
 
+
 test("converts admissions follow-up dates using Africa/Casablanca and rejects invalid values", () => {
-  // Africa/Casablanca is UTC+1 in December 2026 under current IANA tzdata.
-  assert.equal(toCasablancaDateTimeLocal("2026-12-04T09:30:00.000Z"), "2026-12-04T10:30");
-  assert.equal(fromCasablancaDateTimeLocal("2026-12-04T10:30"), "2026-12-04T09:30:00.000Z");
+  // Morocco returned to permanent GMT (UTC+0) on 20 September 2026.
+  assert.equal(
+    toCasablancaDateTimeLocal("2026-12-04T09:30:00.000Z"),
+    "2026-12-04T09:30"
+  );
 
-  // Before 20 September 2026, Morocco was on GMT+1.
-  assert.equal(toCasablancaDateTimeLocal("2026-07-04T09:30:00.000Z"), "2026-07-04T10:30");
-  assert.equal(fromCasablancaDateTimeLocal("2026-07-04T10:30"), "2026-07-04T09:30:00.000Z");
+  assert.equal(
+    fromCasablancaDateTimeLocal("2026-12-04T09:30"),
+    "2026-12-04T09:30:00.000Z"
+  );
 
-  // Reject impossible calendar dates and malformed strings
+  // Before the permanent GMT transition, Morocco was UTC+1.
+  assert.equal(
+    toCasablancaDateTimeLocal("2026-07-04T09:30:00.000Z"),
+    "2026-07-04T10:30"
+  );
+
+  assert.equal(
+    fromCasablancaDateTimeLocal("2026-07-04T10:30"),
+    "2026-07-04T09:30:00.000Z"
+  );
+
+  // Explicitly verify dates after the September transition.
+  assert.equal(
+    toCasablancaDateTimeLocal("2026-09-21T09:30:00.000Z"),
+    "2026-09-21T09:30"
+  );
+
+  assert.equal(
+    fromCasablancaDateTimeLocal("2026-09-21T09:30"),
+    "2026-09-21T09:30:00.000Z"
+  );
+
+  // Reject impossible calendar dates and malformed strings.
   assert.equal(fromCasablancaDateTimeLocal("2026-02-31T10:30"), null);
   assert.equal(fromCasablancaDateTimeLocal("2026-13-01T10:00"), null);
   assert.equal(fromCasablancaDateTimeLocal("not-a-date"), null);
   assert.equal(fromCasablancaDateTimeLocal(""), null);
+
   assert.equal(formatCasablancaDateTime(null), "—");
   assert.equal(formatCasablancaDateTime("invalid"), "—");
 });
+
 
 test("mergeLeadActivities prevents duplicates and maintains descending chronological order", () => {
   const merged = mergeLeadActivities(
