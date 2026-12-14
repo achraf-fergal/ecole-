@@ -37,3 +37,8 @@ export function isCenterDashboardEmpty(data){
  const total=Number(k.new_leads_follow_up??0)+Number(k.active_students??0)+Number(k.active_enrollments??0)+Number(k.published_courses??0)+Number(k.certificates_issued_period??0);
  return total===0&&(!data.learning_overview||data.learning_overview.length===0)&&(!data.recent_activity||data.recent_activity.length===0);
 }
+
+
+export function buildCourseEnrollmentHref(centerSlug, courseId) {
+  return \`/admin/centers/\${encodeURIComponent(centerSlug || "")}/enrollments?active_at=1&course_id=\${encodeURIComponent(String(courseId))}\`;
+}

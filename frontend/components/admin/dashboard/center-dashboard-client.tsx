@@ -172,6 +172,11 @@ export default function CenterDashboardClient({
       onCenterChange={(slug) => router.push(`/admin/centers/${encodeURIComponent(slug)}/dashboard`)}
     >
       <div className="space-y-6">
+        {dashboard?.center.status !== "active" && dashboard && (
+          <section role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            This center is read-only. Historical records remain available, but operational changes are disabled.
+          </section>
+        )}
         {/* Header & Period Selector */}
         <section
           aria-labelledby="dashboard-heading"
@@ -512,14 +517,16 @@ export default function CenterDashboardClient({
                         </td>
                         <td className="px-4 py-3 font-semibold text-slate-700">
                           <Link
-                            href={`/admin/centers/${encodeURIComponent(centerSlug)}/students?course=${row.id}`}
+                            href={`/admin/centers/${encodeURIComponent(centerSlug)}/enrollments?active_at=1&course_id=${row.id}`}
                             className="hover:text-teal-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
                           >
                             {row.active_enrollments_count}
                           </Link>
                         </td>
                         <td className="px-4 py-3 text-slate-600">
-                          {row.completed_lessons_count} / {row.total_lessons_count * Math.max(1, row.active_enrollments_count)}
+                          {row.active_enrollments_count > 0
+                            ? `${row.completed_lessons_count} / ${row.total_lessons_count * row.active_enrollments_count}`
+                            : "No active enrollments"}
                         </td>
                         <td className="px-4 py-3 font-semibold text-teal-700">
                           {row.completion_rate}%

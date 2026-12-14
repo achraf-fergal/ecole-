@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildDashboardKpiCards,buildNeedsAttentionItems,buildQuickActions,isCenterDashboardEmpty} from "../components/admin/dashboard/center-dashboard-helpers.mjs";
+import {buildCourseEnrollmentHref,buildDashboardKpiCards,buildNeedsAttentionItems,buildQuickActions,isCenterDashboardEmpty} from "../components/admin/dashboard/center-dashboard-helpers.mjs";
 import {buildAdmissionsQuery} from "../components/admin/admissions/admissions-helpers.mjs";
 import {COURSE_WORKSPACE_SECTIONS,getFinalExamPolicyMeta,resolveCourseWorkspaceSection} from "../components/admin/course-details/course-workspace-sections.mjs";
 test("dashboard KPI drilldowns preserve each metric exact scope",()=>{
@@ -35,4 +35,11 @@ test("dashboard empty state and course workspace metadata remain stable",()=>{
  assert.deepEqual(COURSE_WORKSPACE_SECTIONS.map(s=>s.id),["overview","curriculum","assessments","final-exam","learners","certificates","settings"]);
  assert.equal(resolveCourseWorkspaceSection("certificates"),"certificates");assert.equal(resolveCourseWorkspaceSection("invalid-section"),"overview");
  assert.equal(getFinalExamPolicyMeta("required").key,"required");assert.equal(getFinalExamPolicyMeta("optional").key,"optional");assert.equal(getFinalExamPolicyMeta(null).key,"none");
+});
+
+test("per-course enrollment drilldown uses the exact course and center filter", () => {
+  assert.equal(
+    buildCourseEnrollmentHref("atlas center", 42),
+    "/admin/centers/atlas%20center/enrollments?active_at=1&course_id=42"
+  );
 });
