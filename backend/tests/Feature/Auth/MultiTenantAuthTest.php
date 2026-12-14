@@ -286,6 +286,42 @@ class MultiTenantAuthTest extends TestCase
         $responseB->assertStatus(403);
     }
 
+    public function test_inactive_center_is_read_only_for_members_and_platform_admins(): void
+    {
+        $center = Center::factory()->inactive()->create();
+        $admin = User::factory()->create();
+        $membership = CenterUser::create([
+            'center_id' => $center->id,
+            'user_id' => $admin->id,
+            'status' => 'active',
+        ]);
+        $membership->roles()->attach($this->centerAdminRole->id);
+        $adminToken = $this->tokenFor($admin);
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->getJson(route('api.centers.admin.dashboard', ['center' => $center->slug]))
+            ->assertOk()
+            ->assertJsonPath('center.status', 'suspended');
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("/api/centers/{$center->slug}/admin/courses", [])
+            ->assertStatus(423)
+            ->assertJsonPath('code', 'center_read_only');
+
+        $platformAdmin = User::factory()->create();
+        PlatformAdmin::create(['user_id' => $platformAdmin->id]);
+        $platformToken = $this->tokenFor($platformAdmin);
+
+        $this->withHeader('Authorization', "Bearer {$platformToken}")
+            ->getJson(route('api.centers.admin.dashboard', ['center' => $center->slug]))
+            ->assertOk();
+
+        $this->withHeader('Authorization', "Bearer {$platformToken}")
+            ->postJson("/api/centers/{$center->slug}/admin/courses", [])
+            ->assertStatus(423)
+            ->assertJsonPath('code', 'center_read_only');
+    }
+
     public function test_platform_super_admin_has_universal_access(): void
     {
         $center = Center::factory()->create();

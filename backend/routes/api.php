@@ -189,6 +189,10 @@ Route::prefix('centers/{center}')
 
                 Route::get('/certificates', [CenterAdminCertificateController::class, 'index'])
                     ->name('api.centers.admin.certificates.index');
+                Route::patch('/certificates/{certificate}/revoke', [CenterAdminCertificateController::class, 'revoke'])
+                    ->whereNumber('certificate')
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.certificates.revoke');
 
                 Route::post('/courses', [CenterAdminCourseController::class, 'store'])
                     ->middleware('csrf.api')

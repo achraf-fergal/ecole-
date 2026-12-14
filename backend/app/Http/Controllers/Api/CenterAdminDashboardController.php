@@ -14,6 +14,7 @@ use App\Models\LessonProgress;
 use App\Models\StudentProfile;
 use App\Models\User;
 use App\Services\Learning\CenterActiveEnrollmentQuery;
+use App\Services\Learning\CenterReportingPeriodResolver;
 use App\Services\Learning\StudentLearningActivityService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,6 +27,7 @@ class CenterAdminDashboardController extends Controller
     public function __construct(
         private CenterActiveEnrollmentQuery $activeEnrollmentQuery,
         private StudentLearningActivityService $studentActivity,
+        private CenterReportingPeriodResolver $reportingPeriods,
     ) {}
 
     private const INACTIVE_STUDENT_DAYS = 14;
@@ -47,18 +49,10 @@ class CenterAdminDashboardController extends Controller
         ]);
 
         $period = $validated['period'] ?? '30d';
-        $days = match ($period) {
-            '7d' => 7,
-            '90d' => 90,
-            default => 30,
-        };
-        $periodLabel = match ($period) {
-            '7d' => 'Last 7 days',
-            '90d' => 'Last 90 days',
-            default => 'Last 30 days',
-        };
         $now = now('UTC');
-        $periodStart = $now->copy()->subDays($days);
+        $reportingWindow = $this->reportingPeriods->resolve($center, $period, $now);
+        $periodLabel = $reportingWindow['label'];
+        $periodStart = $reportingWindow['starts_at'];
         $inactiveCutoff = $this->studentActivity->cutoffFor($center, self::INACTIVE_STUDENT_DAYS);
 
         // 1. KPIs (aggregate SQL only, strictly center-scoped)
@@ -329,12 +323,16 @@ class CenterAdminDashboardController extends Controller
                 'slug' => $center->slug,
                 'logo_url' => $center->logo_url,
                 'status' => $center->status,
+                'timezone' => $center->timezone ?: config('app.timezone', 'UTC'),
             ],
             'reporting_period' => [
                 'key' => $period,
                 'label' => $periodLabel,
+                'timezone' => $reportingWindow['timezone'],
+                'local_start_date' => $reportingWindow['local_start_date'],
+                'local_end_date' => $reportingWindow['local_end_date'],
                 'starts_at' => $periodStart->toIso8601String(),
-                'ends_at' => $now->toIso8601String(),
+                'ends_at' => $reportingWindow['ends_at']->toIso8601String(),
                 'inactive_student_days' => self::INACTIVE_STUDENT_DAYS,
             ],
             'kpis' => [

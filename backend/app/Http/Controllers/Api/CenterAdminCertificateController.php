@@ -5,12 +5,21 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Center;
 use App\Models\Certificate;
+use App\Models\User;
+use App\Services\Learning\CenterReportingPeriodResolver;
+use App\Services\Learning\LearningAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class CenterAdminCertificateController extends Controller
 {
+    public function __construct(
+        private CenterReportingPeriodResolver $reportingPeriods,
+        private LearningAccessService $learningAccess,
+    ) {}
+
     public function index(Request $request): JsonResponse
     {
         $center = $request->attributes->get('current_center');
@@ -43,14 +52,9 @@ class CenterAdminCertificateController extends Controller
         }
 
         if (! empty($validated['period'])) {
-            $days = match ($validated['period']) {
-                '7d' => 7,
-                '90d' => 90,
-                default => 30,
-            };
-            $now = now('UTC');
-            $query->where('issued_at', '>=', $now->copy()->subDays($days))
-                ->where('issued_at', '<=', $now);
+            $window = $this->reportingPeriods->resolve($center, $validated['period']);
+            $query->where('issued_at', '>=', $window['starts_at'])
+                ->where('issued_at', '<=', $window['ends_at']);
         }
 
         if (! empty($validated['search'])) {
@@ -87,4 +91,51 @@ class CenterAdminCertificateController extends Controller
             'certificates' => $records,
         ]);
     }
+    public function revoke(Request $request): JsonResponse
+    {
+        $center = $request->attributes->get('current_center');
+        $actor = $request->user();
+
+        abort_unless(
+            $center instanceof Center
+                && $actor instanceof User
+                && $this->learningAccess->isCenterOperationalAdmin($actor, $center),
+            403,
+            'Center administrator access required.'
+        );
+
+        $certificateId = (string) $request->route('certificate');
+        abort_unless(ctype_digit($certificateId), 404, 'Certificate not found.');
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $record = DB::transaction(function () use ($center, $certificateId, $validated): Certificate {
+            $certificate = Certificate::query()
+                ->where('center_id', $center->id)
+                ->whereKey((int) $certificateId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($certificate->status !== Certificate::STATUS_REVOKED || $certificate->revoked_at === null) {
+                $certificate->forceFill([
+                    'status' => Certificate::STATUS_REVOKED,
+                    'revoked_at' => now(),
+                    'revocation_reason' => $validated['reason'] ?? null,
+                ])->save();
+            }
+
+            return $certificate->refresh();
+        }, 3);
+
+        return response()->json([
+            'data' => [
+                'id' => $record->id,
+                'status' => $record->status,
+                'revoked_at' => $record->revoked_at?->toIso8601String(),
+            ],
+        ]);
+    }
 }
+
