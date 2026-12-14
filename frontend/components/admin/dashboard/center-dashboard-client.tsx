@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
 import { hasCenterRole, resolveActiveCenter } from "@/components/dashboard/dashboard-navigation.mjs";
 import {
+  buildCourseEnrollmentHref,
   buildDashboardKpiCards,
   buildNeedsAttentionItems,
   buildQuickActions,
@@ -517,7 +518,7 @@ export default function CenterDashboardClient({
                         </td>
                         <td className="px-4 py-3 font-semibold text-slate-700">
                           <Link
-                            href={`/admin/centers/${encodeURIComponent(centerSlug)}/enrollments?active_at=1&course_id=${row.id}`}
+                            href={buildCourseEnrollmentHref(centerSlug, row.id)}
                             className="hover:text-teal-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
                           >
                             {row.active_enrollments_count}

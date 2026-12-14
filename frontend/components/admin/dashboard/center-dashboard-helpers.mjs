@@ -40,5 +40,9 @@ export function isCenterDashboardEmpty(data){
 
 
 export function buildCourseEnrollmentHref(centerSlug, courseId) {
-  return \`/admin/centers/\${encodeURIComponent(centerSlug || "")}/enrollments?active_at=1&course_id=\${encodeURIComponent(String(courseId))}\`;
+  return `/admin/centers/${encodeURIComponent(centerSlug || "")}/enrollments?active_at=1&course_id=${encodeURIComponent(String(courseId))}`;
+}
+
+export function buildCourseEnrollmentHref(centerSlug, courseId) {
+  return `/admin/centers/${encodeURIComponent(centerSlug || "")}/enrollments?active_at=1&course_id=${encodeURIComponent(String(courseId))}`;
 }

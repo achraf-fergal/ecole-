@@ -108,8 +108,8 @@ export default function CenterEnrollmentsClient({ centerSlug }: { centerSlug: st
             {(courseId > 0 || cohortId > 0 || activeAt) && (
               <p className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-900">
                 Showing {activeAt ? "currently active" : "all"} enrollments
-                {courseId > 0 ? \` for course #\${courseId}\` : ""}
-                {cohortId > 0 ? \` for group #\${cohortId}\` : ""}.
+                {courseId > 0 ? ` for course #${courseId}` : ""}
+                {cohortId > 0 ? ` for group #${cohortId}` : ""}.
               </p>
             )}
             {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
@@ -125,7 +125,7 @@ export default function CenterEnrollmentsClient({ centerSlug }: { centerSlug: st
                       {rows.map((record) => (
                         <tr key={record.id}>
                           <td className="px-4 py-3">
-                            <Link className="font-bold hover:underline" href={record.student ? \`/admin/centers/\${encodeURIComponent(centerSlug)}/students/\${record.student.id}\` : "#"}>
+                            <Link className="font-bold hover:underline" href={record.student ? `/admin/centers/${encodeURIComponent(centerSlug)}/students/${record.student.id}` : "#"}>
                               {record.student?.name ?? "Student"}
                             </Link>
                             <p className="text-xs text-slate-500">{record.student?.student_code ?? "—"} · {record.student?.email ?? "—"}</p>

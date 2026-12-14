@@ -157,10 +157,10 @@ export default function CenterCertificatesClient({ centerSlug }: { centerSlug: s
                         <tr key={record.id}>
                           <td className="px-4 py-3 font-bold">{record.certificate_number}</td>
                           <td className="px-4 py-3">
-                            <Link className="font-semibold hover:underline" href={record.student_id ? \`/admin/centers/\${encodeURIComponent(centerSlug)}/students/\${record.student_id}\` : "#"}>{record.student_name}</Link>
+                            <Link className="font-semibold hover:underline" href={record.student_id ? `/admin/centers/${encodeURIComponent(centerSlug)}/students/${record.student_id}` : "#"}>{record.student_name}</Link>
                             <p className="text-xs text-slate-500">{record.student_code ?? "—"}</p>
                           </td>
-                          <td className="px-4 py-3">{record.course_slug ? <Link className="hover:underline" href={\`/admin/centers/\${encodeURIComponent(centerSlug)}/courses/\${encodeURIComponent(record.course_slug)}?section=certificates\`}>{record.course_title}</Link> : record.course_title}</td>
+                          <td className="px-4 py-3">{record.course_slug ? <Link className="hover:underline" href={`/admin/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(record.course_slug)}?section=certificates`}>{record.course_title}</Link> : record.course_title}</td>
                           <td className="px-4 py-3">{record.issued_at ? new Date(record.issued_at).toLocaleDateString() : "—"}</td>
                           <td className="px-4 py-3 capitalize">{record.status}</td>
                           <td className="px-4 py-3">

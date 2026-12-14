@@ -14,7 +14,7 @@ export async function apiRevokeCenterAdminCertificate(
   reason?: string
 ): Promise<{ data: { id: number; status: "revoked"; revoked_at: string | null } }> {
   const response = await authFetch(
-    \`/api/centers/\${encodeURIComponent(centerSlug)}/admin/certificates/\${certificateId}/revoke\`,
+    `/api/centers/${encodeURIComponent(centerSlug)}/admin/certificates/${certificateId}/revoke`,
     {
       method: "PATCH",
       body: JSON.stringify({ reason: reason?.trim() || null }),
