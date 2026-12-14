@@ -63,6 +63,15 @@ class ValidateTenantAccess
         $request->attributes->set('current_center', $center);
         $request->attributes->set('current_membership', $membership);
 
+        // Inactive centers remain readable for historical review, but tenant
+        // members cannot perform operational mutations while the center is inactive.
+        if (! $center->isActive() && ! in_array($request->method(), ['GET', 'HEAD', 'OPTIONS'], true)) {
+            return response()->json([
+                'message' => 'This center is inactive and is available in read-only mode.',
+                'code' => 'center_read_only',
+            ], 423);
+        }
+
         return $next($request);
     }
 }

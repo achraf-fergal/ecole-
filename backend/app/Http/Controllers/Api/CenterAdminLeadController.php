@@ -107,11 +107,13 @@ class CenterAdminLeadController extends Controller
             'course_id' => ['nullable', 'integer', 'min:1'],
             'assigned_to_user_id' => ['nullable', 'integer', 'min:1'],
             'follow_up_due' => ['nullable', Rule::in(['1', '0', 'true', 'false', true, false])],
+            'needs_follow_up' => ['nullable', Rule::in(['1', '0', 'true', 'false', true, false])],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
         $followUpDue = filter_var($validated['follow_up_due'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $needsFollowUp = filter_var($validated['needs_follow_up'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
         $leads = Lead::query()
             ->forCenter($center->id)
@@ -137,6 +139,10 @@ class CenterAdminLeadController extends Controller
                     ->where('next_follow_up_at', '<=', now())
                     ->whereNotIn('status', self::CLOSED_STATUSES);
             })
+            ->when($needsFollowUp, fn ($query) => $query->whereIn('status', [
+                Lead::STATUS_NEW,
+                Lead::STATUS_FOLLOW_UP,
+            ]))
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->paginate((int) ($validated['per_page'] ?? 15))
