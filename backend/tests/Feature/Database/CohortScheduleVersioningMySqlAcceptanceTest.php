@@ -15,6 +15,7 @@ use App\Models\Role;
 use App\Models\TeachingAssignment;
 use App\Models\User;
 use App\Services\Learning\PublishCohortScheduleVersionService;
+use App\Services\Learning\TeachingAssignmentService;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -838,5 +839,225 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
                 'status' => CohortScheduleVersion::STATUS_PUBLISHED,
             ]);
         }
+    }
+
+    public function test_mysql_concurrent_schedule_assignment_versus_publication_and_cross_cohort_conflict(): void
+    {
+        $fixture = $this->createConcurrentPublicationFixture(2);
+        $first = $fixture['cohorts'][0];
+        $second = $fixture['cohorts'][1];
+
+        // Remove cohort-level assignments so we test pure schedule-level assignment concurrency.
+        DB::table('teaching_assignments')->where('center_id', $fixture['center']->id)->delete();
+
+        // 1. Concurrent schedule assignment vs publication on first cohort.
+        $results1 = $this->runConcurrentWorkers([
+            [
+                'action' => 'assign_schedule_teacher',
+                'center_id' => $fixture['center']->id,
+                'cohort_id' => $first['cohort']->id,
+                'version_id' => $first['version']->id,
+                'target_user_id' => $fixture['teacher']->id,
+                'actor_id' => $fixture['admin']->id,
+                'effective_date' => $fixture['effective_date'],
+            ],
+            [
+                'action' => 'publish',
+                'center_id' => $fixture['center']->id,
+                'cohort_id' => $first['cohort']->id,
+                'version_id' => $first['version']->id,
+                'target_user_id' => $fixture['teacher']->id,
+                'actor_id' => $fixture['admin']->id,
+                'effective_date' => $fixture['effective_date'],
+            ],
+        ]);
+
+        $this->assertSame('success', $results1[1]['status']);
+        $this->assertContains($results1[0]['status'], ['response', 'conflict']);
+        if ($results1[0]['status'] === 'conflict') {
+            $this->assertSame('invalid_lifecycle_state', $results1[0]['error_code']);
+        }
+
+        // Ensure first cohort has the published schedule assignment for the cross-cohort conflict test.
+        if ($results1[0]['status'] === 'conflict') {
+            $secondSlot = CohortSchedule::query()->where('schedule_version_id', $second['version']->id)->firstOrFail();
+            app(TeachingAssignmentService::class)->assignScheduleTeacher(
+                $fixture['center'],
+                $second['cohort'],
+                $second['version'],
+                $secondSlot,
+                $fixture['teacher'],
+                $fixture['admin'],
+                TeachingAssignment::ROLE_LEAD,
+                ['effective_from' => $fixture['effective_date']]
+            );
+            $this->assertDatabaseHas('teaching_assignments', [
+                'cohort_schedule_id' => $secondSlot->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+            ]);
+        } else {
+            // First cohort is published with the schedule assignment; second cohort's concurrent
+            // schedule assignment vs publication with the same teacher must conflict on at least one!
+            $results2 = $this->runConcurrentWorkers([
+                [
+                    'action' => 'assign_schedule_teacher',
+                    'center_id' => $fixture['center']->id,
+                    'cohort_id' => $second['cohort']->id,
+                    'version_id' => $second['version']->id,
+                    'target_user_id' => $fixture['teacher']->id,
+                    'actor_id' => $fixture['admin']->id,
+                    'effective_date' => $fixture['effective_date'],
+                ],
+                [
+                    'action' => 'publish',
+                    'center_id' => $fixture['center']->id,
+                    'cohort_id' => $second['cohort']->id,
+                    'version_id' => $second['version']->id,
+                    'target_user_id' => $fixture['teacher']->id,
+                    'actor_id' => $fixture['admin']->id,
+                    'effective_date' => $fixture['effective_date'],
+                ],
+            ]);
+
+            $conflictCount = count(array_filter(
+                $results2,
+                fn ($r) => $r['status'] === 'conflict' && $r['error_code'] === 'teacher_schedule_conflict'
+            ));
+            $this->assertGreaterThanOrEqual(1, $conflictCount);
+        }
+    }
+
+    public function test_mysql_simultaneous_draft_changes_concurrent_override_removal_and_rollback(): void
+    {
+        $fixture = $this->createConcurrentPublicationFixture(2);
+        $first = $fixture['cohorts'][0];
+        $second = $fixture['cohorts'][1];
+        $secondTeacher = User::factory()->create(['email_verified_at' => now()]);
+        $membership = CenterUser::create([
+            'center_id' => $fixture['center']->id,
+            'user_id' => $secondTeacher->id,
+            'status' => 'active',
+        ]);
+        $teacherRole = Role::firstOrCreate(['key' => 'teacher'], ['name' => 'Teacher']);
+        $membership->roles()->syncWithoutDetaching([$teacherRole->id]);
+
+        DB::table('teaching_assignments')->where('center_id', $fixture['center']->id)->delete();
+
+        // 1. Simultaneous changes to the same Draft with lock_version=1: exactly 1 succeeds (201), 1 gets 409 stale_version.
+        $results = $this->runConcurrentWorkers([
+            [
+                'action' => 'assign_schedule_teacher_lock1',
+                'center_id' => $fixture['center']->id,
+                'cohort_id' => $first['cohort']->id,
+                'version_id' => $first['version']->id,
+                'target_user_id' => $fixture['teacher']->id,
+                'actor_id' => $fixture['admin']->id,
+                'effective_date' => $fixture['effective_date'],
+            ],
+            [
+                'action' => 'assign_schedule_teacher_lock1',
+                'center_id' => $fixture['center']->id,
+                'cohort_id' => $first['cohort']->id,
+                'version_id' => $first['version']->id,
+                'target_user_id' => $secondTeacher->id,
+                'actor_id' => $fixture['admin']->id,
+                'effective_date' => $fixture['effective_date'],
+            ],
+        ]);
+
+        $this->assertCount(1, array_filter($results, fn ($r) => $r['status'] === 'response' && $r['http_status'] === 201));
+        $this->assertCount(1, array_filter($results, fn ($r) => $r['status'] === 'conflict' && $r['error_code'] === 'stale_version'));
+        $this->assertSame(2, CohortScheduleVersion::query()->findOrFail($first['version']->id)->lock_version);
+
+        // 2. Concurrent override removal and publication on second cohort.
+        $secondSlot = CohortSchedule::query()->where('schedule_version_id', $second['version']->id)->firstOrFail();
+        $override = app(TeachingAssignmentService::class)->assignScheduleTeacher(
+            $fixture['center'],
+            $second['cohort'],
+            $second['version'],
+            $secondSlot,
+            $secondTeacher,
+            $fixture['admin'],
+            TeachingAssignment::ROLE_LEAD,
+            ['effective_from' => $fixture['effective_date']]
+        );
+
+        $removalResults = $this->runConcurrentWorkers([
+            [
+                'action' => 'end_schedule_assignment',
+                'center_id' => $fixture['center']->id,
+                'cohort_id' => $second['cohort']->id,
+                'version_id' => $second['version']->id,
+                'target_user_id' => $secondTeacher->id,
+                'actor_id' => $fixture['admin']->id,
+                'effective_date' => $fixture['effective_date'],
+            ],
+            [
+                'action' => 'publish',
+                'center_id' => $fixture['center']->id,
+                'cohort_id' => $second['cohort']->id,
+                'version_id' => $second['version']->id,
+                'target_user_id' => $secondTeacher->id,
+                'actor_id' => $fixture['admin']->id,
+                'effective_date' => $fixture['effective_date'],
+            ],
+        ]);
+
+        $this->assertSame('success', $removalResults[1]['status']);
+        $this->assertContains($removalResults[0]['status'], ['response', 'conflict']);
+        if ($removalResults[0]['status'] === 'conflict') {
+            $this->assertSame('invalid_lifecycle_state', $removalResults[0]['error_code']);
+            $this->assertContains($override->fresh()->status, [
+                TeachingAssignment::STATUS_ACTIVE,
+                TeachingAssignment::STATUS_SCHEDULED,
+            ]);
+        } else {
+            $this->assertSame(TeachingAssignment::STATUS_ENDED, $override->fresh()->status);
+        }
+
+        // 3. Rollback leaves no partial assignment or lock_version changes.
+        $thirdCohort = Cohort::factory()->forCenter($fixture['center'])->forCourse($first['cohort']->course)->create([
+            'status' => Cohort::STATUS_OPEN,
+            'starts_at' => now('UTC')->addDay(),
+            'ends_at' => now('UTC')->addMonths(2),
+        ]);
+        $thirdDraft = CohortScheduleVersion::query()->create([
+            'center_id' => $fixture['center']->id,
+            'cohort_id' => $thirdCohort->id,
+            'version_number' => 1,
+            'status' => CohortScheduleVersion::STATUS_DRAFT,
+            'timezone_snapshot' => 'Africa/Casablanca',
+        ]);
+        $thirdSlot = CohortSchedule::query()->create([
+            'center_id' => $fixture['center']->id,
+            'cohort_id' => $thirdCohort->id,
+            'schedule_version_id' => $thirdDraft->id,
+            'slot_key' => (string) Str::uuid(),
+            'day_of_week' => CohortSchedule::FRIDAY,
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
+        ]);
+
+        try {
+            DB::transaction(function () use ($fixture, $thirdCohort, $thirdDraft, $thirdSlot, $secondTeacher): void {
+                app(TeachingAssignmentService::class)->assignScheduleTeacher(
+                    $fixture['center'],
+                    $thirdCohort,
+                    $thirdDraft,
+                    $thirdSlot,
+                    $secondTeacher,
+                    $fixture['admin'],
+                    TeachingAssignment::ROLE_LEAD,
+                    ['effective_from' => $fixture['effective_date']]
+                );
+                throw new \RuntimeException('Forced rollback');
+            });
+            $this->fail('Expected RuntimeException');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Forced rollback', $e->getMessage());
+        }
+
+        $this->assertDatabaseMissing('teaching_assignments', ['cohort_schedule_id' => $thirdSlot->id]);
+        $this->assertSame(1, $thirdDraft->fresh()->lock_version);
     }
 }

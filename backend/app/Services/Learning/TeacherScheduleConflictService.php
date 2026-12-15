@@ -239,6 +239,87 @@ class TeacherScheduleConflictService
     }
 
     /**
+     * Validate the future team after a Draft schedule-scoped assignment is added.
+     * The caller supplies all current assignments locked in deterministic order.
+     *
+     * @param  Collection<int, TeachingAssignment>  $lockedAssignments
+     */
+    public function assertScheduleAssignmentHasNoConflicts(
+        Center $center,
+        Cohort $cohort,
+        CohortScheduleVersion $draftVersion,
+        CohortSchedule $slot,
+        TeachingAssignment $proposedAssignment,
+        Collection $lockedAssignments,
+    ): void {
+        $teacherId = (int) $proposedAssignment->teacher_user_id;
+        $timezone = $this->resolveVersionTimezone($draftVersion, $center);
+
+        $nowUtc = Carbon::now('UTC');
+        $todayLocal = $nowUtc->copy()->setTimezone($timezone)->toDateString();
+        $rawEffectiveDate = $draftVersion->getRawOriginal('effective_from_date');
+
+        if ($draftVersion->effective_from_at_utc !== null) {
+            $draftFromUtc = $draftVersion->effective_from_at_utc->copy()->setTimezone('UTC');
+        } elseif (is_string($rawEffectiveDate) && $rawEffectiveDate > $todayLocal) {
+            $draftFromUtc = Carbon::createFromFormat('!Y-m-d', $rawEffectiveDate, $timezone)->setTimezone('UTC');
+        } else {
+            $draftFromUtc = $nowUtc;
+        }
+
+        $targetInterval = $this->computeTargetVersionInterval($center, $cohort, $draftVersion, $draftFromUtc);
+        if ($targetInterval === null) {
+            return;
+        }
+
+        $targetAssignments = $lockedAssignments
+            ->filter(fn (TeachingAssignment $assignment): bool => (int) $assignment->cohort_id === (int) $cohort->id)
+            ->values();
+        $targetAssignments->push($proposedAssignment);
+
+        $resolved = $this->resolveSlotTeacherIntervals($slot, $targetAssignments, $targetInterval, $timezone);
+        if (! isset($resolved[$teacherId])) {
+            return;
+        }
+
+        $competingAssignments = $lockedAssignments
+            ->filter(fn (TeachingAssignment $assignment): bool => (int) $assignment->cohort_id !== (int) $cohort->id)
+            ->filter(fn (TeachingAssignment $assignment): bool => (int) $assignment->teacher_user_id === $teacherId)
+            ->values();
+
+        if ($competingAssignments->isEmpty()) {
+            return;
+        }
+
+        $otherCohorts = Cohort::query()
+            ->where('center_id', $center->id)
+            ->whereIn('id', $competingAssignments->pluck('cohort_id')->unique()->values())
+            ->whereNotIn('status', [Cohort::STATUS_COMPLETED, Cohort::STATUS_CANCELLED])
+            ->orderBy('id')
+            ->get(['id', 'center_id', 'name', 'status', 'starts_at', 'ends_at']);
+
+        if ($otherCohorts->isEmpty()) {
+            return;
+        }
+
+        $otherAssignmentsByCohort = $lockedAssignments
+            ->filter(fn (TeachingAssignment $assignment): bool => $otherCohorts->contains('id', $assignment->cohort_id))
+            ->values()
+            ->load('teacher:id,name')
+            ->groupBy('cohort_id');
+
+        $this->assertSlotsAgainstCohorts(
+            $center,
+            collect([$slot]),
+            [(int) $slot->id => [$teacherId => $resolved[$teacherId]]],
+            $timezone,
+            $targetInterval,
+            $otherCohorts,
+            $otherAssignmentsByCohort,
+        );
+    }
+
+    /**
      * @param  Collection<int, CohortSchedule>  $slots
      * @param  array<int, array<int, array<int, array{from: ?Carbon, until: ?Carbon}>>>  $targetSlotTeachers
      * @param  array{from: ?Carbon, until: ?Carbon}  $targetInterval

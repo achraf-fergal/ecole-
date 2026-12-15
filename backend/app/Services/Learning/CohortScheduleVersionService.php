@@ -7,6 +7,7 @@ use App\Models\Center;
 use App\Models\Cohort;
 use App\Models\CohortSchedule;
 use App\Models\CohortScheduleVersion;
+use App\Models\TeachingAssignment;
 use App\Models\User;
 use DateTimeZone;
 use Illuminate\Support\Carbon;
@@ -154,12 +155,14 @@ class CohortScheduleVersionService
                 'is_baseline_backfill' => false,
             ]);
 
+            $clonedSlotMap = [];
+
             if ($normalizedSlots !== null) {
-                $this->insertSlotsForNewDraft($center, $lockedCohort, $draft, $normalizedSlots, $baseVersion);
+                $clonedSlotMap = $this->insertSlotsForNewDraft($center, $lockedCohort, $draft, $normalizedSlots, $baseVersion);
             } elseif ($baseVersion !== null) {
                 $baseVersion->loadMissing('schedules');
                 foreach ($baseVersion->schedules as $sourceSlot) {
-                    CohortSchedule::query()->create([
+                    $createdSlot = CohortSchedule::query()->create([
                         'center_id' => $center->id,
                         'cohort_id' => $lockedCohort->id,
                         'schedule_version_id' => $draft->id,
@@ -170,7 +173,20 @@ class CohortScheduleVersionService
                         'end_time' => $sourceSlot->end_time,
                         'location_label' => $sourceSlot->location_label,
                     ]);
+                    $clonedSlotMap[(int) $sourceSlot->id] = $createdSlot;
                 }
+            }
+
+            if ($baseVersion !== null && $clonedSlotMap !== []) {
+                $this->cloneScheduleAssignmentsToDraft(
+                    center: $center,
+                    cohort: $lockedCohort,
+                    baseVersion: $baseVersion,
+                    clonedSlotMap: $clonedSlotMap,
+                    actor: $actor,
+                    timezone: $timezone,
+                    destEffectiveFromDate: $effectiveFromDate,
+                );
             }
 
             $freshDraft = $draft->fresh(['schedules']);
@@ -475,6 +491,7 @@ class CohortScheduleVersionService
      *     end_time: string,
      *     location_label: ?string
      * }>  $slots
+     * @return array<int, CohortSchedule> Map of source_slot_id => created draft CohortSchedule
      */
     private function insertSlotsForNewDraft(
         Center $center,
@@ -482,14 +499,15 @@ class CohortScheduleVersionService
         CohortScheduleVersion $draft,
         array $slots,
         ?CohortScheduleVersion $baseVersion,
-    ): void {
+    ): array {
         $baseByKey = $baseVersion?->schedules->keyBy('slot_key') ?? collect();
+        $clonedSlotMap = [];
 
         foreach ($slots as $slot) {
             $slotKey = $slot['slot_key'] ?? (string) Str::uuid();
             $copiedFromId = $slot['copied_from_schedule_id'] ?? $baseByKey->get($slotKey)?->id;
 
-            CohortSchedule::query()->create([
+            $created = CohortSchedule::query()->create([
                 'center_id' => $center->id,
                 'cohort_id' => $cohort->id,
                 'schedule_version_id' => $draft->id,
@@ -500,7 +518,112 @@ class CohortScheduleVersionService
                 'end_time' => $slot['end_time'],
                 'location_label' => $slot['location_label'],
             ]);
+
+            if ($copiedFromId !== null) {
+                $clonedSlotMap[(int) $copiedFromId] = $created;
+            }
         }
+
+        return $clonedSlotMap;
+    }
+
+    /**
+     * Clone explicit schedule-scope overrides from a published base version to the new Draft slots,
+     * clipping effective dates to the destination version interval and recording copied_from_assignment_id.
+     *
+     * @param  array<int, CohortSchedule>  $clonedSlotMap
+     */
+    private function cloneScheduleAssignmentsToDraft(
+        Center $center,
+        Cohort $cohort,
+        CohortScheduleVersion $baseVersion,
+        array $clonedSlotMap,
+        User $actor,
+        string $timezone,
+        ?string $destEffectiveFromDate,
+    ): void {
+        $sourceSlotIds = array_keys($clonedSlotMap);
+        if ($sourceSlotIds === []) {
+            return;
+        }
+
+        $sourceAssignments = TeachingAssignment::query()
+            ->where('center_id', $center->id)
+            ->where('cohort_id', $cohort->id)
+            ->where('assignment_scope', TeachingAssignment::SCOPE_SCHEDULE)
+            ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
+            ->whereIn('cohort_schedule_id', $sourceSlotIds)
+            ->orderBy('id')
+            ->get();
+
+        if ($sourceAssignments->isEmpty()) {
+            return;
+        }
+
+        $todayLocal = now($timezone)->toDateString();
+        $destStart = $destEffectiveFromDate ?? $cohort->starts_at?->copy()->setTimezone($timezone)->toDateString();
+        $destEnd = $cohort->ends_at?->copy()->setTimezone($timezone)->toDateString();
+
+        foreach ($sourceAssignments as $sourceAssignment) {
+            $newSlot = $clonedSlotMap[(int) $sourceAssignment->cohort_schedule_id] ?? null;
+            if (! $newSlot instanceof CohortSchedule) {
+                continue;
+            }
+
+            $srcFrom = $sourceAssignment->effective_from?->toDateString();
+            $srcUntil = $sourceAssignment->effective_until?->toDateString();
+
+            $clippedFrom = $this->maxDateString($srcFrom, $destStart);
+            $clippedUntil = $this->minDateString($srcUntil, $destEnd);
+
+            if ($clippedFrom !== null && $clippedUntil !== null && $clippedUntil <= $clippedFrom) {
+                continue;
+            }
+
+            $clonedStatus = ($clippedFrom !== null && $clippedFrom > $todayLocal)
+                ? TeachingAssignment::STATUS_SCHEDULED
+                : $sourceAssignment->status;
+
+            TeachingAssignment::query()->create([
+                'center_id' => $center->id,
+                'teacher_user_id' => $sourceAssignment->teacher_user_id,
+                'course_id' => $sourceAssignment->course_id,
+                'cohort_id' => $cohort->id,
+                'cohort_schedule_id' => $newSlot->id,
+                'copied_from_assignment_id' => $sourceAssignment->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+                'role' => $sourceAssignment->role,
+                'status' => $clonedStatus,
+                'effective_from' => $clippedFrom,
+                'effective_until' => $clippedUntil,
+                'assigned_by_user_id' => $actor->id,
+                'notes' => $sourceAssignment->notes,
+            ]);
+        }
+    }
+
+    private function maxDateString(?string $a, ?string $b): ?string
+    {
+        if ($a === null) {
+            return $b;
+        }
+        if ($b === null) {
+            return $a;
+        }
+
+        return $a >= $b ? $a : $b;
+    }
+
+    private function minDateString(?string $a, ?string $b): ?string
+    {
+        if ($a === null) {
+            return $b;
+        }
+        if ($b === null) {
+            return $a;
+        }
+
+        return $a <= $b ? $a : $b;
     }
 
     /**
@@ -570,9 +693,16 @@ class CohortScheduleVersionService
             }
         }
 
-        // Delete removed draft slots first to avoid unique index collisions on (schedule_version_id, day_of_week, start_time).
+        // Delete draft slot assignments before deleting removed draft slots (restrictOnDelete FK).
         $toDeleteIds = $existingSlots->pluck('id')->diff($retainedIds)->values()->all();
         if ($toDeleteIds !== []) {
+            TeachingAssignment::query()
+                ->where('center_id', $center->id)
+                ->where('cohort_id', $cohort->id)
+                ->where('assignment_scope', TeachingAssignment::SCOPE_SCHEDULE)
+                ->whereIn('cohort_schedule_id', $toDeleteIds)
+                ->delete();
+
             CohortSchedule::query()
                 ->where('center_id', $center->id)
                 ->where('cohort_id', $cohort->id)

@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\PlatformUserController;
 use App\Http\Controllers\Api\TenantUserController;
 use App\Models\Center;
 use App\Models\Cohort;
+use App\Models\CohortSchedule;
 use App\Models\CohortScheduleVersion;
 use App\Models\TeachingAssignment;
 use App\Models\User;
@@ -99,6 +100,59 @@ try {
             ['effective_from' => $effectiveDate]
         );
         echo json_encode(['status' => 'response', 'http_status' => 201]);
+        exit(0);
+    }
+
+    if ($action === 'assign_schedule_teacher' || $action === 'assign_schedule_teacher_lock1') {
+        $slot = CohortSchedule::query()
+            ->where('center_id', $center->id)
+            ->where('cohort_id', $cohort->id)
+            ->where('schedule_version_id', $version->id)
+            ->orderBy('id')
+            ->firstOrFail();
+
+        $attrs = ['effective_from' => $effectiveDate];
+        if ($action === 'assign_schedule_teacher_lock1') {
+            $attrs['lock_version'] = 1;
+        }
+
+        app(TeachingAssignmentService::class)->assignScheduleTeacher(
+            $center,
+            $cohort,
+            $version,
+            $slot,
+            $target,
+            $actor,
+            TeachingAssignment::ROLE_LEAD,
+            $attrs
+        );
+        echo json_encode(['status' => 'response', 'http_status' => 201]);
+        exit(0);
+    }
+
+    if ($action === 'end_schedule_assignment') {
+        $slot = CohortSchedule::query()
+            ->where('center_id', $center->id)
+            ->where('cohort_id', $cohort->id)
+            ->where('schedule_version_id', $version->id)
+            ->orderBy('id')
+            ->firstOrFail();
+
+        $assignment = TeachingAssignment::query()
+            ->where('center_id', $center->id)
+            ->where('cohort_id', $cohort->id)
+            ->where('cohort_schedule_id', $slot->id)
+            ->where('assignment_scope', TeachingAssignment::SCOPE_SCHEDULE)
+            ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
+            ->firstOrFail();
+
+        app(TeachingAssignmentService::class)->endAssignment(
+            $center,
+            $assignment,
+            $actor,
+            'Concurrent override removal'
+        );
+        echo json_encode(['status' => 'response', 'http_status' => 200]);
         exit(0);
     }
 

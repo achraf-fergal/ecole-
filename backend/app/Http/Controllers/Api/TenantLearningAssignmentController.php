@@ -551,6 +551,233 @@ class TenantLearningAssignmentController extends Controller
         ]);
     }
 
+    public function listSlotTeachingAssignments(
+        Request $request,
+        string $center,
+        int $cohort,
+        int $version,
+        int $slot,
+    ): JsonResponse {
+        [$centerModel, $cohortModel, $versionModel, $slotModel] = $this->resolveCenterCohortVersionSlot(
+            $request,
+            $cohort,
+            $version,
+            $slot,
+        );
+
+        $assignments = TeachingAssignment::query()
+            ->where('center_id', $centerModel->id)
+            ->where('cohort_id', $cohortModel->id)
+            ->where('cohort_schedule_id', $slotModel->id)
+            ->where('assignment_scope', TeachingAssignment::SCOPE_SCHEDULE)
+            ->with(['teacher:id,name,email', 'cohort:id,name,status'])
+            ->orderBy('id')
+            ->get()
+            ->map(fn (TeachingAssignment $assignment): array => $this->teachingAssignmentPayload($assignment))
+            ->values();
+
+        return response()->json([
+            'schedule_version_id' => $versionModel->id,
+            'slot_id' => $slotModel->id,
+            'teaching_assignments' => $assignments,
+        ]);
+    }
+
+    public function storeSlotTeachingAssignment(
+        Request $request,
+        string $center,
+        int $cohort,
+        int $version,
+        int $slot,
+    ): JsonResponse {
+        [$centerModel, $cohortModel, $versionModel, $slotModel] = $this->resolveCenterCohortVersionSlot(
+            $request,
+            $cohort,
+            $version,
+            $slot,
+        );
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401, 'Authentication required.');
+
+        $validated = $request->validate([
+            'teacher_user_id' => ['required', 'integer', 'exists:users,id'],
+            'role' => ['required', 'string', Rule::in([
+                TeachingAssignment::ROLE_LEAD,
+                TeachingAssignment::ROLE_CO_TEACHER,
+                TeachingAssignment::ROLE_ASSISTANT,
+            ])],
+            'effective_from' => ['required', 'date_format:Y-m-d'],
+            'effective_until' => ['nullable', 'date_format:Y-m-d', 'after:effective_from'],
+            'notes' => ['nullable', 'string', 'max:500'],
+            'lock_version' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        $teacher = User::query()->whereKey($validated['teacher_user_id'])->firstOrFail();
+
+        $assignment = $this->teachingAssignments->assignScheduleTeacher(
+            center: $centerModel,
+            cohort: $cohortModel,
+            version: $versionModel,
+            slot: $slotModel,
+            teacher: $teacher,
+            actor: $actor,
+            role: $validated['role'],
+            attributes: $validated,
+        );
+
+        $freshVersion = $versionModel->fresh();
+
+        return response()->json([
+            'teaching_assignment' => $this->teachingAssignmentPayload(
+                $assignment->loadMissing(['teacher:id,name,email', 'cohort:id,name,status'])
+            ),
+            'schedule_version' => [
+                'id' => $freshVersion->id,
+                'lock_version' => $freshVersion->lock_version,
+                'status' => $freshVersion->status,
+            ],
+        ], 201);
+    }
+
+    public function endSlotTeachingAssignment(
+        Request $request,
+        string $center,
+        int $cohort,
+        int $version,
+        int $slot,
+        int $teachingAssignment,
+    ): JsonResponse {
+        [$centerModel, $cohortModel, $versionModel, $slotModel] = $this->resolveCenterCohortVersionSlot(
+            $request,
+            $cohort,
+            $version,
+            $slot,
+        );
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401, 'Authentication required.');
+
+        $assignmentModel = TeachingAssignment::query()
+            ->where('center_id', $centerModel->id)
+            ->where('cohort_id', $cohortModel->id)
+            ->where('cohort_schedule_id', $slotModel->id)
+            ->where('assignment_scope', TeachingAssignment::SCOPE_SCHEDULE)
+            ->whereKey($teachingAssignment)
+            ->firstOrFail();
+
+        $validated = $request->validate([
+            'end_reason' => ['nullable', 'string', 'max:500'],
+            'lock_version' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        $updated = $this->teachingAssignments->endAssignment(
+            center: $centerModel,
+            assignment: $assignmentModel,
+            actor: $actor,
+            endReason: $validated['end_reason'] ?? null,
+            expectedLockVersion: isset($validated['lock_version']) ? (int) $validated['lock_version'] : null,
+        );
+
+        $freshVersion = $versionModel->fresh();
+
+        return response()->json([
+            'message' => 'Slot teaching assignment ended.',
+            'teaching_assignment' => $this->teachingAssignmentPayload(
+                $updated->loadMissing(['teacher:id,name,email', 'cohort:id,name,status'])
+            ),
+            'schedule_version' => [
+                'id' => $freshVersion->id,
+                'lock_version' => $freshVersion->lock_version,
+                'status' => $freshVersion->status,
+            ],
+        ]);
+    }
+
+    public function cancelSlotTeachingAssignment(
+        Request $request,
+        string $center,
+        int $cohort,
+        int $version,
+        int $slot,
+        int $teachingAssignment,
+    ): JsonResponse {
+        [$centerModel, $cohortModel, $versionModel, $slotModel] = $this->resolveCenterCohortVersionSlot(
+            $request,
+            $cohort,
+            $version,
+            $slot,
+        );
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 401, 'Authentication required.');
+
+        $assignmentModel = TeachingAssignment::query()
+            ->where('center_id', $centerModel->id)
+            ->where('cohort_id', $cohortModel->id)
+            ->where('cohort_schedule_id', $slotModel->id)
+            ->where('assignment_scope', TeachingAssignment::SCOPE_SCHEDULE)
+            ->whereKey($teachingAssignment)
+            ->firstOrFail();
+
+        $validated = $request->validate([
+            'end_reason' => ['nullable', 'string', 'max:500'],
+            'lock_version' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        $updated = $this->teachingAssignments->cancelAssignment(
+            center: $centerModel,
+            assignment: $assignmentModel,
+            actor: $actor,
+            endReason: $validated['end_reason'] ?? null,
+            expectedLockVersion: isset($validated['lock_version']) ? (int) $validated['lock_version'] : null,
+        );
+
+        $freshVersion = $versionModel->fresh();
+
+        return response()->json([
+            'message' => 'Slot teaching assignment cancelled.',
+            'teaching_assignment' => $this->teachingAssignmentPayload(
+                $updated->loadMissing(['teacher:id,name,email', 'cohort:id,name,status'])
+            ),
+            'schedule_version' => [
+                'id' => $freshVersion->id,
+                'lock_version' => $freshVersion->lock_version,
+                'status' => $freshVersion->status,
+            ],
+        ]);
+    }
+
+    /**
+     * @return array{0: Center, 1: Cohort, 2: CohortScheduleVersion, 3: CohortSchedule}
+     */
+    private function resolveCenterCohortVersionSlot(
+        Request $request,
+        int $cohort,
+        int $version,
+        int $slot,
+    ): array {
+        $centerModel = $request->attributes->get('current_center');
+        abort_unless($centerModel instanceof Center, 404);
+
+        $cohortModel = Cohort::query()
+            ->forCenter($centerModel->id)
+            ->whereKey($cohort)
+            ->firstOrFail();
+
+        $versionModel = CohortScheduleVersion::query()
+            ->where('center_id', $centerModel->id)
+            ->where('cohort_id', $cohortModel->id)
+            ->whereKey($version)
+            ->firstOrFail();
+
+        $slotModel = CohortSchedule::query()
+            ->where('center_id', $centerModel->id)
+            ->where('cohort_id', $cohortModel->id)
+            ->where('schedule_version_id', $versionModel->id)
+            ->whereKey($slot)
+            ->firstOrFail();
+
+        return [$centerModel, $cohortModel, $versionModel, $slotModel];
+    }
+
     public function assignTeacher(Request $request, string $center, int $cohort): JsonResponse
     {
         $centerModel = $request->attributes->get('current_center');
@@ -754,6 +981,8 @@ class TenantLearningAssignmentController extends Controller
             'teacher_user_id' => $assignment->teacher_user_id,
             'course_id' => $assignment->course_id,
             'cohort_id' => $assignment->cohort_id,
+            'cohort_schedule_id' => $assignment->cohort_schedule_id,
+            'copied_from_assignment_id' => $assignment->copied_from_assignment_id,
             'assignment_scope' => $assignment->assignment_scope,
             'role' => $assignment->role,
             'status' => $assignment->status,

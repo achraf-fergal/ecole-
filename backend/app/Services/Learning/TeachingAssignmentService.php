@@ -2,8 +2,11 @@
 
 namespace App\Services\Learning;
 
+use App\Exceptions\ScheduleVersionConflictException;
 use App\Models\Center;
 use App\Models\Cohort;
+use App\Models\CohortSchedule;
+use App\Models\CohortScheduleVersion;
 use App\Models\Course;
 use App\Models\TeachingAssignment;
 use App\Models\User;
@@ -74,6 +77,41 @@ class TeachingAssignmentService
     }
 
     /**
+     * Assign a teacher at the schedule-slot scope within a mutable Draft schedule version.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public function assignScheduleTeacher(
+        Center $center,
+        Cohort $cohort,
+        CohortScheduleVersion $version,
+        CohortSchedule $slot,
+        User $teacher,
+        User $actor,
+        string $role = TeachingAssignment::ROLE_LEAD,
+        array $attributes = [],
+    ): TeachingAssignment {
+        $course = Course::query()
+            ->forCenter($center->id)
+            ->whereKey($cohort->course_id)
+            ->firstOrFail();
+
+        return $this->createAssignment(
+            center: $center,
+            course: $course,
+            cohort: $cohort,
+            teacher: $teacher,
+            actor: $actor,
+            scope: TeachingAssignment::SCOPE_SCHEDULE,
+            role: $role,
+            attributes: array_merge($attributes, [
+                'schedule_version' => $version,
+                'cohort_schedule' => $slot,
+            ]),
+        );
+    }
+
+    /**
      * Create a course- or cohort-scoped teaching assignment atomically with row-level locks.
      *
      * @param  array<string, mixed>  $attributes
@@ -88,13 +126,7 @@ class TeachingAssignmentService
         string $role,
         array $attributes = [],
     ): TeachingAssignment {
-        if ($scope === TeachingAssignment::SCOPE_SCHEDULE) {
-            throw ValidationException::withMessages([
-                'assignment_scope' => ['Schedule-level assignments are not enabled yet.'],
-            ]);
-        }
-
-        if (! in_array($scope, [TeachingAssignment::SCOPE_COURSE, TeachingAssignment::SCOPE_COHORT], true)) {
+        if (! in_array($scope, [TeachingAssignment::SCOPE_COURSE, TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE], true)) {
             throw ValidationException::withMessages([
                 'assignment_scope' => ['Invalid assignment scope.'],
             ]);
@@ -107,7 +139,7 @@ class TeachingAssignmentService
         }
 
         if (
-            $scope === TeachingAssignment::SCOPE_COHORT
+            in_array($scope, [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE], true)
             && ! in_array($role, [
                 TeachingAssignment::ROLE_LEAD,
                 TeachingAssignment::ROLE_CO_TEACHER,
@@ -115,7 +147,7 @@ class TeachingAssignmentService
             ], true)
         ) {
             throw ValidationException::withMessages([
-                'role' => ['Cohort-scoped assignments must use lead, co_teacher, or assistant.'],
+                'role' => ['Cohort- and schedule-scoped assignments must use lead, co_teacher, or assistant.'],
             ]);
         }
 
@@ -131,7 +163,7 @@ class TeachingAssignmentService
             ]);
         }
 
-        if ($scope === TeachingAssignment::SCOPE_COHORT) {
+        if (in_array($scope, [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE], true)) {
             if (! $cohort || (int) $cohort->center_id !== (int) $center->id || (int) $cohort->course_id !== (int) $course->id) {
                 throw ValidationException::withMessages([
                     'cohort_id' => ['Selected class group does not belong to this course and center.'],
@@ -143,6 +175,24 @@ class TeachingAssignmentService
                     'cohort_id' => ['A teacher cannot be assigned to a completed or cancelled group.'],
                 ]);
             }
+        }
+
+        $scheduleParam = $attributes['cohort_schedule'] ?? null;
+        $scheduleId = $scheduleParam instanceof CohortSchedule
+            ? (int) $scheduleParam->id
+            : (isset($attributes['cohort_schedule_id']) ? (int) $attributes['cohort_schedule_id'] : null);
+        $versionParam = $attributes['schedule_version'] ?? null;
+        $expectedVersionId = $versionParam instanceof CohortScheduleVersion
+            ? (int) $versionParam->id
+            : (isset($attributes['schedule_version_id']) ? (int) $attributes['schedule_version_id'] : null);
+        $expectedLockVersion = isset($attributes['lock_version']) && is_numeric($attributes['lock_version'])
+            ? (int) $attributes['lock_version']
+            : null;
+
+        if ($scope === TeachingAssignment::SCOPE_SCHEDULE && ($scheduleId === null || $scheduleId < 1)) {
+            throw ValidationException::withMessages([
+                'cohort_schedule_id' => ['A valid cohort_schedule_id is required for schedule-scoped assignments.'],
+            ]);
         }
 
         $today = now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
@@ -170,12 +220,59 @@ class TeachingAssignmentService
             $effectiveUntil,
             $notes,
             $targetStatus,
+            $scheduleId,
+            $expectedVersionId,
+            $expectedLockVersion,
         ): TeachingAssignment {
             // Lock course (and cohort when present) in consistent order to serialize concurrent writes.
             Course::query()->forCenter($center->id)->whereKey($course->id)->lockForUpdate()->firstOrFail();
 
             if ($cohort !== null) {
                 Cohort::query()->forCenter($center->id)->whereKey($cohort->id)->lockForUpdate()->firstOrFail();
+            }
+
+            /** @var ?CohortSchedule $lockedSchedule */
+            $lockedSchedule = null;
+            /** @var ?CohortScheduleVersion $lockedVersion */
+            $lockedVersion = null;
+
+            if ($scope === TeachingAssignment::SCOPE_SCHEDULE && $cohort !== null && $scheduleId !== null) {
+                $lockedSchedule = CohortSchedule::query()
+                    ->where('center_id', $center->id)
+                    ->where('cohort_id', $cohort->id)
+                    ->whereKey($scheduleId)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($lockedSchedule === null || ($expectedVersionId !== null && (int) $lockedSchedule->schedule_version_id !== $expectedVersionId)) {
+                    throw ValidationException::withMessages([
+                        'cohort_schedule_id' => ['Selected schedule slot does not belong to this center, cohort, and schedule version.'],
+                    ]);
+                }
+
+                $lockedVersion = CohortScheduleVersion::query()
+                    ->where('center_id', $center->id)
+                    ->where('cohort_id', $cohort->id)
+                    ->whereKey($lockedSchedule->schedule_version_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if ($lockedVersion->status !== CohortScheduleVersion::STATUS_DRAFT) {
+                    throw new ScheduleVersionConflictException(
+                        'invalid_lifecycle_state',
+                        'Schedule-level assignments can only be created on a draft schedule version.',
+                        409
+                    );
+                }
+
+                if ($expectedLockVersion !== null && (int) $lockedVersion->lock_version !== $expectedLockVersion) {
+                    throw new ScheduleVersionConflictException(
+                        'stale_version',
+                        'The draft schedule version has been modified by another request.',
+                        409,
+                        ['current_lock_version' => (int) $lockedVersion->lock_version]
+                    );
+                }
             }
 
             if ($cohort !== null) {
@@ -223,9 +320,14 @@ class TeachingAssignmentService
                 $role,
                 $effectiveFrom,
                 $effectiveUntil,
+                $lockedSchedule,
             ): bool {
+                $sameSchedule = $scope !== TeachingAssignment::SCOPE_SCHEDULE
+                    || (int) $row->cohort_schedule_id === (int) $lockedSchedule?->id;
+
                 return (int) $row->teacher_user_id === (int) $teacher->id
                     && $row->assignment_scope === $scope
+                    && $sameSchedule
                     && $row->role === $role
                     && ($row->effective_from?->toDateString() ?? null) === $effectiveFrom
                     && ($row->effective_until?->toDateString() ?? null) === $effectiveUntil;
@@ -244,9 +346,14 @@ class TeachingAssignmentService
                 $role,
                 $effectiveFrom,
                 $effectiveUntil,
+                $lockedSchedule,
             ): bool {
+                $sameSchedule = $scope !== TeachingAssignment::SCOPE_SCHEDULE
+                    || (int) $row->cohort_schedule_id === (int) $lockedSchedule?->id;
+
                 return (int) $row->teacher_user_id === (int) $teacher->id
                     && $row->assignment_scope === $scope
+                    && $sameSchedule
                     && $row->role === $role
                     && $this->datesOverlap(
                         $effectiveFrom,
@@ -262,7 +369,7 @@ class TeachingAssignmentService
                 ]);
             }
 
-            // Enforce at most one Lead per cohort for any overlapping effective period.
+            // Enforce at most one Lead per cohort (or per slot) for any overlapping effective period.
             if ($scope === TeachingAssignment::SCOPE_COHORT && $role === TeachingAssignment::ROLE_LEAD) {
                 $conflictingLead = $scopeAssignments->first(function (TeachingAssignment $row) use (
                     $effectiveFrom,
@@ -285,12 +392,36 @@ class TeachingAssignmentService
                 }
             }
 
+            if ($scope === TeachingAssignment::SCOPE_SCHEDULE && $role === TeachingAssignment::ROLE_LEAD && $lockedSchedule !== null) {
+                $conflictingSlotLead = $scopeAssignments->first(function (TeachingAssignment $row) use (
+                    $effectiveFrom,
+                    $effectiveUntil,
+                    $lockedSchedule,
+                ): bool {
+                    return $row->assignment_scope === TeachingAssignment::SCOPE_SCHEDULE
+                        && (int) $row->cohort_schedule_id === (int) $lockedSchedule->id
+                        && $row->role === TeachingAssignment::ROLE_LEAD
+                        && $this->datesOverlap(
+                            $effectiveFrom,
+                            $effectiveUntil,
+                            $row->effective_from?->toDateString(),
+                            $row->effective_until?->toDateString(),
+                        );
+                });
+
+                if ($conflictingSlotLead instanceof TeachingAssignment) {
+                    throw ValidationException::withMessages([
+                        'teacher_user_id' => ['This schedule slot already has a lead teacher for the selected period.'],
+                    ]);
+                }
+            }
+
             $assignmentAttributes = [
                 'center_id' => $center->id,
                 'teacher_user_id' => $teacher->id,
                 'course_id' => $course->id,
                 'cohort_id' => $cohort?->id,
-                'cohort_schedule_id' => null,
+                'cohort_schedule_id' => $lockedSchedule?->id,
                 'assignment_scope' => $scope,
                 'role' => $role,
                 'status' => $targetStatus,
@@ -300,7 +431,16 @@ class TeachingAssignmentService
                 'notes' => $notes,
             ];
 
-            if ($cohort !== null) {
+            if ($scope === TeachingAssignment::SCOPE_SCHEDULE && $cohort !== null && $lockedVersion !== null && $lockedSchedule !== null) {
+                $this->teacherScheduleConflicts->assertScheduleAssignmentHasNoConflicts(
+                    $center,
+                    $cohort,
+                    $lockedVersion,
+                    $lockedSchedule,
+                    new TeachingAssignment($assignmentAttributes),
+                    $lockedAssignments,
+                );
+            } elseif ($cohort !== null) {
                 $this->teacherScheduleConflicts->assertCohortAssignmentHasNoConflicts(
                     $center,
                     $cohort,
@@ -310,6 +450,12 @@ class TeachingAssignmentService
             }
 
             $assignment = TeachingAssignment::create($assignmentAttributes);
+
+            if ($lockedVersion !== null) {
+                $lockedVersion->update([
+                    'lock_version' => ((int) $lockedVersion->lock_version) + 1,
+                ]);
+            }
 
             $this->syncLegacyCompatibility($center, $course, $cohort);
 
@@ -465,6 +611,7 @@ class TeachingAssignmentService
         TeachingAssignment $assignment,
         User $actor,
         ?string $endReason = null,
+        ?int $expectedLockVersion = null,
     ): TeachingAssignment {
         return $this->closeAssignment(
             center: $center,
@@ -472,6 +619,7 @@ class TeachingAssignmentService
             actor: $actor,
             targetStatus: TeachingAssignment::STATUS_ENDED,
             endReason: $endReason,
+            expectedLockVersion: $expectedLockVersion,
         );
     }
 
@@ -483,6 +631,7 @@ class TeachingAssignmentService
         TeachingAssignment $assignment,
         User $actor,
         ?string $endReason = null,
+        ?int $expectedLockVersion = null,
     ): TeachingAssignment {
         return $this->closeAssignment(
             center: $center,
@@ -490,6 +639,7 @@ class TeachingAssignmentService
             actor: $actor,
             targetStatus: TeachingAssignment::STATUS_CANCELLED,
             endReason: $endReason,
+            expectedLockVersion: $expectedLockVersion,
         );
     }
 
@@ -499,12 +649,13 @@ class TeachingAssignmentService
         User $actor,
         string $targetStatus,
         ?string $endReason = null,
+        ?int $expectedLockVersion = null,
     ): TeachingAssignment {
         if ((int) $assignment->center_id !== (int) $center->id) {
             abort(404, 'Teaching assignment not found.');
         }
 
-        return DB::transaction(function () use ($center, $assignment, $actor, $targetStatus, $endReason): TeachingAssignment {
+        return DB::transaction(function () use ($center, $assignment, $actor, $targetStatus, $endReason, $expectedLockVersion): TeachingAssignment {
             Course::query()->forCenter($center->id)->whereKey($assignment->course_id)->lockForUpdate()->firstOrFail();
             if ($assignment->cohort_id !== null) {
                 Cohort::query()->forCenter($center->id)->whereKey($assignment->cohort_id)->lockForUpdate()->firstOrFail();
@@ -515,6 +666,41 @@ class TeachingAssignmentService
                 ->forCenter($center->id)
                 ->whereKey($assignment->id)
                 ->firstOrFail();
+
+            /** @var ?CohortScheduleVersion $lockedVersion */
+            $lockedVersion = null;
+            if ($current->assignment_scope === TeachingAssignment::SCOPE_SCHEDULE && $current->cohort_schedule_id !== null) {
+                $lockedSchedule = CohortSchedule::query()
+                    ->where('center_id', $center->id)
+                    ->where('cohort_id', $current->cohort_id)
+                    ->whereKey($current->cohort_schedule_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $lockedVersion = CohortScheduleVersion::query()
+                    ->where('center_id', $center->id)
+                    ->where('cohort_id', $current->cohort_id)
+                    ->whereKey($lockedSchedule->schedule_version_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if ($lockedVersion->status !== CohortScheduleVersion::STATUS_DRAFT) {
+                    throw new ScheduleVersionConflictException(
+                        'invalid_lifecycle_state',
+                        'Published or finalized schedule-level assignments are immutable.',
+                        409
+                    );
+                }
+
+                if ($expectedLockVersion !== null && (int) $lockedVersion->lock_version !== $expectedLockVersion) {
+                    throw new ScheduleVersionConflictException(
+                        'stale_version',
+                        'The draft schedule version has been modified by another request.',
+                        409,
+                        ['current_lock_version' => (int) $lockedVersion->lock_version]
+                    );
+                }
+            }
 
             $this->membershipLocks->lockTeacherRows($center, [(int) $current->teacher_user_id]);
 
@@ -546,6 +732,12 @@ class TeachingAssignmentService
                 'ended_by_user_id' => $actor->id,
                 'end_reason' => $endReason !== null && trim($endReason) !== '' ? trim($endReason) : null,
             ]);
+
+            if ($lockedVersion !== null) {
+                $lockedVersion->update([
+                    'lock_version' => ((int) $lockedVersion->lock_version) + 1,
+                ]);
+            }
 
             $course = Course::query()->forCenter($center->id)->whereKey($locked->course_id)->first();
             $cohort = $locked->cohort_id !== null
