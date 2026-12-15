@@ -188,7 +188,16 @@ class TeachingAssignmentService
         $expectedLockVersion = isset($attributes['lock_version']) && is_numeric($attributes['lock_version'])
             ? (int) $attributes['lock_version']
             : null;
-
+            if (
+                $scope === TeachingAssignment::SCOPE_SCHEDULE
+                && $expectedLockVersion === null
+            ) {
+                throw ValidationException::withMessages([
+                    'lock_version' => [
+                        'lock_version is required for schedule assignment mutations.',
+                    ],
+                ]);
+            }
         if ($scope === TeachingAssignment::SCOPE_SCHEDULE && ($scheduleId === null || $scheduleId < 1)) {
             throw ValidationException::withMessages([
                 'cohort_schedule_id' => ['A valid cohort_schedule_id is required for schedule-scoped assignments.'],

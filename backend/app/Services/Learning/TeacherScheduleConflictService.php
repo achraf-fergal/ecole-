@@ -1,7 +1,7 @@
 <?php
 
 namespace App\Services\Learning;
-
+use Illuminate\Validation\ValidationException;
 use App\Exceptions\ScheduleVersionConflictException;
 use App\Models\Center;
 use App\Models\Cohort;
@@ -64,6 +64,110 @@ class TeacherScheduleConflictService
             ->get()
             ->load('teacher:id,name');
     }
+
+    
+    public function assertScheduleAssignmentWithinVersionBounds(
+        Center $center,
+        Cohort $cohort,
+        CohortScheduleVersion $draftVersion,
+        ?string $effectiveFrom,
+        ?string $effectiveUntil,
+    ): void {
+        if ($effectiveFrom === null) {
+            throw ValidationException::withMessages([
+                'effective_from' => [
+                    'An effective start date is required for a schedule assignment.',
+                ],
+            ]);
+        }
+    
+        $timezone = $this->resolveVersionTimezone($draftVersion, $center);
+    
+        $versionStartDate = $draftVersion->effective_from_date?->toDateString();
+    
+        if ($versionStartDate === null) {
+            throw new ScheduleVersionConflictException(
+                'invalid_version_boundary',
+                'The draft schedule version has no effective start date.',
+                409
+            );
+        }
+    
+        if ($effectiveFrom < $versionStartDate) {
+            throw ValidationException::withMessages([
+                'effective_from' => [
+                    'Assignment cannot start before its parent schedule version.',
+                ],
+            ]);
+        }
+    
+        $nowUtc = Carbon::now('UTC');
+    
+        $todayLocal = $nowUtc
+            ->copy()
+            ->setTimezone($timezone)
+            ->toDateString();
+    
+        // For a future version, use its local-midnight UTC anchor.
+        // For a version taking effect today, retain the actual current instant.
+        $versionAnchorUtc = $versionStartDate > $todayLocal
+            ? Carbon::createFromFormat(
+                '!Y-m-d',
+                $versionStartDate,
+                $timezone
+            )->setTimezone('UTC')
+            : $nowUtc;
+    
+        // Reuse the same effective-version interval logic used by conflict checks.
+        $versionInterval = $this->computeTargetVersionInterval(
+            $center,
+            $cohort,
+            $draftVersion,
+            $versionAnchorUtc
+        );
+    
+        if ($versionInterval === null) {
+            throw ValidationException::withMessages([
+                'effective_from' => [
+                    'The schedule assignment is outside the Cohort or Version lifetime.',
+                ],
+            ]);
+        }
+    
+        $assignmentStartUtc = Carbon::createFromFormat(
+            '!Y-m-d',
+            $effectiveFrom,
+            $timezone
+        )->setTimezone('UTC');
+    
+        if (
+            $versionInterval['until'] !== null
+            && $assignmentStartUtc->greaterThanOrEqualTo($versionInterval['until'])
+        ) {
+            throw ValidationException::withMessages([
+                'effective_from' => [
+                    'Assignment must begin before the parent version ends.',
+                ],
+            ]);
+        }
+    
+        if ($effectiveUntil !== null && $versionInterval['until'] !== null) {
+            $assignmentEndUtc = Carbon::createFromFormat(
+                '!Y-m-d',
+                $effectiveUntil,
+                $timezone
+            )->setTimezone('UTC');
+    
+            if ($assignmentEndUtc->greaterThan($versionInterval['until'])) {
+                throw ValidationException::withMessages([
+                    'effective_until' => [
+                        'Assignment cannot extend beyond the parent version boundary.',
+                    ],
+                ]);
+            }
+        }
+    }
+    
 
     /**
      * Hard-block teacher schedule conflicts across other active cohorts in the center

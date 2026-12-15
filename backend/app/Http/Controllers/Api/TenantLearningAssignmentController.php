@@ -609,8 +609,7 @@ class TenantLearningAssignmentController extends Controller
             'effective_from' => ['required', 'date_format:Y-m-d'],
             'effective_until' => ['nullable', 'date_format:Y-m-d', 'after:effective_from'],
             'notes' => ['nullable', 'string', 'max:500'],
-            'lock_version' => ['nullable', 'integer', 'min:1'],
-        ]);
+            'lock_version' => ['required', 'integer', 'min:1'],        ]);
 
         $teacher = User::query()->whereKey($validated['teacher_user_id'])->firstOrFail();
 
