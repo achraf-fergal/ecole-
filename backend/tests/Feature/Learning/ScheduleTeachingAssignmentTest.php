@@ -100,12 +100,23 @@ class ScheduleTeachingAssignmentTest extends TestCase
             $otherVersionId = $otherDraftRes->json('schedule_version.id');
             $otherSlotId = $otherDraftRes->json('schedule_version.slots.0.id');
 
+            // Missing lock_version rejected for create (422).
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments", [
+                    'teacher_user_id' => $lead1->id,
+                    'role' => TeachingAssignment::ROLE_LEAD,
+                    'effective_from' => '2026-12-15',
+                ])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['lock_version']);
+
             // Wrong center/cohort/version/slot combinations rejected.
             $this->withHeaders($auth)
                 ->postJson("/api/centers/{$otherCenter->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments", [
                     'teacher_user_id' => $lead1->id,
                     'role' => TeachingAssignment::ROLE_LEAD,
                     'effective_from' => '2026-12-15',
+                    'lock_version' => 1,
                 ])
                 ->assertStatus(403);
 
@@ -114,6 +125,7 @@ class ScheduleTeachingAssignmentTest extends TestCase
                     'teacher_user_id' => $lead1->id,
                     'role' => TeachingAssignment::ROLE_LEAD,
                     'effective_from' => '2026-12-15',
+                    'lock_version' => 1,
                 ])
                 ->assertStatus(404);
 
@@ -122,6 +134,7 @@ class ScheduleTeachingAssignmentTest extends TestCase
                     'teacher_user_id' => $lead1->id,
                     'role' => TeachingAssignment::ROLE_LEAD,
                     'effective_from' => '2026-12-15',
+                    'lock_version' => 1,
                 ])
                 ->assertStatus(404);
 
@@ -140,7 +153,7 @@ class ScheduleTeachingAssignmentTest extends TestCase
                 ->assertJsonPath('schedule_version.lock_version', 2);
             $leadAssignmentId = $leadCreate->json('teaching_assignment.id');
 
-            // Stale lock_version rejected.
+            // Stale lock_version rejected on create.
             $this->withHeaders($auth)
                 ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments", [
                     'teacher_user_id' => $co1->id,
@@ -157,6 +170,7 @@ class ScheduleTeachingAssignmentTest extends TestCase
                     'teacher_user_id' => $lead2->id,
                     'role' => TeachingAssignment::ROLE_LEAD,
                     'effective_from' => '2027-01-01',
+                    'lock_version' => 2,
                 ])
                 ->assertStatus(422)
                 ->assertJsonValidationErrors(['teacher_user_id']);
@@ -167,8 +181,10 @@ class ScheduleTeachingAssignmentTest extends TestCase
                     'teacher_user_id' => $lead2->id,
                     'role' => TeachingAssignment::ROLE_LEAD,
                     'effective_from' => '2027-01-15',
+                    'lock_version' => 2,
                 ])
-                ->assertCreated();
+                ->assertCreated()
+                ->assertJsonPath('schedule_version.lock_version', 3);
             $lead2AssignmentId = $lead2Create->json('teaching_assignment.id');
 
             // Multiple co-teachers allowed.
@@ -177,15 +193,19 @@ class ScheduleTeachingAssignmentTest extends TestCase
                     'teacher_user_id' => $co1->id,
                     'role' => TeachingAssignment::ROLE_CO_TEACHER,
                     'effective_from' => '2026-12-15',
+                    'lock_version' => 3,
                 ])
-                ->assertCreated();
+                ->assertCreated()
+                ->assertJsonPath('schedule_version.lock_version', 4);
             $co2Create = $this->withHeaders($auth)
                 ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments", [
                     'teacher_user_id' => $co2->id,
                     'role' => TeachingAssignment::ROLE_CO_TEACHER,
                     'effective_from' => '2026-12-15',
+                    'lock_version' => 4,
                 ])
-                ->assertCreated();
+                ->assertCreated()
+                ->assertJsonPath('schedule_version.lock_version', 5);
             $co2AssignmentId = $co2Create->json('teaching_assignment.id');
 
             // List by slot returns all 4 assignments.
@@ -194,20 +214,73 @@ class ScheduleTeachingAssignmentTest extends TestCase
                 ->assertOk()
                 ->assertJsonCount(4, 'teaching_assignments');
 
-            // Cancel future scheduled lead2 & end co2 while still Draft.
+            // Missing lock_version rejected for cancel & end (including legacy endpoint).
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments/{$lead2AssignmentId}/cancel", [
+                    'end_reason' => 'Missing lock_version',
+                ])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['lock_version']);
+
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments/{$co2AssignmentId}/end", [
+                    'end_reason' => 'Missing lock_version',
+                ])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['lock_version']);
+
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/teaching-assignments/{$co2AssignmentId}/end", [
+                    'end_reason' => 'Legacy route missing lock_version',
+                ])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['lock_version']);
+
+            // Stale lock_version rejected on cancel & end.
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments/{$lead2AssignmentId}/cancel", [
+                    'end_reason' => 'Stale',
+                    'lock_version' => 4,
+                ])
+                ->assertStatus(409)
+                ->assertJsonPath('error_code', 'stale_version');
+
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments/{$co2AssignmentId}/end", [
+                    'end_reason' => 'Stale',
+                    'lock_version' => 4,
+                ])
+                ->assertStatus(409)
+                ->assertJsonPath('error_code', 'stale_version');
+
+            // Cancel future scheduled lead2 & end co2 while still Draft (increments lock_version).
             $this->withHeaders($auth)
                 ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments/{$lead2AssignmentId}/cancel", [
                     'end_reason' => 'Not needed',
+                    'lock_version' => 5,
                 ])
                 ->assertOk()
-                ->assertJsonPath('teaching_assignment.status', TeachingAssignment::STATUS_CANCELLED);
+                ->assertJsonPath('teaching_assignment.status', TeachingAssignment::STATUS_CANCELLED)
+                ->assertJsonPath('schedule_version.lock_version', 6);
 
             $this->withHeaders($auth)
                 ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments/{$co2AssignmentId}/end", [
                     'end_reason' => 'Reassigned',
+                    'lock_version' => 6,
                 ])
                 ->assertOk()
-                ->assertJsonPath('teaching_assignment.status', TeachingAssignment::STATUS_ENDED);
+                ->assertJsonPath('teaching_assignment.status', TeachingAssignment::STATUS_ENDED)
+                ->assertJsonPath('schedule_version.lock_version', 7);
+
+            // Idempotent repeat end preserves status without incrementing lock_version.
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments/{$co2AssignmentId}/end", [
+                    'end_reason' => 'Repeat',
+                    'lock_version' => 7,
+                ])
+                ->assertOk()
+                ->assertJsonPath('teaching_assignment.status', TeachingAssignment::STATUS_ENDED)
+                ->assertJsonPath('schedule_version.lock_version', 7);
 
             // Publish version -> published slot assignments become immutable!
             $this->withHeaders($auth)
@@ -219,6 +292,7 @@ class ScheduleTeachingAssignmentTest extends TestCase
                     'teacher_user_id' => $co2->id,
                     'role' => TeachingAssignment::ROLE_ASSISTANT,
                     'effective_from' => '2026-12-15',
+                    'lock_version' => 8,
                 ])
                 ->assertStatus(409)
                 ->assertJsonPath('error_code', 'invalid_lifecycle_state');
@@ -226,6 +300,7 @@ class ScheduleTeachingAssignmentTest extends TestCase
             $this->withHeaders($auth)
                 ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments/{$leadAssignmentId}/end", [
                     'end_reason' => 'Should fail',
+                    'lock_version' => 8,
                 ])
                 ->assertStatus(409)
                 ->assertJsonPath('error_code', 'invalid_lifecycle_state');
@@ -301,6 +376,7 @@ class ScheduleTeachingAssignmentTest extends TestCase
                     'role' => TeachingAssignment::ROLE_LEAD,
                     'effective_from' => '2026-12-21',
                     'effective_until' => '2026-12-28',
+                    'lock_version' => 1,
                 ])
                 ->assertCreated();
             $sourceOverrideId = $overrideCreate->json('teaching_assignment.id');
@@ -404,6 +480,100 @@ class ScheduleTeachingAssignmentTest extends TestCase
 
             $this->assertDatabaseMissing('cohort_schedules', ['id' => $v2MonSlot['id']]);
             $this->assertDatabaseHas('teaching_assignments', ['id' => $sourceOverrideId]);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_schedule_assignment_enforces_version_start_and_exclusive_end_boundaries(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-15 10:00:00', 'UTC'));
+
+        try {
+            $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
+            $admin = $this->createCenterAdmin($center);
+            $teacher1 = $this->createTeacher($center);
+            $teacher2 = $this->createTeacher($center);
+
+            $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
+            $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2027-01-31 23:00:00', 'UTC'), // 2027-02-01 00:00:00 Africa/Casablanca
+            ]);
+
+            $token = auth('api')->login($admin);
+            $auth = ['Authorization' => "Bearer {$token}"];
+
+            $draftRes = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'bounds-v1']))
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions", [
+                    'effective_from_date' => '2026-12-20',
+                    'slots' => [[
+                        'day_of_week' => CohortSchedule::MONDAY,
+                        'start_time' => '09:00',
+                        'end_time' => '11:00',
+                    ]],
+                ])
+                ->assertCreated();
+            $versionId = $draftRes->json('schedule_version.id');
+            $slotId = $draftRes->json('schedule_version.slots.0.id');
+
+            // 1. Assignment start before version start (2026-12-19 < 2026-12-20) -> rejected (422).
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments", [
+                    'teacher_user_id' => $teacher1->id,
+                    'role' => TeachingAssignment::ROLE_LEAD,
+                    'effective_from' => '2026-12-19',
+                    'lock_version' => 1,
+                ])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['effective_from']);
+
+            // 2. Assignment start at exclusive version end (2027-02-01) -> rejected (422).
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments", [
+                    'teacher_user_id' => $teacher1->id,
+                    'role' => TeachingAssignment::ROLE_LEAD,
+                    'effective_from' => '2027-02-01',
+                    'lock_version' => 1,
+                ])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['effective_from']);
+
+            // 3. Assignment end beyond version end (2027-02-02 > 2027-02-01) -> rejected (422).
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments", [
+                    'teacher_user_id' => $teacher1->id,
+                    'role' => TeachingAssignment::ROLE_LEAD,
+                    'effective_from' => '2026-12-20',
+                    'effective_until' => '2027-02-02',
+                    'lock_version' => 1,
+                ])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['effective_until']);
+
+            // 4. Assignment start at version start (2026-12-20) and end equal to version end (2027-02-01) -> accepted (201).
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments", [
+                    'teacher_user_id' => $teacher1->id,
+                    'role' => TeachingAssignment::ROLE_LEAD,
+                    'effective_from' => '2026-12-20',
+                    'effective_until' => '2027-02-01',
+                    'lock_version' => 1,
+                ])
+                ->assertCreated()
+                ->assertJsonPath('schedule_version.lock_version', 2);
+
+            // 5. Co-teacher with start at version start and null effective_until is also accepted.
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$versionId}/slots/{$slotId}/teaching-assignments", [
+                    'teacher_user_id' => $teacher2->id,
+                    'role' => TeachingAssignment::ROLE_CO_TEACHER,
+                    'effective_from' => '2026-12-20',
+                    'lock_version' => 2,
+                ])
+                ->assertCreated()
+                ->assertJsonPath('schedule_version.lock_version', 3);
         } finally {
             Carbon::setTestNow();
         }

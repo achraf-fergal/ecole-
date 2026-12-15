@@ -188,16 +188,16 @@ class TeachingAssignmentService
         $expectedLockVersion = isset($attributes['lock_version']) && is_numeric($attributes['lock_version'])
             ? (int) $attributes['lock_version']
             : null;
-            if (
-                $scope === TeachingAssignment::SCOPE_SCHEDULE
-                && $expectedLockVersion === null
-            ) {
-                throw ValidationException::withMessages([
-                    'lock_version' => [
-                        'lock_version is required for schedule assignment mutations.',
-                    ],
-                ]);
-            }
+        if (
+            $scope === TeachingAssignment::SCOPE_SCHEDULE
+            && $expectedLockVersion === null
+        ) {
+            throw ValidationException::withMessages([
+                'lock_version' => [
+                    'lock_version is required for schedule assignment mutations.',
+                ],
+            ]);
+        }
         if ($scope === TeachingAssignment::SCOPE_SCHEDULE && ($scheduleId === null || $scheduleId < 1)) {
             throw ValidationException::withMessages([
                 'cohort_schedule_id' => ['A valid cohort_schedule_id is required for schedule-scoped assignments.'],
@@ -441,6 +441,13 @@ class TeachingAssignmentService
             ];
 
             if ($scope === TeachingAssignment::SCOPE_SCHEDULE && $cohort !== null && $lockedVersion !== null && $lockedSchedule !== null) {
+                $this->teacherScheduleConflicts->assertScheduleAssignmentWithinVersionBounds(
+                    $center,
+                    $cohort,
+                    $lockedVersion,
+                    $effectiveFrom,
+                    $effectiveUntil,
+                );
                 $this->teacherScheduleConflicts->assertScheduleAssignmentHasNoConflicts(
                     $center,
                     $cohort,
@@ -701,7 +708,13 @@ class TeachingAssignmentService
                     );
                 }
 
-                if ($expectedLockVersion !== null && (int) $lockedVersion->lock_version !== $expectedLockVersion) {
+                if ($expectedLockVersion === null || $expectedLockVersion < 1) {
+                    throw ValidationException::withMessages([
+                        'lock_version' => ['A valid lock_version is required to modify a schedule-level assignment.'],
+                    ]);
+                }
+
+                if ((int) $lockedVersion->lock_version !== $expectedLockVersion) {
                     throw new ScheduleVersionConflictException(
                         'stale_version',
                         'The draft schedule version has been modified by another request.',

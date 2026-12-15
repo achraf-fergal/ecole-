@@ -665,7 +665,7 @@ class TenantLearningAssignmentController extends Controller
 
         $validated = $request->validate([
             'end_reason' => ['nullable', 'string', 'max:500'],
-            'lock_version' => ['nullable', 'integer', 'min:1'],
+            'lock_version' => ['required', 'integer', 'min:1'],
         ]);
 
         $updated = $this->teachingAssignments->endAssignment(
@@ -673,7 +673,7 @@ class TenantLearningAssignmentController extends Controller
             assignment: $assignmentModel,
             actor: $actor,
             endReason: $validated['end_reason'] ?? null,
-            expectedLockVersion: isset($validated['lock_version']) ? (int) $validated['lock_version'] : null,
+            expectedLockVersion: (int) $validated['lock_version'],
         );
 
         $freshVersion = $versionModel->fresh();
@@ -718,7 +718,7 @@ class TenantLearningAssignmentController extends Controller
 
         $validated = $request->validate([
             'end_reason' => ['nullable', 'string', 'max:500'],
-            'lock_version' => ['nullable', 'integer', 'min:1'],
+            'lock_version' => ['required', 'integer', 'min:1'],
         ]);
 
         $updated = $this->teachingAssignments->cancelAssignment(
@@ -726,7 +726,7 @@ class TenantLearningAssignmentController extends Controller
             assignment: $assignmentModel,
             actor: $actor,
             endReason: $validated['end_reason'] ?? null,
-            expectedLockVersion: isset($validated['lock_version']) ? (int) $validated['lock_version'] : null,
+            expectedLockVersion: (int) $validated['lock_version'],
         );
 
         $freshVersion = $versionModel->fresh();

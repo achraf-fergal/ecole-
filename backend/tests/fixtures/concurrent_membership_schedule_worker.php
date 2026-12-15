@@ -150,7 +150,8 @@ try {
             $center,
             $assignment,
             $actor,
-            'Concurrent override removal'
+            'Concurrent override removal',
+            (int) $version->lock_version
         );
         echo json_encode(['status' => 'response', 'http_status' => 200]);
         exit(0);
