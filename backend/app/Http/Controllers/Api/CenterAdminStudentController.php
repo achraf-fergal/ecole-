@@ -14,6 +14,7 @@ use App\Models\TeachingAssignment;
 use App\Models\User;
 use App\Services\Admissions\StudentEnrollmentHandoffService;
 use App\Services\Learning\LearningAccessService;
+use App\Services\Learning\StudentLearningActivityService;
 use DateTimeZone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,6 +25,7 @@ class CenterAdminStudentController extends Controller
     public function __construct(
         private StudentEnrollmentHandoffService $handoff,
         private LearningAccessService $learningAccess,
+        private StudentLearningActivityService $studentActivity,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -34,6 +36,7 @@ class CenterAdminStudentController extends Controller
             'search' => ['nullable', 'string', 'max:150'],
             'status' => ['nullable', 'string', 'in:active,suspended,archived'],
             'enrolled' => ['nullable', 'boolean'],
+            'eligible' => ['nullable', 'boolean'],
             'inactive_days' => ['nullable', 'integer', 'min:1', 'max:365'],
             'course_id' => ['nullable', 'integer', 'min:1'],
             'page' => ['nullable', 'integer', 'min:1'],
@@ -42,41 +45,19 @@ class CenterAdminStudentController extends Controller
 
         $centerNow = $this->centerNow($center);
         $nowUtc = $centerNow->copy()->utc();
-        $enrolledOnly = filter_var($validated['enrolled'] ?? false, FILTER_VALIDATE_BOOLEAN);
-        $inactiveDays = isset($validated['inactive_days']) ? (int) $validated['inactive_days'] : null;
         $courseId = isset($validated['course_id']) ? (int) $validated['course_id'] : null;
-        $requiresActiveEnrollment = (
-            $enrolledOnly
-            || $inactiveDays !== null
-            || $courseId !== null
-        );
-        
-        $requiresOperationalStudent = (
-            ($validated['status'] ?? null) === StudentProfile::STATUS_ACTIVE
-            || $requiresActiveEnrollment
-        );
-        
+
         $studentQuery = StudentProfile::query()
             ->forCenter($center->id);
-        
-        if ($requiresOperationalStudent) {
+
+        if (($validated['status'] ?? null) === StudentProfile::STATUS_ACTIVE) {
             $studentQuery->activeCenterStudent($center->id);
         }
-        
-        if ($requiresActiveEnrollment) {
-            $studentQuery->withActiveEnrollmentAt(
-                $center->id,
-                $nowUtc
-            );
-        }
+
         if ($courseId !== null) {
             $studentQuery->whereHas('enrollments', function ($query) use ($center, $courseId, $nowUtc): void {
                 $query->forCenter($center->id)->where('course_id', $courseId)->activeAt($nowUtc);
             });
-        }
-        if ($inactiveDays !== null) {
-            $cutoffUtc = $centerNow->copy()->subDays($inactiveDays)->utc();
-            $studentQuery->withoutRecentLearningActivity($center->id, $cutoffUtc);
         }
 
         $students = $studentQuery
@@ -94,6 +75,37 @@ class CenterAdminStudentController extends Controller
                     ->orderByDesc('id'),
             ])
             ->when(! empty($validated['status']), fn ($query) => $query->where('status', $validated['status']))
+            ->when(filter_var($validated['eligible'] ?? false, FILTER_VALIDATE_BOOLEAN), function ($query) use ($center): void {
+                $query->where('status', StudentProfile::STATUS_ACTIVE)
+                    ->whereHas('user', fn ($users) => $users->where('status', User::STATUS_ACTIVE))
+                    ->whereHas('user.centerMemberships', function ($memberships) use ($center): void {
+                        $memberships->where('center_id', $center->id)
+                            ->where('status', 'active')
+                            ->whereHas('roles', fn ($roles) => $roles->where('key', 'student'));
+                    });
+            })
+            ->when(filter_var($validated['enrolled'] ?? false, FILTER_VALIDATE_BOOLEAN), function ($query) use ($center): void {
+                $query->whereHas('enrollments', fn ($enrollments) => $enrollments
+                    ->forCenter($center->id)
+                    ->activeAt(now('UTC')));
+            })
+            ->when(isset($validated['inactive_days']), function ($query) use ($center, $validated): void {
+                $now = now('UTC');
+                $cutoff = $this->studentActivity->cutoffFor($center, (int) $validated['inactive_days']);
+
+                $query->where('status', StudentProfile::STATUS_ACTIVE)
+                    ->whereHas('user', fn ($users) => $users->where('status', User::STATUS_ACTIVE))
+                    ->whereHas('user.centerMemberships', function ($memberships) use ($center): void {
+                        $memberships->where('center_id', $center->id)
+                            ->where('status', 'active')
+                            ->whereHas('roles', fn ($roles) => $roles->where('key', 'student'));
+                    })
+                    ->whereHas('enrollments', fn ($enrollments) => $enrollments
+                        ->forCenter($center->id)
+                        ->activeAt($now));
+
+                $this->studentActivity->applyInactiveFilter($query, $center, $cutoff);
+            })
             ->when(! empty($validated['search']), function ($query) use ($validated): void {
                 $search = trim((string) $validated['search']);
                 $query->where(function ($builder) use ($search): void {

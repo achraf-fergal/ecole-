@@ -12,7 +12,9 @@ use App\Models\LeadActivity;
 use App\Models\LessonProgress;
 use App\Models\StudentProfile;
 use App\Models\User;
-use DateTimeZone;
+use App\Services\Learning\CenterActiveEnrollmentQuery;
+use App\Services\Learning\CenterReportingPeriodResolver;
+use App\Services\Learning\StudentLearningActivityService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -21,6 +23,12 @@ use Illuminate\Validation\Rule;
 
 class CenterAdminDashboardController extends Controller
 {
+    public function __construct(
+        private CenterActiveEnrollmentQuery $activeEnrollmentQuery,
+        private StudentLearningActivityService $studentActivity,
+        private CenterReportingPeriodResolver $reportingPeriods,
+    ) {}
+
     private const INACTIVE_STUDENT_DAYS = 14;
 
     private const CLOSED_LEAD_STATUSES = [
@@ -40,26 +48,11 @@ class CenterAdminDashboardController extends Controller
         ]);
 
         $period = $validated['period'] ?? '30d';
-        $days = match ($period) {
-            '7d' => 7,
-            '90d' => 90,
-            default => 30,
-        };
-        $periodLabel = match ($period) {
-            '7d' => 'Last 7 days',
-            '90d' => 'Last 90 days',
-            default => 'Last 30 days',
-        };
-        $timezone = is_string($center->timezone) ? trim($center->timezone) : '';
-        if ($timezone === '' || ! in_array($timezone, DateTimeZone::listIdentifiers(), true)) {
-            report(new \InvalidArgumentException("Center {$center->id} has an invalid IANA timezone."));
-            abort(500, 'Center timezone configuration is invalid.');
-        }
-
-        $centerNow = Carbon::now($timezone);
-        $now = $centerNow->copy()->utc();
-        $periodStart = $centerNow->copy()->subDays($days)->utc();
-        $inactiveCutoff = $centerNow->copy()->subDays(self::INACTIVE_STUDENT_DAYS)->utc();
+        $now = now('UTC');
+        $reportingWindow = $this->reportingPeriods->resolve($center, $period, $now);
+        $periodLabel = $reportingWindow['label'];
+        $periodStart = $reportingWindow['starts_at'];
+        $inactiveCutoff = $this->studentActivity->cutoffFor($center, self::INACTIVE_STUDENT_DAYS);
 
         // 1. KPIs (aggregate SQL only, strictly center-scoped)
         $newLeadsCount = Lead::query()
@@ -76,19 +69,8 @@ class CenterAdminDashboardController extends Controller
             ->withActiveEnrollmentAt($center->id, $now)
             ->count();
 
-        $activeEnrollmentsCount = Enrollment::query()
-            ->forCenter($center->id)
-            ->activeAt($now)
-            ->whereHas('studentProfile', function ($sq) use ($center): void {
-                $sq->where('center_id', $center->id)
-                    ->where('status', StudentProfile::STATUS_ACTIVE)
-                    ->whereHas('user', fn ($uq) => $uq->where('status', User::STATUS_ACTIVE))
-                    ->whereHas('user.centerMemberships', function ($mq) use ($center): void {
-                        $mq->where('center_id', $center->id)
-                            ->where('status', 'active')
-                            ->whereHas('roles', fn ($rq) => $rq->where('key', 'student'));
-                    });
-            })
+        $activeEnrollmentsCount = $this->activeEnrollmentQuery
+            ->apply(Enrollment::query(), $center, $now)
             ->count();
 
         $publishedCoursesCount = Course::query()
@@ -124,39 +106,16 @@ class CenterAdminDashboardController extends Controller
             ->where('status', 'draft')
             ->count();
 
-        $inactiveStudentsCount = (clone $activeStudentsQuery)
-            ->withActiveEnrollmentAt($center->id, $now)
-            ->withoutRecentLearningActivity($center->id, $inactiveCutoff)
+        $inactiveStudentsQuery = (clone $activeStudentsQuery)
+            ->whereHas('enrollments', fn ($q) => $q->forCenter($center->id)->activeAt($now));
+
+        $inactiveStudentsCount = $this->studentActivity
+            ->applyInactiveFilter($inactiveStudentsQuery, $center, $inactiveCutoff)
             ->count();
 
         // 3. Learning Overview (per-course aggregate SQL, zero N+1)
-        $activeEnrollmentScope = function ($q) use ($center, $now): void {
-            $q->where('enrollments.center_id', $center->id)
-                ->where('enrollments.status', Enrollment::STATUS_ACTIVE)
-                ->where('enrollments.start_at', '<=', $now)
-                ->where(function ($sub) use ($now): void {
-                    $sub->whereNull('enrollments.end_at')->orWhere('enrollments.end_at', '>=', $now);
-                })
-                ->whereExists(function ($exists) use ($center): void {
-                    $exists->selectRaw('1')
-                        ->from('student_profiles as sp')
-                        ->join('users as u', 'u.id', '=', 'sp.user_id')
-                        ->join('center_user as cu', function ($join) use ($center): void {
-                            $join->on('cu.user_id', '=', 'u.id')
-                                ->where('cu.center_id', '=', $center->id)
-                                ->where('cu.status', '=', 'active');
-                        })
-                        ->join('center_user_role as cur', 'cur.center_user_id', '=', 'cu.id')
-                        ->join('roles as r', function ($join): void {
-                            $join->on('r.id', '=', 'cur.role_id')
-                                ->where('r.key', '=', 'student');
-                        })
-                        ->whereColumn('sp.id', 'enrollments.student_profile_id')
-                        ->where('sp.center_id', $center->id)
-                        ->where('sp.status', StudentProfile::STATUS_ACTIVE)
-                        ->where('u.status', User::STATUS_ACTIVE);
-                });
-        };
+        $activeEnrollmentScope = fn ($query) => $this->activeEnrollmentQuery
+            ->apply($query, $center, $now);
 
         $courses = Course::query()
             ->forCenter($center->id)
@@ -412,12 +371,16 @@ class CenterAdminDashboardController extends Controller
                 'slug' => $center->slug,
                 'logo_url' => $center->logo_url,
                 'status' => $center->status,
+                'timezone' => $center->timezone ?: config('app.timezone', 'UTC'),
             ],
             'reporting_period' => [
                 'key' => $period,
                 'label' => $periodLabel,
+                'timezone' => $reportingWindow['timezone'],
+                'local_start_date' => $reportingWindow['local_start_date'],
+                'local_end_date' => $reportingWindow['local_end_date'],
                 'starts_at' => $periodStart->toIso8601String(),
-                'ends_at' => $now->toIso8601String(),
+                'ends_at' => $reportingWindow['ends_at']->toIso8601String(),
                 'inactive_student_days' => self::INACTIVE_STUDENT_DAYS,
             ],
             'kpis' => [

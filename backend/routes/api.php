@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Api\CenterAdminCertificateController;
 use App\Http\Controllers\Api\CenterAdminCourseController;
 use App\Http\Controllers\Api\CenterAdminDashboardController;
+use App\Http\Controllers\Api\CenterAdminEnrollmentController;
 use App\Http\Controllers\Api\CenterAdminLeadController;
 use App\Http\Controllers\Api\CenterAdminStudentController;
 use App\Http\Controllers\Api\CenterAdminTeacherController;
@@ -180,10 +181,18 @@ Route::prefix('centers/{center}')
         Route::prefix('admin')
             ->middleware('role:center_admin')
             ->group(function () {
-                Route::get('/certificates', [CenterAdminCertificateController::class, 'index'])
-                    ->name('api.centers.admin.certificates.index');
                 Route::get('/courses', [CenterAdminCourseController::class, 'index'])
                     ->name('api.centers.admin.courses.index');
+
+                Route::get('/enrollments', [CenterAdminEnrollmentController::class, 'index'])
+                    ->name('api.centers.admin.enrollments.index');
+
+                Route::get('/certificates', [CenterAdminCertificateController::class, 'index'])
+                    ->name('api.centers.admin.certificates.index');
+                Route::patch('/certificates/{certificate}/revoke', [CenterAdminCertificateController::class, 'revoke'])
+                    ->whereNumber('certificate')
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.certificates.revoke');
 
                 Route::post('/courses', [CenterAdminCourseController::class, 'store'])
                     ->middleware('csrf.api')

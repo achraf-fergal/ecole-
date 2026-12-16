@@ -1,0 +1,8 @@
+import { authFetch } from "@/lib/auth";
+import type { PaginatedResponse } from "@/lib/admin";
+export interface CenterAdminEnrollmentRecord { id:number; status:"active"|"suspended"|"completed"|"cancelled"; start_at:string|null; end_at:string|null; financial_confirmed_at:string|null; student:{id:number;student_code:string;status:string;name:string|null;email:string|null}|null; course:{id:number;title:string;slug:string;status:string}|null; cohort:{id:number;name:string;code:string|null;status:string}|null; }
+export interface CenterAdminEnrollmentsResponse { center:{id:number;name:string;slug:string}; enrollments:PaginatedResponse<CenterAdminEnrollmentRecord>; }
+export async function apiGetCenterAdminEnrollments(centerSlug:string,filters:{search?:string;status?:string;courseId?:number;cohortId?:number;activeAt?:boolean;page?:number;perPage?:number}={}):Promise<CenterAdminEnrollmentsResponse>{
+ const q=new URLSearchParams();if(filters.search?.trim())q.set("search",filters.search.trim());if(filters.status)q.set("status",filters.status);if(filters.courseId)q.set("course_id",String(filters.courseId));if(filters.cohortId)q.set("cohort_id",String(filters.cohortId));if(filters.activeAt)q.set("active_at","1");if(filters.page)q.set("page",String(filters.page));if(filters.perPage)q.set("per_page",String(filters.perPage));
+ const suffix=q.size?"?"+q.toString():"";const response=await authFetch("/api/centers/"+encodeURIComponent(centerSlug)+"/admin/enrollments"+suffix);const payload=await response.json().catch(()=>null);if(!response.ok)throw new Error(payload?.message||"Failed to load center enrollments.");return payload as CenterAdminEnrollmentsResponse;
+}

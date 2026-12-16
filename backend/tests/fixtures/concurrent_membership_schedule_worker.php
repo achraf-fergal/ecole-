@@ -114,6 +114,8 @@ try {
         $attrs = ['effective_from' => $effectiveDate];
         if ($action === 'assign_schedule_teacher_lock1') {
             $attrs['lock_version'] = 1;
+        } else {
+            $attrs['lock_version'] = (int) $version->lock_version;
         }
 
         app(TeachingAssignmentService::class)->assignScheduleTeacher(

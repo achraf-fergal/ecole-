@@ -516,6 +516,95 @@ class CourseFinalExamTest extends TestCase
         $this->assertFalse((bool) $course->fresh()->certificate_enabled);
     }
 
+    public function test_center_wide_certificate_revoke_is_tenant_scoped_and_updates_public_verification(): void
+    {
+        [$center, $course, $admin, , $profile] = $this->context();
+        $course->update([
+            'certificate_enabled' => true,
+            'certificate_title' => 'Language Completion',
+        ]);
+
+        $examService = app(AdminExerciseService::class);
+        $exam = $examService->saveCourseFinalExam($course, $this->examPayload());
+        $exam = $examService->publishExercise($exam, $admin);
+
+        $attempt = ExerciseAttempt::query()->create([
+            'center_id' => $center->id,
+            'exercise_id' => $exam->id,
+            'course_final_exam_revision_id' => $exam->published_final_exam_revision_id,
+            'student_profile_id' => $profile->id,
+            'attempt_number' => 1,
+            'status' => ExerciseAttempt::STATUS_GRADED,
+            'passing_score_snapshot' => 70,
+            'max_attempts_snapshot' => null,
+            'show_correct_answers_after_submission_snapshot' => false,
+            'result_settings_snapshot' => Exercise::defaultResultSettings(),
+            'score' => 1,
+            'max_score' => 1,
+            'percentage' => 100,
+            'passed' => true,
+            'started_at' => now(),
+            'submitted_at' => now(),
+            'graded_at' => now(),
+        ]);
+
+        $progression = \Mockery::mock(LearningProgressionService::class)->makePartial();
+        $progression->shouldReceive('courseCompletionRequirements')
+            ->once()
+            ->andReturn(['eligible' => true, 'reasons' => []]);
+        $this->app->instance(LearningProgressionService::class, $progression);
+
+        $certificate = app(CourseCertificateService::class)
+            ->issueForPassedFinalExam($course, $profile, $attempt);
+
+        $this->assertNotNull($certificate);
+        $adminToken = $this->tokenFor($admin);
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson(
+                "/api/centers/{$center->slug}/admin/certificates/{$certificate->id}/revoke",
+                ['reason' => 'Issued in error.']
+            )
+            ->assertOk()
+            ->assertJsonPath('data.id', $certificate->id)
+            ->assertJsonPath('data.status', Certificate::STATUS_REVOKED);
+
+        $this->assertDatabaseHas('certificates', [
+            'id' => $certificate->id,
+            'center_id' => $center->id,
+            'status' => Certificate::STATUS_REVOKED,
+            'revocation_reason' => 'Issued in error.',
+        ]);
+
+        $this->getJson('/api/public/certificates/'.$certificate->verification_token)
+            ->assertOk()
+            ->assertJsonPath('data.valid', false)
+            ->assertJsonPath('data.status', Certificate::STATUS_REVOKED);
+
+        $otherCenter = Center::factory()->create();
+        $otherAdmin = User::factory()->create(['email_verified_at' => now()]);
+        $otherMembership = CenterUser::query()->create([
+            'center_id' => $otherCenter->id,
+            'user_id' => $otherAdmin->id,
+            'status' => 'active',
+        ]);
+        $otherMembership->roles()->attach(Role::query()->where('key', 'center_admin')->firstOrFail()->id);
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($otherAdmin))
+            ->patchJson(
+                "/api/centers/{$otherCenter->slug}/admin/certificates/{$certificate->id}/revoke",
+                ['reason' => 'Cross-center attempt.']
+            )
+            ->assertNotFound();
+
+        $this->assertDatabaseHas('certificates', [
+            'id' => $certificate->id,
+            'center_id' => $center->id,
+            'status' => Certificate::STATUS_REVOKED,
+            'revocation_reason' => 'Issued in error.',
+        ]);
+    }
+
     public function test_certificate_issue_is_idempotent_and_uses_immutable_identity_snapshots(): void
     {
         [$center, $course, , , $profile] = $this->context();

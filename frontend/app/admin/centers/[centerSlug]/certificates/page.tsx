@@ -1,15 +1,4 @@
-import { Suspense } from "react";
-import { notFound } from "next/navigation";
-import CertificateDirectoryClient from "@/components/admin/certificates/certificate-directory-client";
-
-interface PageProps { params: Promise<{ centerSlug: string }> }
-
-async function CenterCertificatesRoute({ params }: PageProps) {
-  const { centerSlug } = await params;
-  if (!/^[\w-]{1,150}$/.test(centerSlug)) notFound();
-  return <CertificateDirectoryClient key={centerSlug} centerSlug={centerSlug} />;
-}
-
-export default function CenterCertificatesPage(props: PageProps) {
-  return <Suspense fallback={<div className="flex min-h-screen items-center justify-center text-sm text-slate-500">Loading certificates…</div>}><CenterCertificatesRoute {...props} /></Suspense>;
-}
+import {Suspense} from "react";import {notFound} from "next/navigation";import CenterCertificatesClient from "@/components/admin/certificates/center-certificates-client";
+interface PageProps{params:Promise<{centerSlug:string}>}
+async function Route({params}:PageProps){const {centerSlug}=await params;if(!/^[\w-]{1,150}$/.test(centerSlug))notFound();return <CenterCertificatesClient key={centerSlug} centerSlug={centerSlug}/>;}
+export default function Page(props:PageProps){return <Suspense fallback={<div className="p-10 text-center">Loading certificates…</div>}><Route {...props}/></Suspense>;}

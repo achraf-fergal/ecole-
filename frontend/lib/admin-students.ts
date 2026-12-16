@@ -109,14 +109,14 @@ async function parseErrorMessage(response: Response, fallback: string): Promise<
 
 export async function apiGetCenterAdminStudents(
   centerSlug: string,
-  filters: { search?: string; status?: string; enrolled?: boolean; inactiveDays?: number; courseId?: number; page?: number; perPage?: number } = {}
+  filters: { search?: string; status?: string; enrolled?: boolean; eligible?: boolean; inactiveDays?: number; page?: number; perPage?: number } = {}
 ): Promise<CenterAdminStudentsResponse> {
   const query = new URLSearchParams();
   if (filters.search?.trim()) query.set("search", filters.search.trim());
   if (filters.status) query.set("status", filters.status);
   if (filters.enrolled) query.set("enrolled", "1");
+  if (filters.eligible) query.set("eligible", "1");
   if (filters.inactiveDays) query.set("inactive_days", String(filters.inactiveDays));
-  if (filters.courseId) query.set("course_id", String(filters.courseId));
   if (filters.page) query.set("page", String(filters.page));
   if (filters.perPage) query.set("per_page", String(filters.perPage));
   const suffix = query.size ? `?${query.toString()}` : "";

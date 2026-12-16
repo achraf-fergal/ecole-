@@ -443,6 +443,8 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
                 'cohort_id' => $cohort->id,
                 'version_number' => 1,
                 'status' => CohortScheduleVersion::STATUS_DRAFT,
+                'effective_from_date' => $effectiveDate,
+                'lock_version' => 1,
                 'timezone_snapshot' => $center->timezone,
             ]);
             CohortSchedule::create([
@@ -889,7 +891,10 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
                 $fixture['teacher'],
                 $fixture['admin'],
                 TeachingAssignment::ROLE_LEAD,
-                ['effective_from' => $fixture['effective_date']]
+                [
+                    'effective_from' => $fixture['effective_date'],
+                    'lock_version' => (int) $second['version']->lock_version,
+                ]
             );
             $this->assertDatabaseHas('teaching_assignments', [
                 'cohort_schedule_id' => $secondSlot->id,
@@ -979,7 +984,10 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
             $secondTeacher,
             $fixture['admin'],
             TeachingAssignment::ROLE_LEAD,
-            ['effective_from' => $fixture['effective_date']]
+            [
+                'effective_from' => $fixture['effective_date'],
+                'lock_version' => (int) $second['version']->lock_version,
+            ]
         );
 
         $removalResults = $this->runConcurrentWorkers([
@@ -1026,6 +1034,8 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
             'cohort_id' => $thirdCohort->id,
             'version_number' => 1,
             'status' => CohortScheduleVersion::STATUS_DRAFT,
+            'effective_from_date' => $fixture['effective_date'],
+            'lock_version' => 1,
             'timezone_snapshot' => 'Africa/Casablanca',
         ]);
         $thirdSlot = CohortSchedule::query()->create([
@@ -1048,7 +1058,10 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
                     $secondTeacher,
                     $fixture['admin'],
                     TeachingAssignment::ROLE_LEAD,
-                    ['effective_from' => $fixture['effective_date']]
+                    [
+                        'effective_from' => $fixture['effective_date'],
+                        'lock_version' => (int) $thirdDraft->lock_version,
+                    ]
                 );
                 throw new \RuntimeException('Forced rollback');
             });

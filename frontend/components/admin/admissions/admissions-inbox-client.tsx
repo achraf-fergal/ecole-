@@ -36,7 +36,8 @@ export default function AdmissionsInboxClient({ centerSlug }: { centerSlug: stri
   const initialStatus = initialStatusParam in LEAD_STATUS_META ? initialStatusParam : "";
   const initialFollowUpDue =
     searchParams.get("follow_up_due") === "1" || searchParams.get("follow_up_due") === "true";
-  const initialNeedsFollowUp = searchParams.get("needs_follow_up") === "1" || searchParams.get("needs_follow_up") === "true";
+  const initialNeedsFollowUp =
+    searchParams.get("needs_follow_up") === "1" || searchParams.get("needs_follow_up") === "true";
 
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
@@ -48,9 +49,8 @@ export default function AdmissionsInboxClient({ centerSlug }: { centerSlug: stri
   const [courseId, setCourseId] = useState("");
   const [assignedToUserId, setAssignedToUserId] = useState("");
   const [followUpDue, setFollowUpDue] = useState(initialFollowUpDue);
-  const [needsFollowUp, setNeedsFollowUp] =
-  useState(initialNeedsFollowUp);
-    const [page, setPage] = useState(1);
+  const [needsFollowUp, setNeedsFollowUp] = useState(initialNeedsFollowUp);
+  const [page, setPage] = useState(1);
   const [retryKey, setRetryKey] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
@@ -129,10 +129,6 @@ export default function AdmissionsInboxClient({ centerSlug }: { centerSlug: stri
     setFollowUpDue(false);
     setNeedsFollowUp(false);
     setPage(1);
-  
-    router.replace(
-      `/admin/centers/${encodeURIComponent(centerSlug)}/admissions`
-    );
   }
 
   if (!authResolved) {
