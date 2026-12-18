@@ -23,6 +23,7 @@ class ExerciseAttemptAnswer extends Model
         'correct_option_ids_snapshot',
         'answer_config_snapshot',
         'question_type_snapshot',
+        'assessment_skill_snapshot',
         'prompt_snapshot',
         'explanation_snapshot',
         'options_snapshot',

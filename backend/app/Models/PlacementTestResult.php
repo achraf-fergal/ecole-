@@ -1,0 +1,65 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class PlacementTestResult extends Model
+{
+    public const REVIEW_PENDING = 'pending';
+
+    public const REVIEW_CONFIRMED = 'confirmed';
+
+    public const REVIEW_OVERRIDDEN = 'overridden';
+
+    protected $fillable = [
+        'center_id', 'placement_test_assignment_id', 'student_profile_id', 'placement_test_id', 'exercise_attempt_id',
+        'language_id', 'total_score', 'skill_scores', 'recommended_level_id', 'confirmed_level_id', 'review_status',
+        'reviewed_by_user_id', 'reviewed_at', 'review_note', 'scoring_rules_snapshot', 'scoring_version',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'total_score' => 'decimal:2', 'skill_scores' => 'array', 'scoring_rules_snapshot' => 'array',
+            'scoring_version' => 'integer', 'reviewed_at' => 'datetime',
+        ];
+    }
+
+    public function assignment(): BelongsTo
+    {
+        return $this->belongsTo(PlacementTestAssignment::class, 'placement_test_assignment_id');
+    }
+
+    public function placementTest(): BelongsTo
+    {
+        return $this->belongsTo(PlacementTest::class);
+    }
+
+    public function exerciseAttempt(): BelongsTo
+    {
+        return $this->belongsTo(ExerciseAttempt::class);
+    }
+
+    public function studentProfile(): BelongsTo
+    {
+        return $this->belongsTo(StudentProfile::class);
+    }
+
+    public function recommendedLevel(): BelongsTo
+    {
+        return $this->belongsTo(Level::class, 'recommended_level_id');
+    }
+
+    public function confirmedLevel(): BelongsTo
+    {
+        return $this->belongsTo(Level::class, 'confirmed_level_id');
+    }
+
+    public function scopeForCenter(Builder $query, int $centerId): Builder
+    {
+        return $query->where('center_id', $centerId);
+    }
+}

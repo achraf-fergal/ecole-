@@ -12,6 +12,8 @@ use App\Models\ExerciseAttemptAnswer;
 use App\Models\Lesson;
 use App\Models\LessonBlock;
 use App\Models\LessonRevision;
+use App\Models\PlacementTest;
+use App\Models\PlacementTestAssignment;
 use App\Models\Question;
 use App\Models\StudentProfile;
 use App\Models\User;
@@ -415,6 +417,7 @@ class ExerciseAttemptService
                         ? $question->answer_config
                         : null,
                     'question_type_snapshot' => $question->question_type,
+                    'assessment_skill_snapshot' => $question->assessment_skill,
                     'prompt_snapshot' => $question->prompt,
                     'explanation_snapshot' => $question->explanation,
                     'options_snapshot' => $optionsSnapshot,
@@ -544,6 +547,7 @@ class ExerciseAttemptService
                     'correct_option_ids_snapshot' => $correctIds,
                     'answer_config_snapshot' => in_array($question->question_type, [Question::TYPE_SHORT_ANSWER, Question::TYPE_FILL_IN_THE_BLANKS], true) ? $question->answer_config : null,
                     'question_type_snapshot' => $question->question_type,
+                    'assessment_skill_snapshot' => $question->assessment_skill,
                     'prompt_snapshot' => $question->prompt,
                     'explanation_snapshot' => $question->explanation,
                     'options_snapshot' => $question->options->map(fn ($option): array => [
@@ -552,6 +556,109 @@ class ExerciseAttemptService
                     'points_possible' => $question->points,
                     'is_correct' => null,
                     'points_awarded' => null,
+                ]);
+            }
+
+            return $attempt->load('answers');
+        }, 3);
+    }
+
+    /** Start or resume an attempt attached to an explicitly assigned placement test. */
+    public function startOrResumePlacementAttempt(
+        User $user,
+        Center $center,
+        PlacementTestAssignment $assignment
+    ): ExerciseAttempt {
+        return DB::transaction(function () use ($user, $center, $assignment): ExerciseAttempt {
+            abort_unless($user->isActive() && $center->isActive(), 403, 'User or center is inactive.');
+            abort_unless($user->hasRoleInCenter($center, 'student'), 403, 'Student role required in this center.');
+
+            $lockedAssignment = PlacementTestAssignment::query()->forCenter((int) $center->id)
+                ->whereKey($assignment->id)->lockForUpdate()->firstOrFail();
+            $student = StudentProfile::query()->forCenter((int) $center->id)
+                ->whereKey($lockedAssignment->student_profile_id)->where('user_id', $user->id)
+                ->where('status', StudentProfile::STATUS_ACTIVE)->lockForUpdate()->firstOrFail();
+            $test = PlacementTest::query()->forCenter((int) $center->id)
+                ->whereKey($lockedAssignment->placement_test_id)->lockForUpdate()->firstOrFail();
+            abort_unless($test->status === PlacementTest::STATUS_PUBLISHED, 404, 'Placement test is unavailable.');
+
+            $exercise = Exercise::query()->forCenter((int) $center->id)->whereKey($test->exercise_id)
+                ->where('assessment_type', Exercise::TYPE_PLACEMENT)->lockForUpdate()->firstOrFail();
+            abort_unless($exercise->isPublished() && $exercise->enabled, 404, 'Placement test exercise is unavailable.');
+
+            $activeAttempt = ExerciseAttempt::query()->forCenter((int) $center->id)
+                ->where('placement_test_assignment_id', $lockedAssignment->id)
+                ->where('status', ExerciseAttempt::STATUS_IN_PROGRESS)->lockForUpdate()->with('answers')->first();
+            if ($activeAttempt !== null) {
+                return $activeAttempt;
+            }
+
+            $completedQuery = ExerciseAttempt::query()->forCenter((int) $center->id)
+                ->where('placement_test_assignment_id', $lockedAssignment->id)->completed();
+            $completedCount = $completedQuery->count();
+            if ($completedCount >= (int) $test->max_attempts) {
+                throw ValidationException::withMessages(['attempt' => ['Maximum number of attempts reached for this placement test.']]);
+            }
+
+            $questions = $exercise->questions()->with('options')->get();
+            if ($questions->isEmpty()) {
+                throw ValidationException::withMessages(['exercise' => ['This placement test has no questions.']]);
+            }
+            foreach ($questions as $question) {
+                if ($question->optionConfigurationErrors() !== []) {
+                    throw ValidationException::withMessages(['exercise' => ['The placement test is not configured correctly.']]);
+                }
+                if ($question->question_type === Question::TYPE_SHORT_ANSWER
+                    && $this->answerGrader->configurationErrors($question->answer_config, true) !== []) {
+                    throw ValidationException::withMessages(['exercise' => ['The placement test is not configured correctly.']]);
+                }
+                if ($question->question_type === Question::TYPE_FILL_IN_THE_BLANKS
+                    && ($this->answerGrader->blankConfigurationErrors($question->answer_config, true) !== []
+                        || $this->answerGrader->promptPlaceholderErrors((string) $question->prompt, $question->answer_config) !== [])) {
+                    throw ValidationException::withMessages(['exercise' => ['The placement test is not configured correctly.']]);
+                }
+            }
+
+            $maxMinor = $questions->sum(fn (Question $question): int => $this->decimalToMinorUnits($question->points));
+            $settings = $exercise->resolvedResultSettings();
+            $attempt = ExerciseAttempt::query()->create([
+                'center_id' => $center->id,
+                'exercise_id' => $exercise->id,
+                'student_profile_id' => $student->id,
+                'placement_test_assignment_id' => $lockedAssignment->id,
+                'placement_test_id' => $test->id,
+                'placement_language_id' => $test->language_id,
+                'placement_scoring_version' => $test->scoring_version,
+                'placement_scoring_rules_snapshot' => $test->scoring_rules_snapshot,
+                'attempt_number' => $completedCount + 1,
+                'status' => ExerciseAttempt::STATUS_IN_PROGRESS,
+                'passing_score_snapshot' => $exercise->passing_score,
+                'max_attempts_snapshot' => $test->max_attempts,
+                'show_correct_answers_after_submission_snapshot' => false,
+                'result_settings_snapshot' => array_replace($settings, [
+                    'show_correct_answers' => false,
+                    'show_explanations' => false,
+                ]),
+                'max_score' => $this->minorUnitsToDecimalString($maxMinor),
+                'started_at' => now(),
+            ]);
+
+            foreach ($questions as $question) {
+                $correctIds = $question->options->where('is_correct', true)->pluck('id')->map(fn ($id): int => (int) $id)->values()->all();
+                ExerciseAttemptAnswer::query()->create([
+                    'center_id' => $center->id,
+                    'exercise_id' => $exercise->id,
+                    'exercise_attempt_id' => $attempt->id,
+                    'question_id' => $question->id,
+                    'correct_option_id_snapshot' => count($correctIds) === 1 ? $correctIds[0] : null,
+                    'correct_option_ids_snapshot' => $correctIds,
+                    'answer_config_snapshot' => in_array($question->question_type, [Question::TYPE_SHORT_ANSWER, Question::TYPE_FILL_IN_THE_BLANKS], true) ? $question->answer_config : null,
+                    'question_type_snapshot' => $question->question_type,
+                    'assessment_skill_snapshot' => $question->assessment_skill,
+                    'prompt_snapshot' => $question->prompt,
+                    'explanation_snapshot' => $question->explanation,
+                    'options_snapshot' => $question->options->map(fn ($option): array => ['id' => $option->id, 'option_text' => $option->option_text, 'sort_order' => $option->sort_order])->values()->all(),
+                    'points_possible' => $question->points,
                 ]);
             }
 
@@ -811,6 +918,7 @@ class ExerciseAttemptService
                 $data = [
                     'id' => $answer->question_id,
                     'question_type' => $answer->question_type_snapshot,
+                    'assessment_skill' => $answer->assessment_skill_snapshot,
                     'prompt' => $answer->prompt_snapshot,
                     'points_possible' => (! $isFinished || $showPointsPerQuestion) ? (float) $answer->points_possible : null,
                     'options' => $answer->options_snapshot,

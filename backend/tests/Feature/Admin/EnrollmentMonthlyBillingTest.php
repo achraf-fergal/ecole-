@@ -101,11 +101,12 @@ class EnrollmentMonthlyBillingTest extends TestCase
         ]);
         $this->withHeader('Authorization', 'Bearer '.auth('api')->login($admin));
 
-        $this->postJson("/api/centers/{$center->slug}/admin/enrollments/{$enrollment->id}/payments", [
+        $recordedPayment = $this->postJson("/api/centers/{$center->slug}/admin/enrollments/{$enrollment->id}/payments", [
             ...$this->paymentInput('profile-payment'),
             'amount' => '35.00',
         ])
             ->assertCreated();
+        $recordedPayment->assertJsonPath('data.voidable_payment_id', $recordedPayment->json('data.payment.id'));
         $this->getJson("/api/centers/{$center->slug}/admin/enrollments/{$enrollment->id}/billing")
             ->assertOk()
             ->assertJsonPath('data.summary.monthly_fee_amount', '35.00')
@@ -131,6 +132,17 @@ class EnrollmentMonthlyBillingTest extends TestCase
         $this->assertSame('upcoming', $summary['status']);
         $this->assertSame(0, $summary['months_paid']);
         $this->assertSame('2026-12-20', $summary['coverage_until']);
+
+        app(EnrollmentPaymentService::class)->record($center, $enrollment, $admin, [
+            'months_covered' => 1,
+            'amount' => '50.00',
+            'payment_method' => 'cash',
+            'idempotency_key' => 'future-prepayment',
+        ]);
+        $prepaidSummary = app(EnrollmentBillingSummaryService::class)->summarize($center, $enrollment);
+        $this->assertSame('upcoming', $prepaidSummary['status']);
+        $this->assertSame(1, $prepaidSummary['months_paid']);
+        $this->assertSame('2027-01-20', $prepaidSummary['coverage_until']);
 
         $center->forceFill(['timezone' => 'Invalid/Center_Zone'])->save();
         $this->expectException(\InvalidArgumentException::class);

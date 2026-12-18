@@ -84,10 +84,11 @@ class AdminExerciseController extends Controller
             'result_settings.release_timing' => ['sometimes', 'string', Rule::in(Exercise::RELEASE_TIMINGS)],
             'sort_order' => ['sometimes', 'integer', 'min:0'],
             'questions' => ['sometimes', 'array'],
-            'questions.*' => ['array:id,prompt,question_type,answer_config,explanation,points,sort_order,options'],
+            'questions.*' => ['array:id,prompt,question_type,assessment_skill,answer_config,explanation,points,sort_order,options'],
             'questions.*.id' => ['prohibited'],
             'questions.*.prompt' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'questions.*.question_type' => ['sometimes', 'string', Rule::in(Question::TYPES)],
+            'questions.*.assessment_skill' => ['sometimes', 'nullable', Rule::in(Question::ASSESSMENT_SKILLS)],
             'questions.*.answer_config' => ['sometimes', 'nullable', 'array:accepted_answers,normalization,blanks'],
             'questions.*.answer_config.accepted_answers' => ['sometimes', 'array', 'max:20'],
             'questions.*.answer_config.accepted_answers.*' => ['nullable', 'string', 'max:500'],
@@ -363,6 +364,7 @@ class AdminExerciseController extends Controller
                 return [
                     'id' => $q->id,
                     'question_type' => $q->question_type,
+                    'assessment_skill' => $q->assessment_skill,
                     'prompt' => $q->prompt,
                     'answer_config' => in_array($q->question_type, [Question::TYPE_SHORT_ANSWER, Question::TYPE_FILL_IN_THE_BLANKS], true)
                         ? $q->answer_config

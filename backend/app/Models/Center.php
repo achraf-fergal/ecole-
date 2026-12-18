@@ -65,6 +65,11 @@ class Center extends Model
         return $this->hasMany(Level::class);
     }
 
+    public function placementTests(): HasMany
+    {
+        return $this->hasMany(PlacementTest::class);
+    }
+
     public function courses(): HasMany
     {
         return $this->hasMany(Course::class);

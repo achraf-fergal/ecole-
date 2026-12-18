@@ -192,6 +192,7 @@ export interface EnrollmentBillingMutationResponse {
   payment?: EnrollmentPaymentRecord;
   enrollment_id?: number;
   summary: EnrollmentBillingSummary;
+  voidable_payment_id?: number | null;
   replayed?: boolean;
 }
 

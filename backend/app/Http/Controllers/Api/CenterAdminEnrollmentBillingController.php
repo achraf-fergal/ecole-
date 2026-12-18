@@ -12,6 +12,7 @@ use App\Services\Billing\EnrollmentPaymentService;
 use App\Support\CenterTimezoneResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 
 class CenterAdminEnrollmentBillingController extends Controller
 {
@@ -23,9 +24,7 @@ class CenterAdminEnrollmentBillingController extends Controller
         $payments = EnrollmentPayment::query()->where('center_id', $center->id)
             ->whereIn('enrollment_id', $lineage->pluck('id'))->with('recordedBy:id,name')->orderBy('coverage_from')->orderBy('id')->get();
 
-        $voidablePaymentId = EnrollmentPayment::query()->where('center_id', $center->id)
-            ->whereIn('enrollment_id', $lineage->pluck('id'))->whereNull('voided_at')
-            ->orderByDesc('coverage_until')->orderByDesc('id')->value('id');
+        $voidablePaymentId = $this->voidablePaymentId($center, $lineage);
 
         return response()->json(['data' => [
             'enrollment_id' => $record->id,
@@ -50,6 +49,7 @@ class CenterAdminEnrollmentBillingController extends Controller
         return response()->json(['data' => [
             'enrollment_id' => $updated->id,
             'summary' => app(EnrollmentBillingSummaryService::class)->summarize($centerModel, $updated),
+            'voidable_payment_id' => $this->voidablePaymentIdForEnrollment($centerModel, $updated),
         ]]);
     }
 
@@ -66,10 +66,12 @@ class CenterAdminEnrollmentBillingController extends Controller
         ]);
         $record = Enrollment::query()->forCenter($centerModel->id)->whereKey($enrollment)->firstOrFail();
         $result = $payments->record($centerModel, $record, $request->user(), $data);
+        $lineage = app(EnrollmentBillingSummaryService::class)->lineage($centerModel, $record);
 
         return response()->json(['data' => [
             'payment' => $this->paymentPayload($result['payment']),
             'summary' => $result['summary'],
+            'voidable_payment_id' => $this->voidablePaymentId($centerModel, $lineage),
             'replayed' => $result['replayed'],
         ]], $result['replayed'] ? 200 : 201);
     }
@@ -87,6 +89,7 @@ class CenterAdminEnrollmentBillingController extends Controller
         return response()->json(['data' => [
             'payment' => $this->paymentPayload($result['payment']),
             'summary' => $result['summary'],
+            'voidable_payment_id' => $this->voidablePaymentId($centerModel, $lineage),
             'replayed' => $result['replayed'],
         ]]);
     }
@@ -97,6 +100,23 @@ class CenterAdminEnrollmentBillingController extends Controller
         abort_unless($center instanceof Center, 404, 'Center not found.');
 
         return $center;
+    }
+
+    /** @param Collection<int, Enrollment> $lineage */
+    private function voidablePaymentId(Center $center, Collection $lineage): ?int
+    {
+        $id = EnrollmentPayment::query()->where('center_id', $center->id)
+            ->whereIn('enrollment_id', $lineage->pluck('id'))->whereNull('voided_at')
+            ->orderByDesc('coverage_until')->orderByDesc('id')->value('id');
+
+        return $id === null ? null : (int) $id;
+    }
+
+    private function voidablePaymentIdForEnrollment(Center $center, Enrollment $enrollment): ?int
+    {
+        $lineage = app(EnrollmentBillingSummaryService::class)->lineage($center, $enrollment);
+
+        return $this->voidablePaymentId($center, $lineage);
     }
 
     /** @return array<string, mixed> */

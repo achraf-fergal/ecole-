@@ -59,3 +59,30 @@ export function calculateCoveragePeriod(anchorDate, monthsPaid, monthsCovered) {
     until: addMonthsNoOverflow(anchorDate, paid + covered),
   };
 }
+
+export function applyBillingMutation(current, mutation) {
+  if (!current) return current;
+
+  let payments = current.payments;
+  if (mutation?.payment) {
+    const nextPayments = [...current.payments];
+    const index = nextPayments.findIndex((payment) => payment.id === mutation.payment.id);
+    if (index >= 0) nextPayments[index] = mutation.payment;
+    else nextPayments.push(mutation.payment);
+    payments = nextPayments.sort((left, right) => left.coverage_from.localeCompare(right.coverage_from) || left.id - right.id);
+  }
+
+  const latestNonVoided = [...payments]
+    .filter((payment) => payment.voided_at === null)
+    .sort((left, right) => right.coverage_until.localeCompare(left.coverage_until) || right.id - left.id)[0];
+  const voidablePaymentId = Object.hasOwn(mutation ?? {}, "voidable_payment_id")
+    ? mutation.voidable_payment_id
+    : latestNonVoided?.id ?? null;
+
+  return {
+    ...current,
+    summary: mutation?.summary ?? current.summary,
+    payments,
+    voidable_payment_id: voidablePaymentId,
+  };
+}

@@ -29,7 +29,7 @@ class EnrollmentBillingSummaryService
         $coverageUntil = $anchor === null ? null : CarbonImmutable::parse($anchor)->addMonthsNoOverflow($monthsPaid)->toDateString();
         $today = now($this->timezones->resolve($center))->toDateString();
         $status = ! $root->monthly_billing_enabled_snapshot ? 'not_configured'
-            : ($monthsPaid === 0 && $anchor !== null && $anchor > $today
+            : ($anchor !== null && $anchor > $today
                 ? 'upcoming'
                 : ($coverageUntil === null ? 'due' : ($today < $coverageUntil ? 'covered' : ($today === $coverageUntil ? 'due' : 'overdue'))));
 

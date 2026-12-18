@@ -22,6 +22,8 @@ class Exercise extends Model
 
     public const TYPE_COURSE_FINAL = 'course_final_exam';
 
+    public const TYPE_PLACEMENT = 'placement_test';
+
     public const RELEASE_TIMING_IMMEDIATELY = 'immediately';
 
     public const RELEASE_TIMING_AFTER_FINAL_ATTEMPT = 'after_final_attempt';
@@ -36,6 +38,7 @@ class Exercise extends Model
         'lesson_id',
         'assessment_type',
         'course_final_exam_course_id',
+        'assessment_type',
         'enabled',
         'title',
         'instructions',
@@ -112,6 +115,13 @@ class Exercise extends Model
         return $this->assessment_type === self::TYPE_COURSE_FINAL
             && $this->lesson_id === null
             && $this->course_final_exam_course_id !== null;
+    }
+
+    public function isPlacementTest(): bool
+    {
+        return $this->assessment_type === self::TYPE_PLACEMENT
+            && $this->lesson_id === null
+            && $this->course_final_exam_course_id === null;
     }
 
     /**

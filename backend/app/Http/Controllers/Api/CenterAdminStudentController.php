@@ -284,6 +284,7 @@ class CenterAdminStudentController extends Controller
 
             return [
                 'id' => $enrollment->id,
+                'billing_lineage_id' => (int) ($enrollment->billing_origin_enrollment_id ?? $enrollment->id),
                 'status' => $enrollment->status,
                 'start_at' => $enrollment->start_at?->toIso8601String(),
                 'end_at' => $enrollment->end_at?->toIso8601String(),

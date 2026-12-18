@@ -22,6 +22,11 @@ class ExerciseAttempt extends Model
         'center_id',
         'exercise_id',
         'course_final_exam_revision_id',
+        'placement_test_assignment_id',
+        'placement_test_id',
+        'placement_language_id',
+        'placement_scoring_version',
+        'placement_scoring_rules_snapshot',
         'student_profile_id',
         'attempt_number',
         'status',
@@ -44,6 +49,11 @@ class ExerciseAttempt extends Model
         return [
             'attempt_number' => 'integer',
             'course_final_exam_revision_id' => 'integer',
+            'placement_test_assignment_id' => 'integer',
+            'placement_test_id' => 'integer',
+            'placement_language_id' => 'integer',
+            'placement_scoring_version' => 'integer',
+            'placement_scoring_rules_snapshot' => 'array',
             'passing_score_snapshot' => 'decimal:2',
             'max_attempts_snapshot' => 'integer',
             'show_correct_answers_after_submission_snapshot' => 'boolean',
@@ -77,6 +87,11 @@ class ExerciseAttempt extends Model
     public function courseFinalExamRevision(): BelongsTo
     {
         return $this->belongsTo(CourseFinalExamRevision::class, 'course_final_exam_revision_id');
+    }
+
+    public function placementTestAssignment(): BelongsTo
+    {
+        return $this->belongsTo(PlacementTestAssignment::class);
     }
 
     /**

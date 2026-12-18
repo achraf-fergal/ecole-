@@ -110,23 +110,24 @@ class StudentEnrollmentHandoffTest extends TestCase
             'course_id' => $course->id,
         ])->assertForbidden();
     }
+
     public function test_active_student_directory_matches_operational_dashboard_student_scope(): void
     {
         [$center, $admin] = $this->createCenterWithRole('center_admin');
-    
+
         [, $activeUser, $activeProfile] = $this->createActiveStudent($center);
-    
+
         [, $disabledUser, $disabledProfile] = $this->createActiveStudent($center);
-    
+
         $disabledUser->update([
             'status' => User::STATUS_DISABLED,
         ]);
-    
+
         $dashboard = $this->getJson(
             $this->asUser($admin, "/api/centers/{$center->slug}/admin/dashboard")
         )
             ->assertOk();
-    
+
         $students = $this->getJson(
             $this->asUser(
                 $admin,
@@ -134,22 +135,23 @@ class StudentEnrollmentHandoffTest extends TestCase
             )
         )
             ->assertOk();
-    
+
         $this->assertSame(
             $dashboard->json('kpis.active_students'),
             $students->json('students.total')
         );
-    
+
         $this->assertSame(
             [$activeProfile->id],
             $students->json('students.data.*.id')
         );
-    
+
         $this->assertNotContains(
             $disabledProfile->id,
             $students->json('students.data.*.id')
         );
     }
+
     public function test_student_profile_and_membership_must_be_active(): void
     {
         [$center, $admin] = $this->createCenterWithRole('center_admin');
@@ -224,6 +226,78 @@ class StudentEnrollmentHandoffTest extends TestCase
             'course_id' => $course1->id,
             'cohort_id' => $cohort1->id,
         ])->assertUnprocessable()->assertJsonValidationErrors(['cohort_id']);
+    }
+
+    public function test_student_profile_returns_billing_lineage_for_transferred_enrollments_and_independent_courses(): void
+    {
+        [$center, $admin] = $this->createCenterWithRole('center_admin');
+        [, , $profile] = $this->createActiveStudent($center);
+        $course = $this->createCourse($center, [
+            'status' => 'published',
+            'published_at' => now(),
+            'pricing_mode' => Course::PRICING_UPON_REQUEST,
+            'enrollment_mode' => 'cohort_based',
+        ]);
+        $sourceCohort = Cohort::factory()->forCourse($course)->create(['status' => Cohort::STATUS_OPEN, 'capacity' => 10]);
+        $targetCohort = Cohort::factory()->forCourse($course)->create(['status' => Cohort::STATUS_OPEN, 'capacity' => 10]);
+        $source = Enrollment::factory()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'student_profile_id' => $profile->id,
+            'cohort_id' => $sourceCohort->id,
+            'status' => Enrollment::STATUS_ACTIVE,
+            'start_at' => now()->subDay(),
+            'end_at' => null,
+            'financial_confirmed_at' => now(),
+            'financial_confirmed_by_user_id' => $admin->id,
+            'financial_authorization_note' => 'Confirmed for cohort transfer',
+            'monthly_billing_enabled_snapshot' => true,
+            'monthly_fee_amount_snapshot' => '75.00',
+            'monthly_fee_currency_snapshot' => 'MAD',
+            'billing_anchor_date' => '2026-12-01',
+            'monthly_billing_activated_at' => now('UTC'),
+            'monthly_billing_activated_by_user_id' => $admin->id,
+        ]);
+
+        $this->getJson($this->asUser(
+            $admin,
+            "/api/centers/{$center->slug}/admin/students/{$profile->id}"
+        ))->assertOk()->assertJsonPath('student.enrollments.0.billing_lineage_id', $source->id);
+
+        $this->patchJson($this->asUser($admin, "/api/centers/{$center->slug}/admin/enrollments/{$source->id}"), [
+            'status' => Enrollment::STATUS_ACTIVE,
+            'cohort_id' => $targetCohort->id,
+        ])->assertOk();
+
+        $source->refresh();
+        $target = Enrollment::query()->where('student_profile_id', $profile->id)
+            ->where('course_id', $course->id)->where('cohort_id', $targetCohort->id)->firstOrFail();
+        $this->assertSame(Enrollment::STATUS_CANCELLED, $source->status);
+        $this->assertSame(Enrollment::STATUS_ACTIVE, $target->status);
+        $this->assertSame($source->id, $target->billing_origin_enrollment_id);
+
+        $independentCourse = $this->createCourse($center, [
+            'status' => 'published',
+            'published_at' => now(),
+            'pricing_mode' => Course::PRICING_FREE,
+            'enrollment_mode' => 'individual',
+        ]);
+        $independent = Enrollment::factory()->create([
+            'center_id' => $center->id,
+            'course_id' => $independentCourse->id,
+            'student_profile_id' => $profile->id,
+        ]);
+
+        $response = $this->getJson($this->asUser(
+            $admin,
+            "/api/centers/{$center->slug}/admin/students/{$profile->id}"
+        ))->assertOk();
+        $enrollments = collect($response->json('student.enrollments'))->keyBy('id');
+
+        $this->assertSame($source->id, $enrollments[$source->id]['billing_lineage_id']);
+        $this->assertSame($source->id, $enrollments[$target->id]['billing_lineage_id']);
+        $this->assertSame($independent->id, $enrollments[$independent->id]['billing_lineage_id']);
+        $this->assertNotSame($enrollments[$source->id]['billing_lineage_id'], $enrollments[$independent->id]['billing_lineage_id']);
     }
 
     public function test_individual_course_rejects_cohort_and_is_idempotent(): void

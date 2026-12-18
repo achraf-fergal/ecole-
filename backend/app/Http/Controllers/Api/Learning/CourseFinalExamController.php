@@ -63,10 +63,11 @@ class CourseFinalExamController extends Controller
             'max_attempts' => ['nullable', 'integer', 'min:1', 'max:65535'],
             'result_settings' => ['sometimes', 'nullable', 'array:show_score,show_percentage,show_pass_fail,show_question_results,show_student_answers,show_correct_answers,show_explanations,show_points_per_question,release_timing'],
             'questions' => ['present', 'array', 'max:100'],
-            'questions.*' => ['required', 'array:id,prompt,question_type,answer_config,explanation,points,sort_order,options'],
+            'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,answer_config,explanation,points,sort_order,options'],
             'questions.*.id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'questions.*.prompt' => ['required', 'string', 'max:10000'],
             'questions.*.question_type' => ['required', 'string', Rule::in(Question::TYPES)],
+            'questions.*.assessment_skill' => ['sometimes', 'nullable', Rule::in(Question::ASSESSMENT_SKILLS)],
             'questions.*.answer_config' => ['sometimes', 'nullable', 'array:accepted_answers,normalization,blanks'],
             'questions.*.explanation' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'questions.*.points' => ['required', 'numeric', 'gt:0', 'max:99999999.99'],
@@ -179,7 +180,7 @@ class CourseFinalExamController extends Controller
                 'total_points' => (float) $revision->total_points, 'passing_score' => (float) $revision->passing_score,
                 'max_attempts' => $revision->max_attempts,
                 'questions' => collect($revision->questions_snapshot ?? [])->map(fn ($question): array => [
-                    'id' => (int) $question['id'], 'question_type' => $question['question_type'], 'prompt' => $question['prompt'],
+                    'id' => (int) $question['id'], 'question_type' => $question['question_type'], 'assessment_skill' => $question['assessment_skill'] ?? null, 'prompt' => $question['prompt'],
                     'points' => (float) $question['points'],
                     'options' => collect($question['options'] ?? [])->map(fn ($option): array => [
                         'id' => (int) $option['id'], 'option_text' => $option['option_text'], 'sort_order' => (int) $option['sort_order'],
@@ -570,6 +571,7 @@ class CourseFinalExamController extends Controller
             'center_logo_url' => $exam->center?->logo_url,
             'questions' => $questions->map(fn ($question): array => [
                 'id' => $question->id, 'prompt' => $question->prompt, 'question_type' => $question->question_type,
+                'assessment_skill' => $question->assessment_skill,
                 'answer_config' => $question->answer_config, 'explanation' => $question->explanation,
                 'points' => (float) $question->points, 'sort_order' => $question->sort_order,
                 'options' => $question->options->map(fn ($option): array => [

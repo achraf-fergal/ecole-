@@ -22,6 +22,8 @@ class Question extends Model
 
     public const TYPE_FILL_IN_THE_BLANKS = 'fill_in_the_blanks';
 
+    public const ASSESSMENT_SKILLS = ['grammar', 'vocabulary', 'reading', 'listening'];
+
     public const TYPES = [
         self::TYPE_SINGLE_CHOICE,
         self::TYPE_TRUE_FALSE,
@@ -35,6 +37,7 @@ class Question extends Model
         'exercise_id',
         'course_final_exam_revision_id',
         'question_type',
+        'assessment_skill',
         'prompt',
         'explanation',
         'answer_config',

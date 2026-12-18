@@ -8,6 +8,7 @@ use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
 use App\Models\ExerciseAttemptAnswer;
 use App\Models\Lesson;
+use App\Models\PlacementTest;
 use App\Models\Question;
 use App\Models\QuestionOption;
 use App\Models\User;
@@ -399,6 +400,11 @@ class AdminExerciseService
                 $lockedExercise = Exercise::query()->where('center_id', $exercise->center_id)
                     ->where('course_final_exam_course_id', $exercise->course_final_exam_course_id)
                     ->whereKey($exercise->id)->lockForUpdate()->firstOrFail();
+            } elseif ($exercise->isPlacementTest()) {
+                PlacementTest::query()->forCenter((int) $exercise->center_id)
+                    ->where('exercise_id', $exercise->id)->lockForUpdate()->firstOrFail();
+                $lockedExercise = Exercise::query()->forCenter((int) $exercise->center_id)
+                    ->whereKey($exercise->id)->lockForUpdate()->firstOrFail();
             } else {
                 $lockedLesson = Lesson::query()
                     ->forCenter((int) $exercise->center_id)
@@ -414,8 +420,11 @@ class AdminExerciseService
                     ->firstOrFail();
             }
 
-            if (! $lockedExercise->isCourseFinalExam()) {
+            if (! $lockedExercise->isCourseFinalExam() && ! $lockedExercise->isPlacementTest()) {
                 $this->revisionService->assertExerciseCanBeModified($lockedExercise);
+            }
+            if ($lockedExercise->isPlacementTest()) {
+                abort_unless($lockedExercise->status === Exercise::STATUS_DRAFT, 409, 'Published placement test questions are immutable.');
             }
 
             // Pre-validation: Strictly validate question and option IDs while locks are held.
@@ -608,20 +617,25 @@ class AdminExerciseService
                         ->lockForUpdate()
                         ->findOrFail($qId);
 
-                    $q->update([
+                    $questionChanges = [
                         'question_type' => $questionType,
                         'prompt' => $qData['prompt'] ?? '',
                         'explanation' => $qData['explanation'] ?? null,
                         'answer_config' => $normalizedAnswerConfig,
                         'points' => $points,
                         'sort_order' => $sortOrder,
-                    ]);
+                    ];
+                    if (array_key_exists('assessment_skill', $qData)) {
+                        $questionChanges['assessment_skill'] = $qData['assessment_skill'];
+                    }
+                    $q->update($questionChanges);
                 } else {
                     $q = Question::query()->create([
                         'center_id' => $lockedExercise->center_id,
                         'exercise_id' => $lockedExercise->id,
                         'course_final_exam_revision_id' => $lockedExercise->isCourseFinalExam() ? $revision->id : null,
                         'question_type' => $questionType,
+                        'assessment_skill' => $qData['assessment_skill'] ?? null,
                         'prompt' => $qData['prompt'] ?? '',
                         'explanation' => $qData['explanation'] ?? null,
                         'answer_config' => $normalizedAnswerConfig,
@@ -1346,6 +1360,7 @@ class AdminExerciseService
                     'exercise_id' => $exercise->id,
                     'course_final_exam_revision_id' => $revision->id,
                     'question_type' => $question->question_type,
+                    'assessment_skill' => $question->assessment_skill,
                     'prompt' => $question->prompt,
                     'explanation' => $question->explanation,
                     'answer_config' => $question->answer_config,
@@ -1372,6 +1387,7 @@ class AdminExerciseService
         return $revision->questions()->with('options')->get()->map(fn (Question $question): array => [
             'id' => (int) $question->id,
             'question_type' => $question->question_type,
+            'assessment_skill' => $question->assessment_skill,
             'prompt' => $question->prompt,
             'answer_config' => $question->answer_config,
             'explanation' => $question->explanation,

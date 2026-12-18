@@ -10,6 +10,7 @@ import {
   type StudentEnrollmentRecord,
 } from "@/lib/admin-students";
 import {
+  applyBillingMutation,
   calculateMonthlyPaymentAmount,
   calculateCoveragePeriod,
   localDateInTimezone,
@@ -38,6 +39,8 @@ const COPY: Record<UiLocale, Record<string, string>> = {
     "Activate billing": "Activer la facturation", "Billing anchor date": "Date d'ancrage de facturation",
     "Activation is explicit. Choose the monthly fee and billing anchor; no past payments or debt will be created.": "L'activation est explicite. Choisissez les frais mensuels et la date d'ancrage ; aucun paiement passé ni aucune dette ne seront créés.",
     "Monthly billing is unavailable for Online or Free courses.": "La facturation mensuelle n'est pas disponible pour les cours en ligne ou gratuits.",
+    "The change was saved, but payment history could not be refreshed. The saved result is shown; retry opening this panel to refresh.": "La modification a été enregistrée, mais l'historique n'a pas pu être actualisé. Le résultat enregistré reste affiché ; rouvrez ce panneau pour actualiser.",
+    "Retry refresh": "Réessayer l'actualisation",
   },
   ar: {
     Payments: "المدفوعات", "Not Configured": "غير مهيأ", Upcoming: "قادم", Due: "مستحق", Covered: "مغطى", Overdue: "متأخر",
@@ -58,6 +61,8 @@ const COPY: Record<UiLocale, Record<string, string>> = {
     "Activate billing": "تفعيل الفوترة", "Billing anchor date": "تاريخ ارتكاز الفوترة",
     "Activation is explicit. Choose the monthly fee and billing anchor; no past payments or debt will be created.": "يتم التفعيل يدويًا. اختر الرسوم الشهرية وتاريخ الارتكاز؛ لن تُنشأ مدفوعات سابقة أو ديون.",
     "Monthly billing is unavailable for Online or Free courses.": "الفوترة الشهرية غير متاحة للدورات المجانية أو عبر الإنترنت.",
+    "The change was saved, but payment history could not be refreshed. The saved result is shown; retry opening this panel to refresh.": "تم حفظ التغيير، لكن تعذر تحديث سجل المدفوعات. تظهر النتيجة المحفوظة؛ أعد فتح اللوحة للتحديث.",
+    "Retry refresh": "إعادة محاولة التحديث",
   },
 };
 
@@ -105,6 +110,7 @@ export default function StudentEnrollmentBillingPanel({
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
+  const [refreshWarning, setRefreshWarning] = useState("");
   const [monthsCovered, setMonthsCovered] = useState("1");
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [reference, setReference] = useState("");
@@ -131,17 +137,31 @@ export default function StudentEnrollmentBillingPanel({
     setError("");
     try {
       setBilling(await apiGetEnrollmentBilling(centerSlug, enrollment.id));
+      setRefreshWarning("");
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : "Failed to load billing history.");
+      if (force) {
+        setRefreshWarning(t("The change was saved, but payment history could not be refreshed. The saved result is shown; retry opening this panel to refresh."));
+      } else {
+        setError(reason instanceof Error ? reason.message : "Failed to load billing history.");
+      }
     } finally {
       setIsLoading(false);
+    }
+  }
+
+  async function refreshAfterMutation(): Promise<void> {
+    try {
+      setBilling(await apiGetEnrollmentBilling(centerSlug, enrollment.id));
+      setRefreshWarning("");
+    } catch {
+      setRefreshWarning(t("The change was saved, but payment history could not be refreshed. The saved result is shown; retry opening this panel to refresh."));
     }
   }
 
   async function toggleOpen(): Promise<void> {
     const willOpen = !isOpen;
     setIsOpen(willOpen);
-    if (willOpen && !billing) await loadBilling();
+    if (willOpen && (!billing || refreshWarning)) await loadBilling(Boolean(billing));
   }
 
   async function submitActivation(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -150,11 +170,12 @@ export default function StudentEnrollmentBillingPanel({
     setIsSaving(true);
     setError("");
     try {
-      await apiActivateEnrollmentBilling(centerSlug, enrollment.id, {
+      const mutation = await apiActivateEnrollmentBilling(centerSlug, enrollment.id, {
         monthly_fee_amount: activationAmount.trim(),
         billing_anchor_date: activationAnchor,
       });
-      await loadBilling(true);
+      setBilling((current) => applyBillingMutation(current, mutation));
+      await refreshAfterMutation();
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : "Failed to activate monthly billing.");
     } finally {
@@ -170,7 +191,7 @@ export default function StudentEnrollmentBillingPanel({
     setIsSaving(true);
     setError("");
     try {
-      await apiRecordEnrollmentPayment(centerSlug, enrollment.id, {
+      const mutation = await apiRecordEnrollmentPayment(centerSlug, enrollment.id, {
         months_covered: Number(monthsCovered),
         amount,
         payment_method: paymentMethod,
@@ -178,12 +199,13 @@ export default function StudentEnrollmentBillingPanel({
         note: note.trim() || null,
         idempotency_key: idempotencyKey.current,
       });
+      setBilling((current) => applyBillingMutation(current, mutation));
       idempotencyKey.current = null;
       setReference("");
       setNote("");
       setMonthsCovered("1");
       setPaymentDialogOpen(false);
-      await loadBilling(true);
+      await refreshAfterMutation();
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : "Failed to record payment. Retry to safely resubmit.");
     } finally {
@@ -199,10 +221,11 @@ export default function StudentEnrollmentBillingPanel({
     setIsSaving(true);
     setError("");
     try {
-      await apiVoidEnrollmentPayment(centerSlug, enrollment.id, paymentId, reason);
+      const mutation = await apiVoidEnrollmentPayment(centerSlug, enrollment.id, paymentId, reason);
+      setBilling((current) => applyBillingMutation(current, mutation));
       setVoidingPaymentId(null);
       setVoidReason("");
-      await loadBilling(true);
+      await refreshAfterMutation();
     } catch (failure: unknown) {
       setError(failure instanceof Error ? failure.message : "Failed to void payment.");
     } finally {
@@ -238,6 +261,12 @@ export default function StudentEnrollmentBillingPanel({
         <div dir={locale === "ar" ? "rtl" : undefined} className="space-y-4 border-t border-slate-100 p-4">
           {isLoading && <p className="text-xs text-slate-500">Loading payment history…</p>}
           {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">{error}</p>}
+          {refreshWarning && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              <span>{refreshWarning}</span>
+              <button type="button" onClick={() => void loadBilling(true)} disabled={isLoading} className="font-bold underline disabled:opacity-50">{t("Retry refresh")}</button>
+            </div>
+          )}
           {billing && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">

@@ -1,0 +1,368 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Center;
+use App\Models\Exercise;
+use App\Models\ExerciseAttempt;
+use App\Models\PlacementTest;
+use App\Models\PlacementTestAssignment;
+use App\Models\PlacementTestResult;
+use App\Models\Question;
+use App\Models\StudentProfile;
+use App\Models\User;
+use App\Services\Learning\ExerciseAttemptService;
+use App\Services\Learning\PlacementTestService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
+
+class CenterAdminPlacementTestController extends Controller
+{
+    public function index(Request $request): JsonResponse
+    {
+        $center = $this->center($request);
+        $tests = PlacementTest::query()->forCenter((int) $center->id)->with('language:id,center_id,code,name')
+            ->withCount(['assignments', 'results'])->orderByDesc('updated_at')->orderByDesc('id')->get()
+            ->map(fn (PlacementTest $test): array => $this->testPayload($test));
+
+        return response()->json(['data' => $tests]);
+    }
+
+    public function store(Request $request, PlacementTestService $placements): JsonResponse
+    {
+        $center = $this->center($request);
+        $data = $this->validateDefinition($request, $center, true);
+        $test = $placements->create($center, $request->user(), $data);
+
+        return response()->json(['data' => $this->testPayload($test)], 201);
+    }
+
+    public function show(Request $request, string $centerSlug, string $placementTest): JsonResponse
+    {
+        $center = $this->center($request);
+        $test = $this->findTest($center, (int) $placementTest)->load('language:id,center_id,code,name', 'exercise.questions.options');
+
+        return response()->json(['data' => $this->testPayload($test, true)]);
+    }
+
+    public function update(Request $request, string $centerSlug, string $placementTest, PlacementTestService $placements): JsonResponse
+    {
+        $center = $this->center($request);
+        $test = $this->findTest($center, (int) $placementTest);
+        $data = $this->validateDefinition($request, $center, false);
+        $updated = $placements->update($center, $test, $data);
+
+        return response()->json(['data' => $this->testPayload($updated, true)]);
+    }
+
+    public function publish(Request $request, string $centerSlug, string $placementTest, PlacementTestService $placements): JsonResponse
+    {
+        $center = $this->center($request);
+        $test = $placements->publish($center, $this->findTest($center, (int) $placementTest));
+
+        return response()->json(['data' => $this->testPayload($test, true)]);
+    }
+
+    public function assignments(Request $request, string $centerSlug, string $placementTest): JsonResponse
+    {
+        $center = $this->center($request);
+        $test = $this->findTest($center, (int) $placementTest);
+        $assignments = PlacementTestAssignment::query()->forCenter((int) $center->id)
+            ->where('placement_test_id', $test->id)->with('studentProfile.user', 'sourceEnrollment', 'placementTest.language')
+            ->withCount('results')->orderByDesc('assigned_at')->get()
+            ->map(fn (PlacementTestAssignment $assignment): array => $this->assignmentPayload($assignment));
+
+        return response()->json(['data' => $assignments]);
+    }
+
+    public function assign(Request $request, string $centerSlug, string $placementTest, PlacementTestService $placements): JsonResponse
+    {
+        $center = $this->center($request);
+        $data = $request->validate([
+            'student_profile_id' => ['required', 'integer', 'min:1'],
+            'source_enrollment_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+        ]);
+        $test = $this->findTest($center, (int) $placementTest);
+        $student = StudentProfile::query()->forCenter((int) $center->id)->whereKey($data['student_profile_id'])->firstOrFail();
+        $assignment = $placements->assign($center, $test, $student, $request->user(), $data['source_enrollment_id'] ?? null);
+
+        return response()->json(['data' => $this->assignmentPayload($assignment->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language'))], 201);
+    }
+
+    public function results(Request $request, string $centerSlug, string $placementTest, ExerciseAttemptService $attempts): JsonResponse
+    {
+        $center = $this->center($request);
+        $test = $this->findTest($center, (int) $placementTest);
+        $results = PlacementTestResult::query()->forCenter((int) $center->id)->where('placement_test_id', $test->id)
+            ->with(['studentProfile.user', 'recommendedLevel', 'confirmedLevel', 'exerciseAttempt.answers'])
+            ->orderByDesc('created_at')->orderByDesc('id')->get()
+            ->map(fn (PlacementTestResult $result): array => $this->resultPayload($result, $attempts));
+
+        return response()->json(['data' => $results]);
+    }
+
+    public function review(Request $request, string $centerSlug, string $placementTest, string $result, PlacementTestService $placements, ExerciseAttemptService $attempts): JsonResponse
+    {
+        $center = $this->center($request);
+        $test = $this->findTest($center, (int) $placementTest);
+        $record = PlacementTestResult::query()->forCenter((int) $center->id)->where('placement_test_id', $test->id)->whereKey((int) $result)->firstOrFail();
+        $data = $request->validate([
+            'confirmed_level_id' => ['required', 'integer', 'min:1'],
+            'review_note' => ['nullable', 'string', 'max:5000'],
+        ]);
+        $reviewed = $placements->review($center, $record, (int) $data['confirmed_level_id'], $request->user(), $data['review_note'] ?? null);
+
+        return response()->json(['data' => $this->resultPayload($reviewed, $attempts)]);
+    }
+
+    public function studentAssignments(Request $request): JsonResponse
+    {
+        [$center, $user, $student] = $this->studentContext($request);
+        $assignments = PlacementTestAssignment::query()->forCenter((int) $center->id)
+            ->where('student_profile_id', $student->id)->with('placementTest.language')
+            ->withCount('results')->orderByDesc('assigned_at')->get()
+            ->map(fn (PlacementTestAssignment $assignment): array => $this->assignmentPayload($assignment));
+
+        return response()->json(['data' => $assignments]);
+    }
+
+    public function studentAssignment(Request $request, string $centerSlug, string $assignment): JsonResponse
+    {
+        [$center, $user, $student] = $this->studentContext($request);
+        $record = PlacementTestAssignment::query()->forCenter((int) $center->id)->where('student_profile_id', $student->id)
+            ->whereKey((int) $assignment)->with('placementTest.language', 'placementTest.exercise.questions.options')->firstOrFail();
+        $latestResult = PlacementTestResult::query()->forCenter((int) $center->id)
+            ->where('placement_test_assignment_id', $record->id)->with(['recommendedLevel', 'confirmedLevel'])->latest('id')->first();
+
+        return response()->json([
+            'data' => $this->assignmentPayload($record),
+            'test' => $this->testPayload($record->placementTest, true, false),
+            'latest_result' => $latestResult ? $this->resultSummary($latestResult) : null,
+        ]);
+    }
+
+    public function startAttempt(Request $request, string $centerSlug, string $assignment, PlacementTestService $placements, ExerciseAttemptService $attempts): JsonResponse
+    {
+        [$center, $user] = $this->studentContext($request);
+        $record = $this->studentAssignmentRecord($center, $user, (int) $assignment);
+        $attempt = $placements->start($user, $center, $record);
+
+        return response()->json(['data' => $attempts->formatAttemptPayload($attempt)], $attempt->wasRecentlyCreated ? 201 : 200);
+    }
+
+    public function studentAttempts(Request $request, string $centerSlug, string $assignment, ExerciseAttemptService $attempts): JsonResponse
+    {
+        [$center, $user] = $this->studentContext($request);
+        $record = $this->studentAssignmentRecord($center, $user, (int) $assignment);
+        $history = ExerciseAttempt::query()->forCenter((int) $center->id)
+            ->where('placement_test_assignment_id', $record->id)->with('answers')
+            ->orderByDesc('attempt_number')->get()
+            ->map(fn (ExerciseAttempt $attempt): array => $attempts->formatAttemptPayload($attempt));
+
+        return response()->json(['data' => $history]);
+    }
+
+    public function studentAttempt(Request $request, string $centerSlug, string $assignment, string $attempt, PlacementTestService $placements, ExerciseAttemptService $attempts): JsonResponse
+    {
+        [$center, $user] = $this->studentContext($request);
+        $record = $this->studentAssignmentRecord($center, $user, (int) $assignment);
+        $owned = $placements->ownedAttempt($user, $center, $record, (int) $attempt);
+
+        return response()->json(['data' => $attempts->formatAttemptPayload($owned)]);
+    }
+
+    public function saveAnswers(Request $request, string $centerSlug, string $assignment, string $attempt, PlacementTestService $placements, ExerciseAttemptService $attempts): JsonResponse
+    {
+        [$center, $user] = $this->studentContext($request);
+        $record = $this->studentAssignmentRecord($center, $user, (int) $assignment);
+        $validated = $this->validateAnswers($request, true);
+        $saved = $placements->saveAnswers($user, $center, $record, (int) $attempt, $validated['answers']);
+
+        return response()->json(['data' => $attempts->formatAttemptPayload($saved)]);
+    }
+
+    public function submitAttempt(Request $request, string $centerSlug, string $assignment, string $attempt, PlacementTestService $placements, ExerciseAttemptService $attempts): JsonResponse
+    {
+        [$center, $user] = $this->studentContext($request);
+        $record = $this->studentAssignmentRecord($center, $user, (int) $assignment);
+        $validated = $this->validateAnswers($request, false);
+        $result = $placements->submit($user, $center, $record, (int) $attempt, $validated['answers'] ?? []);
+        $result->load(['recommendedLevel', 'confirmedLevel', 'exerciseAttempt.answers']);
+
+        return response()->json([
+            'data' => $this->resultSummary($result),
+            'attempt' => $attempts->formatAttemptPayload($result->exerciseAttempt),
+            'notice' => 'This placement result is a recommendation, not an official CEFR certificate.',
+        ]);
+    }
+
+    private function center(Request $request): Center
+    {
+        $center = $request->attributes->get('current_center');
+        abort_unless($center instanceof Center, 404, 'Center not found.');
+
+        return $center;
+    }
+
+    private function findTest(Center $center, int $id): PlacementTest
+    {
+        return PlacementTest::query()->forCenter((int) $center->id)->whereKey($id)->firstOrFail();
+    }
+
+    /** @return array{0: Center, 1: User, 2: StudentProfile} */
+    private function studentContext(Request $request): array
+    {
+        $center = $this->center($request);
+        $user = $request->user();
+        abort_unless($user instanceof User && $user->isActive() && $center->isActive(), 403, 'User or center is inactive.');
+        abort_unless($user->hasRoleInCenter($center, 'student'), 403, 'Student role required in this center.');
+        $student = StudentProfile::query()->forCenter((int) $center->id)->where('user_id', $user->id)
+            ->where('status', StudentProfile::STATUS_ACTIVE)->firstOrFail();
+
+        return [$center, $user, $student];
+    }
+
+    private function studentAssignmentRecord(Center $center, User $user, int $id): PlacementTestAssignment
+    {
+        $student = StudentProfile::query()->forCenter((int) $center->id)->where('user_id', $user->id)
+            ->where('status', StudentProfile::STATUS_ACTIVE)->firstOrFail();
+
+        return PlacementTestAssignment::query()->forCenter((int) $center->id)->where('student_profile_id', $student->id)
+            ->whereKey($id)->with('studentProfile')->firstOrFail();
+    }
+
+    /** @return array<string, mixed> */
+    private function validateDefinition(Request $request, Center $center, bool $create): array
+    {
+        $rules = [
+            'language_id' => [$create ? 'required' : 'sometimes', 'integer', Rule::exists('languages', 'id')->where(fn ($query) => $query->where('center_id', $center->id)->where('is_active', true))],
+            'title' => [$create ? 'required' : 'sometimes', 'string', 'max:255'],
+            'instructions' => ['sometimes', 'nullable', 'string', 'max:10000'],
+            'max_attempts' => [$create ? 'required' : 'sometimes', 'integer', 'min:1', 'max:20'],
+            'scoring_rules' => [$create ? 'required' : 'sometimes', 'array:bands'],
+            'scoring_rules.bands' => [$create ? 'required' : 'required_with:scoring_rules', 'array', 'min:1', 'max:100'],
+            'scoring_rules.bands.*' => ['required', 'array:min_score,max_score,level_id'],
+            'scoring_rules.bands.*.min_score' => ['required', 'numeric', 'min:0', 'max:100'],
+            'scoring_rules.bands.*.max_score' => ['required', 'numeric', 'min:0', 'max:100'],
+            'scoring_rules.bands.*.level_id' => ['required', 'integer', 'min:1'],
+            'questions' => ['sometimes', 'array', 'max:100'],
+            'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,answer_config,explanation,points,sort_order,options'],
+            'questions.*.id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'questions.*.prompt' => ['required', 'string', 'max:10000'],
+            'questions.*.question_type' => ['required', Rule::in(Question::TYPES)],
+            'questions.*.assessment_skill' => ['sometimes', 'nullable', Rule::in(Question::ASSESSMENT_SKILLS)],
+            'questions.*.answer_config' => ['sometimes', 'nullable', 'array:accepted_answers,normalization,blanks'],
+            'questions.*.explanation' => ['sometimes', 'nullable', 'string', 'max:10000'],
+            'questions.*.points' => ['required', 'numeric', 'gt:0', 'max:99999999.99'],
+            'questions.*.sort_order' => ['sometimes', 'integer', 'min:0'],
+            'questions.*.options' => ['sometimes', 'array', 'max:100'],
+            'questions.*.options.*' => ['required', 'array:id,option_text,is_correct,sort_order'],
+            'questions.*.options.*.id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'questions.*.options.*.option_text' => ['required', 'string', 'max:2000'],
+            'questions.*.options.*.is_correct' => ['sometimes', 'boolean'],
+            'questions.*.options.*.sort_order' => ['sometimes', 'integer', 'min:0'],
+        ];
+        $validated = Validator::make($request->all(), $rules)->validate();
+
+        return $validated;
+    }
+
+    /** @return array{answers?: array<int, array<string, mixed>>} */
+    private function validateAnswers(Request $request, bool $required): array
+    {
+        $unknown = array_diff(array_keys($request->all()), ['answers']);
+        abort_unless($unknown === [], 422, 'Unexpected answer payload field.');
+
+        return $request->validate([
+            'answers' => [$required ? 'required' : 'sometimes', 'array'],
+            'answers.*' => ['required', 'array:question_id,selected_option_id,selected_option_ids,text_answer,blank_answers'],
+            'answers.*.question_id' => ['required', 'integer', 'min:1'],
+            'answers.*.selected_option_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'answers.*.selected_option_ids' => ['sometimes', 'array', 'max:100'],
+            'answers.*.selected_option_ids.*' => ['integer', 'min:1'],
+            'answers.*.text_answer' => ['sometimes', 'nullable', 'string', 'max:5000'],
+            'answers.*.blank_answers' => ['sometimes', 'nullable', 'array'],
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private function testPayload(PlacementTest $test, bool $includeQuestions = false, bool $includeKeys = true): array
+    {
+        $exercise = $test->relationLoaded('exercise') ? $test->exercise : null;
+        $payload = [
+            'id' => $test->id, 'center_id' => $test->center_id, 'language_id' => $test->language_id,
+            'language' => $test->language ? ['id' => $test->language->id, 'code' => $test->language->code, 'name' => $test->language->name] : null,
+            'exercise_id' => $test->exercise_id, 'title' => $test->title, 'status' => $test->status,
+            'max_attempts' => $test->max_attempts, 'scoring_version' => $test->scoring_version,
+            'scoring_rules' => $test->scoring_rules_snapshot,
+            'scoring_rules_snapshot' => $test->scoring_rules_snapshot,
+        ];
+        if ($includeQuestions && $exercise instanceof Exercise) {
+            $payload['instructions'] = $exercise->instructions;
+            $payload['questions'] = $exercise->questions->map(fn ($question): array => [
+                'id' => $question->id, 'question_type' => $question->question_type,
+                'assessment_skill' => $question->assessment_skill, 'prompt' => $question->prompt,
+                'points' => (float) $question->points,
+                'options' => $question->options->map(fn ($option): array => array_filter([
+                    'id' => $option->id, 'option_text' => $option->option_text, 'sort_order' => $option->sort_order,
+                    'is_correct' => $includeKeys ? (bool) $option->is_correct : null,
+                ], fn ($value): bool => $value !== null))->values(),
+            ])->values();
+        }
+
+        return $payload;
+    }
+
+    /** @return array<string, mixed> */
+    private function assignmentPayload(PlacementTestAssignment $assignment): array
+    {
+        return [
+            'id' => $assignment->id, 'placement_test_id' => $assignment->placement_test_id,
+            'student_profile_id' => $assignment->student_profile_id,
+            'student_name' => $assignment->studentProfile?->user?->name,
+            'source_enrollment_id' => $assignment->source_enrollment_id,
+            'assigned_by_user_id' => $assignment->assigned_by_user_id,
+            'assigned_at' => $assignment->assigned_at?->toIso8601String(),
+            'results_count' => $assignment->results_count ?? $assignment->results()->count(),
+            'placement_test' => $assignment->placementTest ? [
+                'id' => $assignment->placementTest->id, 'title' => $assignment->placementTest->title,
+                'status' => $assignment->placementTest->status,
+                'language' => $assignment->placementTest->language?->only(['id', 'code', 'name']),
+            ] : null,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function resultPayload(PlacementTestResult $result, ExerciseAttemptService $attempts): array
+    {
+        return $this->resultSummary($result) + [
+            'student_profile_id' => $result->student_profile_id,
+            'student_name' => $result->studentProfile?->user?->name,
+            'placement_test_id' => $result->placement_test_id,
+            'exercise_attempt' => $result->exerciseAttempt ? $attempts->formatAttemptPayload($result->exerciseAttempt, true) : null,
+            'scoring_rules_snapshot' => $result->scoring_rules_snapshot,
+            'scoring_version' => $result->scoring_version,
+            'reviewed_by_user_id' => $result->reviewed_by_user_id,
+            'reviewed_at' => $result->reviewed_at?->toIso8601String(),
+            'review_note' => $result->review_note,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function resultSummary(PlacementTestResult $result): array
+    {
+        return [
+            'id' => $result->id, 'placement_test_assignment_id' => $result->placement_test_assignment_id,
+            'exercise_attempt_id' => $result->exercise_attempt_id, 'language_id' => $result->language_id,
+            'total_score' => (float) $result->total_score, 'skill_scores' => $result->skill_scores,
+            'scoring_version' => $result->scoring_version,
+            'recommended_level' => $result->recommendedLevel?->only(['id', 'code', 'name']),
+            'confirmed_level' => $result->confirmedLevel?->only(['id', 'code', 'name']),
+            'review_status' => $result->review_status,
+            'notice' => 'This placement result is a recommendation, not an official CEFR certificate.',
+        ];
+    }
+}

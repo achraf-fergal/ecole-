@@ -58,6 +58,11 @@ class StudentProfile extends Model
         return $this->hasMany(ExerciseAttempt::class, 'student_profile_id');
     }
 
+    public function placementTestAssignments(): HasMany
+    {
+        return $this->hasMany(PlacementTestAssignment::class);
+    }
+
     public function certificates(): HasMany
     {
         return $this->hasMany(Certificate::class);

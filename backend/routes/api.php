@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\CenterAdminDashboardController;
 use App\Http\Controllers\Api\CenterAdminEnrollmentBillingController;
 use App\Http\Controllers\Api\CenterAdminEnrollmentController;
 use App\Http\Controllers\Api\CenterAdminLeadController;
+use App\Http\Controllers\Api\CenterAdminPlacementTestController;
 use App\Http\Controllers\Api\CenterAdminStudentController;
 use App\Http\Controllers\Api\CenterAdminTeacherController;
 use App\Http\Controllers\Api\LeadStudentInvitationController;
@@ -246,6 +247,16 @@ Route::prefix('centers/{center}')
                     ->whereNumber('studentProfile')
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.students.enrollments.store');
+
+                Route::get('/placement-tests', [CenterAdminPlacementTestController::class, 'index'])->name('api.centers.admin.placement-tests.index');
+                Route::post('/placement-tests', [CenterAdminPlacementTestController::class, 'store'])->middleware('csrf.api')->name('api.centers.admin.placement-tests.store');
+                Route::get('/placement-tests/{placementTest}', [CenterAdminPlacementTestController::class, 'show'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.show');
+                Route::put('/placement-tests/{placementTest}', [CenterAdminPlacementTestController::class, 'update'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.update');
+                Route::post('/placement-tests/{placementTest}/publish', [CenterAdminPlacementTestController::class, 'publish'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.publish');
+                Route::get('/placement-tests/{placementTest}/assignments', [CenterAdminPlacementTestController::class, 'assignments'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.assignments.index');
+                Route::post('/placement-tests/{placementTest}/assignments', [CenterAdminPlacementTestController::class, 'assign'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.assignments.store');
+                Route::get('/placement-tests/{placementTest}/results', [CenterAdminPlacementTestController::class, 'results'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.results.index');
+                Route::post('/placement-tests/{placementTest}/results/{result}/review', [CenterAdminPlacementTestController::class, 'review'])->whereNumber(['placementTest', 'result'])->middleware('csrf.api')->name('api.centers.admin.placement-tests.results.review');
 
                 Route::get('/teachers', [CenterAdminTeacherController::class, 'index'])
                     ->name('api.centers.admin.teachers.index');
@@ -737,6 +748,16 @@ Route::prefix('centers/{center}')
                     ->middleware('csrf.api')
                     ->name('api.centers.teacher.module-assessment.publish');
             });
+
+        Route::prefix('placement-tests')->middleware('role:student')->group(function (): void {
+            Route::get('/assignments', [CenterAdminPlacementTestController::class, 'studentAssignments'])->name('api.centers.placement-tests.assignments.index');
+            Route::get('/assignments/{assignment}', [CenterAdminPlacementTestController::class, 'studentAssignment'])->whereNumber('assignment')->name('api.centers.placement-tests.assignments.show');
+            Route::get('/assignments/{assignment}/attempts', [CenterAdminPlacementTestController::class, 'studentAttempts'])->whereNumber('assignment')->name('api.centers.placement-tests.attempts.index');
+            Route::post('/assignments/{assignment}/attempts', [CenterAdminPlacementTestController::class, 'startAttempt'])->whereNumber('assignment')->middleware('csrf.api')->name('api.centers.placement-tests.attempts.start');
+            Route::get('/assignments/{assignment}/attempts/{attempt}', [CenterAdminPlacementTestController::class, 'studentAttempt'])->whereNumber(['assignment', 'attempt'])->name('api.centers.placement-tests.attempts.show');
+            Route::patch('/assignments/{assignment}/attempts/{attempt}', [CenterAdminPlacementTestController::class, 'saveAnswers'])->whereNumber(['assignment', 'attempt'])->middleware('csrf.api')->name('api.centers.placement-tests.attempts.save');
+            Route::post('/assignments/{assignment}/attempts/{attempt}/submit', [CenterAdminPlacementTestController::class, 'submitAttempt'])->whereNumber(['assignment', 'attempt'])->middleware('csrf.api')->name('api.centers.placement-tests.attempts.submit');
+        });
 
         /*
         |--------------------------------------------------------------------------
