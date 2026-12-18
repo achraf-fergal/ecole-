@@ -7,6 +7,7 @@ use App\Models\Center;
 use App\Models\Course;
 use App\Models\CourseModule;
 use App\Models\Lesson;
+use App\Services\Billing\CourseMonthlyBillingSettingsService;
 use App\Services\CourseCoverImageService;
 use App\Services\CourseDescriptionDocumentValidator;
 use Illuminate\Http\JsonResponse;
@@ -176,6 +177,7 @@ class PlatformCourseController extends Controller
             ],
             'source_locale' => ['sometimes', 'required', 'string', 'max:35'],
             'study_format' => ['sometimes', 'required', Rule::in(['online', 'in_person', 'hybrid'])],
+            ...app(CourseMonthlyBillingSettingsService::class)->rules(),
             'enrollment_mode' => ['sometimes', 'required', Rule::in(['individual', 'cohort_based'])],
             'duration_hours' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:65535'],
             'starts_on' => ['sometimes', 'nullable', 'date'],
@@ -203,6 +205,7 @@ class PlatformCourseController extends Controller
         if ($targetEnrollmentMode !== $course->enrollment_mode && $course->enrollments()->exists()) {
             throw ValidationException::withMessages(['enrollment_mode' => ['Enrollment mode cannot be changed while student enrollment history exists.']]);
         }
+        app(CourseMonthlyBillingSettingsService::class)->assertValidCourseChanges($course, $validated);
 
         $storedCover = null;
         if (($validated['cover_image_file'] ?? null) instanceof UploadedFile) {
@@ -227,6 +230,7 @@ class PlatformCourseController extends Controller
                 if ($lockedTargetEnrollmentMode !== $lockedCourse->enrollment_mode && $lockedCourse->enrollments()->exists()) {
                     throw ValidationException::withMessages(['enrollment_mode' => ['Enrollment mode cannot be changed while student enrollment history exists.']]);
                 }
+                app(CourseMonthlyBillingSettingsService::class)->assertValidCourseChanges($lockedCourse, $validated);
 
                 $effectiveStartsOn = array_key_exists('starts_on', $validated)
                     ? $validated['starts_on']
@@ -282,6 +286,8 @@ class PlatformCourseController extends Controller
             'description_content_json' => $course->description_content_json,
             'source_locale' => $course->source_locale,
             'study_format' => $course->study_format,
+            'monthly_billing_enabled' => (bool) $course->monthly_billing_enabled,
+            'monthly_fee_amount' => $course->monthly_fee_amount !== null ? (string) $course->monthly_fee_amount : null,
             'enrollment_mode' => $course->enrollment_mode,
             'duration_hours' => $course->duration_hours,
             'starts_on' => $course->starts_on?->toDateString(),

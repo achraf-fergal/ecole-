@@ -11,6 +11,7 @@ use App\Models\Lesson;
 use App\Models\LessonAsset;
 use App\Models\LessonBlock;
 use App\Models\User;
+use App\Services\Billing\CourseMonthlyBillingSettingsService;
 use App\Services\CourseCoverImageService;
 use App\Services\CourseDescriptionDocumentValidator;
 use App\Services\Learning\AdminCurriculumService;
@@ -510,6 +511,7 @@ class AdminCurriculumController extends Controller
             ])],
             'price' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:999999.99'],
             'currency' => ['sometimes', 'nullable', 'string', 'size:3', 'regex:/^[A-Za-z]{3}$/'],
+            ...app(CourseMonthlyBillingSettingsService::class)->rules(),
             'is_curriculum_public' => ['sometimes', 'boolean'],
             'progression_mode' => ['sometimes', 'required', Rule::in([Course::PROGRESSION_FREE, Course::PROGRESSION_SEQUENTIAL])],
             'final_exam_policy' => ['sometimes', 'required', Rule::in(Course::FINAL_EXAM_POLICIES)],
@@ -539,6 +541,7 @@ class AdminCurriculumController extends Controller
         }
 
         $validated = $this->applyPricingRules($course, $validated);
+        app(CourseMonthlyBillingSettingsService::class)->assertValidCourseChanges($course, $validated);
 
         // Validate outcomes locale & duplicates
         if (array_key_exists('outcomes', $validated)) {
@@ -585,6 +588,7 @@ class AdminCurriculumController extends Controller
                 if ($lockedTargetEnrollmentMode !== $lockedCourse->enrollment_mode && $lockedCourse->enrollments()->exists()) {
                     throw ValidationException::withMessages(['enrollment_mode' => ['Enrollment mode cannot be changed while student enrollment history exists.']]);
                 }
+                app(CourseMonthlyBillingSettingsService::class)->assertValidCourseChanges($lockedCourse, $validated);
 
                 $courseData = $validated;
                 unset($courseData['outcomes'], $courseData['outcomes_locale']);
@@ -803,6 +807,8 @@ class AdminCurriculumController extends Controller
             'price' => $fresh->price !== null ? (string) $fresh->price : null,
             'currency' => $fresh->currency,
             'pricing_mode' => $fresh->pricing_mode,
+            'monthly_billing_enabled' => (bool) $fresh->monthly_billing_enabled,
+            'monthly_fee_amount' => $fresh->monthly_fee_amount !== null ? (string) $fresh->monthly_fee_amount : null,
             'is_curriculum_public' => (bool) $fresh->is_curriculum_public,
             'progression_mode' => $fresh->progression_mode ?? Course::PROGRESSION_FREE,
             'final_exam_policy' => $fresh->final_exam_policy ?? Course::FINAL_EXAM_NONE,

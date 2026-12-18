@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Center;
 use App\Models\Course;
+use App\Services\Billing\CourseMonthlyBillingSettingsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +29,7 @@ class CenterAdminCourseController extends Controller
                 'id', 'center_id', 'language_id', 'level_id', 'title', 'slug',
                 'short_description', 'cover_image_url', 'source_locale',
                 'study_format', 'enrollment_mode', 'duration_hours', 'starts_on', 'ends_on', 'status',
+                'monthly_billing_enabled', 'monthly_fee_amount',
                 'published_at', 'sort_order', 'updated_at',
             ])
             ->with([
@@ -105,7 +107,12 @@ class CenterAdminCourseController extends Controller
             'source_locale' => ['required', 'string', 'max:35'],
             'starts_on' => ['sometimes', 'nullable', 'date'],
             'ends_on' => ['sometimes', 'nullable', 'date', 'after_or_equal:starts_on'],
+            ...app(CourseMonthlyBillingSettingsService::class)->rules(),
         ])->validate();
+
+        app(CourseMonthlyBillingSettingsService::class)->assertValid(
+            $validated['study_format'], (bool) ($validated['monthly_billing_enabled'] ?? false), $validated['monthly_fee_amount'] ?? null
+        );
 
         $course = DB::transaction(function () use ($center, $validated): Course {
             return $center->courses()->create([
@@ -115,6 +122,8 @@ class CenterAdminCourseController extends Controller
                 'slug' => $validated['slug'],
                 'source_locale' => $validated['source_locale'],
                 'study_format' => $validated['study_format'],
+                'monthly_billing_enabled' => (bool) ($validated['monthly_billing_enabled'] ?? false),
+                'monthly_fee_amount' => $validated['monthly_fee_amount'] ?? null,
                 'enrollment_mode' => $validated['study_format'] === 'online' ? 'individual' : 'cohort_based',
                 'starts_on' => $validated['starts_on'] ?? null,
                 'ends_on' => $validated['ends_on'] ?? null,
@@ -155,6 +164,8 @@ class CenterAdminCourseController extends Controller
             'cover_image_url' => $course->cover_image_url,
             'source_locale' => $course->source_locale,
             'study_format' => $course->study_format,
+            'monthly_billing_enabled' => (bool) $course->monthly_billing_enabled,
+            'monthly_fee_amount' => $course->monthly_fee_amount !== null ? (string) $course->monthly_fee_amount : null,
             'enrollment_mode' => $course->enrollment_mode,
             'duration_hours' => $course->duration_hours,
             'starts_on' => $course->starts_on?->toDateString(),

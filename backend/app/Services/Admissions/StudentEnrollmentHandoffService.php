@@ -13,6 +13,7 @@ use App\Models\LeadActivity;
 use App\Models\Role;
 use App\Models\StudentProfile;
 use App\Models\User;
+use App\Services\Billing\EnrollmentMonthlyBillingService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -214,6 +215,7 @@ class StudentEnrollmentHandoffService
             }
 
             $now = now();
+            $isNewEnrollment = ! $enrollment->exists;
             $financialAttributes = $pricingMode === Course::PRICING_FREE
                 ? [
                     'financial_confirmed_at' => $enrollment->financial_confirmed_at,
@@ -225,12 +227,14 @@ class StudentEnrollmentHandoffService
                     'financial_confirmed_by_user_id' => $actor->id,
                     'financial_authorization_note' => $trimmedNote,
                 ];
+            $billingSnapshot = app(EnrollmentMonthlyBillingService::class)
+                ->newEnrollmentSnapshot($center, $course, $actor, $now, $isNewEnrollment);
             $enrollment->fill([
                 'granted_by_user_id' => $grantorId,
                 'status' => Enrollment::STATUS_ACTIVE,
                 'start_at' => $now,
                 'end_at' => null,
-            ] + $financialAttributes)->save();
+            ] + $financialAttributes + $billingSnapshot)->save();
 
             if ($pricingMode !== Course::PRICING_FREE) {
                 EnrollmentFinancialAuthorization::query()->create([
@@ -371,13 +375,27 @@ class StudentEnrollmentHandoffService
                 $row->update(['status' => Enrollment::STATUS_CANCELLED, 'end_at' => now()]);
                 $targetRow = $rows->first(fn (Enrollment $item) => (int) $item->cohort_id === (int) $target->id);
                 $targetRow ??= new Enrollment(['center_id' => $center->id, 'course_id' => $course->id, 'student_profile_id' => $profile->id, 'cohort_id' => $target->id]);
+                $originId = $row->billing_origin_enrollment_id ?: $row->id;
+                if ($targetRow->exists && $targetRow->monthly_billing_enabled_snapshot
+                    && (int) ($targetRow->billing_origin_enrollment_id ?: $targetRow->id) !== (int) $originId) {
+                    throw ValidationException::withMessages(['cohort_id' => ['The target enrollment already has a separate billing history and cannot be merged.']]);
+                }
+                $billingSnapshot = $row->monthly_billing_enabled_snapshot ? [
+                    'monthly_billing_enabled_snapshot' => true,
+                    'monthly_fee_amount_snapshot' => $row->monthly_fee_amount_snapshot,
+                    'monthly_fee_currency_snapshot' => $row->monthly_fee_currency_snapshot,
+                    'billing_anchor_date' => $row->billing_anchor_date,
+                    'monthly_billing_activated_at' => $row->monthly_billing_activated_at,
+                    'monthly_billing_activated_by_user_id' => $row->monthly_billing_activated_by_user_id,
+                    'billing_origin_enrollment_id' => $originId,
+                ] : [];
                 $targetRow->fill([
                     'granted_by_user_id' => $actorMembership?->isActive() ? $actor->id : $row->granted_by_user_id,
                     'status' => Enrollment::STATUS_ACTIVE, 'start_at' => now(), 'end_at' => null,
                     'financial_confirmed_at' => $row->financial_confirmed_at,
                     'financial_confirmed_by_user_id' => $row->financial_confirmed_by_user_id,
                     'financial_authorization_note' => $row->financial_authorization_note,
-                ])->save();
+                ] + $billingSnapshot)->save();
 
                 return $targetRow->fresh();
             }

@@ -66,6 +66,8 @@ class Course extends Model
         'price',
         'currency',
         'pricing_mode',
+        'monthly_billing_enabled',
+        'monthly_fee_amount',
 
         'is_curriculum_public',
         'progression_mode',
@@ -89,6 +91,8 @@ class Course extends Model
     {
         return [
             'price' => 'decimal:2',
+            'monthly_billing_enabled' => 'boolean',
+            'monthly_fee_amount' => 'decimal:2',
             'description_content_json' => 'array',
             'duration_hours' => 'integer',
             'starts_on' => 'date',

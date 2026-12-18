@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Enrollment extends Model
 {
@@ -53,6 +54,13 @@ class Enrollment extends Model
         'financial_confirmed_at',
         'financial_confirmed_by_user_id',
         'financial_authorization_note',
+        'monthly_billing_enabled_snapshot',
+        'monthly_fee_amount_snapshot',
+        'monthly_fee_currency_snapshot',
+        'billing_anchor_date',
+        'monthly_billing_activated_at',
+        'monthly_billing_activated_by_user_id',
+        'billing_origin_enrollment_id',
     ];
 
     /*
@@ -67,6 +75,10 @@ class Enrollment extends Model
             'start_at' => 'datetime',
             'end_at' => 'datetime',
             'financial_confirmed_at' => 'datetime',
+            'monthly_billing_enabled_snapshot' => 'boolean',
+            'monthly_fee_amount_snapshot' => 'decimal:2',
+            'billing_anchor_date' => 'date',
+            'monthly_billing_activated_at' => 'datetime',
         ];
     }
 
@@ -116,6 +128,11 @@ class Enrollment extends Model
             User::class,
             'granted_by_user_id'
         );
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(EnrollmentPayment::class)->orderBy('coverage_from')->orderBy('id');
     }
 
     /*

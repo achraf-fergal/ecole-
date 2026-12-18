@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Api\CenterAdminCertificateController;
 use App\Http\Controllers\Api\CenterAdminCourseController;
 use App\Http\Controllers\Api\CenterAdminDashboardController;
+use App\Http\Controllers\Api\CenterAdminEnrollmentBillingController;
 use App\Http\Controllers\Api\CenterAdminEnrollmentController;
 use App\Http\Controllers\Api\CenterAdminLeadController;
 use App\Http\Controllers\Api\CenterAdminStudentController;
@@ -186,6 +187,15 @@ Route::prefix('centers/{center}')
 
                 Route::get('/enrollments', [CenterAdminEnrollmentController::class, 'index'])
                     ->name('api.centers.admin.enrollments.index');
+
+                Route::get('/enrollments/{enrollment}/billing', [CenterAdminEnrollmentBillingController::class, 'show'])
+                    ->whereNumber('enrollment')->name('api.centers.admin.enrollments.billing.show');
+                Route::post('/enrollments/{enrollment}/billing/activate', [CenterAdminEnrollmentBillingController::class, 'activate'])
+                    ->whereNumber('enrollment')->middleware('csrf.api')->name('api.centers.admin.enrollments.billing.activate');
+                Route::post('/enrollments/{enrollment}/payments', [CenterAdminEnrollmentBillingController::class, 'storePayment'])
+                    ->whereNumber('enrollment')->middleware('csrf.api')->name('api.centers.admin.enrollments.payments.store');
+                Route::post('/enrollments/{enrollment}/payments/{payment}/void', [CenterAdminEnrollmentBillingController::class, 'voidPayment'])
+                    ->whereNumber('enrollment')->whereNumber('payment')->middleware('csrf.api')->name('api.centers.admin.enrollments.payments.void');
 
                 Route::get('/certificates', [CenterAdminCertificateController::class, 'index'])
                     ->name('api.centers.admin.certificates.index');
