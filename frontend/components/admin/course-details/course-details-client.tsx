@@ -66,6 +66,8 @@ interface CourseForm {
   pricing_mode: "fixed" | "from" | "upon_request" | "free";
   price: string;
   currency: string;
+  monthly_billing_enabled: boolean;
+  monthly_fee_amount: string;
   is_curriculum_public: boolean;
   progression_mode: "free" | "sequential";
   final_exam_policy: "none" | "optional" | "required";
@@ -76,7 +78,7 @@ interface CourseForm {
 
 type SettingsTab = "general" | "content" | "audience" | "pricing" | "learning" | "seo";
 type OutcomesLocale = "en" | "fr";
-type AdminUiLocale = "en" | "fr";
+type AdminUiLocale = "en" | "fr" | "ar";
 
 type LessonPreviewState =
   | { status: "loading" }
@@ -189,6 +191,18 @@ const COURSE_DETAILS_FR: Record<string, string> = {
   "Starting from": "À partir de",
   Free: "Gratuit",
   Price: "Prix",
+  "Public Course Price": "Prix public du cours",
+  "Monthly Billing Settings": "Paramètres de facturation mensuelle",
+  "Monthly tuition is separate from the public Course price. Changes apply to new Enrollment snapshots; existing agreements keep their saved terms.": "Les frais mensuels sont distincts du prix public du cours. Les modifications s'appliquent aux nouveaux instantanés d'inscription ; les accords existants conservent leurs conditions.",
+  "Enable monthly billing": "Activer la facturation mensuelle",
+  "Monthly billing cannot be enabled while pricing mode is Free.": "La facturation mensuelle ne peut pas être activée pour un cours gratuit.",
+  "Monthly billing is available only for in-person and hybrid courses.": "La facturation mensuelle est réservée aux cours en présentiel et hybrides.",
+  "Monthly tuition amount": "Montant des frais mensuels",
+  "Eligible study formats": "Formats d'étude compatibles",
+  "In person and Hybrid": "Présentiel et hybride",
+  "Online courses do not support monthly billing.": "Les cours en ligne ne prennent pas en charge la facturation mensuelle.",
+  "Monthly billing is incompatible with free courses.": "La facturation mensuelle est incompatible avec les cours gratuits.",
+  "Enter a positive monthly fee with up to two decimal places.": "Saisissez des frais mensuels positifs avec deux décimales au maximum.",
   "Currency (3-letter code)": "Devise (code à 3 lettres)",
   "This course will be saved without a price.": "Ce cours sera enregistré sans prix.",
   "No fixed price will be stored for this course.": "Aucun prix fixe ne sera enregistré pour ce cours.",
@@ -252,8 +266,31 @@ const COURSE_DETAILS_FR: Record<string, string> = {
   "The given data was invalid.": "Les données saisies ne sont pas valides.",
 };
 
+const COURSE_DETAILS_AR: Record<string, string> = {
+  "Interface language": "لغة الواجهة",
+  English: "الإنجليزية",
+  French: "الفرنسية",
+  Arabic: "العربية",
+  "Pricing & Visibility": "الأسعار والظهور",
+  "Public Course Price": "السعر العام للدورة",
+  "Monthly Billing Settings": "إعدادات الرسوم الشهرية",
+  "Monthly tuition is separate from the public Course price. Changes apply to new Enrollment snapshots; existing agreements keep their saved terms.": "الرسوم الشهرية منفصلة عن السعر العام للدورة. تسري التغييرات على التسجيلات الجديدة فقط، وتبقى شروط التسجيلات الحالية كما هي.",
+  "Enable monthly billing": "تفعيل الرسوم الشهرية",
+  "Monthly billing cannot be enabled while pricing mode is Free.": "لا يمكن تفعيل الرسوم الشهرية للدورة المجانية.",
+  "Monthly billing is available only for in-person and hybrid courses.": "الرسوم الشهرية متاحة للدورات الحضورية والهجينة فقط.",
+  "Monthly tuition amount": "قيمة الرسوم الشهرية",
+  "Eligible study formats": "أنماط الدراسة المتاحة",
+  "In person and Hybrid": "حضوري وهجين",
+  "Online courses do not support monthly billing.": "الدورات عبر الإنترنت لا تدعم الرسوم الشهرية.",
+  "Monthly billing is incompatible with free courses.": "لا تتوافق الرسوم الشهرية مع الدورات المجانية.",
+  "Enter a positive monthly fee with up to two decimal places.": "أدخل رسومًا شهرية موجبة بحد أقصى منزلتين عشريتين.",
+  "Currency (3-letter code)": "العملة (رمز من 3 أحرف)",
+};
+
 function courseDetailsText(text: string, locale: AdminUiLocale): string {
-  return locale === "fr" ? COURSE_DETAILS_FR[text] ?? text : text;
+  if (locale === "fr") return COURSE_DETAILS_FR[text] ?? text;
+  if (locale === "ar") return COURSE_DETAILS_AR[text] ?? text;
+  return text;
 }
 
 type CourseCatalogFields = Pick<
@@ -327,6 +364,8 @@ function toCourseForm(course: Partial<CurriculumCourseSummary> & {
     pricing_mode: course.pricing_mode ?? "upon_request",
     price: course.price ?? "",
     currency: course.currency ?? "MAD",
+    monthly_billing_enabled: Boolean(course.monthly_billing_enabled),
+    monthly_fee_amount: course.monthly_fee_amount ?? "",
     is_curriculum_public: course.is_curriculum_public ?? true,
     progression_mode: course.progression_mode ?? "free",
     final_exam_policy: course.final_exam_policy ?? "none",
@@ -527,7 +566,7 @@ function LessonBlocksPreview({
               asset={block.asset}
               params={{ centerSlug, courseSlug, lessonId }}
               autoPreviewImages
-              locale={locale}
+              locale={locale === "ar" ? "en" : locale}
             />
           ) : (
             <p key={block.id} className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
@@ -599,9 +638,9 @@ export default function CourseDetailsClient({
 
   useEffect(() => {
     const locale = new URLSearchParams(window.location.search).get("locale");
-    if (locale === "en" || locale === "fr") {
+    if (locale === "en" || locale === "fr" || locale === "ar") {
       setUiLocale(locale);
-      setOutcomesLocale(locale);
+      if (locale !== "ar") setOutcomesLocale(locale);
     }
   }, []);
 
@@ -825,6 +864,8 @@ export default function CourseDetailsClient({
         ? (nextForm.price.trim() ? Number(nextForm.price) : null)
         : null,
       currency: nextForm.currency.trim() || "MAD",
+      monthly_billing_enabled: nextForm.monthly_billing_enabled,
+      monthly_fee_amount: nextForm.monthly_fee_amount.trim() || null,
       is_curriculum_public: nextForm.is_curriculum_public,
       progression_mode: nextForm.progression_mode,
       final_exam_policy: nextForm.final_exam_policy,
@@ -855,6 +896,19 @@ export default function CourseDetailsClient({
       }
       if (!/^[A-Za-z]{3}$/.test(form.currency.trim())) {
         validationErrors.currency = ["Enter a valid three-letter currency code."];
+      }
+    }
+
+    if (form.monthly_billing_enabled && form.pricing_mode === "free") {
+      validationErrors.monthly_billing_enabled = ["Monthly billing is incompatible with free courses."];
+    }
+    if (form.monthly_billing_enabled && form.study_format === "online") {
+      validationErrors.monthly_billing_enabled = ["Monthly billing is available only for in-person and hybrid courses."];
+    }
+    if (form.monthly_billing_enabled) {
+      const monthlyFee = Number(form.monthly_fee_amount);
+      if (!form.monthly_fee_amount.trim() || !Number.isFinite(monthlyFee) || monthlyFee <= 0 || !/^\d+(?:\.\d{1,2})?$/.test(form.monthly_fee_amount.trim())) {
+        validationErrors.monthly_fee_amount = ["Enter a positive monthly fee with up to two decimal places."];
       }
     }
 
@@ -1054,6 +1108,7 @@ export default function CourseDetailsClient({
             >
               <option value="en">{t("English")}</option>
               <option value="fr">{t("French")}</option>
+              <option value="ar">{t("Arabic")}</option>
             </select>
             <span className="text-xs text-slate-500">{activeCenter?.slug ?? centerSlug}</span>
           </div>
@@ -1425,7 +1480,7 @@ export default function CourseDetailsClient({
                     </div>
                     <div>
                       <label htmlFor="course-study-format" className="text-xs font-bold text-slate-700">{t("Study format")}</label>
-                      <select id="course-study-format" value={form.study_format} onChange={(event) => { const studyFormat = event.target.value as CourseForm["study_format"]; updateField("study_format", studyFormat); if (studyFormat !== "online") updateField("enrollment_mode", "cohort_based"); }} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500">
+                      <select id="course-study-format" value={form.study_format} onChange={(event) => { const studyFormat = event.target.value as CourseForm["study_format"]; updateField("study_format", studyFormat); if (studyFormat !== "online") updateField("enrollment_mode", "cohort_based"); if (studyFormat === "online") updateField("monthly_billing_enabled", false); }} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500">
                         <option value="in_person">{t("In person")}</option>
                         <option value="online">{t("Online")}</option>
                         <option value="hybrid">{t("Hybrid")}</option>
@@ -1461,7 +1516,7 @@ export default function CourseDetailsClient({
                         </div>
                         <CourseDescriptionEditor
                           document={form.description_content_json}
-                          locale={uiLocale}
+                          locale={uiLocale === "ar" ? "en" : uiLocale}
                           disabled={isSaving}
                           onChange={(document, plainTextValue) => {
                             setForm((current) => current ? {
@@ -1646,7 +1701,7 @@ export default function CourseDetailsClient({
                     {(form.pricing_mode === "fixed" || form.pricing_mode === "from") && (
                       <>
                         <div>
-                          <label htmlFor="course-price" className="text-xs font-bold text-slate-700">{t("Price")}</label>
+                          <label htmlFor="course-price" className="text-xs font-bold text-slate-700">{t("Public Course Price")}</label>
                           <input id="course-price" type="number" step="0.01" min="0.01" value={form.price} onChange={(e) => updateField("price", e.target.value)} aria-invalid={Boolean(fieldErrors.price?.length)} aria-describedby={fieldErrors.price?.length ? "course-price-error" : undefined} className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-teal-500 aria-[invalid=true]:border-red-400" />
                           <FieldError id="course-price-error" message={fieldErrors.price?.[0]} locale={uiLocale} />
                         </div>
@@ -1659,6 +1714,54 @@ export default function CourseDetailsClient({
                     )}
                     {form.pricing_mode === "free" && <p className="text-xs text-slate-600">{t("This course will be saved without a price.")}</p>}
                     {form.pricing_mode === "upon_request" && <p className="text-xs text-slate-600">{t("No fixed price will be stored for this course.")}</p>}
+                    {form.study_format !== "online" && <div dir={uiLocale === "ar" ? "rtl" : undefined} className="md:col-span-2 space-y-4 rounded-xl border border-teal-200 bg-teal-50/60 p-4">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-slate-900">{t("Monthly Billing Settings")}</h3>
+                        <p className="mt-1 text-xs leading-5 text-slate-600">
+                          {t("Monthly tuition is separate from the public Course price. Changes apply to new Enrollment snapshots; existing agreements keep their saved terms.")}
+                        </p>
+                      </div>
+                      <label className="flex items-center gap-2.5 text-xs font-bold text-slate-800">
+                        <input
+                          type="checkbox"
+                          checked={form.monthly_billing_enabled}
+                          disabled={!form.monthly_billing_enabled && form.pricing_mode === "free"}
+                          onChange={(event) => updateField("monthly_billing_enabled", event.target.checked)}
+                        />
+                        {t("Enable monthly billing")}
+                      </label>
+                      {form.pricing_mode === "free" && (
+                        <p className="text-xs font-semibold text-amber-800">
+                          {t("Monthly billing cannot be enabled while pricing mode is Free.")}
+                        </p>
+                      )}
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div>
+                          <label htmlFor="monthly-fee-amount" className="text-xs font-bold text-slate-700">{t("Monthly tuition amount")}</label>
+                          <div className="mt-1 flex items-center gap-2">
+                            <input
+                              id="monthly-fee-amount"
+                              type="number"
+                              min="0.01"
+                              step="0.01"
+                              value={form.monthly_fee_amount}
+                              disabled={!form.monthly_billing_enabled}
+                              onChange={(event) => updateField("monthly_fee_amount", event.target.value)}
+                              aria-invalid={Boolean(fieldErrors.monthly_fee_amount?.length)}
+                              className="min-h-11 min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-teal-500 disabled:bg-slate-100"
+                            />
+                            <span className="min-w-12 text-xs font-black text-slate-700">{form.currency.toUpperCase()}</span>
+                          </div>
+                          <FieldError id="monthly-fee-error" message={fieldErrors.monthly_fee_amount?.[0]} locale={uiLocale} />
+                        </div>
+                        <div className="rounded-lg border border-white bg-white/80 p-3 text-xs leading-5 text-slate-600">
+                          <strong className="block text-slate-800">{t("Eligible study formats")}</strong>
+                          {t("In person and Hybrid")}
+                          <span className="mt-1 block">{t("Online courses do not support monthly billing.")}</span>
+                        </div>
+                      </div>
+                      <FieldError id="monthly-billing-error" message={fieldErrors.monthly_billing_enabled?.[0]} locale={uiLocale} />
+                    </div>}
                     <div className="md:col-span-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
                       <label className="flex items-center gap-2.5 text-xs font-bold text-slate-800">
                         <input
@@ -1794,7 +1897,7 @@ export default function CourseDetailsClient({
               centerSlug={centerSlug}
               courseSlug={course.slug}
               courseBaseHref={courseRoutes.courseHref}
-              locale={uiLocale}
+              locale={uiLocale === "ar" ? "en" : uiLocale}
               modules={curriculum?.modules ?? []}
               onRefresh={refreshCurriculum}
               openPreviews={openPreviews}

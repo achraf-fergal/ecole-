@@ -99,8 +99,9 @@ class EnrollmentPaymentService
         return DB::transaction(function () use ($center, $enrollment, $payment, $actor, $reason): array {
             $lockedEnrollment = Enrollment::query()->forCenter($center->id)->whereKey($enrollment->id)->lockForUpdate()->firstOrFail();
             $this->assertAdmin($center, $actor);
+            $lineage = $this->summaries->lineage($center, $lockedEnrollment);
             $lockedPayment = EnrollmentPayment::query()->where('center_id', $center->id)
-                ->where('enrollment_id', $lockedEnrollment->id)->whereKey($payment->id)->lockForUpdate()->firstOrFail();
+                ->whereIn('enrollment_id', $lineage->pluck('id'))->whereKey($payment->id)->lockForUpdate()->firstOrFail();
             if ($lockedPayment->voided_at !== null) {
                 if ($lockedPayment->void_reason !== $reason) {
                     throw ValidationException::withMessages(['reason' => ['This payment was already voided with a different reason.']]);
@@ -108,7 +109,6 @@ class EnrollmentPaymentService
 
                 return ['payment' => $lockedPayment, 'summary' => $this->summaries->summarize($center, $lockedEnrollment), 'replayed' => true];
             }
-            $lineage = $this->summaries->lineage($center, $lockedEnrollment);
             $rootId = $lineage->first(fn (Enrollment $item) => $item->billing_origin_enrollment_id === null)?->id ?? $lockedEnrollment->id;
             Enrollment::query()->forCenter($center->id)->whereKey($rootId)->lockForUpdate()->firstOrFail();
             $latest = EnrollmentPayment::query()->where('center_id', $center->id)->whereIn('enrollment_id', $lineage->pluck('id'))

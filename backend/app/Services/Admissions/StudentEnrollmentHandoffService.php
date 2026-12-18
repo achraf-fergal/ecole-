@@ -282,7 +282,10 @@ class StudentEnrollmentHandoffService
             }
 
             return [
-                'enrollment' => $enrollment->fresh(['course:id,title,slug,status,pricing_mode,enrollment_mode', 'cohort:id,name,status']),
+                'enrollment' => $enrollment->fresh([
+                    'course:id,title,slug,status,pricing_mode,enrollment_mode,study_format,monthly_billing_enabled,monthly_fee_amount,currency',
+                    'cohort:id,name,status',
+                ]),
                 'already_enrolled' => false,
             ];
         }, 3);

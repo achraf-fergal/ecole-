@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Services\Admissions\StudentEnrollmentHandoffService;
 use App\Services\Learning\LearningAccessService;
 use App\Services\Learning\StudentLearningActivityService;
+use App\Support\CenterTimezoneResolver;
 use DateTimeZone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -146,7 +147,7 @@ class CenterAdminStudentController extends Controller
         ]);
     }
 
-    public function show(Request $request): JsonResponse
+    public function show(Request $request, CenterTimezoneResolver $timezones): JsonResponse
     {
         $center = $this->currentCenter($request);
         $profileId = (string) $request->route('studentProfile');
@@ -159,7 +160,7 @@ class CenterAdminStudentController extends Controller
                 'user:id,name,email,status',
                 'enrollments' => fn ($query) => $query
                     ->where('center_id', $center->id)
-                    ->with(['course:id,center_id,title,slug,status,published_at,pricing_mode,enrollment_mode', 'cohort:id,center_id,course_id,name,status'])
+                    ->with(['course:id,center_id,title,slug,status,published_at,pricing_mode,enrollment_mode,study_format,monthly_billing_enabled,monthly_fee_amount,currency', 'cohort:id,center_id,course_id,name,status'])
                     ->orderByDesc('start_at')
                     ->orderByDesc('id'),
                 'convertedLeads' => fn ($query) => $query
@@ -182,6 +183,7 @@ class CenterAdminStudentController extends Controller
         );
 
         return response()->json([
+            'center_timezone' => $timezones->resolve($center),
             'student' => $student,
             'course_options' => $this->courseOptions($center),
         ]);
@@ -234,6 +236,7 @@ class CenterAdminStudentController extends Controller
             'already_enrolled' => $result['already_enrolled'],
             'enrollment' => [
                 'id' => $enrollment->id,
+                'billing_lineage_id' => (int) ($enrollment->billing_origin_enrollment_id ?: $enrollment->id),
                 'status' => $enrollment->status,
                 'start_at' => $enrollment->start_at?->toIso8601String(),
                 'end_at' => $enrollment->end_at?->toIso8601String(),
@@ -247,6 +250,10 @@ class CenterAdminStudentController extends Controller
                     'status' => $enrollment->course->status,
                     'pricing_mode' => $enrollment->course->pricing_mode,
                     'enrollment_mode' => $enrollment->course->enrollment_mode,
+                    'study_format' => $enrollment->course->study_format,
+                    'monthly_billing_enabled' => (bool) $enrollment->course->monthly_billing_enabled,
+                    'monthly_fee_amount' => $enrollment->course->monthly_fee_amount !== null ? (string) $enrollment->course->monthly_fee_amount : null,
+                    'currency' => $enrollment->course->currency,
                 ] : null,
                 'cohort' => $enrollment->cohort ? [
                     'id' => $enrollment->cohort->id,
@@ -290,6 +297,10 @@ class CenterAdminStudentController extends Controller
                     'status' => $course->status,
                     'pricing_mode' => $course->pricing_mode,
                     'enrollment_mode' => $course->enrollment_mode,
+                    'study_format' => $course->study_format,
+                    'monthly_billing_enabled' => (bool) $course->monthly_billing_enabled,
+                    'monthly_fee_amount' => $course->monthly_fee_amount !== null ? (string) $course->monthly_fee_amount : null,
+                    'currency' => $course->currency,
                 ] : null,
                 'cohort' => $enrollment->cohort ? [
                     'id' => $enrollment->cohort->id,

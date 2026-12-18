@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
@@ -12,6 +12,8 @@ import {
 } from "@/lib/admin-students";
 import { apiGetMe, type AuthUser } from "@/lib/auth";
 import StudentEnrollmentModal from "./student-enrollment-modal";
+import StudentEnrollmentBillingPanel from "./student-enrollment-billing-panel";
+import { chooseBillingHistoryOwners } from "./student-billing-helpers.mjs";
 import {
   buildStudentHistoryEvents,
   formatCenterDateTime,
@@ -22,11 +24,12 @@ import {
   summarizeStudentRecord,
 } from "./students-helpers.mjs";
 
-type ProfileSection = "overview" | "academic" | "learning" | "history";
+type ProfileSection = "overview" | "academic" | "payments" | "learning" | "history";
 
 const PROFILE_SECTIONS: Array<{ id: ProfileSection; label: string }> = [
   { id: "overview", label: "Overview" },
   { id: "academic", label: "Academic" },
+  { id: "payments", label: "Payments" },
   { id: "learning", label: "Learning" },
   { id: "history", label: "History" },
 ];
@@ -55,6 +58,7 @@ export default function StudentProfileClient({
   studentId: string;
 }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [detail, setDetail] = useState<CenterAdminStudentDetailResponse | null>(null);
@@ -121,8 +125,14 @@ export default function StudentProfileClient({
   const student = detail?.student ?? null;
   const courseOptions = detail?.course_options ?? [];
   const centerName = activeCenter?.name ?? centerSlug;
+  const localeParam = searchParams.get("locale");
+  const billingLocale: "en" | "fr" | "ar" = localeParam === "fr" || localeParam === "ar" ? localeParam : "en";
   const summary = useMemo(() => summarizeStudentRecord(student), [student]);
   const historyEvents = useMemo(() => buildStudentHistoryEvents(student), [student]);
+  const billingHistoryOwners = useMemo(
+    () => chooseBillingHistoryOwners(student?.enrollments ?? []),
+    [student?.enrollments]
+  );
 
   const openEnrollModal = (courseId: number | null = null) => {
     setPreferredCourseId(courseId);
@@ -305,7 +315,9 @@ export default function StudentProfileClient({
                             : "border border-slate-200 bg-white text-slate-600 hover:border-[#0e8988] hover:text-[#102b4c]"
                         }`}
                       >
-                        {section.label}
+                        {section.id === "payments"
+                          ? billingLocale === "fr" ? "Paiements" : billingLocale === "ar" ? "المدفوعات" : section.label
+                          : section.label}
                       </button>
                     );
                   })}
@@ -494,7 +506,7 @@ export default function StudentProfileClient({
                           Course Enrollments ({student.enrollments.length})
                         </h2>
                         <p className="mt-0.5 text-xs text-slate-500">
-                          Enrollment records and recorded financial authorization notes.
+                          Enrollment records and financial authorization notes.
                         </p>
                       </div>
                       <button
@@ -556,6 +568,83 @@ export default function StudentProfileClient({
                       </div>
                     )}
                   </div>
+                </section>
+              )}
+
+              {activeSection === "payments" && (
+                <section
+                  id="panel-payments"
+                  role="tabpanel"
+                  aria-labelledby="tab-payments"
+                  className="space-y-4"
+                >
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-black text-[#102b4c]">
+                          {billingLocale === "fr" ? "Paiements par inscription" : billingLocale === "ar" ? "المدفوعات حسب التسجيل" : "Payments by Enrollment"}
+                        </h2>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {billingLocale === "fr"
+                            ? "Chaque cours conserve son propre historique de paiement. Les transferts de groupe partagent une seule continuité de facturation."
+                            : billingLocale === "ar"
+                              ? "لكل دورة سجل مدفوعات مستقل. وتحتفظ التحويلات بين المجموعات بسجل فوترة مشترك واحد."
+                              : "Each course keeps its own payment history. Cohort transfers share one continuous billing history."}
+                        </p>
+                      </div>
+                      <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-600">
+                        <span>{billingLocale === "fr" ? "Langue" : billingLocale === "ar" ? "اللغة" : "Language"}</span>
+                        <select
+                          value={billingLocale}
+                          onChange={(event) => {
+                            const query = new URLSearchParams(searchParams.toString());
+                            query.set("locale", event.target.value);
+                            router.replace(`${window.location.pathname}?${query.toString()}`, { scroll: false });
+                          }}
+                          className="min-h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-slate-700"
+                        >
+                          <option value="en">English</option>
+                          <option value="fr">Français</option>
+                          <option value="ar">العربية</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+                  {student.enrollments.length === 0 ? (
+                    <p className="rounded-2xl border border-dashed border-slate-200 bg-white p-6 text-sm text-slate-500">
+                      {billingLocale === "fr" ? "Aucune inscription." : billingLocale === "ar" ? "لا توجد تسجيلات." : "No Enrollments."}
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      {student.enrollments.map((enrollment) => {
+                        const lineageId = enrollment.billing_lineage_id ?? enrollment.id;
+                        const ownerId = billingHistoryOwners.get(lineageId);
+                        if (ownerId !== enrollment.id) {
+                          return (
+                            <div key={enrollment.id} className="rounded-xl border border-slate-200 bg-white p-4 text-xs">
+                              <h3 className="font-bold text-[#102b4c]">{enrollment.course?.title ?? "Course"}{enrollment.cohort ? ` · ${enrollment.cohort.name}` : ""}</h3>
+                              <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-slate-600">
+                                {billingLocale === "fr"
+                                  ? "Cet Enrollment fait partie d'un transfert de groupe. Son historique partagé apparaît une seule fois sur l'inscription la plus récente."
+                                  : billingLocale === "ar"
+                                    ? "هذا التسجيل جزء من تحويل مجموعة. يظهر سجل الدفع المشترك مرة واحدة ضمن أحدث تسجيل."
+                                    : "This Enrollment is part of a Cohort transfer. Its shared payment history appears once on the most recent Enrollment."}
+                              </p>
+                            </div>
+                          );
+                        }
+                        return (
+                          <StudentEnrollmentBillingPanel
+                            key={enrollment.id}
+                            centerSlug={centerSlug}
+                            centerTimezone={detail?.center_timezone ?? ""}
+                            enrollment={enrollment}
+                            locale={billingLocale}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
                 </section>
               )}
 

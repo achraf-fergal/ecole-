@@ -3,6 +3,7 @@ import type { PaginatedResponse } from "@/lib/admin";
 
 export interface StudentEnrollmentRecord {
   id: number;
+  billing_lineage_id: number;
   status: "active" | "suspended" | "completed" | "cancelled";
   start_at: string | null;
   end_at: string | null;
@@ -16,6 +17,10 @@ export interface StudentEnrollmentRecord {
     status: string;
     pricing_mode: string;
     enrollment_mode: "individual" | "cohort_based";
+    study_format: "in_person" | "online" | "hybrid";
+    monthly_billing_enabled: boolean;
+    monthly_fee_amount: string | null;
+    currency: string | null;
   } | null;
   cohort: {
     id: number;
@@ -135,8 +140,59 @@ export interface CenterAdminStudentsResponse {
 }
 
 export interface CenterAdminStudentDetailResponse {
+  center_timezone: string;
   student: CenterAdminStudentRecord;
   course_options: CenterAdminCourseOption[];
+}
+
+export type EnrollmentBillingStatus = "not_configured" | "upcoming" | "due" | "covered" | "overdue";
+
+export interface EnrollmentBillingSummary {
+  monthly_billing_enabled: boolean;
+  monthly_fee_amount: string | null;
+  currency: string | null;
+  monthly_billing_activated_at: string | null;
+  billing_anchor_date: string | null;
+  billing_lineage_id: number;
+  months_paid: number;
+  total_amount_paid: string;
+  coverage_until: string | null;
+  status: EnrollmentBillingStatus;
+}
+
+export interface EnrollmentPaymentRecord {
+  id: number;
+  enrollment_id: number;
+  amount: string;
+  currency: string;
+  months_covered: number;
+  coverage_from: string;
+  coverage_until: string;
+  paid_at: string;
+  payment_method: string;
+  reference: string | null;
+  note: string | null;
+  recorded_by_user_id: number;
+  recorded_by_name: string | null;
+  voided_at: string | null;
+  voided_by_user_id: number | null;
+  void_reason: string | null;
+}
+
+export interface EnrollmentBillingResponse {
+  enrollment_id: number;
+  billing_lineage_id: number;
+  center_timezone: string;
+  voidable_payment_id: number | null;
+  summary: EnrollmentBillingSummary;
+  payments: EnrollmentPaymentRecord[];
+}
+
+export interface EnrollmentBillingMutationResponse {
+  payment?: EnrollmentPaymentRecord;
+  enrollment_id?: number;
+  summary: EnrollmentBillingSummary;
+  replayed?: boolean;
 }
 
 async function parseErrorMessage(response: Response, fallback: string): Promise<string> {
@@ -180,6 +236,65 @@ export async function apiGetCenterAdminStudent(
     throw new Error(await parseErrorMessage(response, "Failed to load student profile."));
   }
   return (await response.json()) as CenterAdminStudentDetailResponse;
+}
+
+function enrollmentBillingPath(centerSlug: string, enrollmentId: number): string {
+  return `/api/centers/${encodeURIComponent(centerSlug)}/admin/enrollments/${enrollmentId}/billing`;
+}
+
+export async function apiGetEnrollmentBilling(centerSlug: string, enrollmentId: number): Promise<EnrollmentBillingResponse> {
+  const response = await authFetch(enrollmentBillingPath(centerSlug, enrollmentId));
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, "Failed to load enrollment billing history."));
+  }
+  const payload = await response.json() as { data: EnrollmentBillingResponse };
+  return payload.data;
+}
+
+export async function apiActivateEnrollmentBilling(
+  centerSlug: string,
+  enrollmentId: number,
+  payload: { monthly_fee_amount: string; billing_anchor_date: string }
+): Promise<EnrollmentBillingMutationResponse> {
+  const response = await authFetch(`${enrollmentBillingPath(centerSlug, enrollmentId)}/activate`, {
+    method: "POST", body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, "Failed to activate monthly billing."));
+  }
+  const result = await response.json() as { data: EnrollmentBillingMutationResponse };
+  return result.data;
+}
+
+export async function apiRecordEnrollmentPayment(
+  centerSlug: string,
+  enrollmentId: number,
+  payload: { months_covered: number; amount: string; payment_method: string; reference?: string | null; note?: string | null; idempotency_key: string }
+): Promise<EnrollmentBillingMutationResponse> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/enrollments/${enrollmentId}/payments`, {
+    method: "POST", body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, "Failed to record payment."));
+  }
+  const result = await response.json() as { data: EnrollmentBillingMutationResponse };
+  return result.data;
+}
+
+export async function apiVoidEnrollmentPayment(
+  centerSlug: string,
+  enrollmentId: number,
+  paymentId: number,
+  reason: string
+): Promise<EnrollmentBillingMutationResponse> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/enrollments/${enrollmentId}/payments/${paymentId}/void`, {
+    method: "POST", body: JSON.stringify({ reason }),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, "Failed to void payment."));
+  }
+  const result = await response.json() as { data: EnrollmentBillingMutationResponse };
+  return result.data;
 }
 
 export async function apiEnrollCenterAdminStudent(

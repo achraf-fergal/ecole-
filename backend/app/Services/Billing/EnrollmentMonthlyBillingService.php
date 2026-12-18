@@ -8,6 +8,7 @@ use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\User;
 use App\Support\BillingAmount;
+use App\Support\CenterTimezoneResolver;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +17,8 @@ use InvalidArgumentException;
 
 class EnrollmentMonthlyBillingService
 {
+    public function __construct(private CenterTimezoneResolver $timezones) {}
+
     /** @return array<string, mixed> */
     public function newEnrollmentSnapshot(
         Center $center,
@@ -42,7 +45,7 @@ class EnrollmentMonthlyBillingService
 
         $this->assertBillableCourse($course);
         $amount = $this->normalizePositiveAmount($course->monthly_fee_amount);
-        $timezone = $center->timezone ?: config('app.timezone', 'UTC');
+        $timezone = $this->timezones->resolve($center);
         $billingAnchorDate = Carbon::instance(\DateTime::createFromInterface($startAt))
             ->setTimezone($timezone)
             ->toDateString();
@@ -108,6 +111,12 @@ class EnrollmentMonthlyBillingService
         if (! in_array($course->study_format, ['in_person', 'hybrid'], true)) {
             throw ValidationException::withMessages([
                 'monthly_billing' => ['Monthly billing is available only for in-person and hybrid courses.'],
+            ]);
+        }
+
+        if ($course->pricing_mode === Course::PRICING_FREE) {
+            throw ValidationException::withMessages([
+                'monthly_billing' => ['Monthly billing is incompatible with free courses.'],
             ]);
         }
     }

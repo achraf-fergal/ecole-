@@ -9,21 +9,29 @@ use App\Models\EnrollmentPayment;
 use App\Services\Billing\EnrollmentBillingSummaryService;
 use App\Services\Billing\EnrollmentMonthlyBillingService;
 use App\Services\Billing\EnrollmentPaymentService;
+use App\Support\CenterTimezoneResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class CenterAdminEnrollmentBillingController extends Controller
 {
-    public function show(Request $request, string $center, int $enrollment): JsonResponse
+    public function show(Request $request, string $center, int $enrollment, CenterTimezoneResolver $timezones): JsonResponse
     {
         $center = $this->currentCenter($request);
         $record = Enrollment::query()->forCenter($center->id)->whereKey($enrollment)->firstOrFail();
         $lineage = app(EnrollmentBillingSummaryService::class)->lineage($center, $record);
         $payments = EnrollmentPayment::query()->where('center_id', $center->id)
-            ->whereIn('enrollment_id', $lineage->pluck('id'))->orderBy('coverage_from')->orderBy('id')->get();
+            ->whereIn('enrollment_id', $lineage->pluck('id'))->with('recordedBy:id,name')->orderBy('coverage_from')->orderBy('id')->get();
+
+        $voidablePaymentId = EnrollmentPayment::query()->where('center_id', $center->id)
+            ->whereIn('enrollment_id', $lineage->pluck('id'))->whereNull('voided_at')
+            ->orderByDesc('coverage_until')->orderByDesc('id')->value('id');
 
         return response()->json(['data' => [
             'enrollment_id' => $record->id,
+            'billing_lineage_id' => (int) ($lineage->first(fn (Enrollment $item) => $item->billing_origin_enrollment_id === null)?->id ?? $record->id),
+            'center_timezone' => $timezones->resolve($center),
+            'voidable_payment_id' => $voidablePaymentId === null ? null : (int) $voidablePaymentId,
             'summary' => app(EnrollmentBillingSummaryService::class)->summarize($center, $record),
             'payments' => $payments->map(fn (EnrollmentPayment $payment): array => $this->paymentPayload($payment))->values(),
         ]]);
@@ -71,8 +79,9 @@ class CenterAdminEnrollmentBillingController extends Controller
         $centerModel = $this->currentCenter($request);
         $data = $request->validate(['reason' => ['required', 'string', 'max:1000']]);
         $record = Enrollment::query()->forCenter($centerModel->id)->whereKey($enrollment)->firstOrFail();
+        $lineage = app(EnrollmentBillingSummaryService::class)->lineage($centerModel, $record);
         $paymentRecord = EnrollmentPayment::query()->where('center_id', $centerModel->id)
-            ->where('enrollment_id', $record->id)->whereKey($payment)->firstOrFail();
+            ->whereIn('enrollment_id', $lineage->pluck('id'))->whereKey($payment)->firstOrFail();
         $result = $payments->void($centerModel, $record, $paymentRecord, $request->user(), $data['reason']);
 
         return response()->json(['data' => [
@@ -93,6 +102,8 @@ class CenterAdminEnrollmentBillingController extends Controller
     /** @return array<string, mixed> */
     private function paymentPayload(EnrollmentPayment $payment): array
     {
+        $payment->loadMissing('recordedBy:id,name');
+
         return [
             'id' => $payment->id, 'enrollment_id' => $payment->enrollment_id,
             'amount' => (string) $payment->amount, 'currency' => $payment->currency,
@@ -101,6 +112,7 @@ class CenterAdminEnrollmentBillingController extends Controller
             'paid_at' => $payment->paid_at?->utc()->toIso8601String(), 'payment_method' => $payment->payment_method,
             'reference' => $payment->reference, 'note' => $payment->note,
             'recorded_by_user_id' => $payment->recorded_by_user_id,
+            'recorded_by_name' => $payment->recordedBy?->name,
             'voided_at' => $payment->voided_at?->utc()->toIso8601String(),
             'voided_by_user_id' => $payment->voided_by_user_id, 'void_reason' => $payment->void_reason,
         ];

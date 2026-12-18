@@ -18,7 +18,7 @@ class CourseMonthlyBillingSettingsService
         ];
     }
 
-    public function assertValid(string $studyFormat, bool $enabled, mixed $monthlyFeeAmount): void
+    public function assertValid(string $studyFormat, bool $enabled, mixed $monthlyFeeAmount, ?string $pricingMode = null): void
     {
         if ($monthlyFeeAmount !== null) {
             try {
@@ -47,6 +47,12 @@ class CourseMonthlyBillingSettingsService
                 'monthly_fee_amount' => ['A positive monthly fee is required when monthly billing is enabled.'],
             ]);
         }
+
+        if ($enabled && $pricingMode === Course::PRICING_FREE) {
+            throw ValidationException::withMessages([
+                'monthly_billing_enabled' => ['Monthly billing is incompatible with free courses.'],
+            ]);
+        }
     }
 
     /** @param array<string, mixed> $changes */
@@ -55,7 +61,8 @@ class CourseMonthlyBillingSettingsService
         $this->assertValid(
             (string) ($changes['study_format'] ?? $course->study_format),
             (bool) ($changes['monthly_billing_enabled'] ?? $course->monthly_billing_enabled),
-            array_key_exists('monthly_fee_amount', $changes) ? $changes['monthly_fee_amount'] : $course->monthly_fee_amount
+            array_key_exists('monthly_fee_amount', $changes) ? $changes['monthly_fee_amount'] : $course->monthly_fee_amount,
+            (string) ($changes['pricing_mode'] ?? $course->pricing_mode ?? Course::PRICING_UPON_REQUEST)
         );
     }
 }

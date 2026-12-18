@@ -9,10 +9,12 @@ use App\Models\Enrollment;
 use App\Models\Role;
 use App\Models\StudentProfile;
 use App\Models\User;
+use App\Services\Billing\EnrollmentBillingSummaryService;
 use App\Services\Billing\EnrollmentMonthlyBillingService;
 use App\Services\Billing\EnrollmentPaymentService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -99,10 +101,61 @@ class EnrollmentMonthlyBillingTest extends TestCase
         ]);
         $this->withHeader('Authorization', 'Bearer '.auth('api')->login($admin));
 
+        $this->postJson("/api/centers/{$center->slug}/admin/enrollments/{$enrollment->id}/payments", [
+            ...$this->paymentInput('profile-payment'),
+            'amount' => '35.00',
+        ])
+            ->assertCreated();
         $this->getJson("/api/centers/{$center->slug}/admin/enrollments/{$enrollment->id}/billing")
-            ->assertOk()->assertJsonPath('data.summary.monthly_fee_amount', '35.00');
+            ->assertOk()
+            ->assertJsonPath('data.summary.monthly_fee_amount', '35.00')
+            ->assertJsonPath('data.payments.0.recorded_by_name', $admin->name);
         $this->getJson("/api/centers/{$center->slug}/admin/enrollments/{$otherEnrollment->id}/billing")
             ->assertNotFound();
+    }
+
+    public function test_unpaid_future_anchor_is_upcoming_and_timezone_must_be_valid(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-18 12:00:00', 'UTC'));
+        [$center, $admin] = $this->createCenterAdmin();
+        $profile = $this->createStudent($center);
+        $course = $this->createCourse($center);
+        $enrollment = Enrollment::factory()->create([
+            'center_id' => $center->id, 'course_id' => $course->id, 'student_profile_id' => $profile->id,
+            'monthly_billing_enabled_snapshot' => true, 'monthly_fee_amount_snapshot' => '50.00',
+            'monthly_fee_currency_snapshot' => 'MAD', 'billing_anchor_date' => '2026-12-20',
+            'monthly_billing_activated_at' => now('UTC'), 'monthly_billing_activated_by_user_id' => $admin->id,
+        ]);
+
+        $summary = app(EnrollmentBillingSummaryService::class)->summarize($center, $enrollment);
+        $this->assertSame('upcoming', $summary['status']);
+        $this->assertSame(0, $summary['months_paid']);
+        $this->assertSame('2026-12-20', $summary['coverage_until']);
+
+        $center->forceFill(['timezone' => 'Invalid/Center_Zone'])->save();
+        $this->expectException(\InvalidArgumentException::class);
+        app(EnrollmentBillingSummaryService::class)->summarize($center, $enrollment);
+    }
+
+    public function test_free_course_cannot_enable_monthly_billing_through_course_settings_or_snapshot(): void
+    {
+        [$center, $admin] = $this->createCenterAdmin();
+        $profile = $this->createStudent($center);
+        $course = $this->createCourse($center, [
+            'pricing_mode' => Course::PRICING_UPON_REQUEST,
+            'monthly_billing_enabled' => true,
+            'monthly_fee_amount' => '75.00',
+        ]);
+        $this->withHeader('Authorization', 'Bearer '.auth('api')->login($admin));
+
+        $this->patchJson("/api/centers/{$center->slug}/admin/courses/{$course->slug}/settings", [
+            'pricing_mode' => Course::PRICING_FREE,
+        ])->assertUnprocessable()->assertJsonValidationErrors('monthly_billing_enabled');
+        $this->assertSame(Course::PRICING_UPON_REQUEST, $course->fresh()->pricing_mode);
+
+        $course->forceFill(['pricing_mode' => Course::PRICING_FREE])->save();
+        $this->expectException(ValidationException::class);
+        app(EnrollmentMonthlyBillingService::class)->newEnrollmentSnapshot($center, $course->fresh(), $admin, now(), true);
     }
 
     /** @return array{Center, User} */
