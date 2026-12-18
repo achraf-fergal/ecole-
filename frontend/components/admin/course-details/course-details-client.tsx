@@ -1163,6 +1163,24 @@ export default function CourseDetailsClient({
                   ) : (
                     <button type="button" disabled={isChangingStatus || isSaving || isEditing} onClick={() => void handleStatusChange("archived")} className="inline-flex min-h-10 items-center rounded-xl border border-slate-200 px-4 text-xs font-bold text-slate-600 hover:border-red-200 hover:text-red-700 disabled:opacity-50">{t("Archive")}</button>
                   )}
+                  <Link
+                    href={`/admin/training-assignments/${encodeURIComponent(course.slug)}?center=${encodeURIComponent(centerSlug)}`}
+                    className="inline-flex min-h-10 items-center rounded-xl border border-slate-200 px-4 text-xs font-extrabold text-[#102b4c] hover:border-teal-300 hover:text-teal-800"
+                  >
+                    Cohorts &amp; Assignments
+                  </Link>
+                  <Link
+                    href={`/admin/centers/${encodeURIComponent(centerSlug)}/enrollments?course_id=${course.id}`}
+                    className="inline-flex min-h-10 items-center rounded-xl border border-slate-200 px-4 text-xs font-extrabold text-[#102b4c] hover:border-teal-300 hover:text-teal-800"
+                  >
+                    Enrollments
+                  </Link>
+                  <Link
+                    href={`/admin/centers/${encodeURIComponent(centerSlug)}/teachers`}
+                    className="inline-flex min-h-10 items-center rounded-xl border border-slate-200 px-4 text-xs font-extrabold text-[#102b4c] hover:border-teal-300 hover:text-teal-800"
+                  >
+                    Teachers
+                  </Link>
                 </div>
               </div>
             </section>

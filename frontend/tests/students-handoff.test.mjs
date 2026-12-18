@@ -90,7 +90,7 @@ test("center timezone datetime-local conversion handles round-trips, null, inval
   assert.equal(toCenterDateTimeLocal(null, "Africa/Casablanca"), "");
   assert.equal(fromCenterDateTimeLocal("", "Africa/Casablanca"), null);
 
-  // Morocco uses permanent GMT (UTC+0) after 20 September 2026.
+  // Under current IANA tzdata rules, Africa/Casablanca is UTC+1 in December 2026.
   const casablancaIso = "2026-12-07T09:30:00.000Z";
 
   const localCasablanca = toCenterDateTimeLocal(
@@ -98,14 +98,14 @@ test("center timezone datetime-local conversion handles round-trips, null, inval
     "Africa/Casablanca"
   );
 
-  assert.equal(localCasablanca, "2026-12-07T09:30");
+  assert.equal(localCasablanca, "2026-12-07T10:30");
 
   assert.equal(
     fromCenterDateTimeLocal(localCasablanca, "Africa/Casablanca"),
     casablancaIso
   );
 
-  // Before 20 September 2026, Morocco was UTC+1.
+  // Summer 2026 is also UTC+1 in Africa/Casablanca.
   const summerCasablancaIso = "2026-07-15T09:30:00.000Z";
 
   assert.equal(
@@ -121,17 +121,17 @@ test("center timezone datetime-local conversion handles round-trips, null, inval
     summerCasablancaIso
   );
 
-  // After the permanent GMT transition.
+  // September 2026 is also UTC+1 in Africa/Casablanca.
   const postTransitionIso = "2026-09-21T09:30:00.000Z";
 
   assert.equal(
     toCenterDateTimeLocal(postTransitionIso, "Africa/Casablanca"),
-    "2026-09-21T09:30"
+    "2026-09-21T10:30"
   );
 
   assert.equal(
     fromCenterDateTimeLocal(
-      "2026-09-21T09:30",
+      "2026-09-21T10:30",
       "Africa/Casablanca"
     ),
     postTransitionIso

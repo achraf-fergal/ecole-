@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Center;
 use App\Models\CenterUser;
+use App\Models\Certificate;
 use App\Models\Cohort;
 use App\Models\Course;
 use App\Models\Enrollment;
+use App\Models\ExerciseAttempt;
 use App\Models\Lead;
 use App\Models\StudentProfile;
 use App\Models\TeachingAssignment;
@@ -19,6 +21,7 @@ use DateTimeZone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class CenterAdminStudentController extends Controller
 {
@@ -173,8 +176,13 @@ class CenterAdminStudentController extends Controller
             ->with('roles:id,key,name')
             ->first();
 
+        $student = array_merge(
+            $this->studentPayload($center, $profile, $membership),
+            $this->studentLearningSummary($center, $profile)
+        );
+
         return response()->json([
-            'student' => $this->studentPayload($center, $profile, $membership),
+            'student' => $student,
             'course_options' => $this->courseOptions($center),
         ]);
     }
@@ -343,6 +351,141 @@ class CenterAdminStudentController extends Controller
             ] : null,
             'requested_courses' => $requestedCourses,
             'enrollments' => $enrollments,
+        ];
+    }
+
+    /**
+     * Load center-scoped course progress, exam attempts, and certificates for Student Profile.
+     *
+     * @return array{
+     *     course_progress: list<array<string, mixed>>,
+     *     exam_attempts: list<array<string, mixed>>,
+     *     certificates: list<array<string, mixed>>
+     * }
+     */
+    private function studentLearningSummary(Center $center, StudentProfile $profile): array
+    {
+        $enrolledCourses = $profile->enrollments
+            ->pluck('course')
+            ->filter()
+            ->unique('id')
+            ->values();
+
+        $courseIds = $enrolledCourses->pluck('id')->all();
+
+        $requiredStepCounts = $courseIds === [] ? collect() : DB::table('lesson_revision_steps as lrs')
+            ->join('lessons', function ($join) use ($center): void {
+                $join->on('lessons.published_revision_id', '=', 'lrs.lesson_revision_id')
+                    ->where('lessons.center_id', '=', $center->id)
+                    ->where('lessons.status', '=', 'published')
+                    ->whereNotNull('lessons.published_revision_id');
+            })
+            ->join('course_modules', function ($join) use ($center): void {
+                $join->on('course_modules.id', '=', 'lessons.course_module_id')
+                    ->where('course_modules.center_id', '=', $center->id)
+                    ->where('course_modules.status', '=', 'published');
+            })
+            ->where('lrs.center_id', $center->id)
+            ->where('lrs.is_required', true)
+            ->whereIn('course_modules.course_id', $courseIds)
+            ->groupBy('course_modules.course_id')
+            ->selectRaw('course_modules.course_id as course_id, count(*) as total_steps')
+            ->pluck('total_steps', 'course_id');
+
+        $completedStepCounts = $courseIds === [] ? collect() : DB::table('lesson_step_progresses as lp')
+            ->join('lesson_revision_steps as lrs', 'lrs.id', '=', 'lp.lesson_revision_step_id')
+            ->join('lessons', function ($join) use ($center): void {
+                $join->on('lessons.published_revision_id', '=', 'lrs.lesson_revision_id')
+                    ->where('lessons.center_id', '=', $center->id)
+                    ->where('lessons.status', '=', 'published')
+                    ->whereNotNull('lessons.published_revision_id');
+            })
+            ->join('course_modules', function ($join) use ($center): void {
+                $join->on('course_modules.id', '=', 'lessons.course_module_id')
+                    ->where('course_modules.center_id', '=', $center->id)
+                    ->where('course_modules.status', '=', 'published');
+            })
+            ->where('lp.center_id', $center->id)
+            ->where('lp.student_profile_id', $profile->id)
+            ->where('lp.status', 'completed')
+            ->where('lrs.center_id', $center->id)
+            ->where('lrs.is_required', true)
+            ->whereIn('course_modules.course_id', $courseIds)
+            ->groupBy('course_modules.course_id')
+            ->selectRaw('course_modules.course_id as course_id, count(distinct lrs.id) as completed_steps')
+            ->pluck('completed_steps', 'course_id');
+
+        $courseProgress = $enrolledCourses->map(function (Course $course) use ($requiredStepCounts, $completedStepCounts): array {
+            $totalSteps = (int) ($requiredStepCounts->get($course->id) ?? 0);
+            $completedSteps = min($totalSteps, (int) ($completedStepCounts->get($course->id) ?? 0));
+
+            return [
+                'course_id' => $course->id,
+                'course_title' => $course->title,
+                'course_slug' => $course->slug,
+                'total_required_steps' => $totalSteps,
+                'completed_required_steps' => $completedSteps,
+                'percentage' => $totalSteps > 0 ? round(($completedSteps / $totalSteps) * 100, 1) : null,
+            ];
+        })->values()->all();
+
+        $examAttempts = ExerciseAttempt::query()
+            ->where('center_id', $center->id)
+            ->where('student_profile_id', $profile->id)
+            ->with([
+                'exercise:id,center_id,course_id,course_module_id,title,kind',
+                'exercise.course:id,center_id,title,slug',
+            ])
+            ->orderByDesc('id')
+            ->limit(50)
+            ->get()
+            ->map(function (ExerciseAttempt $attempt): array {
+                $exercise = $attempt->exercise;
+                $course = $exercise?->course;
+
+                return [
+                    'id' => $attempt->id,
+                    'exercise_id' => $attempt->exercise_id,
+                    'exercise_title' => $exercise?->title ?? 'Assessment',
+                    'exercise_kind' => $exercise?->kind,
+                    'course_id' => $course?->id,
+                    'course_title' => $course?->title,
+                    'course_slug' => $course?->slug,
+                    'attempt_number' => $attempt->attempt_number,
+                    'status' => $attempt->status,
+                    'score' => $attempt->score !== null ? (float) $attempt->score : null,
+                    'max_score' => $attempt->max_score !== null ? (float) $attempt->max_score : null,
+                    'percentage' => $attempt->percentage !== null ? (float) $attempt->percentage : null,
+                    'passed' => $attempt->passed,
+                    'submitted_at' => $attempt->submitted_at?->toIso8601String(),
+                    'graded_at' => $attempt->graded_at?->toIso8601String(),
+                ];
+            })->values()->all();
+
+        $certificates = Certificate::query()
+            ->where('center_id', $center->id)
+            ->where('student_profile_id', $profile->id)
+            ->with('course:id,center_id,title,slug')
+            ->orderByDesc('issued_at')
+            ->orderByDesc('id')
+            ->get()
+            ->map(function (Certificate $certificate): array {
+                return [
+                    'id' => $certificate->id,
+                    'certificate_number' => $certificate->certificate_number,
+                    'course_id' => $certificate->course_id,
+                    'course_title' => $certificate->course_title_snapshot,
+                    'course_slug' => $certificate->course?->slug,
+                    'status' => $certificate->status,
+                    'issued_at' => $certificate->issued_at?->toIso8601String(),
+                    'revoked_at' => $certificate->revoked_at?->toIso8601String(),
+                ];
+            })->values()->all();
+
+        return [
+            'course_progress' => $courseProgress,
+            'exam_attempts' => $examAttempts,
+            'certificates' => $certificates,
         ];
     }
 

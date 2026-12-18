@@ -569,9 +569,9 @@ export default function StudentProfileClient({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h2 className="text-base font-black text-[#102b4c]">Learning Access &amp; Courses</h2>
+                      <h2 className="text-base font-black text-[#102b4c]">Learning Access, Progress, Exams &amp; Certificates</h2>
                       <p className="mt-0.5 text-xs text-slate-500">
-                        Live course access status for enrolled courses. Detailed lesson completion and attendance logs are not tracked on this view.
+                        Live course access, required lesson step completion, assessment attempts, and issued certificates.
                       </p>
                     </div>
                   </div>
@@ -592,43 +592,161 @@ export default function StudentProfileClient({
                     </div>
                   ) : (
                     <div className="mt-4 space-y-3">
-                      {student.enrollments.map((enr) => (
-                        <div
-                          key={enr.id}
-                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs"
-                        >
-                          <div>
-                            <p className="text-sm font-bold text-[#102b4c]">
-                              {enr.course?.title ?? "Course"}
-                            </p>
-                            <p className="mt-1 text-slate-500">
-                              Mode: {enr.course?.enrollment_mode.replace("_", " ") ?? "—"}
-                              {enr.cohort ? ` · Group: ${enr.cohort.name}` : ""}
-                            </p>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`rounded-full px-3 py-1 text-[11px] font-bold ${
-                                enr.learning_access_active
-                                  ? "bg-emerald-50 text-emerald-800"
-                                  : "bg-slate-200 text-slate-700"
-                              }`}
-                            >
-                              {enr.learning_access_active ? "Learning access active" : "No learning access"}
-                            </span>
-                            {enr.course?.slug && (
-                              <Link
-                                href={`/admin/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(enr.course.slug)}`}
-                                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-bold text-[#102b4c] hover:border-[#0e8988]"
+                      {student.enrollments.map((enr) => {
+                        const progress = (student.course_progress ?? []).find(
+                          (item) => item.course_id === enr.course?.id
+                        );
+                        return (
+                          <div
+                            key={enr.id}
+                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-bold text-[#102b4c]">
+                                {enr.course?.title ?? "Course"}
+                              </p>
+                              <p className="mt-1 text-slate-500">
+                                Mode: {enr.course?.enrollment_mode.replace("_", " ") ?? "—"}
+                                {enr.cohort ? ` · Group: ${enr.cohort.name}` : ""}
+                              </p>
+                              {progress && (
+                                <div className="mt-2 max-w-xs">
+                                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
+                                    <span>
+                                      Progress: {progress.completed_required_steps}/{progress.total_required_steps} required steps
+                                    </span>
+                                    <span>
+                                      {progress.percentage !== null ? `${progress.percentage}%` : "No required steps"}
+                                    </span>
+                                  </div>
+                                  {progress.percentage !== null && (
+                                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                                      <div
+                                        className="h-full rounded-full bg-[#0e8988]"
+                                        style={{ width: `${Math.min(100, Math.max(0, progress.percentage))}%` }}
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                                  enr.learning_access_active
+                                    ? "bg-emerald-50 text-emerald-800"
+                                    : "bg-slate-200 text-slate-700"
+                                }`}
                               >
-                                Manage Course
-                              </Link>
-                            )}
+                                {enr.learning_access_active ? "Learning access active" : "No learning access"}
+                              </span>
+                              {enr.course?.slug && (
+                                <Link
+                                  href={`/admin/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(enr.course.slug)}`}
+                                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-bold text-[#102b4c] hover:border-[#0e8988]"
+                                >
+                                  Manage Course
+                                </Link>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
+
+                  {/* Exam Attempts */}
+                  <div className="mt-6 border-t border-slate-200 pt-5">
+                    <h3 className="text-sm font-black text-[#102b4c]">
+                      Exam &amp; Assessment Attempts ({(student.exam_attempts ?? []).length})
+                    </h3>
+                    {(student.exam_attempts ?? []).length === 0 ? (
+                      <p className="mt-2 text-xs text-slate-500">No assessment or final exam attempts recorded yet.</p>
+                    ) : (
+                      <div className="mt-3 space-y-2">
+                        {(student.exam_attempts ?? []).map((attempt) => (
+                          <div
+                            key={attempt.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs"
+                          >
+                            <div>
+                              <p className="font-bold text-[#102b4c]">
+                                {attempt.exercise_title} · Attempt #{attempt.attempt_number}
+                              </p>
+                              <p className="mt-0.5 text-slate-500">
+                                {attempt.course_title ?? "Course"}
+                                {attempt.submitted_at ? ` · Submitted ${formatCenterDateTime(attempt.submitted_at)}` : ""}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {attempt.percentage !== null && (
+                                <span className="font-bold text-[#102b4c]">
+                                  {attempt.percentage}%
+                                </span>
+                              )}
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                  attempt.passed === true
+                                    ? "bg-emerald-50 text-emerald-800"
+                                    : attempt.passed === false
+                                      ? "bg-rose-50 text-rose-700"
+                                      : "bg-slate-200 text-slate-700"
+                                }`}
+                              >
+                                {attempt.passed === true ? "Passed" : attempt.passed === false ? "Not passed" : attempt.status}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Certificates */}
+                  <div className="mt-6 border-t border-slate-200 pt-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-black text-[#102b4c]">
+                        Certificates ({(student.certificates ?? []).length})
+                      </h3>
+                      <Link
+                        href={`/admin/centers/${encodeURIComponent(centerSlug)}/certificates?search=${encodeURIComponent(student.student_code)}`}
+                        className="text-xs font-bold text-[#0e8988] hover:underline"
+                      >
+                        Open Certificates Directory →
+                      </Link>
+                    </div>
+                    {(student.certificates ?? []).length === 0 ? (
+                      <p className="mt-2 text-xs text-slate-500">No certificates issued to this student yet.</p>
+                    ) : (
+                      <div className="mt-3 space-y-2">
+                        {(student.certificates ?? []).map((cert) => (
+                          <div
+                            key={cert.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs"
+                          >
+                            <div>
+                              <p className="font-bold text-[#102b4c]">
+                                {cert.course_title} · <span className="font-mono">{cert.certificate_number}</span>
+                              </p>
+                              <p className="mt-0.5 text-slate-500">
+                                Issued {formatCenterDateTime(cert.issued_at)}
+                                {cert.revoked_at ? ` · Revoked ${formatCenterDateTime(cert.revoked_at)}` : ""}
+                              </p>
+                            </div>
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold capitalize ${
+                                cert.status === "issued"
+                                  ? "bg-emerald-50 text-emerald-800"
+                                  : "bg-rose-50 text-rose-700"
+                              }`}
+                            >
+                              {cert.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </section>
               )}
 

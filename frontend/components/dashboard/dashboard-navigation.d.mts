@@ -20,6 +20,11 @@ export interface DashboardNavModel {
   studentsHref: string | null;
   showTeachers: boolean;
   teachersHref: string | null;
+  showEnrollments: boolean;
+  enrollmentsHref: string | null;
+  showCertificates: boolean;
+  certificatesHref: string | null;
+  trainingAssignmentsHref: string;
   showManageCourses: boolean;
   manageCoursesHref: string | null;
   showPlatformAdminNav: boolean;

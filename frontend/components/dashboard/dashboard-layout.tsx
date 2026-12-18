@@ -129,10 +129,38 @@ export default function DashboardLayout({
                 active: pathname?.startsWith(navModel.manageCoursesHref) ?? false,
               }]
             : []),
+          ...(navModel.showEnrollments && navModel.enrollmentsHref
+            ? [{
+                group: "Academics",
+                label: "Enrollments",
+                href: navModel.enrollmentsHref,
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M9 11l3 3L22 4" />
+                    <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+                  </svg>
+                ),
+                active: pathname?.startsWith(navModel.enrollmentsHref) ?? false,
+              }]
+            : []),
+          ...(navModel.showCertificates && navModel.certificatesHref
+            ? [{
+                group: "Academics",
+                label: "Certificates",
+                href: navModel.certificatesHref,
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="12" cy="8" r="6" />
+                    <path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11" />
+                  </svg>
+                ),
+                active: pathname?.startsWith(navModel.certificatesHref) ?? false,
+              }]
+            : []),
           {
             group: "Academics",
             label: "Training Assignments",
-            href: "/admin/training-assignments",
+            href: navModel.trainingAssignmentsHref,
             icon: (
               <svg
                 className="h-5 w-5"

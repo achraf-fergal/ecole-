@@ -170,7 +170,7 @@ export default function TeachersDirectoryClient({ centerSlug }: { centerSlug: st
               </p>
             </div>
             <Link
-              href="/admin/training-assignments"
+              href={`/admin/training-assignments?center=${encodeURIComponent(centerSlug)}`}
               className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-[#102b4c] hover:border-[#0e8988]"
             >
               Training Assignments

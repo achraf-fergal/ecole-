@@ -43,6 +43,44 @@ export interface StudentRequestedCourse {
   } | null;
 }
 
+export interface StudentCourseProgress {
+  course_id: number;
+  course_title: string;
+  course_slug: string | null;
+  total_required_steps: number;
+  completed_required_steps: number;
+  percentage: number | null;
+}
+
+export interface StudentExamAttempt {
+  id: number;
+  exercise_id: number;
+  exercise_title: string;
+  exercise_kind: string | null;
+  course_id: number | null;
+  course_title: string | null;
+  course_slug: string | null;
+  attempt_number: number;
+  status: string;
+  score: number | null;
+  max_score: number | null;
+  percentage: number | null;
+  passed: boolean | null;
+  submitted_at: string | null;
+  graded_at: string | null;
+}
+
+export interface StudentCertificateSummary {
+  id: number;
+  certificate_number: string;
+  course_id: number | null;
+  course_title: string;
+  course_slug: string | null;
+  status: "issued" | "revoked";
+  issued_at: string | null;
+  revoked_at: string | null;
+}
+
 export interface CenterAdminStudentRecord {
   id: number;
   student_code: string;
@@ -61,6 +99,9 @@ export interface CenterAdminStudentRecord {
   } | null;
   requested_courses: StudentRequestedCourse[];
   enrollments: StudentEnrollmentRecord[];
+  course_progress?: StudentCourseProgress[];
+  exam_attempts?: StudentExamAttempt[];
+  certificates?: StudentCertificateSummary[];
 }
 
 export interface CenterAdminCourseOption {

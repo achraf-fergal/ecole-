@@ -312,7 +312,7 @@ export default function TeacherProfileClient({
                       </a>
                     )}
                     <Link
-                      href="/admin/training-assignments"
+                      href={`/admin/training-assignments?center=${encodeURIComponent(centerSlug)}`}
                       className="rounded-xl bg-[#092443] px-4 py-2 text-xs font-bold text-white hover:bg-[#123b64]"
                     >
                       Manage Assignments
