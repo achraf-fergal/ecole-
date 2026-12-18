@@ -75,14 +75,14 @@ test("buildAdmissionsQuery serializes search, filters, follow-up due and paginat
 
 
 test("converts admissions follow-up dates using Africa/Casablanca and rejects invalid values", () => {
-  // Under current IANA tzdata rules, Africa/Casablanca is UTC+1 in December 2026.
+  // Morocco observes UTC+0 after the September 2026 transition.
   assert.equal(
     toCasablancaDateTimeLocal("2026-12-04T09:30:00.000Z"),
-    "2026-12-04T10:30"
+    "2026-12-04T09:30"
   );
 
   assert.equal(
-    fromCasablancaDateTimeLocal("2026-12-04T10:30"),
+    fromCasablancaDateTimeLocal("2026-12-04T09:30"),
     "2026-12-04T09:30:00.000Z"
   );
 
@@ -97,14 +97,14 @@ test("converts admissions follow-up dates using Africa/Casablanca and rejects in
     "2026-07-04T09:30:00.000Z"
   );
 
-  // September 2026 is also UTC+1 in Africa/Casablanca.
+  // Morocco returned to UTC+0 on September 20, 2026.
   assert.equal(
     toCasablancaDateTimeLocal("2026-09-21T09:30:00.000Z"),
-    "2026-09-21T10:30"
+    "2026-09-21T09:30"
   );
 
   assert.equal(
-    fromCasablancaDateTimeLocal("2026-09-21T10:30"),
+    fromCasablancaDateTimeLocal("2026-09-21T09:30"),
     "2026-09-21T09:30:00.000Z"
   );
 

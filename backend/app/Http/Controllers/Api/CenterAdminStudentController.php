@@ -433,21 +433,24 @@ class CenterAdminStudentController extends Controller
             ->where('center_id', $center->id)
             ->where('student_profile_id', $profile->id)
             ->with([
-                'exercise:id,center_id,course_id,course_module_id,title,kind',
+                'exercise:id,center_id,lesson_id,assessment_type,course_final_exam_course_id,title',
                 'exercise.course:id,center_id,title,slug',
+                'exercise.lesson:id,center_id,course_module_id',
+                'exercise.lesson.courseModule:id,center_id,course_id',
+                'exercise.lesson.courseModule.course:id,center_id,title,slug',
             ])
             ->orderByDesc('id')
             ->limit(50)
             ->get()
             ->map(function (ExerciseAttempt $attempt): array {
                 $exercise = $attempt->exercise;
-                $course = $exercise?->course;
+                $course = $exercise?->course ?? $exercise?->lesson?->courseModule?->course;
 
                 return [
                     'id' => $attempt->id,
                     'exercise_id' => $attempt->exercise_id,
                     'exercise_title' => $exercise?->title ?? 'Assessment',
-                    'exercise_kind' => $exercise?->kind,
+                    'exercise_kind' => $exercise?->assessment_type,
                     'course_id' => $course?->id,
                     'course_title' => $course?->title,
                     'course_slug' => $course?->slug,

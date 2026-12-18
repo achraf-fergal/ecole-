@@ -499,7 +499,7 @@ class ScheduleTeachingAssignmentTest extends TestCase
             $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
                 'status' => Cohort::STATUS_OPEN,
                 'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
-                'ends_at' => Carbon::parse('2027-01-31 23:00:00', 'UTC'), // 2027-02-01 00:00:00 Africa/Casablanca
+                'ends_at' => Carbon::parse('2027-02-01 00:00:00', 'Africa/Casablanca')->utc(),
             ]);
 
             $token = auth('api')->login($admin);

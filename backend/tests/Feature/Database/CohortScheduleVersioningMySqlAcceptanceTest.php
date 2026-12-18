@@ -1048,14 +1048,22 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
             'end_time' => '11:00:00',
         ]);
 
+        $rollbackTeacher = User::factory()->create(['email_verified_at' => now()]);
+        $rollbackMembership = CenterUser::create([
+            'center_id' => $fixture['center']->id,
+            'user_id' => $rollbackTeacher->id,
+            'status' => 'active',
+        ]);
+        $rollbackMembership->roles()->syncWithoutDetaching([$teacherRole->id]);
+
         try {
-            DB::transaction(function () use ($fixture, $thirdCohort, $thirdDraft, $thirdSlot, $secondTeacher): void {
+            DB::transaction(function () use ($fixture, $thirdCohort, $thirdDraft, $thirdSlot, $rollbackTeacher): void {
                 app(TeachingAssignmentService::class)->assignScheduleTeacher(
                     $fixture['center'],
                     $thirdCohort,
                     $thirdDraft,
                     $thirdSlot,
-                    $secondTeacher,
+                    $rollbackTeacher,
                     $fixture['admin'],
                     TeachingAssignment::ROLE_LEAD,
                     [
