@@ -4,6 +4,7 @@ namespace Tests\Feature\Learning;
 
 use App\Models\Center;
 use App\Models\CenterUser;
+use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
@@ -59,7 +60,9 @@ class PlacementTestTest extends TestCase
             ->assertOk()->assertJsonPath('data.0.id', $assignmentId);
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->getJson("{$base}/placement-tests/assignments/{$assignmentId}")
-            ->assertOk()->assertJsonMissingPath('test.questions.0.options.0.is_correct');
+            ->assertOk()->assertJsonMissingPath('test.questions.0.options.0.is_correct')
+            ->assertJsonMissingPath('test.scoring_rules')
+            ->assertJsonMissingPath('test.scoring_rules_snapshot');
 
         $started = $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")->assertCreated();
@@ -97,6 +100,12 @@ class PlacementTestTest extends TestCase
             ->assertOk()->assertJsonPath('data.0.total_score', 1)
             ->assertJsonPath('data.0.skill_scores.grammar.percentage', 100)
             ->assertJsonPath('data.0.recommended_level.id', $upperLevel->id);
+        $otherLanguage = Language::factory()->for($center)->create();
+        $otherLanguageLevel = Level::factory()->for($center)->create();
+        Course::factory()->forCenter($center)->withLanguage($otherLanguage)->withLevel($otherLanguageLevel)->create();
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/results/{$resultId}/review", ['confirmed_level_id' => $otherLanguageLevel->id])
+            ->assertUnprocessable();
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests/{$testId}/results/{$resultId}/review", ['confirmed_level_id' => $lowerLevel->id])
             ->assertUnprocessable();
@@ -107,7 +116,11 @@ class PlacementTestTest extends TestCase
             ])->assertOk()->assertJsonPath('data.review_status', PlacementTestResult::REVIEW_OVERRIDDEN)
             ->assertJsonPath('data.confirmed_level.id', $lowerLevel->id)
             ->assertJsonPath('data.review_note', 'Override after reviewing the speaking interview separately.');
-        $this->assertSame($admin->id, PlacementTestResult::query()->findOrFail($resultId)->reviewed_by_user_id);
+        $reviewedResult = PlacementTestResult::query()->findOrFail($resultId);
+        $this->assertSame($admin->id, $reviewedResult->reviewed_by_user_id);
+        $this->assertNotNull($reviewedResult->reviewed_at);
+        $this->assertSame('Override after reviewing the speaking interview separately.', $reviewedResult->review_note);
+        $this->assertSame(0, Enrollment::query()->where('center_id', $center->id)->where('student_profile_id', $profile->id)->count());
 
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts", [])
@@ -164,6 +177,11 @@ class PlacementTestTest extends TestCase
         $otherCenterLevel = Level::factory()->for(Center::factory())->create();
         $base = "/api/centers/{$center->slug}";
         $payload = $this->definitionPayload($language, $lowerLevel, $upperLevel);
+        $payload['scoring_rules']['bands'][1]['max_score'] = 101;
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
+            ->postJson("{$base}/admin/placement-tests", $payload)->assertUnprocessable();
+
+        $payload['scoring_rules']['bands'][1]['max_score'] = 100;
         $payload['scoring_rules']['bands'][1]['min_score'] = 49;
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
             ->postJson("{$base}/admin/placement-tests", $payload)->assertUnprocessable();
@@ -173,11 +191,18 @@ class PlacementTestTest extends TestCase
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
             ->postJson("{$base}/admin/placement-tests", $payload)->assertUnprocessable();
 
-        $otherLanguage = Language::factory()->create();
+        $otherLanguage = Language::factory()->for($center)->create();
         $payload['scoring_rules']['bands'][0]['level_id'] = $lowerLevel->id;
         $payload['language_id'] = $otherLanguage->id;
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
             ->postJson("{$base}/admin/placement-tests", $payload)->assertUnprocessable();
+
+        $payload['language_id'] = $language->id;
+        $created = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
+            ->postJson("{$base}/admin/placement-tests", $payload)->assertCreated();
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
+            ->putJson("{$base}/admin/placement-tests/{$created->json('data.id')}", ['language_id' => $otherLanguage->id])
+            ->assertUnprocessable();
     }
 
     private function createPublishedTest(Center $center, User $admin, Language $language, Level $lower, Level $upper): PlacementTest
@@ -200,6 +225,8 @@ class PlacementTestTest extends TestCase
         $language = Language::factory()->for($center)->create(['code' => 'pl', 'name' => 'Polish']);
         $lower = Level::factory()->for($center)->create(['code' => 'A1']);
         $upper = Level::factory()->for($center)->create(['code' => 'B1']);
+        Course::factory()->forCenter($center)->withLanguage($language)->withLevel($lower)->create();
+        Course::factory()->forCenter($center)->withLanguage($language)->withLevel($upper)->create();
 
         return [$center, $admin, $student, $profile, $language, $lower, $upper];
     }

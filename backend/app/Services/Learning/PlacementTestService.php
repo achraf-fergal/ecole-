@@ -3,6 +3,7 @@
 namespace App\Services\Learning;
 
 use App\Models\Center;
+use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
@@ -26,7 +27,7 @@ class PlacementTestService
     public function create(Center $center, User $actor, array $data): PlacementTest
     {
         abort_unless($center->languages()->whereKey($data['language_id'])->where('is_active', true)->exists(), 422, 'Language must be active and belong to this center.');
-        $rules = $this->validateScoringRules($center, $data['scoring_rules']);
+        $rules = $this->validateScoringRules($center, (int) $data['language_id'], $data['scoring_rules']);
 
         $test = DB::transaction(function () use ($center, $actor, $data, $rules): PlacementTest {
             $exercise = Exercise::query()->create([
@@ -73,7 +74,10 @@ class PlacementTestService
             $locked = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
             $nextLanguageId = (int) ($data['language_id'] ?? $locked->language_id);
             $rulesChanged = array_key_exists('scoring_rules', $data) && $data['scoring_rules'] !== $locked->scoring_rules_snapshot;
-            $rules = $rulesChanged ? $this->validateScoringRules($center, $data['scoring_rules']) : $locked->scoring_rules_snapshot;
+            $languageChanged = $nextLanguageId !== (int) $locked->language_id;
+            $rules = $rulesChanged || $languageChanged
+                ? $this->validateScoringRules($center, $nextLanguageId, $data['scoring_rules'] ?? $locked->scoring_rules_snapshot)
+                : $locked->scoring_rules_snapshot;
 
             if (array_key_exists('language_id', $data)) {
                 abort_unless($center->languages()->whereKey($nextLanguageId)->where('is_active', true)->exists(), 422, 'Language must be active and belong to this center.');
@@ -117,7 +121,7 @@ class PlacementTestService
     {
         return DB::transaction(function () use ($center, $test): PlacementTest {
             $locked = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
-            $this->validateScoringRules($center, $locked->scoring_rules_snapshot);
+            $this->validateScoringRules($center, (int) $locked->language_id, $locked->scoring_rules_snapshot);
             $exercise = $locked->exercise()->with('questions.options')->lockForUpdate()->firstOrFail();
             if ($exercise->questions->isEmpty()) {
                 throw ValidationException::withMessages(['questions' => ['A placement test must contain at least one question.']]);
@@ -166,7 +170,7 @@ class PlacementTestService
                 ->whereKey($assignment->id)->lockForUpdate()->firstOrFail();
             $test = PlacementTest::query()->forCenter((int) $center->id)
                 ->whereKey($lockedAssignment->placement_test_id)->lockForUpdate()->firstOrFail();
-            $this->validateScoringRules($center, $test->scoring_rules_snapshot);
+            $this->validateScoringRules($center, (int) $test->language_id, $test->scoring_rules_snapshot);
 
             return $this->attempts->startOrResumePlacementAttempt($user, $center, $lockedAssignment);
         }, 3);
@@ -220,7 +224,11 @@ class PlacementTestService
         return DB::transaction(function () use ($center, $result, $levelId, $reviewer, $note): PlacementTestResult {
             $locked = PlacementTestResult::query()->forCenter((int) $center->id)->whereKey($result->id)->lockForUpdate()->firstOrFail();
             abort_unless($locked->reviewed_at === null, 409, 'This placement result has already been reviewed.');
-            Level::query()->where('center_id', $center->id)->whereKey($levelId)->firstOrFail();
+            if (! Course::query()->forCenter((int) $center->id)->where('language_id', $locked->language_id)->where('level_id', $levelId)->exists()) {
+                throw ValidationException::withMessages([
+                    'confirmed_level_id' => ['Level must be used by a course in the placement test language.'],
+                ]);
+            }
             $overridden = (int) ($locked->recommended_level_id ?? 0) !== $levelId;
             if ($overridden && trim((string) $note) === '') {
                 throw ValidationException::withMessages(['review_note' => ['A reason is required when overriding the recommended level.']]);
@@ -255,7 +263,7 @@ class PlacementTestService
     /** @param array<string, mixed> $rules
      * @return array{bands: array<int, array{min_score: float, max_score: float, level_id: int}>}
      */
-    private function validateScoringRules(Center $center, array $rules): array
+    private function validateScoringRules(Center $center, int $languageId, array $rules): array
     {
         $bands = $rules['bands'] ?? null;
         if (! is_array($bands) || $bands === []) {
@@ -271,6 +279,9 @@ class PlacementTestService
             }
             if (! Level::query()->where('center_id', $center->id)->whereKey($levelId)->exists()) {
                 throw ValidationException::withMessages(["scoring_rules.bands.{$index}.level_id" => ['Level must belong to this center.']]);
+            }
+            if (! Course::query()->forCenter((int) $center->id)->where('language_id', $languageId)->where('level_id', $levelId)->exists()) {
+                throw ValidationException::withMessages(["scoring_rules.bands.{$index}.level_id" => ['Level must be used by a course in the placement test language.']]);
             }
             $normalized[] = ['min_score' => round((float) $min, 2), 'max_score' => round((float) $max, 2), 'level_id' => (int) $levelId];
         }

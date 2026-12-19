@@ -139,7 +139,7 @@ class CenterAdminPlacementTestController extends Controller
 
         return response()->json([
             'data' => $this->assignmentPayload($record),
-            'test' => $this->testPayload($record->placementTest, true, false),
+            'test' => $this->testPayload($record->placementTest, true, false, false),
             'latest_result' => $latestResult ? $this->resultSummary($latestResult) : null,
         ]);
     }
@@ -289,17 +289,23 @@ class CenterAdminPlacementTestController extends Controller
     }
 
     /** @return array<string, mixed> */
-    private function testPayload(PlacementTest $test, bool $includeQuestions = false, bool $includeKeys = true): array
-    {
+    private function testPayload(
+        PlacementTest $test,
+        bool $includeQuestions = false,
+        bool $includeKeys = true,
+        bool $includeScoringRules = true
+    ): array {
         $exercise = $test->relationLoaded('exercise') ? $test->exercise : null;
         $payload = [
             'id' => $test->id, 'center_id' => $test->center_id, 'language_id' => $test->language_id,
             'language' => $test->language ? ['id' => $test->language->id, 'code' => $test->language->code, 'name' => $test->language->name] : null,
             'exercise_id' => $test->exercise_id, 'title' => $test->title, 'status' => $test->status,
             'max_attempts' => $test->max_attempts, 'scoring_version' => $test->scoring_version,
-            'scoring_rules' => $test->scoring_rules_snapshot,
-            'scoring_rules_snapshot' => $test->scoring_rules_snapshot,
         ];
+        if ($includeScoringRules) {
+            $payload['scoring_rules'] = $test->scoring_rules_snapshot;
+            $payload['scoring_rules_snapshot'] = $test->scoring_rules_snapshot;
+        }
         if ($includeQuestions && $exercise instanceof Exercise) {
             $payload['instructions'] = $exercise->instructions;
             $payload['questions'] = $exercise->questions->map(fn ($question): array => [
