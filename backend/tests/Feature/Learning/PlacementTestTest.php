@@ -11,10 +11,12 @@ use App\Models\ExerciseAttempt;
 use App\Models\Language;
 use App\Models\Level;
 use App\Models\PlacementTest;
+use App\Models\PlacementTestAssignment;
 use App\Models\PlacementTestResult;
 use App\Models\Role;
 use App\Models\StudentProfile;
 use App\Models\User;
+use App\Services\Learning\PlacementTestService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -70,6 +72,9 @@ class PlacementTestTest extends TestCase
             ->assertJsonMissingPath('data.passing_score')
             ->assertJsonMissingPath('data.passed');
         $attemptId = (int) $started->json('data.id');
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")
+            ->assertOk()->assertJsonPath('data.id', $attemptId);
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->getJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")
             ->assertOk()->assertJsonPath('data.0.id', $attemptId);
@@ -251,6 +256,46 @@ class PlacementTestTest extends TestCase
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts/{$attemptId}/submit", [
                 'answers' => [['question_id' => $answer->question_id, 'selected_option_id' => $wrongOptionId]],
             ])->assertStatus(409);
+    }
+
+    public function test_result_creation_recovers_when_submission_was_graded_before_result_storage_failed(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
+        $test = $this->createPublishedTest($center, $admin, $language, $lowerLevel, $upperLevel);
+        $assignmentId = (int) $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
+            ->postJson("/api/centers/{$center->slug}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id])
+            ->assertCreated()->json('data.id');
+        $attemptId = (int) $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($student))
+            ->postJson("/api/centers/{$center->slug}/placement-tests/assignments/{$assignmentId}/attempts")
+            ->assertCreated()->json('data.id');
+        $answer = ExerciseAttempt::query()->with('answers')->findOrFail($attemptId)->answers->firstOrFail();
+        $answers = [['question_id' => $answer->question_id, 'selected_option_id' => $answer->correct_option_id_snapshot]];
+        $assignment = PlacementTestAssignment::query()->findOrFail($assignmentId);
+        $failResultCreationOnce = true;
+
+        PlacementTestResult::creating(function () use (&$failResultCreationOnce): void {
+            if ($failResultCreationOnce) {
+                $failResultCreationOnce = false;
+                throw new \RuntimeException('Simulated result storage failure.');
+            }
+        });
+
+        $placements = $this->app->make(PlacementTestService::class);
+        try {
+            $placements->submit($student, $center, $assignment, $attemptId, $answers, true);
+            $this->fail('The simulated result storage failure should be propagated.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Simulated result storage failure.', $exception->getMessage());
+        }
+
+        $this->assertSame(ExerciseAttempt::STATUS_GRADED, ExerciseAttempt::query()->findOrFail($attemptId)->status);
+        $this->assertSame(0, PlacementTestResult::query()->where('exercise_attempt_id', $attemptId)->count());
+
+        $result = $placements->submit($student, $center, $assignment, $attemptId, $answers, true);
+        $replayed = $placements->submit($student, $center, $assignment, $attemptId, $answers, true);
+
+        $this->assertSame($result->id, $replayed->id);
+        $this->assertSame(1, PlacementTestResult::query()->where('exercise_attempt_id', $attemptId)->count());
     }
 
     public function test_remaining_attempts_hide_per_question_correctness_and_outside_bands_require_manual_review(): void
