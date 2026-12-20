@@ -1098,6 +1098,7 @@ export interface ResultVisibilityPolicy {
 export interface AttemptQuestion {
   id: number;
   question_type: QuestionType;
+  assessment_skill?: string | null;
   prompt: string;
   points_possible: number | null;
   selected_option_id: number | null;
