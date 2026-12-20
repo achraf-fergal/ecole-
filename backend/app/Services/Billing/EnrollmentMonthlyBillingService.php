@@ -64,12 +64,11 @@ class EnrollmentMonthlyBillingService
         Center $center,
         Enrollment $enrollment,
         User $actor,
-        mixed $monthlyFeeAmount,
         string $billingAnchorDate
     ): Enrollment {
         abort_unless((int) $enrollment->center_id === (int) $center->id, 404, 'Enrollment not found.');
 
-        return DB::transaction(function () use ($center, $enrollment, $actor, $monthlyFeeAmount, $billingAnchorDate): Enrollment {
+        return DB::transaction(function () use ($center, $enrollment, $actor, $billingAnchorDate): Enrollment {
             $lockedEnrollment = Enrollment::query()->forCenter($center->id)
                 ->whereKey($enrollment->id)->lockForUpdate()->firstOrFail();
             $course = Course::query()->forCenter($center->id)
@@ -82,11 +81,12 @@ class EnrollmentMonthlyBillingService
                 ->lockForUpdate()
                 ->first();
 
-            if (! $membership) {
+            if (! $actor->isActive() || (! $actor->isPlatformAdmin() && ! $membership)) {
                 abort(403, 'An active center administrator membership is required.');
             }
 
             $this->assertBillableCourse($course);
+            $monthlyFeeAmount = $this->normalizePositiveAmount($course->monthly_fee_amount);
             if ($lockedEnrollment->monthly_billing_enabled_snapshot || $lockedEnrollment->monthly_billing_activated_at !== null) {
                 throw ValidationException::withMessages([
                     'monthly_billing' => ['Monthly billing is already activated for this enrollment and cannot be activated again.'],
@@ -95,7 +95,7 @@ class EnrollmentMonthlyBillingService
 
             $lockedEnrollment->forceFill([
                 'monthly_billing_enabled_snapshot' => true,
-                'monthly_fee_amount_snapshot' => $this->normalizePositiveAmount($monthlyFeeAmount),
+                'monthly_fee_amount_snapshot' => $monthlyFeeAmount,
                 'monthly_fee_currency_snapshot' => strtoupper((string) $course->currency),
                 'billing_anchor_date' => $billingAnchorDate,
                 'monthly_billing_activated_at' => now('UTC'),
@@ -108,6 +108,12 @@ class EnrollmentMonthlyBillingService
 
     private function assertBillableCourse(Course $course): void
     {
+        if (! $course->monthly_billing_enabled) {
+            throw ValidationException::withMessages([
+                'monthly_billing' => ['Enable monthly billing and configure the monthly fee in course settings before activating it for an enrollment.'],
+            ]);
+        }
+
         if (! in_array($course->study_format, ['in_person', 'hybrid'], true)) {
             throw ValidationException::withMessages([
                 'monthly_billing' => ['Monthly billing is available only for in-person and hybrid courses.'],

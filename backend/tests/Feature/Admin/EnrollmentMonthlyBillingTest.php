@@ -66,12 +66,12 @@ class EnrollmentMonthlyBillingTest extends TestCase
     {
         [$center, $admin] = $this->createCenterAdmin();
         $profile = $this->createStudent($center);
-        $course = $this->createCourse($center);
+        $course = $this->createCourse($center, ['monthly_billing_enabled' => true, 'monthly_fee_amount' => '80.50']);
         $enrollment = Enrollment::factory()->create([
             'center_id' => $center->id, 'course_id' => $course->id, 'student_profile_id' => $profile->id,
         ]);
         $service = app(EnrollmentMonthlyBillingService::class);
-        $activated = $service->activateExisting($center, $enrollment, $admin, '80.50', '2026-12-01');
+        $activated = $service->activateExisting($center, $enrollment, $admin, '2026-12-01');
 
         $this->assertTrue($activated->monthly_billing_enabled_snapshot);
         $this->assertSame('80.50', $activated->monthly_fee_amount_snapshot);
@@ -79,7 +79,7 @@ class EnrollmentMonthlyBillingTest extends TestCase
         $this->assertDatabaseCount('enrollment_payments', 0);
 
         $this->expectException(ValidationException::class);
-        $service->activateExisting($center, $activated, $admin, '90.00', '2026-12-01');
+        $service->activateExisting($center, $activated, $admin, '2026-12-01');
     }
 
     public function test_billing_history_api_is_scoped_to_the_current_center(): void

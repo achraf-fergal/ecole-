@@ -40,11 +40,10 @@ class CenterAdminEnrollmentBillingController extends Controller
     {
         $centerModel = $this->currentCenter($request);
         $data = $request->validate([
-            'monthly_fee_amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:9999999999.99'],
             'billing_anchor_date' => ['required', 'date_format:Y-m-d'],
         ]);
         $record = Enrollment::query()->forCenter($centerModel->id)->whereKey($enrollment)->firstOrFail();
-        $updated = $billing->activateExisting($centerModel, $record, $request->user(), $data['monthly_fee_amount'], $data['billing_anchor_date']);
+        $updated = $billing->activateExisting($centerModel, $record, $request->user(), $data['billing_anchor_date']);
 
         return response()->json(['data' => [
             'enrollment_id' => $updated->id,
@@ -92,6 +91,34 @@ class CenterAdminEnrollmentBillingController extends Controller
             'voidable_payment_id' => $this->voidablePaymentId($centerModel, $lineage),
             'replayed' => $result['replayed'],
         ]]);
+    }
+
+    public function correctPayment(Request $request, string $center, int $enrollment, int $payment, EnrollmentPaymentService $payments): JsonResponse
+    {
+        $centerModel = $this->currentCenter($request);
+        $data = $request->validate([
+            'months_covered' => ['required', 'integer', 'min:1', 'max:1200'],
+            'amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:9999999999.99'],
+            'payment_method' => ['required', 'string', 'max:100'],
+            'reference' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'note' => ['sometimes', 'nullable', 'string', 'max:10000'],
+            'paid_at' => ['required', 'date'],
+            'idempotency_key' => ['required', 'string', 'max:120'],
+            'reason' => ['required', 'string', 'max:1000'],
+        ]);
+        $record = Enrollment::query()->forCenter($centerModel->id)->whereKey($enrollment)->firstOrFail();
+        $lineage = app(EnrollmentBillingSummaryService::class)->lineage($centerModel, $record);
+        $paymentRecord = EnrollmentPayment::query()->where('center_id', $centerModel->id)
+            ->whereIn('enrollment_id', $lineage->pluck('id'))->whereKey($payment)->firstOrFail();
+        $result = $payments->correct($centerModel, $record, $paymentRecord, $request->user(), $data, $data['reason']);
+
+        return response()->json(['data' => [
+            'payment' => $this->paymentPayload($result['payment']),
+            'voided_payment' => $this->paymentPayload($result['voided_payment']),
+            'summary' => $result['summary'],
+            'voidable_payment_id' => $this->voidablePaymentId($centerModel, $lineage),
+            'replayed' => $result['replayed'],
+        ]], $result['replayed'] ? 200 : 201);
     }
 
     private function currentCenter(Request $request): Center

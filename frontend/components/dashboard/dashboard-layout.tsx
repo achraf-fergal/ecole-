@@ -143,6 +143,33 @@ export default function DashboardLayout({
                 active: pathname?.startsWith(navModel.enrollmentsHref) ?? false,
               }]
             : []),
+          ...(navModel.showCenterAdminTools && navModel.activeCenter
+            ? [{
+                group: "Academics",
+                label: "Placement tests",
+                href: `/admin/centers/${encodeURIComponent(navModel.activeCenter.slug)}/placement-tests`,
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M4 4h16v16H4zM8 8h8M8 12h5M8 16h3" />
+                  </svg>
+                ),
+                active: pathname?.includes("/placement-tests") ?? false,
+              }]
+            : []),
+          ...(navModel.showPayments
+            ? [{
+                group: "Operations",
+                label: "Payments",
+                href: "/admin/payments",
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <rect x="2" y="5" width="20" height="14" rx="2" />
+                    <path d="M2 10h20M7 15h3" />
+                  </svg>
+                ),
+                active: pathname?.startsWith("/admin/payments") ?? false,
+              }]
+            : []),
           ...(navModel.showCertificates && navModel.certificatesHref
             ? [{
                 group: "Academics",
@@ -223,6 +250,20 @@ export default function DashboardLayout({
           ]),
     ...(navModel.showPlatformAdminNav
       ? [
+          ...(!navModel.showCenterAdminTools && navModel.showPayments
+            ? [{
+                group: "Operations",
+                label: "Payments",
+                href: "/admin/payments",
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <rect x="2" y="5" width="20" height="14" rx="2" />
+                    <path d="M2 10h20M7 15h3" />
+                  </svg>
+                ),
+                active: pathname?.startsWith("/admin/payments") ?? false,
+              }]
+            : []),
           {
             group: "Platform",
             label: navModel.platformAdminLabel,

@@ -87,6 +87,7 @@ export function resolveDashboardNavModel(user, activeCenterSlug, options = {}) {
       showCenterAdminTools && activeCenter
         ? `/admin/centers/${encodeURIComponent(activeCenter.slug)}/enrollments`
         : null,
+    showPayments: showCenterAdminTools || rawPlatformAdminNav,
     showCertificates: showCenterAdminTools && Boolean(activeCenter),
     certificatesHref:
       showCenterAdminTools && activeCenter

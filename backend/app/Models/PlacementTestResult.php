@@ -10,6 +10,8 @@ class PlacementTestResult extends Model
 {
     public const REVIEW_PENDING = 'pending';
 
+    public const REVIEW_MANUAL_REQUIRED = 'manual_review_required';
+
     public const REVIEW_CONFIRMED = 'confirmed';
 
     public const REVIEW_OVERRIDDEN = 'overridden';
@@ -18,13 +20,15 @@ class PlacementTestResult extends Model
         'center_id', 'placement_test_assignment_id', 'student_profile_id', 'placement_test_id', 'exercise_attempt_id',
         'language_id', 'total_score', 'skill_scores', 'recommended_level_id', 'confirmed_level_id', 'review_status',
         'reviewed_by_user_id', 'reviewed_at', 'review_note', 'scoring_rules_snapshot', 'scoring_version',
+        'blueprint_version', 'blueprint_snapshot',
     ];
 
     protected function casts(): array
     {
         return [
             'total_score' => 'decimal:2', 'skill_scores' => 'array', 'scoring_rules_snapshot' => 'array',
-            'scoring_version' => 'integer', 'reviewed_at' => 'datetime',
+            'scoring_version' => 'integer', 'blueprint_version' => 'integer', 'blueprint_snapshot' => 'array',
+            'reviewed_at' => 'datetime',
         ];
     }
 

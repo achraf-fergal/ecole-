@@ -197,6 +197,8 @@ Route::prefix('centers/{center}')
                     ->whereNumber('enrollment')->middleware('csrf.api')->name('api.centers.admin.enrollments.payments.store');
                 Route::post('/enrollments/{enrollment}/payments/{payment}/void', [CenterAdminEnrollmentBillingController::class, 'voidPayment'])
                     ->whereNumber('enrollment')->whereNumber('payment')->middleware('csrf.api')->name('api.centers.admin.enrollments.payments.void');
+                Route::post('/enrollments/{enrollment}/payments/{payment}/correct', [CenterAdminEnrollmentBillingController::class, 'correctPayment'])
+                    ->whereNumber('enrollment')->whereNumber('payment')->middleware('csrf.api')->name('api.centers.admin.enrollments.payments.correct');
 
                 Route::get('/certificates', [CenterAdminCertificateController::class, 'index'])
                     ->name('api.centers.admin.certificates.index');

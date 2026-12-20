@@ -158,6 +158,7 @@ export interface EnrollmentBillingSummary {
   total_amount_paid: string;
   coverage_until: string | null;
   status: EnrollmentBillingStatus;
+  expiring_soon: boolean;
 }
 
 export interface EnrollmentPaymentRecord {
@@ -190,6 +191,7 @@ export interface EnrollmentBillingResponse {
 
 export interface EnrollmentBillingMutationResponse {
   payment?: EnrollmentPaymentRecord;
+  voided_payment?: EnrollmentPaymentRecord;
   enrollment_id?: number;
   summary: EnrollmentBillingSummary;
   voidable_payment_id?: number | null;
@@ -255,7 +257,7 @@ export async function apiGetEnrollmentBilling(centerSlug: string, enrollmentId: 
 export async function apiActivateEnrollmentBilling(
   centerSlug: string,
   enrollmentId: number,
-  payload: { monthly_fee_amount: string; billing_anchor_date: string }
+  payload: { billing_anchor_date: string }
 ): Promise<EnrollmentBillingMutationResponse> {
   const response = await authFetch(`${enrollmentBillingPath(centerSlug, enrollmentId)}/activate`, {
     method: "POST", body: JSON.stringify(payload),
@@ -293,6 +295,22 @@ export async function apiVoidEnrollmentPayment(
   });
   if (!response.ok) {
     throw new Error(await parseErrorMessage(response, "Failed to void payment."));
+  }
+  const result = await response.json() as { data: EnrollmentBillingMutationResponse };
+  return result.data;
+}
+
+export async function apiCorrectEnrollmentPayment(
+  centerSlug: string,
+  enrollmentId: number,
+  paymentId: number,
+  payload: { months_covered: number; amount: string; payment_method: string; reference?: string | null; note?: string | null; paid_at: string; idempotency_key: string; reason: string }
+): Promise<EnrollmentBillingMutationResponse> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/enrollments/${enrollmentId}/payments/${paymentId}/correct`, {
+    method: "POST", body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, "Failed to correct payment."));
   }
   const result = await response.json() as { data: EnrollmentBillingMutationResponse };
   return result.data;

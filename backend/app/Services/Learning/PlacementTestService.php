@@ -11,8 +11,10 @@ use App\Models\Level;
 use App\Models\PlacementTest;
 use App\Models\PlacementTestAssignment;
 use App\Models\PlacementTestResult;
+use App\Models\Question;
 use App\Models\StudentProfile;
 use App\Models\User;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -28,8 +30,11 @@ class PlacementTestService
     {
         abort_unless($center->languages()->whereKey($data['language_id'])->where('is_active', true)->exists(), 422, 'Language must be active and belong to this center.');
         $rules = $this->validateScoringRules($center, (int) $data['language_id'], $data['scoring_rules']);
+        $blueprint = array_key_exists('blueprint', $data) && $data['blueprint'] !== null
+            ? $this->validateBlueprint($data['blueprint'])
+            : null;
 
-        $test = DB::transaction(function () use ($center, $actor, $data, $rules): PlacementTest {
+        $test = DB::transaction(function () use ($center, $actor, $data, $rules, $blueprint): PlacementTest {
             $exercise = Exercise::query()->create([
                 'center_id' => $center->id,
                 'lesson_id' => null,
@@ -47,7 +52,7 @@ class PlacementTestService
                 'status' => Exercise::STATUS_DRAFT,
             ]);
 
-            return PlacementTest::query()->create([
+            $created = PlacementTest::query()->create([
                 'center_id' => $center->id,
                 'language_id' => $data['language_id'],
                 'exercise_id' => $exercise->id,
@@ -57,12 +62,18 @@ class PlacementTestService
                 'max_attempts' => $data['max_attempts'],
                 'scoring_version' => 1,
                 'scoring_rules_snapshot' => $rules,
+                'blueprint_version' => 1,
+                'blueprint_approved' => (bool) ($blueprint['approved'] ?? false),
+                'blueprint_snapshot' => $blueprint,
             ]);
-        }, 3);
 
-        if (array_key_exists('questions', $data)) {
-            $this->authoring->syncQuestionsAndOptions($test->exercise, $data['questions']);
-        }
+            if (array_key_exists('questions', $data)) {
+                $this->authoring->syncQuestionsAndOptions($exercise, $data['questions']);
+                $this->assertPlacementQuestionConfiguration($exercise->questions()->with('options')->get());
+            }
+
+            return $created;
+        }, 3);
 
         return $test->fresh(['language', 'exercise.questions.options']);
     }
@@ -78,6 +89,11 @@ class PlacementTestService
             $rules = $rulesChanged || $languageChanged
                 ? $this->validateScoringRules($center, $nextLanguageId, $data['scoring_rules'] ?? $locked->scoring_rules_snapshot)
                 : $locked->scoring_rules_snapshot;
+            $hasBlueprint = array_key_exists('blueprint', $data);
+            $nextBlueprint = $hasBlueprint
+                ? ($data['blueprint'] !== null ? $this->validateBlueprint($data['blueprint']) : null)
+                : $locked->blueprint_snapshot;
+            $blueprintChanged = $hasBlueprint && $nextBlueprint !== $locked->blueprint_snapshot;
 
             if (array_key_exists('language_id', $data)) {
                 abort_unless($center->languages()->whereKey($nextLanguageId)->where('is_active', true)->exists(), 422, 'Language must be active and belong to this center.');
@@ -89,13 +105,26 @@ class PlacementTestService
                 abort(409, 'Attempt limit cannot change after student assignments exist.');
             }
 
-            $locked->update(array_filter([
+            $updates = array_filter([
                 'language_id' => $data['language_id'] ?? null,
                 'title' => $data['title'] ?? null,
                 'max_attempts' => $data['max_attempts'] ?? null,
                 'scoring_rules_snapshot' => $rulesChanged ? $rules : null,
                 'scoring_version' => $rulesChanged ? $locked->scoring_version + 1 : null,
-            ], fn (mixed $value): bool => $value !== null));
+            ], fn (mixed $value): bool => $value !== null);
+
+            if ($blueprintChanged) {
+                $updates['blueprint_version'] = $locked->blueprint_version + 1;
+                $updates['blueprint_approved'] = (bool) ($nextBlueprint['approved'] ?? false);
+                $updates['blueprint_snapshot'] = $nextBlueprint;
+            }
+
+            $requiresRepublish = $blueprintChanged || array_key_exists('questions', $data);
+            if ($requiresRepublish) {
+                $updates['status'] = PlacementTest::STATUS_DRAFT;
+            }
+
+            $locked->update($updates);
             $exerciseChanges = [];
             foreach (['title', 'max_attempts'] as $field) {
                 if (array_key_exists($field, $data)) {
@@ -104,6 +133,11 @@ class PlacementTestService
             }
             if (array_key_exists('instructions', $data)) {
                 $exerciseChanges['instructions'] = $data['instructions'];
+            }
+            if ($requiresRepublish) {
+                $exerciseChanges['status'] = Exercise::STATUS_DRAFT;
+                $exerciseChanges['enabled'] = false;
+                $exerciseChanges['published_at'] = null;
             }
             if ($exerciseChanges !== []) {
                 $locked->exercise()->update($exerciseChanges);
@@ -126,11 +160,8 @@ class PlacementTestService
             if ($exercise->questions->isEmpty()) {
                 throw ValidationException::withMessages(['questions' => ['A placement test must contain at least one question.']]);
             }
-            foreach ($exercise->questions as $question) {
-                if ($question->optionConfigurationErrors() !== []) {
-                    throw ValidationException::withMessages(['questions' => ["Question {$question->id} is not configured correctly."]]);
-                }
-            }
+            $this->assertPlacementQuestionConfiguration($exercise->questions);
+            $this->assertPublishableBlueprint($locked, $exercise->questions);
             $exercise->update(['status' => Exercise::STATUS_PUBLISHED, 'enabled' => true, 'published_at' => now()]);
             $locked->update(['status' => PlacementTest::STATUS_PUBLISHED]);
 
@@ -143,13 +174,19 @@ class PlacementTestService
         return DB::transaction(function () use ($center, $test, $student, $actor, $sourceEnrollmentId): PlacementTestAssignment {
             $lockedTest = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
             abort_unless($lockedTest->status === PlacementTest::STATUS_PUBLISHED, 409, 'Only published placement tests can be assigned.');
+            abort_unless($lockedTest->blueprint_approved && ($lockedTest->blueprint_snapshot['approved'] ?? false), 409, 'An approved assessment blueprint is required before assigning a placement test.');
             $lockedStudent = StudentProfile::query()->forCenter((int) $center->id)->whereKey($student->id)
                 ->where('status', StudentProfile::STATUS_ACTIVE)->with('user')->lockForUpdate()->firstOrFail();
             abort_unless($lockedStudent->user?->isActive() && $lockedStudent->user->hasRoleInCenter($center, 'student'), 422, 'The student must have an active student membership in this center.');
 
             if ($sourceEnrollmentId !== null) {
-                Enrollment::query()->forCenter((int) $center->id)->forStudentProfile($lockedStudent->id)
-                    ->whereKey($sourceEnrollmentId)->firstOrFail();
+                $sourceEnrollment = Enrollment::query()->forCenter((int) $center->id)->forStudentProfile($lockedStudent->id)
+                    ->with('course:id,center_id,language_id')->whereKey($sourceEnrollmentId)->firstOrFail();
+                if ((int) $sourceEnrollment->course?->language_id !== (int) $lockedTest->language_id) {
+                    throw ValidationException::withMessages([
+                        'source_enrollment_id' => ['Source enrollment course language must match the placement test language.'],
+                    ]);
+                }
             }
 
             return PlacementTestAssignment::query()->firstOrCreate(
@@ -185,13 +222,15 @@ class PlacementTestService
     }
 
     /** @param array<int, array<string, mixed>> $answers */
-    public function submit(User $user, Center $center, PlacementTestAssignment $assignment, int $attemptId, array $answers): PlacementTestResult
+    public function submit(User $user, Center $center, PlacementTestAssignment $assignment, int $attemptId, array $answers, bool $answersWereProvided = true): PlacementTestResult
     {
-        $attempt = $this->ownedAttempt($user, $center, $assignment, $attemptId, true);
-        $graded = $this->attempts->submitAttempt($attempt, $answers, true);
+        $attempt = $this->ownedAttempt($user, $center, $assignment, $attemptId, false);
+        $graded = $this->attempts->submitAttempt($attempt, $answers, $answersWereProvided);
         $graded = ExerciseAttempt::query()->forCenter((int) $center->id)->whereKey($graded->id)->with('answers')->firstOrFail();
 
         return DB::transaction(function () use ($center, $assignment, $graded): PlacementTestResult {
+            $graded = ExerciseAttempt::query()->forCenter((int) $center->id)
+                ->whereKey($graded->id)->lockForUpdate()->with('answers')->firstOrFail();
             $existing = PlacementTestResult::query()->forCenter((int) $center->id)->where('exercise_attempt_id', $graded->id)->first();
             if ($existing !== null) {
                 return $existing;
@@ -212,9 +251,13 @@ class PlacementTestService
                 'skill_scores' => $skillScores,
                 'recommended_level_id' => $recommendedLevelId,
                 'confirmed_level_id' => null,
-                'review_status' => PlacementTestResult::REVIEW_PENDING,
+                'review_status' => $recommendedLevelId === null
+                    ? PlacementTestResult::REVIEW_MANUAL_REQUIRED
+                    : PlacementTestResult::REVIEW_PENDING,
                 'scoring_rules_snapshot' => $rules,
                 'scoring_version' => $graded->placement_scoring_version,
+                'blueprint_version' => $graded->placement_blueprint_version,
+                'blueprint_snapshot' => $graded->placement_blueprint_snapshot,
             ]);
         }, 3);
     }
@@ -258,6 +301,105 @@ class PlacementTestService
         }
 
         return $query->with('answers')->firstOrFail();
+    }
+
+    /**
+     * @param  array<string, mixed>  $blueprint
+     * @return array{approved: bool, skills: array<string, array{required: bool, min_questions: int}>}
+     */
+    private function validateBlueprint(array $blueprint): array
+    {
+        $approved = filter_var($blueprint['approved'] ?? false, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if ($approved === null) {
+            throw ValidationException::withMessages(['blueprint.approved' => ['Blueprint approval flag must be a boolean.']]);
+        }
+
+        $rawSkills = $blueprint['skills'] ?? null;
+        if (! is_array($rawSkills)) {
+            throw ValidationException::withMessages(['blueprint.skills' => ['Blueprint skills configuration must be an object.']]);
+        }
+
+        $skills = [];
+        foreach ($rawSkills as $skill => $config) {
+            if (! in_array($skill, Question::ASSESSMENT_SKILLS, true) || ! is_array($config)) {
+                throw ValidationException::withMessages(['blueprint.skills' => ["Unsupported assessment skill '{$skill}'."]]);
+            }
+            $required = (bool) ($config['required'] ?? false);
+            $minQuestions = filter_var($config['min_questions'] ?? 0, FILTER_VALIDATE_INT);
+            if ($minQuestions === false || $minQuestions < 0) {
+                throw ValidationException::withMessages(["blueprint.skills.{$skill}.min_questions" => ['Minimum question count must be a non-negative integer.']]);
+            }
+            if ($required && $minQuestions < 1) {
+                throw ValidationException::withMessages(["blueprint.skills.{$skill}.min_questions" => ['Required skills must specify at least 1 question.']]);
+            }
+            $skills[$skill] = [
+                'required' => $required,
+                'min_questions' => (int) $minQuestions,
+            ];
+        }
+
+        return [
+            'approved' => $approved,
+            'skills' => $skills,
+        ];
+    }
+
+    /** @param Collection<int, Question> $questions */
+    private function assertPublishableBlueprint(PlacementTest $test, Collection $questions): void
+    {
+        $blueprint = $test->blueprint_snapshot;
+        if (! $test->blueprint_approved || ! is_array($blueprint) || ! ($blueprint['approved'] ?? false)) {
+            throw ValidationException::withMessages([
+                'blueprint' => ['An approved assessment blueprint is required before publishing a placement test.'],
+            ]);
+        }
+
+        $skills = $blueprint['skills'] ?? [];
+        if (! is_array($skills) || $skills === []) {
+            throw ValidationException::withMessages([
+                'blueprint' => ['Assessment blueprint must configure at least one required skill.'],
+            ]);
+        }
+
+        $counts = [];
+        foreach ($questions as $question) {
+            $skill = (string) $question->assessment_skill;
+            $counts[$skill] = ($counts[$skill] ?? 0) + 1;
+        }
+
+        $hasCoverageRequirement = false;
+        foreach ($skills as $skill => $config) {
+            $required = (bool) ($config['required'] ?? false);
+            $minQuestions = (int) ($config['min_questions'] ?? 0);
+            if ($required || $minQuestions > 0) {
+                $hasCoverageRequirement = true;
+            }
+            $minimum = $required ? max(1, $minQuestions) : $minQuestions;
+            if (($counts[$skill] ?? 0) < $minimum) {
+                throw ValidationException::withMessages([
+                    'blueprint' => ["Placement test requires at least {$minimum} {$skill} question(s) before publication."],
+                ]);
+            }
+        }
+
+        if (! $hasCoverageRequirement) {
+            throw ValidationException::withMessages([
+                'blueprint' => ['Assessment blueprint must specify at least one required skill or minimum question count.'],
+            ]);
+        }
+    }
+
+    /** @param Collection<int, Question> $questions */
+    private function assertPlacementQuestionConfiguration(Collection $questions): void
+    {
+        foreach ($questions as $question) {
+            if (! in_array($question->assessment_skill, Question::ASSESSMENT_SKILLS, true)) {
+                throw ValidationException::withMessages(['questions' => ["Question {$question->id} must have a valid assessment_skill."]]);
+            }
+            if ($question->optionConfigurationErrors() !== []) {
+                throw ValidationException::withMessages(['questions' => ["Question {$question->id} is not configured correctly."]]);
+            }
+        }
     }
 
     /** @param array<string, mixed> $rules

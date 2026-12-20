@@ -581,6 +581,7 @@ class ExerciseAttemptService
             $test = PlacementTest::query()->forCenter((int) $center->id)
                 ->whereKey($lockedAssignment->placement_test_id)->lockForUpdate()->firstOrFail();
             abort_unless($test->status === PlacementTest::STATUS_PUBLISHED, 404, 'Placement test is unavailable.');
+            abort_unless($test->blueprint_approved && ($test->blueprint_snapshot['approved'] ?? false), 404, 'Placement test blueprint is unavailable.');
 
             $exercise = Exercise::query()->forCenter((int) $center->id)->whereKey($test->exercise_id)
                 ->where('assessment_type', Exercise::TYPE_PLACEMENT)->lockForUpdate()->firstOrFail();
@@ -605,6 +606,9 @@ class ExerciseAttemptService
                 throw ValidationException::withMessages(['exercise' => ['This placement test has no questions.']]);
             }
             foreach ($questions as $question) {
+                if (! in_array($question->assessment_skill, Question::ASSESSMENT_SKILLS, true)) {
+                    throw ValidationException::withMessages(['exercise' => ['The placement test is not configured correctly.']]);
+                }
                 if ($question->optionConfigurationErrors() !== []) {
                     throw ValidationException::withMessages(['exercise' => ['The placement test is not configured correctly.']]);
                 }
@@ -630,12 +634,16 @@ class ExerciseAttemptService
                 'placement_language_id' => $test->language_id,
                 'placement_scoring_version' => $test->scoring_version,
                 'placement_scoring_rules_snapshot' => $test->scoring_rules_snapshot,
+                'placement_blueprint_version' => $test->blueprint_version,
+                'placement_blueprint_snapshot' => $test->blueprint_snapshot,
                 'attempt_number' => $completedCount + 1,
                 'status' => ExerciseAttempt::STATUS_IN_PROGRESS,
                 'passing_score_snapshot' => $exercise->passing_score,
                 'max_attempts_snapshot' => $test->max_attempts,
                 'show_correct_answers_after_submission_snapshot' => false,
                 'result_settings_snapshot' => array_replace($settings, [
+                    'release_timing' => Exercise::RELEASE_TIMING_AFTER_FINAL_ATTEMPT,
+                    'show_pass_fail' => false,
                     'show_correct_answers' => false,
                     'show_explanations' => false,
                 ]),
@@ -796,9 +804,11 @@ class ExerciseAttemptService
                 )
                 : 0;
 
-            $passed = $percentageMinorUnits >= $this->decimalToMinorUnits(
-                $lockedAttempt->passing_score_snapshot
-            );
+            $passed = $lockedAttempt->placement_test_id !== null
+                ? null
+                : $percentageMinorUnits >= $this->decimalToMinorUnits(
+                    $lockedAttempt->passing_score_snapshot
+                );
 
             $now = now();
 
@@ -839,6 +849,9 @@ class ExerciseAttemptService
                     if ($attempt->course_final_exam_revision_id !== null) {
                         $completed->where('course_final_exam_revision_id', $attempt->course_final_exam_revision_id);
                     }
+                    if ($attempt->placement_test_assignment_id !== null) {
+                        $completed->where('placement_test_assignment_id', $attempt->placement_test_assignment_id);
+                    }
                     $resultsReleased = $completed->count() >= $maxAttempts;
                 }
             } else {
@@ -846,13 +859,18 @@ class ExerciseAttemptService
             }
         }
 
+        $isPlacement = $attempt->placement_test_id !== null;
         $showScore = $isAdmin || ($resultsReleased && (bool) $settings['show_score']);
         $showPercentage = $isAdmin || ($resultsReleased && (bool) $settings['show_percentage']);
-        $showPassFail = $isAdmin || ($resultsReleased && (bool) $settings['show_pass_fail']);
+        $showPassFail = $isPlacement ? false : ($isAdmin || ($resultsReleased && (bool) $settings['show_pass_fail']));
         $showQuestionResults = $isAdmin || ($resultsReleased && (bool) $settings['show_question_results']);
         $showStudentAnswers = $isAdmin || ! $isFinished || ($resultsReleased && (bool) $settings['show_student_answers']);
-        $showCorrectAnswers = $isAdmin || ($resultsReleased && (bool) $settings['show_question_results'] && (bool) $settings['show_correct_answers']);
-        $showExplanations = $isAdmin || ($resultsReleased && (bool) $settings['show_question_results'] && (bool) $settings['show_explanations']);
+        $showCorrectAnswers = $isPlacement && ! $isAdmin
+            ? false
+            : ($isAdmin || ($resultsReleased && (bool) $settings['show_question_results'] && (bool) $settings['show_correct_answers']));
+        $showExplanations = $isPlacement && ! $isAdmin
+            ? false
+            : ($isAdmin || ($resultsReleased && (bool) $settings['show_question_results'] && (bool) $settings['show_explanations']));
         $showPointsPerQuestion = $isAdmin || ($resultsReleased && (bool) $settings['show_question_results'] && (bool) $settings['show_points_per_question']);
 
         $correctCount = 0;
@@ -871,7 +889,7 @@ class ExerciseAttemptService
             }
         }
 
-        return [
+        $payload = [
             'id' => $attempt->id,
             'exercise_id' => $attempt->exercise_id,
             'course_final_exam_revision_id' => $attempt->course_final_exam_revision_id,
@@ -887,7 +905,7 @@ class ExerciseAttemptService
             'max_score' => (! $isFinished || $showScore) ? (float) $attempt->max_score : null,
             'score' => ($isFinished && $showScore) ? (float) $attempt->score : null,
             'percentage' => ($isFinished && $showPercentage) ? (float) $attempt->percentage : null,
-            'passed' => ($isFinished && $showPassFail) ? (bool) $attempt->passed : null,
+            'passed' => ($isFinished && $showPassFail && $attempt->passed !== null) ? (bool) $attempt->passed : null,
             'correct_count' => ($isFinished && $showQuestionResults) ? $correctCount : null,
             'incorrect_count' => ($isFinished && $showQuestionResults) ? $incorrectCount : null,
             'unanswered_count' => ($isFinished && $showQuestionResults) ? $unansweredCount : null,
@@ -994,6 +1012,12 @@ class ExerciseAttemptService
                 return $data;
             })->values()->all(),
         ];
+
+        if ($isPlacement && ! $isAdmin) {
+            unset($payload['passing_score'], $payload['passed']);
+        }
+
+        return $payload;
     }
 
     private function isAnswerUnanswered(ExerciseAttemptAnswer $answer): bool

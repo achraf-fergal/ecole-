@@ -71,6 +71,13 @@ export function applyBillingMutation(current, mutation) {
     else nextPayments.push(mutation.payment);
     payments = nextPayments.sort((left, right) => left.coverage_from.localeCompare(right.coverage_from) || left.id - right.id);
   }
+  if (mutation?.voided_payment) {
+    const nextPayments = [...payments];
+    const index = nextPayments.findIndex((payment) => payment.id === mutation.voided_payment.id);
+    if (index >= 0) nextPayments[index] = mutation.voided_payment;
+    else nextPayments.push(mutation.voided_payment);
+    payments = nextPayments;
+  }
 
   const latestNonVoided = [...payments]
     .filter((payment) => payment.voided_at === null)

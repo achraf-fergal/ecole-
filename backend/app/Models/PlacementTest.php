@@ -18,11 +18,19 @@ class PlacementTest extends Model
     protected $fillable = [
         'center_id', 'language_id', 'exercise_id', 'created_by_user_id', 'title', 'status',
         'max_attempts', 'scoring_version', 'scoring_rules_snapshot',
+        'blueprint_version', 'blueprint_approved', 'blueprint_snapshot',
     ];
 
     protected function casts(): array
     {
-        return ['max_attempts' => 'integer', 'scoring_version' => 'integer', 'scoring_rules_snapshot' => 'array'];
+        return [
+            'max_attempts' => 'integer',
+            'scoring_version' => 'integer',
+            'scoring_rules_snapshot' => 'array',
+            'blueprint_version' => 'integer',
+            'blueprint_approved' => 'boolean',
+            'blueprint_snapshot' => 'array',
+        ];
     }
 
     public function center(): BelongsTo

@@ -193,6 +193,7 @@ export default function StudentProfileClient({
               {student ? student.user?.name ?? student.student_code : `Student #${studentId}`}
             </span>
           </nav>
+          {student && <Link href={`/admin/centers/${encodeURIComponent(centerSlug)}/students/${student.id}/placement-tests`} className="inline-flex min-h-10 items-center rounded-lg border border-teal-700 px-4 text-sm font-bold text-teal-800">Placement tests and assignment</Link>}
 
           {isLoading ? (
             <div className="space-y-4">

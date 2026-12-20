@@ -29,7 +29,7 @@ class CenterAdminCourseController extends Controller
                 'id', 'center_id', 'language_id', 'level_id', 'title', 'slug',
                 'short_description', 'cover_image_url', 'source_locale',
                 'study_format', 'enrollment_mode', 'duration_hours', 'starts_on', 'ends_on', 'status',
-                'monthly_billing_enabled', 'monthly_fee_amount',
+                'price', 'currency', 'pricing_mode', 'monthly_billing_enabled', 'monthly_fee_amount',
                 'published_at', 'sort_order', 'updated_at',
             ])
             ->with([
@@ -164,6 +164,9 @@ class CenterAdminCourseController extends Controller
             'cover_image_url' => $course->cover_image_url,
             'source_locale' => $course->source_locale,
             'study_format' => $course->study_format,
+            'price' => $course->price !== null ? (string) $course->price : null,
+            'currency' => $course->currency,
+            'pricing_mode' => $course->pricing_mode,
             'monthly_billing_enabled' => (bool) $course->monthly_billing_enabled,
             'monthly_fee_amount' => $course->monthly_fee_amount !== null ? (string) $course->monthly_fee_amount : null,
             'enrollment_mode' => $course->enrollment_mode,

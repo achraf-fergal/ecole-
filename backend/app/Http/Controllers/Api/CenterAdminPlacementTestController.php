@@ -135,12 +135,14 @@ class CenterAdminPlacementTestController extends Controller
         $record = PlacementTestAssignment::query()->forCenter((int) $center->id)->where('student_profile_id', $student->id)
             ->whereKey((int) $assignment)->with('placementTest.language', 'placementTest.exercise.questions.options')->firstOrFail();
         $latestResult = PlacementTestResult::query()->forCenter((int) $center->id)
-            ->where('placement_test_assignment_id', $record->id)->with(['recommendedLevel', 'confirmedLevel'])->latest('id')->first();
+            ->where('placement_test_assignment_id', $record->id)
+            ->with(['exerciseAttempt:id,submitted_at', 'confirmedLevel:id,code,name'])
+            ->latest('id')->first();
 
         return response()->json([
             'data' => $this->assignmentPayload($record),
             'test' => $this->testPayload($record->placementTest, true, false, false),
-            'latest_result' => $latestResult ? $this->resultSummary($latestResult) : null,
+            'latest_result' => $latestResult ? $this->studentResultSummary($latestResult) : null,
         ]);
     }
 
@@ -189,11 +191,12 @@ class CenterAdminPlacementTestController extends Controller
         [$center, $user] = $this->studentContext($request);
         $record = $this->studentAssignmentRecord($center, $user, (int) $assignment);
         $validated = $this->validateAnswers($request, false);
-        $result = $placements->submit($user, $center, $record, (int) $attempt, $validated['answers'] ?? []);
+        $answersWereProvided = array_key_exists('answers', $validated);
+        $result = $placements->submit($user, $center, $record, (int) $attempt, $validated['answers'] ?? [], $answersWereProvided);
         $result->load(['recommendedLevel', 'confirmedLevel', 'exerciseAttempt.answers']);
 
         return response()->json([
-            'data' => $this->resultSummary($result),
+            'data' => $this->studentResultSummary($result),
             'attempt' => $attempts->formatAttemptPayload($result->exerciseAttempt),
             'notice' => 'This placement result is a recommendation, not an official CEFR certificate.',
         ]);
@@ -248,12 +251,18 @@ class CenterAdminPlacementTestController extends Controller
             'scoring_rules.bands.*.min_score' => ['required', 'numeric', 'min:0', 'max:100'],
             'scoring_rules.bands.*.max_score' => ['required', 'numeric', 'min:0', 'max:100'],
             'scoring_rules.bands.*.level_id' => ['required', 'integer', 'min:1'],
+            'blueprint' => ['sometimes', 'nullable', 'array:approved,skills'],
+            'blueprint.approved' => ['required_with:blueprint', 'boolean'],
+            'blueprint.skills' => ['required_with:blueprint', 'array'],
+            'blueprint.skills.*' => ['required', 'array:required,min_questions'],
+            'blueprint.skills.*.required' => ['required', 'boolean'],
+            'blueprint.skills.*.min_questions' => ['required', 'integer', 'min:0', 'max:100'],
             'questions' => ['sometimes', 'array', 'max:100'],
             'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,answer_config,explanation,points,sort_order,options'],
             'questions.*.id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'questions.*.prompt' => ['required', 'string', 'max:10000'],
             'questions.*.question_type' => ['required', Rule::in(Question::TYPES)],
-            'questions.*.assessment_skill' => ['sometimes', 'nullable', Rule::in(Question::ASSESSMENT_SKILLS)],
+            'questions.*.assessment_skill' => ['required', Rule::in(Question::ASSESSMENT_SKILLS)],
             'questions.*.answer_config' => ['sometimes', 'nullable', 'array:accepted_answers,normalization,blanks'],
             'questions.*.explanation' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'questions.*.points' => ['required', 'numeric', 'gt:0', 'max:99999999.99'],
@@ -301,10 +310,12 @@ class CenterAdminPlacementTestController extends Controller
             'language' => $test->language ? ['id' => $test->language->id, 'code' => $test->language->code, 'name' => $test->language->name] : null,
             'exercise_id' => $test->exercise_id, 'title' => $test->title, 'status' => $test->status,
             'max_attempts' => $test->max_attempts, 'scoring_version' => $test->scoring_version,
+            'blueprint_version' => $test->blueprint_version, 'blueprint_approved' => (bool) $test->blueprint_approved,
         ];
         if ($includeScoringRules) {
             $payload['scoring_rules'] = $test->scoring_rules_snapshot;
             $payload['scoring_rules_snapshot'] = $test->scoring_rules_snapshot;
+            $payload['blueprint'] = $test->blueprint_snapshot;
         }
         if ($includeQuestions && $exercise instanceof Exercise) {
             $payload['instructions'] = $exercise->instructions;
@@ -312,6 +323,7 @@ class CenterAdminPlacementTestController extends Controller
                 'id' => $question->id, 'question_type' => $question->question_type,
                 'assessment_skill' => $question->assessment_skill, 'prompt' => $question->prompt,
                 'points' => (float) $question->points,
+                ...($includeKeys ? ['answer_config' => $question->answer_config, 'explanation' => $question->explanation] : []),
                 'options' => $question->options->map(fn ($option): array => array_filter([
                     'id' => $option->id, 'option_text' => $option->option_text, 'sort_order' => $option->sort_order,
                     'is_correct' => $includeKeys ? (bool) $option->is_correct : null,
@@ -351,6 +363,8 @@ class CenterAdminPlacementTestController extends Controller
             'exercise_attempt' => $result->exerciseAttempt ? $attempts->formatAttemptPayload($result->exerciseAttempt, true) : null,
             'scoring_rules_snapshot' => $result->scoring_rules_snapshot,
             'scoring_version' => $result->scoring_version,
+            'blueprint_snapshot' => $result->blueprint_snapshot,
+            'blueprint_version' => $result->blueprint_version,
             'reviewed_by_user_id' => $result->reviewed_by_user_id,
             'reviewed_at' => $result->reviewed_at?->toIso8601String(),
             'review_note' => $result->review_note,
@@ -365,10 +379,26 @@ class CenterAdminPlacementTestController extends Controller
             'exercise_attempt_id' => $result->exercise_attempt_id, 'language_id' => $result->language_id,
             'total_score' => (float) $result->total_score, 'skill_scores' => $result->skill_scores,
             'scoring_version' => $result->scoring_version,
+            'blueprint_version' => $result->blueprint_version,
             'recommended_level' => $result->recommendedLevel?->only(['id', 'code', 'name']),
-            'confirmed_level' => $result->confirmedLevel?->only(['id', 'code', 'name']),
+            'confirmed_level' => $result->reviewed_at !== null ? $result->confirmedLevel?->only(['id', 'code', 'name']) : null,
             'review_status' => $result->review_status,
+            'manual_review_required' => $result->recommended_level_id === null,
             'notice' => 'This placement result is a recommendation, not an official CEFR certificate.',
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function studentResultSummary(PlacementTestResult $result): array
+    {
+        return [
+            'id' => $result->id,
+            'exercise_attempt_id' => $result->exercise_attempt_id,
+            'submitted_at' => $result->exerciseAttempt?->submitted_at?->toIso8601String(),
+            'review_status' => $result->review_status,
+            'confirmed_level' => $result->reviewed_at !== null
+                ? $result->confirmedLevel?->only(['id', 'code', 'name'])
+                : null,
         ];
     }
 }

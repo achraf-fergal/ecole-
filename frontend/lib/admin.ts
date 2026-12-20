@@ -91,6 +91,11 @@ export interface CenterAdminCourse {
   source_locale: string;
   study_format: "online" | "in_person" | "hybrid";
   enrollment_mode: "individual" | "cohort_based";
+  price: string | null;
+  currency: string;
+  pricing_mode: "free" | "fixed" | "from" | "upon_request";
+  monthly_billing_enabled: boolean;
+  monthly_fee_amount: string | null;
   final_exam_policy?: "none" | "optional" | "required";
   duration_hours: number | null;
   status: "draft" | "published" | "archived";

@@ -37,6 +37,7 @@ class EnrollmentPaymentService
             $feeCents = BillingAmount::toCents((string) $root->monthly_fee_amount_snapshot);
             $amountCents = BillingAmount::multiply($feeCents, $months);
             $amount = $this->positiveAmount($input['amount'] ?? BillingAmount::format($amountCents));
+            $paidAt = isset($input['paid_at']) ? CarbonImmutable::parse($input['paid_at'])->utc() : null;
             if ($amount !== $amountCents) {
                 throw ValidationException::withMessages(['amount' => ['Payment amount must exactly equal the monthly fee multiplied by full months covered.']]);
             }
@@ -60,6 +61,9 @@ class EnrollmentPaymentService
                     $canonical[$field] = null;
                 }
             }
+            if ($paidAt !== null) {
+                $canonical['paid_at'] = $paidAt->toIso8601String();
+            }
             $hash = hash('sha256', json_encode($canonical, JSON_THROW_ON_ERROR));
             $existing = EnrollmentPayment::query()->where('center_id', $center->id)->where('idempotency_key', $key)->first();
             if ($existing) {
@@ -79,12 +83,31 @@ class EnrollmentPaymentService
                 'center_id' => $center->id, 'enrollment_id' => $locked->id,
                 'amount' => BillingAmount::format($amount), 'currency' => $root->monthly_fee_currency_snapshot,
                 'months_covered' => $months, 'coverage_from' => $from->toDateString(), 'coverage_until' => $until->toDateString(),
-                'paid_at' => now('UTC'), 'payment_method' => $canonical['payment_method'],
+                'paid_at' => $paidAt ?? now('UTC'), 'payment_method' => $canonical['payment_method'],
                 'reference' => $canonical['reference'], 'note' => $canonical['note'],
                 'recorded_by_user_id' => $actor->id, 'idempotency_key' => $key, 'request_hash' => $hash,
             ]);
 
             return ['payment' => $payment, 'summary' => $this->summaries->summarize($center, $locked), 'replayed' => false];
+        }, 3);
+    }
+
+    /** @param array<string, mixed> $input @return array{payment: EnrollmentPayment, voided_payment: EnrollmentPayment, summary: array<string, mixed>, replayed: bool} */
+    public function correct(Center $center, Enrollment $enrollment, EnrollmentPayment $payment, User $actor, array $input, string $reason): array
+    {
+        return DB::transaction(function () use ($center, $enrollment, $payment, $actor, $input, $reason): array {
+            $voidResult = $this->void($center, $enrollment, $payment, $actor, $reason);
+            $recorded = $this->record($center, $enrollment, $actor, $input);
+            if ($voidResult['replayed'] && ! $recorded['replayed']) {
+                throw ValidationException::withMessages(['payment' => ['This payment was already corrected. Retry with the original idempotency key to retrieve the saved correction.']]);
+            }
+
+            return [
+                'payment' => $recorded['payment'],
+                'voided_payment' => $voidResult['payment'],
+                'summary' => $recorded['summary'],
+                'replayed' => $recorded['replayed'],
+            ];
         }, 3);
     }
 
@@ -126,7 +149,7 @@ class EnrollmentPaymentService
     {
         $membership = CenterUser::query()->where('center_id', $center->id)->where('user_id', $actor->id)
             ->where('status', 'active')->whereHas('roles', fn ($query) => $query->where('key', 'center_admin'))->first();
-        abort_unless($membership, 403, 'An active center administrator membership is required.');
+        abort_unless($actor->isActive() && ($actor->isPlatformAdmin() || $membership), 403, 'An active center administrator membership is required.');
     }
 
     private function positiveAmount(mixed $amount): int

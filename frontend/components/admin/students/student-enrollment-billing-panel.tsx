@@ -3,10 +3,12 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   apiActivateEnrollmentBilling,
+  apiCorrectEnrollmentPayment,
   apiGetEnrollmentBilling,
   apiRecordEnrollmentPayment,
   apiVoidEnrollmentPayment,
   type EnrollmentBillingResponse,
+  type EnrollmentPaymentRecord,
   type StudentEnrollmentRecord,
 } from "@/lib/admin-students";
 import {
@@ -37,8 +39,8 @@ const COPY: Record<UiLocale, Record<string, string>> = {
     "Void this payment? Its history will remain visible and the payment cannot be edited.": "Annuler ce paiement ? Il restera dans l'historique et ne pourra pas être modifié.",
     "Payment preview": "Aperçu du paiement", "Recording…": "Enregistrement…",
     "Activate billing": "Activer la facturation", "Billing anchor date": "Date d'ancrage de facturation",
-    "Activation is explicit. Choose the monthly fee and billing anchor; no past payments or debt will be created.": "L'activation est explicite. Choisissez les frais mensuels et la date d'ancrage ; aucun paiement passé ni aucune dette ne seront créés.",
-    "Monthly billing is unavailable for Online or Free courses.": "La facturation mensuelle n'est pas disponible pour les cours en ligne ou gratuits.",
+    "Activation uses the monthly fee configured for this course. Choose only the billing anchor; no past payments or debt will be created.": "L'activation utilise les frais mensuels configurés pour ce cours. Choisissez uniquement la date d'ancrage ; aucun paiement passé ni aucune dette ne seront créés.",
+    "Enable monthly billing and set a monthly fee in course settings before activating billing.": "Activez la facturation mensuelle et définissez les frais du cours dans ses paramètres avant l'activation.",
     "The change was saved, but payment history could not be refreshed. The saved result is shown; retry opening this panel to refresh.": "La modification a été enregistrée, mais l'historique n'a pas pu être actualisé. Le résultat enregistré reste affiché ; rouvrez ce panneau pour actualiser.",
     "Retry refresh": "Réessayer l'actualisation",
   },
@@ -59,8 +61,8 @@ const COPY: Record<UiLocale, Record<string, string>> = {
     "Void this payment? Its history will remain visible and the payment cannot be edited.": "هل تريد إلغاء هذه الدفعة؟ ستبقى ظاهرة في السجل ولا يمكن تعديلها.",
     "Payment preview": "معاينة الدفعة", "Recording…": "جارٍ التسجيل…",
     "Activate billing": "تفعيل الفوترة", "Billing anchor date": "تاريخ ارتكاز الفوترة",
-    "Activation is explicit. Choose the monthly fee and billing anchor; no past payments or debt will be created.": "يتم التفعيل يدويًا. اختر الرسوم الشهرية وتاريخ الارتكاز؛ لن تُنشأ مدفوعات سابقة أو ديون.",
-    "Monthly billing is unavailable for Online or Free courses.": "الفوترة الشهرية غير متاحة للدورات المجانية أو عبر الإنترنت.",
+    "Activation uses the monthly fee configured for this course. Choose only the billing anchor; no past payments or debt will be created.": "يستخدم التفعيل الرسوم الشهرية المحددة لهذه الدورة. اختر تاريخ الارتكاز فقط؛ لن تُنشأ مدفوعات سابقة أو ديون.",
+    "Enable monthly billing and set a monthly fee in course settings before activating billing.": "فعّل الفوترة الشهرية وحدد مبلغًا شهريًا في إعدادات الدورة قبل تفعيل الفوترة.",
     "The change was saved, but payment history could not be refreshed. The saved result is shown; retry opening this panel to refresh.": "تم حفظ التغيير، لكن تعذر تحديث سجل المدفوعات. تظهر النتيجة المحفوظة؛ أعد فتح اللوحة للتحديث.",
     "Retry refresh": "إعادة محاولة التحديث",
   },
@@ -98,11 +100,13 @@ export default function StudentEnrollmentBillingPanel({
   centerSlug,
   centerTimezone,
   enrollment,
+  onBillingChange,
   locale = "en",
 }: {
   centerSlug: string;
   centerTimezone: string;
-  enrollment: StudentEnrollmentRecord;
+  enrollment: Pick<StudentEnrollmentRecord, "id" | "start_at" | "course" | "cohort">;
+  onBillingChange?: () => void;
   locale?: UiLocale;
 }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -115,10 +119,13 @@ export default function StudentEnrollmentBillingPanel({
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
-  const [activationAmount, setActivationAmount] = useState(enrollment.course?.monthly_fee_amount ?? "");
-  const [activationAnchor, setActivationAnchor] = useState(() => centerTimezone ? localDateInTimezone(centerTimezone) : "");
+  const [activationAnchor, setActivationAnchor] = useState(() => centerTimezone
+    ? localDateInTimezone(centerTimezone, enrollment.start_at ? new Date(enrollment.start_at) : new Date())
+    : "");
   const [voidingPaymentId, setVoidingPaymentId] = useState<number | null>(null);
   const [voidReason, setVoidReason] = useState("");
+  const [editingPayment, setEditingPayment] = useState<EnrollmentPaymentRecord | null>(null);
+  const [correctionReason, setCorrectionReason] = useState("");
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
   const idempotencyKey = useRef<string | null>(null);
 
@@ -127,7 +134,11 @@ export default function StudentEnrollmentBillingPanel({
     [billing?.summary.monthly_fee_amount, monthsCovered]
   );
   const coveragePreview = billing?.summary.billing_anchor_date
-    ? calculateCoveragePeriod(billing.summary.billing_anchor_date, billing.summary.months_paid, Number(monthsCovered))
+    ? calculateCoveragePeriod(
+      billing.summary.billing_anchor_date,
+      billing.summary.months_paid - (editingPayment?.months_covered ?? 0),
+      Number(monthsCovered)
+    )
     : null;
   const t = (text: string) => localize(text, locale);
 
@@ -166,15 +177,15 @@ export default function StudentEnrollmentBillingPanel({
 
   async function submitActivation(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (isSaving || !activationAmount.trim() || !activationAnchor) return;
+    if (isSaving || !activationAnchor) return;
     setIsSaving(true);
     setError("");
     try {
       const mutation = await apiActivateEnrollmentBilling(centerSlug, enrollment.id, {
-        monthly_fee_amount: activationAmount.trim(),
         billing_anchor_date: activationAnchor,
       });
       setBilling((current) => applyBillingMutation(current, mutation));
+      onBillingChange?.();
       await refreshAfterMutation();
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : "Failed to activate monthly billing.");
@@ -191,16 +202,29 @@ export default function StudentEnrollmentBillingPanel({
     setIsSaving(true);
     setError("");
     try {
-      const mutation = await apiRecordEnrollmentPayment(centerSlug, enrollment.id, {
+      const paymentInput = {
         months_covered: Number(monthsCovered),
         amount,
         payment_method: paymentMethod,
         reference: reference.trim() || null,
         note: note.trim() || null,
-        idempotency_key: idempotencyKey.current,
-      });
+      };
+      const mutation = editingPayment
+        ? await apiCorrectEnrollmentPayment(centerSlug, enrollment.id, editingPayment.id, {
+          ...paymentInput,
+          paid_at: editingPayment.paid_at,
+          idempotency_key: idempotencyKey.current,
+          reason: correctionReason.trim(),
+        })
+        : await apiRecordEnrollmentPayment(centerSlug, enrollment.id, {
+          ...paymentInput,
+          idempotency_key: idempotencyKey.current,
+        });
       setBilling((current) => applyBillingMutation(current, mutation));
+      onBillingChange?.();
       idempotencyKey.current = null;
+      setEditingPayment(null);
+      setCorrectionReason("");
       setReference("");
       setNote("");
       setMonthsCovered("1");
@@ -216,13 +240,14 @@ export default function StudentEnrollmentBillingPanel({
   async function submitVoid(paymentId: number): Promise<void> {
     const reason = voidReason.trim();
     if (!reason || isSaving) return;
-    if (!window.confirm(t("Void this payment? Its history will remain visible and the payment cannot be edited."))) return;
+    if (!window.confirm("Delete this payment? It will be marked void and kept in the audit history.")) return;
 
     setIsSaving(true);
     setError("");
     try {
       const mutation = await apiVoidEnrollmentPayment(centerSlug, enrollment.id, paymentId, reason);
       setBilling((current) => applyBillingMutation(current, mutation));
+      onBillingChange?.();
       setVoidingPaymentId(null);
       setVoidReason("");
       await refreshAfterMutation();
@@ -235,7 +260,22 @@ export default function StudentEnrollmentBillingPanel({
 
   const summary = billing?.summary;
   const status = summary ? STATUS_PRESENTATION[summary.status] : null;
-  const canActivate = enrollment.course?.study_format !== "online" && enrollment.course?.pricing_mode !== "free";
+  const canActivate = enrollment.course?.monthly_billing_enabled === true
+    && Boolean(enrollment.course.monthly_fee_amount)
+    && enrollment.course.study_format !== "online"
+    && enrollment.course.pricing_mode !== "free";
+
+  function openPaymentDialog(payment: EnrollmentPaymentRecord | null = null): void {
+    setEditingPayment(payment);
+    setMonthsCovered(String(payment?.months_covered ?? 1));
+    setPaymentMethod(payment?.payment_method ?? "cash");
+    setReference(payment?.reference ?? "");
+    setNote(payment?.note ?? "");
+    setCorrectionReason("");
+    idempotencyKey.current = null;
+    setError("");
+    setPaymentDialogOpen(true);
+  }
 
   useEffect(() => {
     if (!paymentDialogOpen) return;
@@ -292,15 +332,13 @@ export default function StudentEnrollmentBillingPanel({
                 <form onSubmit={(event) => void submitActivation(event)} className="space-y-3 rounded-lg border border-amber-200 bg-amber-50/70 p-4">
                   <div>
                     <h3 className="text-xs font-extrabold text-amber-950">{t("Activate monthly billing")}</h3>
-                    <p className="mt-1 text-[11px] leading-5 text-amber-900">{t("Activation is explicit. Choose the monthly fee and billing anchor; no past payments or debt will be created.")}</p>
+                    <p className="mt-1 text-[11px] leading-5 text-amber-900">{t("Activation uses the monthly fee configured for this course. Choose only the billing anchor; no past payments or debt will be created.")}</p>
                   </div>
                   {!canActivate ? (
-                    <p className="text-xs font-semibold text-rose-800">{t("Monthly billing is unavailable for Online or Free courses.")}</p>
+                    <p className="text-xs font-semibold text-rose-800">{t("Enable monthly billing and set a monthly fee in course settings before activating billing.")}</p>
                   ) : (
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <label className="text-[11px] font-bold text-slate-700">{t("Monthly fee")} ({enrollment.course?.currency ?? ""})
-                        <input required type="number" min="0.01" step="0.01" value={activationAmount} onChange={(event) => setActivationAmount(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs" />
-                      </label>
+                      <div className="text-[11px] font-bold text-slate-700">{t("Monthly fee")} ({enrollment.course?.currency ?? ""})<p className="mt-2 min-h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900">{enrollment.course?.monthly_fee_amount}</p></div>
                       <label className="text-[11px] font-bold text-slate-700">{t("Billing anchor date")}
                         <input required type="date" value={activationAnchor} onChange={(event) => setActivationAnchor(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs" />
                       </label>
@@ -311,7 +349,7 @@ export default function StudentEnrollmentBillingPanel({
               )}
 
               {summary?.monthly_billing_enabled && (
-                <button type="button" onClick={() => setPaymentDialogOpen(true)} className="min-h-10 rounded-lg bg-teal-800 px-4 text-xs font-bold text-white hover:bg-teal-900">
+                <button type="button" onClick={() => openPaymentDialog()} className="min-h-10 rounded-lg bg-teal-800 px-4 text-xs font-bold text-white hover:bg-teal-900">
                   {t("Add payment")}
                 </button>
               )}
@@ -348,7 +386,10 @@ export default function StudentEnrollmentBillingPanel({
                                 <button type="button" onClick={() => { setVoidingPaymentId(null); setVoidReason(""); }} className="min-h-9 rounded-lg border border-slate-200 px-3 text-[11px] font-bold">{t("Cancel")}</button>
                               </div>
                             ) : (
-                              <button type="button" onClick={() => setVoidingPaymentId(payment.id)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-[11px] font-bold text-rose-800 hover:bg-rose-50">{t("Void latest payment")}</button>
+                              <div className="flex flex-wrap gap-2">
+                                <button type="button" onClick={() => openPaymentDialog(payment)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50">Edit payment</button>
+                                <button type="button" onClick={() => setVoidingPaymentId(payment.id)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-[11px] font-bold text-rose-800 hover:bg-rose-50">Delete payment</button>
+                              </div>
                             )
                           )}
                           </article>
@@ -357,6 +398,7 @@ export default function StudentEnrollmentBillingPanel({
                     })}
                   </ol>
                 )}
+                <p className="mt-2 text-[11px] text-slate-500">Payments remain in the audit history. Only the latest active payment can be edited or deleted so coverage stays continuous.</p>
               </section>
             </>
           )}
@@ -373,7 +415,7 @@ export default function StudentEnrollmentBillingPanel({
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h3 id={`record-payment-title-${enrollment.id}`} className="text-base font-black text-[#102b4c]">{t("Record payment")}</h3>
+                <h3 id={`record-payment-title-${enrollment.id}`} className="text-base font-black text-[#102b4c]">{editingPayment ? "Correct payment" : t("Record payment")}</h3>
                 <p className="mt-1 text-xs text-slate-500">{enrollment.course?.title ?? "Course"}{enrollment.cohort ? ` · ${enrollment.cohort.name}` : ""}</p>
               </div>
               <button type="button" aria-label={t("Close")} onClick={() => setPaymentDialogOpen(false)} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-slate-200 text-lg text-slate-600 hover:bg-slate-50">×</button>
@@ -398,6 +440,12 @@ export default function StudentEnrollmentBillingPanel({
                   <input maxLength={10000} value={note} onChange={(event) => { idempotencyKey.current = null; setNote(event.target.value); }} className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 text-sm" />
                 </label>
               </div>
+              {editingPayment && (
+                <label className="block text-xs font-bold text-slate-700">Correction reason
+                  <input required maxLength={1000} value={correctionReason} onChange={(event) => { idempotencyKey.current = null; setCorrectionReason(event.target.value); }} className="mt-1 min-h-11 w-full rounded-lg border border-slate-200 px-3 text-sm" />
+                  <span className="mt-1 block text-[11px] font-normal text-slate-500">The original payment will remain in history as voided, and the corrected payment will be recorded separately.</span>
+                </label>
+              )}
               <div aria-live="polite" className="rounded-xl border border-teal-200 bg-teal-50/70 p-4">
                 <h4 className="text-xs font-extrabold text-slate-800">{t("Payment preview")}</h4>
                 <dl className="mt-3 grid grid-cols-2 gap-3 text-xs">
@@ -410,7 +458,7 @@ export default function StudentEnrollmentBillingPanel({
               </div>
               <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <button type="button" onClick={() => setPaymentDialogOpen(false)} className="min-h-11 rounded-lg border border-slate-200 px-4 text-xs font-bold text-slate-700">{t("Cancel")}</button>
-                <button type="submit" disabled={isSaving || !amount || !coveragePreview} className="min-h-11 rounded-lg bg-teal-800 px-4 text-xs font-bold text-white disabled:opacity-50">{isSaving ? t("Recording…") : t("Record payment")}</button>
+                <button type="submit" disabled={isSaving || !amount || !coveragePreview || (editingPayment !== null && !correctionReason.trim())} className="min-h-11 rounded-lg bg-teal-800 px-4 text-xs font-bold text-white disabled:opacity-50">{isSaving ? t("Recording…") : editingPayment ? "Save correction" : t("Record payment")}</button>
               </div>
             </form>
           </section>
