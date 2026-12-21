@@ -370,7 +370,15 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
   await preview.getByLabel("Question 5, blank 1").fill("am");
   await page.keyboard.press("Escape");
   await preview.waitFor({ state: "detached" });
+  const previewButtonHandle = await previewButton.elementHandle();
+  assert.ok(previewButtonHandle, "Preview button remains mounted after closing the dialog.");
+  await page.waitForFunction(
+    (button) => button === document.activeElement,
+    previewButtonHandle,
+    { timeout: 5000 }
+  );
   assert.equal(await previewButton.evaluate((element) => element === document.activeElement), true, "Closing preview restores focus to the Preview button.");
+  await previewButtonHandle.dispose();
   page.off("request", onPreviewAttemptRequest);
   assert.equal(previewAttemptRequests, 0, "Admin preview does not create or save a student attempt.");
 
