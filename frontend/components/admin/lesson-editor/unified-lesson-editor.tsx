@@ -1532,7 +1532,7 @@ export default function UnifiedLessonEditor({
               && (
                 <div className="rounded-xl border border-slate-200 bg-white p-3">
                   <p className="mb-2 text-xs font-bold text-slate-700">Preview selected video</p>
-                  <LessonAssetViewer asset={selectedAsset} params={routeParams} />
+                  <LessonAssetViewer asset={selectedAsset} params={routeParams} autoPreviewVideos={false} />
                 </div>
               )}
 
