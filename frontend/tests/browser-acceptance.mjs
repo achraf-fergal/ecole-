@@ -694,11 +694,24 @@ async function main() {
     assert.ok((await boldBtn.count()) > 0, "Bold formatting control present");
     await boldBtn.click();
 
-    // Verify H1-H6 toolbar buttons exist
-    for (let level = 1; level <= 6; level++) {
-      const hBtn = adminPage.locator(`button[aria-label="Heading ${level}"]`);
-      assert.ok((await hBtn.count()) > 0, `Toolbar includes H${level} control`);
-    }
+    // Verify the current block-style selector and apply a real H1 heading.
+    const blockStyleTrigger = adminPage.locator('button[aria-haspopup="listbox"]');
+    assert.equal(await blockStyleTrigger.count(), 1, "Block style selector is present");
+    await blockStyleTrigger.click();
+
+    const documentTitleOption = adminPage
+      .locator('[role="listbox"] [role="option"]')
+      .filter({ hasText: "Document Title" });
+    assert.equal(await documentTitleOption.count(), 1, "Block style menu includes the H1 Document Title option");
+    await documentTitleOption.click();
+
+    const editorH1 = editor.locator("h1");
+    await editorH1.waitFor({ state: "visible" });
+    assert.equal(
+      (await editorH1.innerText()).trim(),
+      "G5.2.1 Rigorous Production Acceptance: Verifying persisted TipTap formatting.",
+      "Selecting Document Title applies an H1 node to the selected text"
+    );
 
     // Verify formatting mark buttons
     const italicBtn = adminPage.locator('button[aria-label="Italic"]');
@@ -726,6 +739,10 @@ async function main() {
       timelineAfterReload.includes("G5.2.1 Rigorous Production Acceptance"),
       "Persisted text block formatting survived reload!"
     );
+    const persistedH1 = adminPage.locator("main h1").filter({
+      hasText: "G5.2.1 Rigorous Production Acceptance",
+    });
+    assert.equal(await persistedH1.count(), 1, "H1 block style persisted after reload");
 
     // Verify formatting tag in rendered DOM
     const strongElement = adminPage.locator("strong");
