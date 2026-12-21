@@ -630,7 +630,13 @@ class E2EFixtureManager
                 'published_revision_id' => null,
             ]);
 
-        // 5. Content blocks and revisions.
+        // 5. Revision steps reference content blocks through a composite foreign key.
+        // Delete the dependent steps before removing their parent lesson blocks.
+        DB::table('lesson_revision_steps')
+            ->where('center_id', $centerId)
+            ->delete();
+
+        // 6. Content blocks and revisions.
         DB::table('lesson_blocks')
             ->where('center_id', $centerId)
             ->delete();
