@@ -584,6 +584,23 @@ async function main() {
   const intentionalAcceptanceFailures = new Set();
   const consoleErrors = [];
   const failedRequests = [];
+  const successfulGetResponses = [];
+
+  function trackPageResponse(pageName, response) {
+    const request = response.request();
+    const entry = {
+      page: pageName,
+      url: response.url(),
+      method: request.method(),
+      status: response.status(),
+    };
+
+    if (response.status() >= 400 && !response.url().includes("/favicon.ico")) {
+      failedRequests.push(entry);
+    } else if (request.method() === "GET" && response.status() === 200) {
+      successfulGetResponses.push(entry);
+    }
+  }
 
   try {
     // 1. Validate frontend and backend first.
@@ -627,11 +644,7 @@ async function main() {
     adminPage.on("pageerror", (err) => {
       consoleErrors.push(`[Admin Page Error] ${err.message}`);
     });
-    adminPage.on("response", (resp) => {
-      if (resp.status() >= 400 && !resp.url().includes("/favicon.ico")) {
-        failedRequests.push({ url: resp.url(), status: resp.status() });
-      }
-    });
+    adminPage.on("response", (resp) => trackPageResponse("admin", resp));
     adminPage.on("dialog", async (dialog) => {
       console.log(`[Admin Dialog] Auto-accepting dialog: "${dialog.message()}"`);
       await dialog.accept();
@@ -1363,6 +1376,7 @@ async function main() {
     });
     assert.ok([200, 204].includes(logoutResult.logoutStatus), "Logout succeeds through the same-origin proxy.");
     assert.ok([401, 403].includes(logoutResult.meStatus), "Authenticated /me rejects the session after logout.");
+    intentionalAcceptanceFailures.add(`${logoutResult.meStatus}:/api/auth/me`);
     console.log("Logout and post-logout authentication rejection verified through the proxy.");
 
     await adminContext.close();
@@ -1432,11 +1446,7 @@ async function main() {
     studentPage.on("pageerror", (err) => {
       consoleErrors.push(`[Student Page Error] ${err.message}`);
     });
-    studentPage.on("response", (resp) => {
-      if (resp.status() >= 400 && !resp.url().includes("/favicon.ico")) {
-        failedRequests.push({ url: resp.url(), status: resp.status() });
-      }
-    });
+    studentPage.on("response", (resp) => trackPageResponse("student", resp));
 
     const studentMain = await studentPage.locator("main").innerText();
     assert.ok(
@@ -1866,6 +1876,10 @@ async function main() {
     console.log("✓ Duplicate submission is idempotent (HTTP 200).");
 
     // Altered submission payload verification (HTTP 409 Conflict)
+    // This conflict is the expected security response for changing a graded attempt.
+    const conflictingSubmitPath =
+      `/api/centers/${encodeURIComponent(fixture.centerSlug)}/courses/${encodeURIComponent(fixture.courseSlug)}/learn/lessons/${fixture.lessonId}/exercises/${authoredExercise.id}/attempts/${attemptId}/submit`;
+    intentionalAcceptanceFailures.add(`409:${conflictingSubmitPath}`);
     const conflictingSubmitProbe = await studentPage.evaluate(
       async ({ apiUrl, centerSlug, courseSlug, lessonId, exerciseId, attemptId, wrongOptionId, q1Id }) => {
         const csrfMatch = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/);
@@ -2041,9 +2055,24 @@ async function main() {
   }
 
   // Strictly assert no unexpected failed requests or critical errors occurred
+  const recoveredAuthenticationRetries = failedRequests.filter((failure) =>
+    failure.status === 401 &&
+    failure.method === "GET" &&
+    successfulGetResponses.some((success) =>
+      success.page === failure.page &&
+      success.url === failure.url
+    )
+  );
+
   const unexpectedFailedRequests = failedRequests.filter((r) => {
     const failureKey = `${r.status}:${new URL(r.url).pathname}`;
     if (intentionalAcceptanceFailures.has(failureKey)) return false;
+
+    // authFetch retries a 401 after a successful cookie refresh. Count that
+    // request as recovered only when the same page receives HTTP 200 for the
+    // exact same GET URL later in the run.
+    if (recoveredAuthenticationRetries.includes(r)) return false;
+
     // Exclude deliberate student admin probe which must return 403
     if (r.status === 403 && r.url.includes("/admin/courses/")) return false;
     // Exclude deliberate deceptive-host validation which must return 422.
@@ -2063,7 +2092,7 @@ async function main() {
   assert.equal(
     unexpectedFailedRequests.length,
     0,
-    `Unexpected failed HTTP requests: ${JSON.stringify(unexpectedFailedRequests)}`
+    `Unexpected failed HTTP requests: ${JSON.stringify(unexpectedFailedRequests)}. Recovered authentication retries: ${JSON.stringify(recoveredAuthenticationRetries)}`
   );
   assert.equal(
     criticalConsoleErrors.length,
