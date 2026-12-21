@@ -1377,6 +1377,12 @@ async function main() {
       },
       { timeout: 15000 }
     );
+    // Register the private-file waiter before navigation too: the browser may start
+    // loading the lazy image as soon as its signed temporary URL is rendered.
+    const imageFileResponsePromise = studentPage.waitForResponse(
+      (response) => new URL(response.url()).pathname.includes("/private-storage/"),
+      { timeout: 15000 }
+    );
     const studentRes = await studentPage.goto(studentLessonUrl, { waitUntil: "networkidle" });
     assert.equal(studentRes.status(), 200, "Student lesson page returned HTTP 200");
     studentPage.on("console", (msg) => {
@@ -1445,11 +1451,8 @@ async function main() {
     );
     const imgElement = studentPage.locator('img[alt="E2E Diagram Asset"]');
     await imgElement.waitFor({ state: "visible", timeout: 10000 });
-    const imageFileResponsePromise = studentPage.waitForResponse(
-      (response) => new URL(response.url()).pathname.includes("/private-storage/"),
-      { timeout: 15000 }
-    );
-    // The compact image uses loading="lazy"; move it into view to request the private file.
+    // The compact image uses loading="lazy"; move it into view if the browser
+    // has not already requested the private file during initial page rendering.
     await imgElement.scrollIntoViewIfNeeded();
     const imageFileResponse = await imageFileResponsePromise;
     assert.equal(
