@@ -593,6 +593,12 @@ class E2EFixtureManager
             ->where('center_id', $centerId)
             ->delete();
 
+        // Revision-step progress is a child of both student profiles and lesson revisions.
+        // Remove it before deleting profiles or the lesson content it references.
+        DB::table('lesson_step_progresses')
+            ->where('center_id', $centerId)
+            ->delete();
+
         // 3. Cohorts and enrollments.
         $cohortIds = DB::table('cohorts')
             ->where('center_id', $centerId)
