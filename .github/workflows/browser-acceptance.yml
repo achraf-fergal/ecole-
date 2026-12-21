@@ -33,7 +33,6 @@ jobs:
       DB_DATABASE: school_saas_g5_browser_e2e
       DB_USERNAME: root
       DB_PASSWORD: ci-root-password
-      DB_URL: ''
 
       CACHE_STORE: database
       SESSION_DRIVER: database
