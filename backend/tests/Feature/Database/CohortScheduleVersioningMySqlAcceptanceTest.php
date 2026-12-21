@@ -901,8 +901,9 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
                 'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
             ]);
         } else {
-            // First cohort is published with the schedule assignment; second cohort's concurrent
-            // schedule assignment vs publication with the same teacher must conflict on at least one!
+            // First cohort is published with the schedule assignment. The second cohort's
+            // publication succeeds, while its concurrent assignment is rejected. Depending on
+            // which operation gets the Cohort lock first, either conflict code is valid.
             $results2 = $this->runConcurrentWorkers([
                 [
                     'action' => 'assign_schedule_teacher',
@@ -924,11 +925,29 @@ class CohortScheduleVersioningMySqlAcceptanceTest extends TestCase
                 ],
             ]);
 
-            $conflictCount = count(array_filter(
-                $results2,
-                fn ($r) => $r['status'] === 'conflict' && $r['error_code'] === 'teacher_schedule_conflict'
-            ));
-            $this->assertGreaterThanOrEqual(1, $conflictCount);
+            $this->assertSame('success', $results2[1]['status']);
+            $this->assertSame('conflict', $results2[0]['status']);
+            $this->assertContains($results2[0]['error_code'], [
+                'teacher_schedule_conflict',
+                'invalid_lifecycle_state',
+            ]);
+
+            $firstSlot = CohortSchedule::query()
+                ->where('schedule_version_id', $first['version']->id)
+                ->firstOrFail();
+            $this->assertDatabaseHas('teaching_assignments', [
+                'center_id' => $fixture['center']->id,
+                'teacher_user_id' => $fixture['teacher']->id,
+                'cohort_id' => $first['cohort']->id,
+                'cohort_schedule_id' => $firstSlot->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+            ]);
+            $this->assertDatabaseMissing('teaching_assignments', [
+                'center_id' => $fixture['center']->id,
+                'teacher_user_id' => $fixture['teacher']->id,
+                'cohort_id' => $second['cohort']->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_SCHEDULE,
+            ]);
         }
     }
 
