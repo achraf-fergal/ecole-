@@ -1675,6 +1675,29 @@ async function main() {
       "Q5 navigation announces Incomplete when only 1 of 2 blanks is filled."
     );
 
+    // Register the autosave waiter before the final answer change. The student UI
+    // saves answers automatically; this PATCH must contain both completed FITB blanks.
+    const autosavePromise = studentPage.waitForResponse(
+      (response) => {
+        const requestUrl = new URL(response.url());
+        if (
+          response.request().method() !== "PATCH"
+          || !requestUrl.pathname.endsWith("/exercises/" + authoredExercise.id + "/attempts/current")
+        ) return false;
+        try {
+          const body = response.request().postDataJSON();
+          const savedQ5 = body.answers?.find(
+            (answer) => Number(answer.question_id) === Number(q5.id)
+          );
+          return savedQ5?.blank_answers?.blank_1 === "am"
+            && savedQ5?.blank_answers?.blank_2 === "is";
+        } catch {
+          return false;
+        }
+      },
+      { timeout: 15000 }
+    );
+
     await q5Blank2.fill("is");
     await q5Card.getByText("Answered", { exact: true }).waitFor({ state: "visible", timeout: 5000 });
     assert.match(
@@ -1689,24 +1712,9 @@ async function main() {
     assert.equal(await q5Blank2.inputValue(), "is", "Navigation preserves Q5 blank_2.");
     console.log("✓ Question navigation state preservation verified.");
 
-    // Save progress
-    const saveProgressButton = authoredBlock.locator('button:has-text("Save Progress")');
-    await saveProgressButton.waitFor({ state: "visible", timeout: 10000 });
-
-    const saveProgressPromise = studentPage.waitForResponse(
-      (response) => {
-        const pathname = new URL(response.url()).pathname;
-        return (
-          response.request().method() === "PATCH" &&
-          pathname.endsWith(`/exercises/${authoredExercise.id}/attempts/current`) &&
-          response.status() === 200
-        );
-      },
-      { timeout: 15000 }
-    );
-    await saveProgressButton.click();
-    const saveResponse = await saveProgressPromise;
-    assert.equal(saveResponse.status(), 200, "Save progress returns HTTP 200.");
+    // Answers autosave; wait for the PATCH carrying both completed FITB blanks.
+    const saveResponse = await autosavePromise;
+    assert.equal(saveResponse.status(), 200, "Automatic progress save returns HTTP 200.");
     const saveJson = await saveResponse.json();
     const savePayload = saveJson.data ?? saveJson;
 
