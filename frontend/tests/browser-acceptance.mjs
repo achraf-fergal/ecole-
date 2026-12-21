@@ -1367,6 +1367,16 @@ async function main() {
     // -----------------------------------------------------------------------
     console.log("\n[Assertion 16] Student Lesson View, Media Retrieval, and Assessment Lifecycle Verification...");
     const studentLessonUrl = `${BASE_URL}/courses/${fixture.courseSlug}/learn/lessons/${fixture.lessonId}?center=${fixture.centerSlug}`;
+    // Student images use autoPreviewImages by default, so the protected asset request
+    // starts as soon as the lesson components mount. Register the waiter before navigation.
+    const imageAccessPromise = studentPage.waitForResponse(
+      (response) => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith(`/assets/${fixture.imageAssetId}/access`)
+          && response.request().method() === "GET";
+      },
+      { timeout: 15000 }
+    );
     const studentRes = await studentPage.goto(studentLessonUrl, { waitUntil: "networkidle" });
     assert.equal(studentRes.status(), 200, "Student lesson page returned HTTP 200");
     studentPage.on("console", (msg) => {
@@ -1424,22 +1434,8 @@ async function main() {
     console.log("✓ Student sees and can request playback for external videos in published order (provider pages mocked).");
 
     // 16a. Verify Media Retrieval (Image Asset)
-    const imageCard = studentPage.locator("article").filter({
-      has: studentPage.locator("h3").filter({ hasText: "E2E Diagram Asset" }),
-    });
-    const imageAccessPromise = studentPage.waitForResponse(
-      (response) => {
-        const url = new URL(response.url());
-        return url.pathname.endsWith(`/assets/${fixture.imageAssetId}/access`)
-          && response.request().method() === "GET";
-      },
-      { timeout: 15000 }
-    );
-    const imageFileResponsePromise = studentPage.waitForResponse(
-      (response) => new URL(response.url()).pathname.includes("/private-storage/"),
-      { timeout: 15000 }
-    );
-    await imageCard.getByRole("button", { name: "View image" }).click();
+    // The student lesson uses the compact automatic image preview; there is no
+    // manual "View image" button. The access request was observed before navigation.
     const imageAccessResponse = await imageAccessPromise;
     const imageAccessBody = await imageAccessResponse.text();
     assert.equal(
@@ -1447,6 +1443,14 @@ async function main() {
       200,
       `Student image access failed: HTTP ${imageAccessResponse.status()}\n${imageAccessBody}`
     );
+    const imgElement = studentPage.locator('img[alt="E2E Diagram Asset"]');
+    await imgElement.waitFor({ state: "visible", timeout: 10000 });
+    const imageFileResponsePromise = studentPage.waitForResponse(
+      (response) => new URL(response.url()).pathname.includes("/private-storage/"),
+      { timeout: 15000 }
+    );
+    // The compact image uses loading="lazy"; move it into view to request the private file.
+    await imgElement.scrollIntoViewIfNeeded();
     const imageFileResponse = await imageFileResponsePromise;
     assert.equal(
       imageFileResponse.status(),
@@ -1454,10 +1458,6 @@ async function main() {
       `Student image file failed: HTTP ${imageFileResponse.status()}`
     );
     assert.match(imageFileResponse.headers()["content-type"] ?? "", /^image\/png/);
-
-    const imgElement = studentPage.locator('img[alt="E2E Diagram Asset"]');
-    await imgElement.waitFor({ state: "visible", timeout: 10000 });
-    await imgElement.scrollIntoViewIfNeeded();
     await imgElement.evaluate((img) => img.decode());
     const imgLoaded = await imgElement.evaluate((img) => img.complete && img.naturalWidth > 0);
     assert.ok(imgLoaded, "Image 'E2E Diagram Asset' is fully loaded in DOM with naturalWidth > 0");
