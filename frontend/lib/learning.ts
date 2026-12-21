@@ -1099,6 +1099,7 @@ export interface AttemptQuestion {
   id: number;
   question_type: QuestionType;
   assessment_skill?: string | null;
+  placement_stimulus_id?: number | null;
   prompt: string;
   points_possible: number | null;
   selected_option_id: number | null;
@@ -1137,6 +1138,7 @@ export interface ExerciseAttemptData {
   graded_at: string | null;
   show_correct_answers: boolean;
   result_visibility?: ResultVisibilityPolicy;
+  stimuli?: { id: number; kind: "reading_passage" | "listening_audio"; title: string; reading_content: { blocks: ({ type: "paragraph" | "heading"; text: string } | { type: "list"; items: string[] })[] } | null; attribution: string; content_license: string; access_route?: string }[];
   questions: AttemptQuestion[];
 }
 

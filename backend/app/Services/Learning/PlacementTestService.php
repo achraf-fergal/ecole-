@@ -8,10 +8,12 @@ use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
 use App\Models\Level;
 use App\Models\LevelTemplate;
-use App\Models\PlacementTestRevision;
+use App\Models\PlacementMediaAsset;
+use App\Models\PlacementStimulus;
 use App\Models\PlacementTest;
 use App\Models\PlacementTestAssignment;
 use App\Models\PlacementTestResult;
+use App\Models\PlacementTestRevision;
 use App\Models\Question;
 use App\Models\StudentProfile;
 use App\Models\User;
@@ -170,7 +172,7 @@ class PlacementTestService
             $locked = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
             $draft = $locked->draftRevision()->lockForUpdate()->firstOrFail();
             $this->validateScoringRules($center, (int) $locked->language_id, $draft->scoring_rules_snapshot);
-            $exercise = $locked->exercise()->with('questions.options')->lockForUpdate()->firstOrFail();
+            $exercise = $locked->exercise()->with(['questions.options', 'questions.placementStimulus.mediaAsset'])->lockForUpdate()->firstOrFail();
             if ($exercise->questions->isEmpty()) {
                 throw ValidationException::withMessages(['questions' => ['A placement test must contain at least one question.']]);
             }
@@ -185,6 +187,19 @@ class PlacementTestService
             $locked->update(['status' => PlacementTest::STATUS_PUBLISHED, 'published_revision_id' => $draft->id, 'blueprint_approved' => false]);
 
             return $locked->fresh(['language', 'exercise.questions.options']);
+        }, 3);
+    }
+
+    /** Save a new immutable draft revision after stimulus content has changed. */
+    public function contentChanged(Center $center, PlacementTest $test): PlacementTestRevision
+    {
+        return DB::transaction(function () use ($center, $test): PlacementTestRevision {
+            $locked = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
+            $exercise = $locked->exercise()->with('questions.options')->lockForUpdate()->firstOrFail();
+            $locked->update(['status' => PlacementTest::STATUS_DRAFT]);
+            $exercise->update(['status' => Exercise::STATUS_DRAFT, 'enabled' => false, 'published_at' => null]);
+
+            return $this->createDraftRevision($locked, $exercise);
         }, 3);
     }
 
@@ -227,6 +242,7 @@ class PlacementTestService
                 ->whereKey($assignment->id)->lockForUpdate()->firstOrFail();
             $test = PlacementTest::query()->forCenter((int) $center->id)
                 ->whereKey($lockedAssignment->placement_test_id)->lockForUpdate()->firstOrFail();
+
             return $this->attempts->startOrResumePlacementAttempt($user, $center, $lockedAssignment);
         }, 3);
     }
@@ -285,6 +301,7 @@ class PlacementTestService
         abort_unless($reviewer->isActive()
             && $reviewer->hasRoleInCenter($center, 'center_admin')
             && $reviewer->hasRoleInCenter($center, 'assessment_reviewer'), 403, 'Active center admin assessment reviewer role required in this center.');
+
         return DB::transaction(function () use ($center, $result, $levelId, $reviewer, $note, $centerLevelId): PlacementTestResult {
             $locked = PlacementTestResult::query()->forCenter((int) $center->id)->whereKey($result->id)->lockForUpdate()->firstOrFail();
             abort_unless($locked->reviewed_at === null, 409, 'This placement result has already been reviewed.');
@@ -322,14 +339,16 @@ class PlacementTestService
         abort_unless($reviewer->isActive()
             && $reviewer->hasRoleInCenter($center, 'center_admin')
             && $reviewer->hasRoleInCenter($center, 'assessment_reviewer'), 403, 'Active center admin assessment reviewer role required.');
+
         return DB::transaction(function () use ($center, $test, $revisionId, $reviewer): PlacementTestRevision {
             $lockedTest = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
             $revision = PlacementTestRevision::query()->where('center_id', $center->id)->where('placement_test_id', $lockedTest->id)
                 ->whereKey($revisionId)->lockForUpdate()->firstOrFail();
             abort_unless($revision->status === PlacementTestRevision::DRAFT && (int) $lockedTest->draft_revision_id === (int) $revision->id, 409, 'Only the current draft revision can be approved.');
-            $questions = $lockedTest->exercise()->with('questions.options')->firstOrFail()->questions;
+            $questions = $lockedTest->exercise()->with(['questions.options', 'questions.placementStimulus.mediaAsset'])->firstOrFail()->questions;
             $this->assertPublishableBlueprint($revision, $questions);
             $revision->update(['approved_by_user_id' => $reviewer->id, 'approved_at' => now()]);
+
             return $revision->fresh();
         }, 3);
     }
@@ -413,6 +432,19 @@ class PlacementTestService
         foreach ($questions as $question) {
             $skill = (string) $question->assessment_skill;
             $counts[$skill] = ($counts[$skill] ?? 0) + 1;
+            $stimulus = $question->placementStimulus;
+            if ($stimulus !== null) {
+                $expectedKind = match ($skill) {
+                    'reading' => PlacementStimulus::READING,
+                    'listening' => PlacementStimulus::LISTENING,
+                    default => null,
+                };
+                if ($expectedKind === null || $stimulus->kind !== $expectedKind
+                    || ($stimulus->kind === PlacementStimulus::LISTENING
+                        && ($stimulus->mediaAsset === null || $stimulus->mediaAsset->status !== PlacementMediaAsset::STATUS_ACTIVE))) {
+                    throw ValidationException::withMessages(['questions' => ['A linked stimulus must match its domain and have active private audio before publication.']]);
+                }
+            }
         }
 
         foreach ($skills as $skill => $config) {
@@ -515,7 +547,27 @@ class PlacementTestService
 
     private function createDraftRevision(PlacementTest $test, Exercise $exercise): PlacementTestRevision
     {
-        $questions = $exercise->questions()->with(['options', 'targetCefrLevelTemplate'])->orderBy('sort_order')->orderBy('id')->get();
+        $questions = $exercise->questions()->with(['options', 'targetCefrLevelTemplate', 'placementStimulus'])->orderBy('sort_order')->orderBy('id')->get();
+        $stimuli = PlacementStimulus::query()->forCenter((int) $test->center_id)
+            ->where('exercise_id', $exercise->id)->with('mediaAsset')->orderBy('id')->get();
+        $stimuliSnapshot = $stimuli->map(fn (PlacementStimulus $stimulus): array => [
+            'id' => (int) $stimulus->id,
+            'kind' => $stimulus->kind,
+            'title' => $stimulus->title,
+            'reading_content' => $stimulus->reading_content,
+            'transcript' => $stimulus->transcript,
+            'source_url' => $stimulus->source_url,
+            'attribution' => $stimulus->attribution,
+            'content_license' => $stimulus->content_license,
+            'media' => $stimulus->mediaAsset ? [
+                'id' => (int) $stimulus->mediaAsset->id,
+                'storage_disk' => $stimulus->mediaAsset->storage_disk,
+                'storage_key' => $stimulus->mediaAsset->storage_key,
+                'mime_type' => $stimulus->mediaAsset->mime_type,
+                'size_bytes' => (int) $stimulus->mediaAsset->size_bytes,
+                'checksum_sha256' => $stimulus->mediaAsset->checksum_sha256,
+            ] : null,
+        ])->values()->all();
         $snapshot = $questions->map(fn (Question $question): array => [
             'id' => (int) $question->id,
             'question_type' => $question->question_type,
@@ -527,6 +579,7 @@ class PlacementTestService
             'answer_config' => $question->answer_config,
             'points' => $question->points,
             'sort_order' => $question->sort_order,
+            'placement_stimulus_id' => $question->placement_stimulus_id === null ? null : (int) $question->placement_stimulus_id,
             'options' => $question->options->map(fn ($option): array => [
                 'id' => (int) $option->id, 'option_text' => $option->option_text,
                 'is_correct' => (bool) $option->is_correct, 'sort_order' => (int) $option->sort_order,
@@ -545,8 +598,10 @@ class PlacementTestService
             'scoring_version' => $test->scoring_version, 'scoring_rules_snapshot' => $scoringRules,
             'blueprint_version' => $test->blueprint_version, 'blueprint_snapshot' => $test->blueprint_snapshot ?? ['skills' => []],
             'questions_snapshot' => $snapshot,
+            'stimuli_snapshot' => $stimuliSnapshot,
         ]);
         $test->update(['draft_revision_id' => $revision->id]);
+
         return $revision;
     }
 

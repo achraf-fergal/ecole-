@@ -11,6 +11,7 @@ use App\Models\ExerciseAttempt;
 use App\Models\Language;
 use App\Models\Level;
 use App\Models\LevelTemplate;
+use App\Models\PlacementStimulus;
 use App\Models\PlacementTest;
 use App\Models\PlacementTestAssignment;
 use App\Models\PlacementTestResult;
@@ -18,10 +19,13 @@ use App\Models\Role;
 use App\Models\StudentProfile;
 use App\Models\User;
 use App\Services\Learning\PlacementTestService;
-use Database\Seeders\RoleSeeder;
 use Database\Seeders\LevelTemplateSeeder;
+use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Testing\TestResponse;
 use PHPOpenSourceSaver\JWTAuth\JWTGuard;
 use Tests\TestCase;
 
@@ -462,6 +466,7 @@ class PlacementTestTest extends TestCase
                 $options = array_values(array_filter($options, fn (array $option): bool => (int) $option['id'] !== (int) $oldRemovedOption->id));
                 $options[] = ['option_text' => 'Replacement distractor', 'is_correct' => false, 'sort_order' => 2];
             }
+
             return [
                 'id' => $question->id, 'prompt' => $question->prompt, 'question_type' => $question->question_type,
                 'assessment_skill' => $question->assessment_skill, 'target_cefr_level_template_id' => $question->target_cefr_level_template_id,
@@ -704,6 +709,200 @@ class PlacementTestTest extends TestCase
         $this->assertSame(1, $attempt->placement_blueprint_snapshot['skills']['grammar']['min_questions']);
     }
 
+    public function test_shared_stimuli_are_revision_pinned_private_and_safe_for_students(): void
+    {
+        Storage::fake('private');
+        config(['learning.media.upload_disk' => 'private', 'learning.media.allowed_disks' => ['private', 's3']]);
+        [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $studentToken = $this->tokenFor($student);
+        $created = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests", $this->definitionPayload($language, $lower, $upper))->assertCreated();
+        $testId = (int) $created->json('data.id');
+
+        $reading = $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-tests/{$testId}/stimuli", [
+            'kind' => PlacementStimulus::READING, 'title' => 'Shared passage',
+            'reading_content' => ['blocks' => [['type' => 'paragraph', 'text' => 'Original passage text.']]],
+            'attribution' => 'Original educator content', 'content_license' => 'Original',
+        ])->assertCreated()->json('data');
+        $listening = $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-tests/{$testId}/stimuli", [
+            'kind' => PlacementStimulus::LISTENING, 'title' => 'Shared audio', 'transcript' => 'Private transcript text.',
+            'attribution' => 'Original educator content', 'content_license' => 'Original',
+        ])->assertCreated()->json('data');
+        $fileA = $this->waveUpload();
+        $uploadedA = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->post("{$base}/admin/placement-tests/{$testId}/stimuli/{$listening['id']}/audio", ['file' => $fileA])
+            ->assertCreated()->json('data');
+        $this->assertNotEmpty($uploadedA['media_asset']['checksum_sha256']);
+
+        $questionPayload = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->getJson("{$base}/admin/placement-tests/{$testId}")->assertOk()->json('data.questions');
+        $readingLinked = 0;
+        $listeningLinked = false;
+        $questionPayload = array_map(function (array $question) use ($reading, $listening, &$readingLinked, &$listeningLinked): array {
+            if ($question['assessment_skill'] === 'reading' && $readingLinked < 2) {
+                $question['placement_stimulus_id'] = $reading['id'];
+                $readingLinked++;
+            } elseif ($question['assessment_skill'] === 'listening' && ! $listeningLinked) {
+                $question['placement_stimulus_id'] = $listening['id'];
+                $listeningLinked = true;
+            }
+
+            return array_intersect_key($question, array_flip(['id', 'prompt', 'question_type', 'assessment_skill', 'target_cefr_level_template_id', 'placement_stimulus_id', 'answer_config', 'explanation', 'points', 'sort_order', 'options']));
+        }, $questionPayload);
+        $secondReadingQuestion = collect($questionPayload)->firstWhere('assessment_skill', 'reading');
+        unset($secondReadingQuestion['id']);
+        $secondReadingQuestion['prompt'] = 'A second question about the shared passage.';
+        $secondReadingQuestion['options'] = array_map(function (array $option): array {
+            unset($option['id']);
+
+            return $option;
+        }, $secondReadingQuestion['options']);
+        $questionPayload[] = $secondReadingQuestion;
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->putJson("{$base}/admin/placement-tests/{$testId}", ['questions' => $questionPayload])->assertOk();
+        $this->publishTest($base, $testId, $adminToken)->assertOk();
+        $revisionA = PlacementTest::query()->findOrFail($testId)->publishedRevision;
+        $this->assertSame('Original passage text.', $revisionA->stimuli_snapshot[0]['reading_content']['blocks'][0]['text']);
+        $this->assertSame(2, collect($revisionA->questions_snapshot)->where('placement_stimulus_id', $reading['id'])->count());
+        $this->assertSame($uploadedA['media_asset']['id'], collect($revisionA->stimuli_snapshot)->firstWhere('id', $listening['id'])['media']['id']);
+
+        $assignmentA = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])->assertCreated()->json('data.id');
+        $attemptA = $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentA}/attempts")->assertCreated()
+            ->assertJsonPath('data.stimuli.0.reading_content.blocks.0.text', 'Original passage text.')
+            ->assertJsonMissingPath('data.stimuli.1.transcript')
+            ->assertJsonMissingPath('data.questions.0.options.0.is_correct')
+            ->assertJsonMissingPath('data.questions.0.answer_config')
+            ->json('data');
+        $this->assertSame($revisionA->id, ExerciseAttempt::query()->findOrFail($attemptA['id'])->placement_test_revision_id);
+        $this->assertArrayNotHasKey('storage_key', $attemptA['stimuli'][1]);
+        $audioAccess = $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->getJson("{$base}/placement-tests/assignments/{$assignmentA}/attempts/{$attemptA['id']}/stimuli/{$listening['id']}/access")
+            ->assertOk()->assertJsonPath('data.mime_type', 'audio/x-wav')->json('data');
+        $this->assertStringNotContainsString('placement/'.$center->id, $audioAccess['url']);
+        $rangeResponse = $this->get($audioAccess['url'], ['Range' => 'bytes=0-3'])->assertStatus(206);
+        $this->assertSame('bytes 0-3/'.$uploadedA['media_asset']['size_bytes'], $rangeResponse->headers->get('Content-Range'));
+        $this->assertSame('4', $rangeResponse->headers->get('Content-Length'));
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->putJson("{$base}/admin/placement-tests/{$testId}/stimuli/{$reading['id']}", [
+            'kind' => PlacementStimulus::READING, 'title' => 'Revised passage',
+            'reading_content' => ['blocks' => [['type' => 'paragraph', 'text' => 'Revised passage text.']]],
+            'attribution' => 'Original educator content', 'content_license' => 'Original',
+        ])->assertOk();
+        $listeningB = $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-tests/{$testId}/stimuli", [
+            'kind' => PlacementStimulus::LISTENING, 'title' => 'Replacement audio', 'transcript' => 'Replacement transcript.',
+            'attribution' => 'Original educator content', 'content_license' => 'Original',
+        ])->assertCreated()->json('data');
+        $uploadedB = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->post("{$base}/admin/placement-tests/{$testId}/stimuli/{$listeningB['id']}/audio", ['file' => $this->waveUpload()])
+            ->assertCreated()->json('data');
+        $this->publishTest($base, $testId, $adminToken)->assertOk();
+        $revisionB = PlacementTest::query()->findOrFail($testId)->publishedRevision;
+        $this->assertSame('Original passage text.', $revisionA->fresh()->stimuli_snapshot[0]['reading_content']['blocks'][0]['text']);
+        $this->assertSame('Revised passage text.', collect($revisionB->stimuli_snapshot)->firstWhere('id', $reading['id'])['reading_content']['blocks'][0]['text']);
+        $this->assertTrue(Storage::disk('private')->exists($revisionA->stimuli_snapshot[1]['media']['storage_key']));
+        $this->assertNotSame($uploadedA['media_asset']['id'], $uploadedB['media_asset']['id']);
+
+        $studentTwo = $this->userWithRole($center, 'student');
+        $studentTwoProfile = StudentProfile::query()->where('center_id', $center->id)->where('user_id', $studentTwo->id)->firstOrFail();
+        $assignmentB = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $studentTwoProfile->id])->assertCreated()->json('data.id');
+        $attemptB = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($studentTwo))
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentB}/attempts")->assertCreated()
+            ->assertJsonPath('data.stimuli.0.reading_content.blocks.0.text', 'Revised passage text.')
+            ->json('data');
+        $this->assertSame($revisionB->id, ExerciseAttempt::query()->findOrFail($attemptB['id'])->placement_test_revision_id);
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($studentTwo))
+            ->getJson("{$base}/placement-tests/assignments/{$assignmentA}/attempts/{$attemptA['id']}/stimuli/{$listening['id']}/access")
+            ->assertNotFound();
+        $foreignCenter = Center::factory()->create();
+        $foreignStudent = $this->userWithRole($foreignCenter, 'student');
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($foreignStudent))
+            ->getJson("{$base}/placement-tests/assignments/{$assignmentA}/attempts/{$attemptA['id']}/stimuli/{$listening['id']}/access")
+            ->assertForbidden();
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->getJson("{$base}/placement-tests/assignments/{$assignmentA}/attempts/{$attemptA['id']}")
+            ->assertOk()->assertJsonPath('data.stimuli.0.reading_content.blocks.0.text', 'Original passage text.');
+    }
+
+    public function test_stimulus_html_spoofed_audio_oversize_and_cross_exercise_media_are_rejected(): void
+    {
+        Storage::fake('private');
+        config(['learning.media.upload_disk' => 'private', 'learning.media.allowed_disks' => ['private', 's3'], 'learning.media.max_audio_kb' => 1]);
+        [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $created = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests", $this->definitionPayload($language, $lower, $upper))->assertCreated();
+        $testId = (int) $created->json('data.id');
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-tests/{$testId}/stimuli", [
+            'kind' => PlacementStimulus::READING, 'title' => 'Unsafe',
+            'reading_content' => ['blocks' => [['type' => 'paragraph', 'text' => '<script>alert(1)</script>']]],
+            'attribution' => 'Original', 'content_license' => 'Original',
+        ])->assertUnprocessable();
+        $listening = $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-tests/{$testId}/stimuli", [
+            'kind' => PlacementStimulus::LISTENING, 'title' => 'Audio', 'attribution' => 'Original', 'content_license' => 'Original',
+        ])->assertCreated()->json('data');
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->post("{$base}/admin/placement-tests/{$testId}/stimuli/{$listening['id']}/audio", [
+            'file' => UploadedFile::fake()->createWithContent('spoof.wav', 'not audio'),
+        ])->assertUnprocessable();
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->post("{$base}/admin/placement-tests/{$testId}/stimuli/{$listening['id']}/audio", [
+            'file' => $this->waveUpload(4096),
+        ])->assertUnprocessable();
+
+        $foreignCenter = Center::factory()->create();
+        $foreignAdmin = $this->userWithRole($foreignCenter, 'center_admin');
+        $foreignLanguage = Language::factory()->for($foreignCenter)->create();
+        $foreignLower = Level::factory()->for($foreignCenter)->create(['level_template_id' => LevelTemplate::query()->where('code', 'A1')->value('id')]);
+        $foreignUpper = Level::factory()->for($foreignCenter)->create(['level_template_id' => LevelTemplate::query()->where('code', 'B1')->value('id')]);
+        $foreignBase = "/api/centers/{$foreignCenter->slug}";
+        $foreignTest = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($foreignAdmin))
+            ->postJson("{$foreignBase}/admin/placement-tests", $this->definitionPayload($foreignLanguage, $foreignLower, $foreignUpper))->assertCreated()->json('data.id');
+        $foreignStimulus = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($foreignAdmin))->postJson("{$foreignBase}/admin/placement-tests/{$foreignTest}/stimuli", [
+            'kind' => PlacementStimulus::LISTENING, 'title' => 'Foreign', 'transcript' => 'secret', 'attribution' => 'Original', 'content_license' => 'Original',
+        ])->assertCreated()->json('data.id');
+        $this->assertDatabaseHas('placement_stimuli', ['center_id' => $foreignCenter->id, 'id' => $foreignStimulus]);
+        $this->assertDatabaseMissing('placement_stimuli', ['center_id' => $center->id, 'id' => $foreignStimulus]);
+    }
+
+    public function test_audio_upload_is_removed_when_revision_persistence_fails(): void
+    {
+        Storage::fake('private');
+        config(['learning.media.upload_disk' => 'private', 'learning.media.allowed_disks' => ['private', 's3']]);
+        [$center, $admin, , , $language, $lower, $upper] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $testId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests", $this->definitionPayload($language, $lower, $upper))->assertCreated()->json('data.id');
+        $stimulusId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-tests/{$testId}/stimuli", [
+            'kind' => PlacementStimulus::LISTENING, 'title' => 'Audio', 'transcript' => 'Private transcript',
+            'attribution' => 'Original educator content', 'content_license' => 'Original',
+        ])->assertCreated()->json('data.id');
+
+        $placements = \Mockery::mock(PlacementTestService::class);
+        $placements->shouldReceive('contentChanged')->once()->andThrow(new \RuntimeException('Simulated revision persistence failure.'));
+        $this->app->instance(PlacementTestService::class, $placements);
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->post("{$base}/admin/placement-tests/{$testId}/stimuli/{$stimulusId}/audio", [
+            'file' => $this->waveUpload(),
+        ])->assertServerError();
+
+        $this->assertDatabaseCount('placement_media_assets', 0);
+        $this->assertDatabaseHas('placement_stimuli', ['id' => $stimulusId, 'media_asset_id' => null]);
+        $this->assertSame([], Storage::disk('private')->allFiles('placement'));
+    }
+
+    private function waveUpload(int $dataSize = 512): UploadedFile
+    {
+        $data = str_repeat("\x01", $dataSize);
+        $header = 'RIFF'.pack('V', 36 + $dataSize).'WAVEfmt '.pack('VvvVVvv', 16, 1, 1, 8000, 16000, 2, 16).'data'.pack('V', $dataSize);
+
+        return UploadedFile::fake()->createWithContent('assessment.wav', $header.$data);
+    }
+
     private function createPublishedTest(Center $center, User $admin, Language $language, Level $lower, Level $upper): PlacementTest
     {
         $base = "/api/centers/{$center->slug}";
@@ -715,11 +914,12 @@ class PlacementTestTest extends TestCase
         return PlacementTest::query()->findOrFail($testId);
     }
 
-    private function publishTest(string $base, int $testId, string $token): \Illuminate\Testing\TestResponse
+    private function publishTest(string $base, int $testId, string $token): TestResponse
     {
         $path = "{$base}/admin/placement-tests/{$testId}";
         $revisionId = $this->withHeader('Authorization', "Bearer {$token}")->getJson($path)->assertOk()->json('data.draft_revision.id');
         $this->withHeader('Authorization', "Bearer {$token}")->postJson("{$path}/revisions/{$revisionId}/approve")->assertOk();
+
         return $this->withHeader('Authorization', "Bearer {$token}")->postJson("{$path}/publish");
     }
 

@@ -6,12 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Models\Center;
 use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
+use App\Models\LevelTemplate;
+use App\Models\PlacementStimulus;
 use App\Models\PlacementTest;
 use App\Models\PlacementTestAssignment;
 use App\Models\PlacementTestResult;
 use App\Models\PlacementTestRevision;
 use App\Models\Question;
-use App\Models\LevelTemplate;
 use App\Models\StudentProfile;
 use App\Models\User;
 use App\Services\Learning\ExerciseAttemptService;
@@ -36,6 +37,7 @@ class CenterAdminPlacementTestController extends Controller
     public function levelTemplates(Request $request): JsonResponse
     {
         $this->center($request);
+
         return response()->json(['data' => LevelTemplate::query()->where('is_active', true)->orderBy('sort_order')->get(['id', 'code', 'name'])]);
     }
 
@@ -132,6 +134,7 @@ class CenterAdminPlacementTestController extends Controller
     {
         $center = $this->center($request);
         $approved = $placements->approveRevision($center, $this->findTest($center, (int) $placementTest), (int) $revision, $request->user());
+
         return response()->json(['data' => ['id' => $approved->id, 'version_number' => $approved->version_number, 'approved_at' => $approved->approved_at?->toIso8601String(), 'approved_by_user_id' => $approved->approved_by_user_id]]);
     }
 
@@ -169,7 +172,7 @@ class CenterAdminPlacementTestController extends Controller
         $record = $this->studentAssignmentRecord($center, $user, (int) $assignment);
         $attempt = $placements->start($user, $center, $record);
 
-        return response()->json(['data' => $attempts->formatAttemptPayload($attempt)], $attempt->wasRecentlyCreated ? 201 : 200);
+        return response()->json(['data' => $this->studentAttemptPayload($attempt, $attempts, $center)], $attempt->wasRecentlyCreated ? 201 : 200);
     }
 
     public function studentAttempts(Request $request, string $centerSlug, string $assignment, ExerciseAttemptService $attempts): JsonResponse
@@ -190,7 +193,7 @@ class CenterAdminPlacementTestController extends Controller
         $record = $this->studentAssignmentRecord($center, $user, (int) $assignment);
         $owned = $placements->ownedAttempt($user, $center, $record, (int) $attempt);
 
-        return response()->json(['data' => $attempts->formatAttemptPayload($owned)]);
+        return response()->json(['data' => $this->studentAttemptPayload($owned, $attempts, $center)]);
     }
 
     public function saveAnswers(Request $request, string $centerSlug, string $assignment, string $attempt, PlacementTestService $placements, ExerciseAttemptService $attempts): JsonResponse
@@ -200,7 +203,7 @@ class CenterAdminPlacementTestController extends Controller
         $validated = $this->validateAnswers($request, true);
         $saved = $placements->saveAnswers($user, $center, $record, (int) $attempt, $validated['answers']);
 
-        return response()->json(['data' => $attempts->formatAttemptPayload($saved)]);
+        return response()->json(['data' => $this->studentAttemptPayload($saved, $attempts, $center)]);
     }
 
     public function submitAttempt(Request $request, string $centerSlug, string $assignment, string $attempt, PlacementTestService $placements, ExerciseAttemptService $attempts): JsonResponse
@@ -214,7 +217,7 @@ class CenterAdminPlacementTestController extends Controller
 
         return response()->json([
             'data' => $this->studentResultSummary($result),
-            'attempt' => $attempts->formatAttemptPayload($result->exerciseAttempt),
+            'attempt' => $this->studentAttemptPayload($result->exerciseAttempt, $attempts, $center),
             'notice' => 'This placement result is a recommendation, not an official CEFR certificate.',
         ]);
     }
@@ -274,12 +277,13 @@ class CenterAdminPlacementTestController extends Controller
             'blueprint.skills.*.required' => ['required', 'accepted'],
             'blueprint.skills.*.min_questions' => ['required', 'integer', 'min:1', 'max:100'],
             'questions' => ['sometimes', 'array', 'max:100'],
-            'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,target_cefr_level_template_id,answer_config,explanation,points,sort_order,options'],
+            'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,target_cefr_level_template_id,placement_stimulus_id,answer_config,explanation,points,sort_order,options'],
             'questions.*.id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'questions.*.prompt' => ['required', 'string', 'max:10000'],
             'questions.*.question_type' => ['required', Rule::in(Question::TYPES)],
             'questions.*.assessment_skill' => ['required', Rule::in(Question::ASSESSMENT_SKILLS)],
             'questions.*.target_cefr_level_template_id' => ['sometimes', 'nullable', 'integer', 'exists:level_templates,id'],
+            'questions.*.placement_stimulus_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'questions.*.answer_config' => ['sometimes', 'nullable', 'array:accepted_answers,normalization,blanks'],
             'questions.*.explanation' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'questions.*.points' => ['required', 'numeric', 'gt:0', 'max:99999999.99'],
@@ -365,9 +369,10 @@ class CenterAdminPlacementTestController extends Controller
             $payload['questions'] = is_array($revisionQuestions) ? collect($revisionQuestions)->map(fn ($question): array => [
                 'id' => $question['id'], 'question_type' => $question['question_type'],
                 'assessment_skill' => $question['assessment_skill'],
+                'placement_stimulus_id' => $question['placement_stimulus_id'] ?? null,
                 ...($includeKeys ? ['target_cefr_level_template_id' => $question['target_cefr_level_template_id'] ?? null, 'target_cefr_level' => $question['target_cefr_code'] ?? null] : []),
                 'prompt' => $question['prompt'],
-                'points' => (float) $question['points'],
+                ...($includeKeys ? ['points' => (float) $question['points']] : []),
                 ...($includeKeys ? ['answer_config' => $question['answer_config'], 'explanation' => $question['explanation']] : []),
                 'options' => collect($question['options'] ?? [])->map(fn ($option): array => array_filter([
                     'id' => $option['id'], 'option_text' => $option['option_text'], 'sort_order' => $option['sort_order'],
@@ -376,13 +381,32 @@ class CenterAdminPlacementTestController extends Controller
             ])->values() : $exercise->questions->map(fn ($question): array => [
                 'id' => $question->id, 'question_type' => $question->question_type,
                 'assessment_skill' => $question->assessment_skill, 'prompt' => $question->prompt,
-                'points' => (float) $question->points,
+                'placement_stimulus_id' => $question->placement_stimulus_id,
+                ...($includeKeys ? ['points' => (float) $question->points] : []),
                 ...($includeKeys ? ['answer_config' => $question->answer_config, 'explanation' => $question->explanation] : []),
                 'options' => $question->options->map(fn ($option): array => array_filter([
                     'id' => $option->id, 'option_text' => $option->option_text, 'sort_order' => $option->sort_order,
                     'is_correct' => $includeKeys ? (bool) $option->is_correct : null,
                 ], fn ($value): bool => $value !== null))->values(),
             ])->values();
+            $stimulusSnapshots = $revision?->stimuli_snapshot ?? [];
+            $payload['stimuli'] = collect(is_array($stimulusSnapshots) ? $stimulusSnapshots : [])->map(function (array $stimulus) use ($includeKeys): array {
+                $safe = [
+                    'id' => $stimulus['id'], 'kind' => $stimulus['kind'], 'title' => $stimulus['title'],
+                    'reading_content' => $stimulus['reading_content'] ?? null,
+                    'attribution' => $stimulus['attribution'] ?? null,
+                    'content_license' => $stimulus['content_license'] ?? null,
+                ];
+                if ($includeKeys) {
+                    $safe['transcript'] = $stimulus['transcript'] ?? null;
+                    $safe['source_url'] = $stimulus['source_url'] ?? null;
+                    $safe['media'] = isset($stimulus['media']) ? array_intersect_key($stimulus['media'], array_flip(['id', 'mime_type', 'size_bytes', 'checksum_sha256'])) : null;
+                } else {
+                    $safe['has_audio'] = is_array($stimulus['media'] ?? null);
+                }
+
+                return $safe;
+            })->values();
         }
 
         return $payload;
@@ -465,5 +489,43 @@ class CenterAdminPlacementTestController extends Controller
                 ? $result->confirmedCenterLevel?->only(['id', 'code', 'name'])
                 : null,
         ];
+    }
+
+    /** Return only revision-pinned, student-safe stimulus content with an authorized media route. */
+    private function studentAttemptPayload(ExerciseAttempt $attempt, ExerciseAttemptService $attempts, Center $center): array
+    {
+        $payload = $attempts->formatAttemptPayload($attempt);
+        if ($attempt->placement_test_revision_id === null) {
+            return $payload;
+        }
+        $revision = PlacementTestRevision::query()->where('center_id', (int) $center->id)
+            ->where('placement_test_id', $attempt->placement_test_id)
+            ->whereKey($attempt->placement_test_revision_id)->firstOrFail();
+        $stimuli = collect($revision->stimuli_snapshot ?? [])->map(function (array $stimulus) use ($center, $attempt): array {
+            $item = [
+                'id' => (int) $stimulus['id'], 'kind' => $stimulus['kind'], 'title' => $stimulus['title'],
+                'reading_content' => $stimulus['kind'] === PlacementStimulus::READING ? ($stimulus['reading_content'] ?? null) : null,
+                'attribution' => $stimulus['attribution'] ?? null,
+                'content_license' => $stimulus['content_license'] ?? null,
+            ];
+            if ($stimulus['kind'] === PlacementStimulus::LISTENING && is_array($stimulus['media'] ?? null)) {
+                $item['access_route'] = '/api/centers/'.rawurlencode((string) $center->slug)
+                    .'/placement-tests/assignments/'.$attempt->placement_test_assignment_id.'/attempts/'.$attempt->id
+                    .'/stimuli/'.(int) $stimulus['id'].'/access';
+            }
+
+            return $item;
+        })->values()->all();
+        $stimulusByQuestion = collect($revision->questions_snapshot ?? [])->mapWithKeys(fn (array $question): array => [
+            (int) $question['id'] => $question['placement_stimulus_id'] ?? null,
+        ]);
+        $payload['questions'] = array_map(function (array $question) use ($stimulusByQuestion): array {
+            $question['placement_stimulus_id'] = $stimulusByQuestion[(int) $question['id']] ?? null;
+
+            return $question;
+        }, $payload['questions'] ?? []);
+        $payload['stimuli'] = $stimuli;
+
+        return $payload;
     }
 }

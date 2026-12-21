@@ -39,6 +39,7 @@ class Question extends Model
         'question_type',
         'assessment_skill',
         'target_cefr_level_template_id',
+        'placement_stimulus_id',
         'is_archived',
         'prompt',
         'explanation',
@@ -91,6 +92,11 @@ class Question extends Model
     public function targetCefrLevelTemplate(): BelongsTo
     {
         return $this->belongsTo(LevelTemplate::class, 'target_cefr_level_template_id');
+    }
+
+    public function placementStimulus(): BelongsTo
+    {
+        return $this->belongsTo(PlacementStimulus::class, 'placement_stimulus_id');
     }
 
     /**

@@ -28,6 +28,7 @@ use App\Http\Controllers\Api\Learning\ModuleAssessmentAttemptController;
 use App\Http\Controllers\Api\Learning\ModuleAssessmentManagementController;
 use App\Http\Controllers\Api\Learning\StudentMyLearningController;
 use App\Http\Controllers\Api\Learning\TeacherLearningController;
+use App\Http\Controllers\Api\PlacementStimulusController;
 use App\Http\Controllers\Api\PlatformCenterController;
 use App\Http\Controllers\Api\PlatformCourseController;
 use App\Http\Controllers\Api\PlatformUserController;
@@ -81,6 +82,12 @@ Route::get('/my-learning', StudentMyLearningController::class)
 Route::get('/public/certificates/{token}', [CourseFinalExamController::class, 'verify'])
     ->middleware('throttle:30,1')
     ->name('api.public.certificates.verify');
+
+// A short-lived signed capability issued only after the student authorization checks below.
+Route::get('/placement-media/centers/{centerSlug}/{assignment}/{attempt}/{stimulus}', [PlacementStimulusController::class, 'streamAudio'])
+    ->whereNumber(['assignment', 'attempt', 'stimulus'])
+    ->middleware(['signed', 'throttle:120,1'])
+    ->name('api.placement-media.stream');
 
 /*
 |--------------------------------------------------------------------------
@@ -254,6 +261,11 @@ Route::prefix('centers/{center}')
                 Route::get('/placement-tests/level-templates', [CenterAdminPlacementTestController::class, 'levelTemplates'])->name('api.centers.admin.placement-tests.level-templates');
                 Route::post('/placement-tests', [CenterAdminPlacementTestController::class, 'store'])->middleware('csrf.api')->name('api.centers.admin.placement-tests.store');
                 Route::get('/placement-tests/{placementTest}', [CenterAdminPlacementTestController::class, 'show'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.show');
+                Route::get('/placement-tests/{placementTest}/stimuli', [PlacementStimulusController::class, 'index'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.stimuli.index');
+                Route::post('/placement-tests/{placementTest}/stimuli', [PlacementStimulusController::class, 'store'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.stimuli.store');
+                Route::put('/placement-tests/{placementTest}/stimuli/{stimulus}', [PlacementStimulusController::class, 'update'])->whereNumber(['placementTest', 'stimulus'])->middleware('csrf.api')->name('api.centers.admin.placement-tests.stimuli.update');
+                Route::post('/placement-tests/{placementTest}/stimuli/{stimulus}/audio', [PlacementStimulusController::class, 'uploadAudio'])->whereNumber(['placementTest', 'stimulus'])->middleware('csrf.api')->name('api.centers.admin.placement-tests.stimuli.audio');
+                Route::get('/placement-tests/{placementTest}/stimuli/{stimulus}/preview', [PlacementStimulusController::class, 'adminPreview'])->whereNumber(['placementTest', 'stimulus'])->name('api.centers.admin.placement-tests.stimuli.preview');
                 Route::put('/placement-tests/{placementTest}', [CenterAdminPlacementTestController::class, 'update'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.update');
                 Route::post('/placement-tests/{placementTest}/publish', [CenterAdminPlacementTestController::class, 'publish'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.publish');
                 Route::post('/placement-tests/{placementTest}/revisions/{revision}/approve', [CenterAdminPlacementTestController::class, 'approveRevision'])->whereNumber(['placementTest', 'revision'])->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-tests.revisions.approve');
@@ -761,6 +773,7 @@ Route::prefix('centers/{center}')
             Route::get('/assignments/{assignment}/attempts/{attempt}', [CenterAdminPlacementTestController::class, 'studentAttempt'])->whereNumber(['assignment', 'attempt'])->name('api.centers.placement-tests.attempts.show');
             Route::patch('/assignments/{assignment}/attempts/{attempt}', [CenterAdminPlacementTestController::class, 'saveAnswers'])->whereNumber(['assignment', 'attempt'])->middleware('csrf.api')->name('api.centers.placement-tests.attempts.save');
             Route::post('/assignments/{assignment}/attempts/{attempt}/submit', [CenterAdminPlacementTestController::class, 'submitAttempt'])->whereNumber(['assignment', 'attempt'])->middleware('csrf.api')->name('api.centers.placement-tests.attempts.submit');
+            Route::get('/assignments/{assignment}/attempts/{attempt}/stimuli/{stimulus}/access', [PlacementStimulusController::class, 'studentAudioAccess'])->whereNumber(['assignment', 'attempt', 'stimulus'])->name('api.centers.placement-tests.stimuli.access');
         });
 
         /*

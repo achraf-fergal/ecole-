@@ -8,6 +8,7 @@ use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
 use App\Models\ExerciseAttemptAnswer;
 use App\Models\Lesson;
+use App\Models\PlacementStimulus;
 use App\Models\PlacementTest;
 use App\Models\Question;
 use App\Models\QuestionOption;
@@ -426,16 +427,16 @@ class AdminExerciseService
             if ($lockedExercise->isPlacementTest()) {
                 abort_unless($lockedExercise->status === Exercise::STATUS_DRAFT, 409, 'Published placement test questions are immutable.');
             }
-              $placementHasPublishedRevision = $lockedExercise->isPlacementTest()
-                  && PlacementTest::query()->forCenter((int) $lockedExercise->center_id)
-                      ->where('exercise_id', $lockedExercise->id)->whereNotNull('published_revision_id')->exists();
+            $placementHasPublishedRevision = $lockedExercise->isPlacementTest()
+                && PlacementTest::query()->forCenter((int) $lockedExercise->center_id)
+                    ->where('exercise_id', $lockedExercise->id)->whereNotNull('published_revision_id')->exists();
 
             // Pre-validation: Strictly validate question and option IDs while locks are held.
             $submittedQuestionIds = [];
             $existingQuestionIdsInDb = Question::query()
                 ->where('center_id', $lockedExercise->center_id)
                 ->where('exercise_id', $lockedExercise->id)
-                  ->where('is_archived', false)
+                ->where('is_archived', false)
                 ->when($lockedExercise->isCourseFinalExam(), fn ($query) => $query->where('course_final_exam_revision_id', $revision->id))
                 ->lockForUpdate()
                 ->pluck('id')
@@ -449,6 +450,35 @@ class AdminExerciseService
                     throw ValidationException::withMessages([
                         "questions.{$qIndex}.question_type" => ['Unsupported question type.'],
                     ]);
+                }
+
+                if ($lockedExercise->isPlacementTest()) {
+                    $skill = $qData['assessment_skill'] ?? null;
+                    $stimulusId = $qData['placement_stimulus_id'] ?? null;
+                    $stimulus = null;
+                    if ($stimulusId !== null) {
+                        $stimulus = PlacementStimulus::query()
+                            ->forCenter((int) $lockedExercise->center_id)
+                            ->where('exercise_id', $lockedExercise->id)
+                            ->whereKey($stimulusId)
+                            ->first();
+                        if ($stimulus === null) {
+                            throw ValidationException::withMessages([
+                                "questions.{$qIndex}.placement_stimulus_id" => ['Stimulus must belong to this placement test Exercise and center.'],
+                            ]);
+                        }
+                    }
+                    $expectedKind = match ($skill) {
+                        'reading' => PlacementStimulus::READING,
+                        'listening' => PlacementStimulus::LISTENING,
+                        default => null,
+                    };
+                    if (($expectedKind === null && $stimulus !== null)
+                        || ($expectedKind !== null && $stimulus !== null && $stimulus->kind !== $expectedKind)) {
+                        throw ValidationException::withMessages([
+                            "questions.{$qIndex}.placement_stimulus_id" => ['Stimulus kind must match the Reading or Listening assessment domain.'],
+                        ]);
+                    }
                 }
 
                 if (
@@ -643,6 +673,9 @@ class AdminExerciseService
                     if ($lockedExercise->isPlacementTest() && array_key_exists('target_cefr_level_template_id', $qData)) {
                         $questionChanges['target_cefr_level_template_id'] = $qData['target_cefr_level_template_id'];
                     }
+                    if ($lockedExercise->isPlacementTest()) {
+                        $questionChanges['placement_stimulus_id'] = $qData['placement_stimulus_id'] ?? null;
+                    }
                     $q->update($questionChanges);
                 } else {
                     $q = Question::query()->create([
@@ -652,6 +685,7 @@ class AdminExerciseService
                         'question_type' => $questionType,
                         'assessment_skill' => $qData['assessment_skill'] ?? null,
                         'target_cefr_level_template_id' => $lockedExercise->isPlacementTest() ? ($qData['target_cefr_level_template_id'] ?? null) : null,
+                        'placement_stimulus_id' => $lockedExercise->isPlacementTest() ? ($qData['placement_stimulus_id'] ?? null) : null,
                         'prompt' => $qData['prompt'] ?? '',
                         'explanation' => $qData['explanation'] ?? null,
                         'answer_config' => $normalizedAnswerConfig,

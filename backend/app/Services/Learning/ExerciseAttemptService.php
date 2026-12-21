@@ -14,6 +14,7 @@ use App\Models\LessonBlock;
 use App\Models\LessonRevision;
 use App\Models\PlacementTest;
 use App\Models\PlacementTestAssignment;
+use App\Models\PlacementTestRevision;
 use App\Models\Question;
 use App\Models\StudentProfile;
 use App\Models\User;
@@ -589,7 +590,7 @@ class ExerciseAttemptService
 
             $revision = $lockedAssignment->revision()->where('center_id', $center->id)->first();
             abort_unless($revision && $revision->approved_at
-                && in_array($revision->status, [\App\Models\PlacementTestRevision::PUBLISHED, \App\Models\PlacementTestRevision::SUPERSEDED], true), 409, 'This legacy assignment has no pinned revision and cannot start. Ask a center administrator to issue a fresh assignment against the current approved revision.');
+                && in_array($revision->status, [PlacementTestRevision::PUBLISHED, PlacementTestRevision::SUPERSEDED], true), 409, 'This legacy assignment has no pinned revision and cannot start. Ask a center administrator to issue a fresh assignment against the current approved revision.');
             $exercise = Exercise::query()->forCenter((int) $center->id)->whereKey($test->exercise_id)
                 ->where('assessment_type', Exercise::TYPE_PLACEMENT)->lockForUpdate()->firstOrFail();
 
@@ -874,7 +875,9 @@ class ExerciseAttemptService
         $showScore = $isAdmin || ($resultsReleased && (bool) $settings['show_score']);
         $showPercentage = $isAdmin || ($resultsReleased && (bool) $settings['show_percentage']);
         $showPassFail = $isPlacement ? false : ($isAdmin || ($resultsReleased && (bool) $settings['show_pass_fail']));
-        $showQuestionResults = $isAdmin || ($resultsReleased && (bool) $settings['show_question_results']);
+        $showQuestionResults = $isPlacement && ! $isAdmin
+            ? false
+            : ($isAdmin || ($resultsReleased && (bool) $settings['show_question_results']));
         $showStudentAnswers = $isAdmin || ! $isFinished || ($resultsReleased && (bool) $settings['show_student_answers']);
         $showCorrectAnswers = $isPlacement && ! $isAdmin
             ? false
