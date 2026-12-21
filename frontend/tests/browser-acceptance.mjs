@@ -55,6 +55,25 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
     await root.locator('nav[aria-label="Question list"] button').nth(idx).click();
   };
   const activeCard = (root) => root.locator("fieldset.rounded-xl.border-slate-200").first();
+  const questionTypeLabels = {
+    single_choice: "Single choice",
+    true_false: "True / False",
+    multiple_select: "Multiple select",
+    short_answer: "Short answer",
+    fill_in_the_blanks: "Fill in the Blanks",
+  };
+  const selectQuestionType = async (card, type) => {
+    const typeGroup = card.getByRole("radiogroup").first();
+    const typeButton = typeGroup.getByRole("radio").filter({
+      hasText: questionTypeLabels[type],
+    });
+    assert.equal(
+      await typeButton.count(),
+      1,
+      `Question type "${type}" has exactly one selectable radio button.`
+    );
+    await typeButton.click();
+  };
   const questionNavItems = builder.locator('nav[aria-label="Question list"] button');
   const addQuestion = builder.getByRole("button", { name: "+ Add question", exact: true });
   for (let index = 0; index < 5; index += 1) await addQuestion.click();
@@ -70,7 +89,7 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
 
   // Q1: Single Choice
   await selectQuestion(builder, 0);
-  await activeCard(builder).getByLabel("Question type").selectOption("single_choice");
+  await selectQuestionType(activeCard(builder), "single_choice");
   await activeCard(builder).getByLabel("Prompt").fill(prompts[0]);
   await activeCard(builder).getByLabel("Question 1 option 1").fill("Salut");
   await activeCard(builder).getByLabel("Question 1 option 2").fill("Au revoir");
@@ -80,37 +99,37 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
   await activeCard(builder).getByRole("button", { name: "Remove option 3", exact: true }).click();
   assert.equal(await activeCard(builder).getByLabel("Question 1 option 3").count(), 0, "Draft builder removes an unused option.");
 
-  await activeCard(builder).getByLabel("Question type").selectOption("short_answer");
+  await selectQuestionType(activeCard(builder), "short_answer");
   await activeCard(builder).locator('input[aria-label="Accepted answer 1"]').fill("hello");
   await activeCard(builder).getByLabel("Case sensitive").check();
-  await activeCard(builder).getByLabel("Question type").selectOption("single_choice");
+  await selectQuestionType(activeCard(builder), "single_choice");
   assert.equal(await activeCard(builder).getByLabel("Question 1 option 1").inputValue(), "Salut", "Switching back restores the original single-choice options.");
   assert.equal(await activeCard(builder).getByLabel("Question 1 option 2").inputValue(), "Au revoir", "Switching back preserves option order and text.");
   assert.equal(await activeCard(builder).getByLabel("Mark option 2 correct").isChecked(), true, "Switching back preserves the correct option.");
-  await activeCard(builder).getByLabel("Question type").selectOption("short_answer");
+  await selectQuestionType(activeCard(builder), "short_answer");
   assert.equal(await activeCard(builder).locator('input[aria-label="Accepted answer 1"]').inputValue(), "hello", "Short-answer settings are retained across type switches.");
   assert.equal(await activeCard(builder).getByLabel("Case sensitive").isChecked(), true, "Short-answer normalization settings are retained across type switches.");
-  await activeCard(builder).getByLabel("Question type").selectOption("single_choice");
+  await selectQuestionType(activeCard(builder), "single_choice");
 
   // Q2: True / False
   await selectQuestion(builder, 1);
   await activeCard(builder).getByLabel("Prompt").fill(prompts[1]);
-  await activeCard(builder).getByLabel("Question type").selectOption("multiple_select");
+  await selectQuestionType(activeCard(builder), "multiple_select");
   await activeCard(builder).getByLabel("Question 2 option 1").fill("Yes");
   await activeCard(builder).getByLabel("Question 2 option 2").fill("No");
   await activeCard(builder).getByLabel("Question 2 option 3").fill("Maybe");
-  await activeCard(builder).getByLabel("Question type").selectOption("true_false");
+  await selectQuestionType(activeCard(builder), "true_false");
   await activeCard(builder).getByLabel("Mark True correct").check();
-  await activeCard(builder).getByLabel("Question type").selectOption("multiple_select");
+  await selectQuestionType(activeCard(builder), "multiple_select");
   assert.equal(await activeCard(builder).getByLabel("Question 2 option 1").inputValue(), "Yes", "Multiple-select option text is restored after switching types.");
   assert.equal(await activeCard(builder).getByLabel("Mark option 2 correct").isChecked(), true, "Multiple-select correct answers are restored after switching types.");
-  await activeCard(builder).getByLabel("Question type").selectOption("true_false");
+  await selectQuestionType(activeCard(builder), "true_false");
   assert.equal(await activeCard(builder).getByLabel("Mark True correct").isChecked(), true, "True/False configuration is restored after switching back.");
 
   // Q3: Multiple Select
   await selectQuestion(builder, 2);
   await activeCard(builder).getByLabel("Prompt").fill(prompts[2]);
-  await activeCard(builder).getByLabel("Question type").selectOption("multiple_select");
+  await selectQuestionType(activeCard(builder), "multiple_select");
   await activeCard(builder).getByLabel("Question 3 option 1").fill("Green");
   await activeCard(builder).getByLabel("Question 3 option 2").fill("Orange");
   await activeCard(builder).getByLabel("Question 3 option 3").fill("White");
@@ -121,12 +140,12 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
   // Q4: Short Answer (initially missing accepted answer to test validation jump)
   await selectQuestion(builder, 3);
   await activeCard(builder).getByLabel("Prompt").fill(prompts[3]);
-  await activeCard(builder).getByLabel("Question type").selectOption("short_answer");
+  await selectQuestionType(activeCard(builder), "short_answer");
   await activeCard(builder).getByLabel("Explanation (shown only when answer review is allowed)").fill("Bonjour means hello.");
 
   // Q5: Fill in the Blanks
   await selectQuestion(builder, 4);
-  await activeCard(builder).getByLabel("Question type").selectOption("fill_in_the_blanks");
+  await selectQuestionType(activeCard(builder), "fill_in_the_blanks");
   await activeCard(builder).getByLabel("Prompt").fill(prompts[4]);
   await activeCard(builder).locator('input[aria-label="Blank 1 accepted answer 1"]').fill("am");
   await activeCard(builder).getByRole("button", { name: "+ Add blank", exact: true }).click();
@@ -136,8 +155,8 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
     "2",
     "FITB question total points automatically equals sum of blank points (2)."
   );
-  await activeCard(builder).getByLabel("Question type").selectOption("short_answer");
-  await activeCard(builder).getByLabel("Question type").selectOption("fill_in_the_blanks");
+  await selectQuestionType(activeCard(builder), "short_answer");
+  await selectQuestionType(activeCard(builder), "fill_in_the_blanks");
   assert.equal(await activeCard(builder).locator('input[aria-label="Blank 1 accepted answer 1"]').inputValue(), "am", "FITB accepted answers survive changing question type.");
   assert.equal(await activeCard(builder).locator('input[aria-label="Blank 2 accepted answer 1"]').inputValue(), "is", "All FITB blanks return after changing question type.");
 
@@ -293,8 +312,8 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
   await activeCard(reopenedBuilder).getByLabel("Question 1 option 2").fill("Goodbye");
   await activeCard(reopenedBuilder).getByLabel("Mark option 1 correct").check();
   await selectQuestion(reopenedBuilder, 1);
-  await activeCard(reopenedBuilder).getByLabel("Question type").selectOption("multiple_select");
-  await activeCard(reopenedBuilder).getByLabel("Question type").selectOption("true_false");
+  await selectQuestionType(activeCard(reopenedBuilder), "multiple_select");
+  await selectQuestionType(activeCard(reopenedBuilder), "true_false");
   await activeCard(reopenedBuilder).getByLabel("Mark True correct").check();
   await selectQuestion(reopenedBuilder, 2);
   await activeCard(reopenedBuilder).getByRole("button", { name: "+ Add option", exact: true }).click();
