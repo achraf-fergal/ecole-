@@ -1666,10 +1666,22 @@ async function main() {
     await q5Blank1.fill("am");
 
     const q5Nav = authoredBlock.getByRole("navigation", { name: "Question navigation" }).locator("button").nth(4);
-    assert.ok((await q5Nav.innerText()).includes("Incomplete"), "Q5 shows Incomplete when only 1 of 2 blanks is filled.");
+    // The navigation button communicates status through its accessible name and
+    // status icon; the visible status word belongs to the active question card.
+    await q5Card.getByText("Incomplete", { exact: true }).waitFor({ state: "visible", timeout: 5000 });
+    assert.match(
+      (await q5Nav.getAttribute("aria-label")) ?? "",
+      /incomplete/i,
+      "Q5 navigation announces Incomplete when only 1 of 2 blanks is filled."
+    );
 
     await q5Blank2.fill("is");
-    assert.ok((await q5Nav.innerText()).includes("Answered"), "Q5 shows Answered when both blanks are filled.");
+    await q5Card.getByText("Answered", { exact: true }).waitFor({ state: "visible", timeout: 5000 });
+    assert.match(
+      (await q5Nav.getAttribute("aria-label")) ?? "",
+      /answered/i,
+      "Q5 navigation announces Answered when both blanks are filled."
+    );
 
     await authoredBlock.getByRole("button", { name: "Previous question" }).click();
     await authoredBlock.getByRole("button", { name: "Next question" }).click();
