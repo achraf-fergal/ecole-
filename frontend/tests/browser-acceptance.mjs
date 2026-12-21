@@ -633,9 +633,10 @@ async function main() {
     assert.equal(authenticatedMe.status, 200, "Authenticated /api/auth/me succeeds through the proxy.");
     assert.equal((authenticatedMe.body.user ?? authenticatedMe.body).email, fixture.adminEmail, "Authenticated /me returns the logged-in admin.");
 
+    const expectedAdminDashboardPath = `/admin/centers/${encodeURIComponent(fixture.centerSlug)}/dashboard`;
     await adminPage.waitForURL(
-      (url) => url.pathname === "/admin/users",
-      { timeout: 10000 }
+      (url) => url.pathname === expectedAdminDashboardPath,
+      { waitUntil: "domcontentloaded", timeout: 10000 }
     );
     console.log("✓ Center admin authenticated successfully. Landed at:", adminPage.url());
 
