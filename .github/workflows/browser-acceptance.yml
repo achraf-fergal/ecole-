@@ -70,7 +70,7 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up PHP 8.4
         uses: shivammathur/setup-php@v2
@@ -81,7 +81,7 @@ jobs:
           coverage: none
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version-file: frontend/.nvmrc
           cache: npm
@@ -156,17 +156,48 @@ jobs:
           cat frontend/e2e-server.log || true
           exit 1
 
-      - name: Capture browser smoke screenshot
+      - name: Capture desktop and mobile browser smoke screenshots
         working-directory: frontend
         run: |
           node --input-type=module <<'NODE'
           import { chromium } from 'playwright';
+
           const browser = await chromium.launch({ headless: true });
+          const viewports = [
+            { name: 'desktop', viewport: { width: 1440, height: 1000 } },
+            { name: 'mobile', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+          ];
+
           try {
-            const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-            await page.goto(process.env.BASE_URL + '/login', { waitUntil: 'domcontentloaded' });
-            await page.screenshot({ path: 'playwright-login-smoke.png', fullPage: true });
-            console.log(JSON.stringify({ title: await page.title(), url: page.url() }));
+            for (const config of viewports) {
+              const context = await browser.newContext({
+                viewport: config.viewport,
+                isMobile: config.isMobile ?? false,
+                hasTouch: config.hasTouch ?? false,
+              });
+
+              try {
+                const page = await context.newPage();
+                await page.goto(process.env.BASE_URL + '/login', { waitUntil: 'domcontentloaded' });
+                await page.screenshot({
+                  path: `playwright-login-${config.name}.png`,
+                  fullPage: true,
+                });
+
+                const diagnostics = await page.evaluate(() => ({
+                  title: document.title,
+                  url: location.href,
+                  viewportWidth: document.documentElement.clientWidth,
+                  documentWidth: document.documentElement.scrollWidth,
+                  horizontalOverflow:
+                    document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+                }));
+
+                console.log(JSON.stringify({ viewport: config.name, ...diagnostics }));
+              } finally {
+                await context.close();
+              }
+            }
           } finally {
             await browser.close();
           }
@@ -180,14 +211,15 @@ jobs:
 
       - name: Upload browser and server evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ecole-playwright-browser-acceptance
           if-no-files-found: warn
           retention-days: 7
           path: |
             frontend/browser-acceptance.log
-            frontend/playwright-login-smoke.png
+            frontend/playwright-login-desktop.png
+            frontend/playwright-login-mobile.png
             frontend/e2e-server.log
             backend/storage/logs/e2e-server.log
             backend/storage/logs/laravel.log
