@@ -637,6 +637,54 @@ class LessonAssetAccessTest extends TestCase
         ]);
     }
 
+    public function test_center_admin_can_preview_external_video_without_student_profile_or_tracking_session(): void
+    {
+        [
+            'center' => $center,
+            'course' => $course,
+            'lesson' => $lesson,
+        ] = $this->createLearningContext();
+
+        $asset = LessonAsset::factory()
+            ->forLesson($lesson)
+            ->video()
+            ->create([
+                'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+                'provider_asset_id' => 'M7lc1UVf-VE',
+                'external_url' => 'https://www.youtube.com/watch?v=M7lc1UVf-VE',
+            ]);
+
+        $this->linkAssetToPublishedRevision($lesson, $asset);
+
+        $admin = User::factory()->create([
+            'email_verified_at' => now(),
+        ]);
+        $membership = CenterUser::query()->create([
+            'center_id' => $center->id,
+            'user_id' => $admin->id,
+            'status' => 'active',
+        ]);
+        $membership->roles()->attach(
+            Role::query()->where('key', 'center_admin')->firstOrFail()->id
+        );
+
+        $response = $this->withHeader(
+            'Authorization',
+            'Bearer '.$this->tokenFor($admin)
+        )->getJson(
+            $this->assetAccessUrl($center, $course, $lesson, $asset)
+        );
+
+        $response->assertOk();
+        $response->assertJsonPath('data.type', 'external_video');
+        $response->assertJsonPath('data.provider', LessonAsset::VIDEO_PROVIDER_YOUTUBE);
+        $response->assertJsonPath(
+            'data.embed_url',
+            'https://www.youtube-nocookie.com/embed/M7lc1UVf-VE?cc_load_policy=1&playsinline=1'
+        );
+        $response->assertJsonMissingPath('data.tracking_token');
+    }
+
     public function test_published_external_videos_return_only_validated_provider_descriptors(): void
     {
         [
