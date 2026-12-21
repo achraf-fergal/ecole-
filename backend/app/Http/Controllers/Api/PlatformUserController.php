@@ -159,6 +159,9 @@ class PlatformUserController extends Controller
             'roles.*' => ['required', 'string', 'exists:roles,key'],
         ]);
 
+        if (in_array('assessment_reviewer', $validated['roles'], true)) {
+            $validated['roles'] = array_values(array_unique([...$validated['roles'], 'center_admin']));
+        }
         $center = Center::findOrFail($validated['center_id']);
         $roleIds = Role::query()->whereIn('key', $validated['roles'])->pluck('id')->all();
 

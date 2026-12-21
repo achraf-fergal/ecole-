@@ -123,6 +123,10 @@ class PlacementTestTest extends TestCase
         $otherLanguage = Language::factory()->for($center)->create();
         $otherLanguageLevel = Level::factory()->for($center)->create();
         Course::factory()->forCenter($center)->withLanguage($otherLanguage)->withLevel($otherLanguageLevel)->create();
+        $confirmedCenterLevel = Level::factory()->for($center)->create([
+            'code' => 'A1',
+            'level_template_id' => LevelTemplate::query()->where('code', 'A1')->value('id'),
+        ]);
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests/{$testId}/results/{$resultId}/review", ['confirmed_cefr_level_template_id' => 999999])
             ->assertUnprocessable();
@@ -130,8 +134,10 @@ class PlacementTestTest extends TestCase
             ->postJson("{$base}/admin/placement-tests/{$testId}/results/{$resultId}/review", [
                 'confirmed_cefr_level_template_id' => LevelTemplate::query()->where('code', 'A1')->value('id'),
                 'review_note' => 'Override after review.',
+                'confirmed_center_level_id' => $confirmedCenterLevel->id,
             ])->assertOk()->assertJsonPath('data.review_status', PlacementTestResult::REVIEW_OVERRIDDEN)
             ->assertJsonPath('data.confirmed_level.code', 'A1')
+            ->assertJsonPath('data.confirmed_center_level.id', $confirmedCenterLevel->id)
             ->assertJsonPath('data.review_note', 'Override after review.');
         $reviewedResult = PlacementTestResult::query()->findOrFail($resultId);
         $this->assertSame($admin->id, $reviewedResult->reviewed_by_user_id);
@@ -142,6 +148,7 @@ class PlacementTestTest extends TestCase
             ->assertOk()
             ->assertJsonPath('latest_result.review_status', PlacementTestResult::REVIEW_OVERRIDDEN)
             ->assertJsonPath('latest_result.confirmed_level.code', 'A1')
+            ->assertJsonPath('latest_result.confirmed_center_level.id', $confirmedCenterLevel->id)
             ->assertJsonMissingPath('latest_result.recommended_level')
             ->assertJsonMissingPath('latest_result.skill_scores');
         $this->assertSame(0, Enrollment::query()->where('center_id', $center->id)->where('student_profile_id', $profile->id)->count());
@@ -149,6 +156,152 @@ class PlacementTestTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts", [])
             ->assertUnprocessable();
+    }
+
+    public function test_unstarted_assignment_stays_pinned_to_its_published_revision(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $studentToken = $this->tokenFor($student);
+        $payload = $this->definitionPayload($language, $lowerLevel, $upperLevel);
+        $testId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests", $payload)->assertCreated()->json('data.id');
+        $this->publishTest($base, $testId, $adminToken)->assertOk();
+        $revisionA = PlacementTest::query()->findOrFail($testId)->published_revision_id;
+        $assignmentA = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
+            ->assertCreated()->json('data.id');
+        $this->assertSame((int) $revisionA, (int) PlacementTestAssignment::query()->findOrFail($assignmentA)->placement_test_revision_id);
+
+        $revisedPayload = $this->definitionPayload($language, $lowerLevel, $upperLevel);
+        $revisedPayload['questions'][0]['prompt'] = 'Revision B prompt.';
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->putJson("{$base}/admin/placement-tests/{$testId}", ['questions' => $revisedPayload['questions']])->assertOk();
+        $this->publishTest($base, $testId, $adminToken)->assertOk();
+        $revisionB = PlacementTest::query()->findOrFail($testId)->published_revision_id;
+        $this->assertNotSame((int) $revisionA, (int) $revisionB);
+
+        $startedA = $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentA}/attempts")->assertCreated();
+        $attemptA = ExerciseAttempt::query()->with('answers')->findOrFail($startedA->json('data.id'));
+        $this->assertSame((int) $revisionA, (int) $attemptA->placement_test_revision_id);
+        $this->assertSame('Choose the grammar answer.', $attemptA->answers->firstOrFail()->prompt_snapshot);
+
+        $assignmentB = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
+            ->assertCreated()->json('data.id');
+        $this->assertSame((int) $revisionB, (int) PlacementTestAssignment::query()->findOrFail($assignmentB)->placement_test_revision_id);
+        $startedB = $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentB}/attempts")->assertCreated();
+        $this->assertSame(1, $startedB->json('data.attempt_number'));
+        $attemptB = ExerciseAttempt::query()->with('answers')->findOrFail($startedB->json('data.id'));
+        $this->assertSame((int) $revisionB, (int) $attemptB->placement_test_revision_id);
+        $this->assertSame('Revision B prompt.', $attemptB->answers->firstOrFail()->prompt_snapshot);
+    }
+
+    public function test_legacy_assignment_can_resume_existing_attempt_but_cannot_start_a_new_one(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
+        $test = $this->createPublishedTest($center, $admin, $language, $lowerLevel, $upperLevel);
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $studentToken = $this->tokenFor($student);
+        $assignmentId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id])
+            ->assertCreated()->json('data.id');
+        $attemptId = (int) $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")->assertCreated()->json('data.id');
+        PlacementTestAssignment::query()->whereKey($assignmentId)->update(['placement_test_revision_id' => null]);
+
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->getJson("{$base}/placement-tests/assignments/{$assignmentId}")
+            ->assertOk()->assertJsonPath('data.is_legacy_unversioned', true)
+            ->assertJsonPath('data.revision_state', 'legacy_unversioned')
+            ->assertJsonMissingPath('test.questions');
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")
+            ->assertOk()->assertJsonPath('data.id', $attemptId);
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->getJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")
+            ->assertOk()->assertJsonPath('data.0.id', $attemptId);
+
+        $unstartedLegacy = PlacementTestAssignment::query()->create([
+            'center_id' => $center->id,
+            'placement_test_id' => $test->id,
+            'student_profile_id' => $profile->id,
+            'assigned_by_user_id' => $admin->id,
+            'assigned_at' => now(),
+            'placement_test_revision_id' => null,
+        ]);
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$unstartedLegacy->id}/attempts")
+            ->assertConflict()->assertJsonPath('message', 'This legacy assignment has no pinned revision and cannot start. Ask a center administrator to issue a fresh assignment against the current approved revision.');
+    }
+
+    public function test_legacy_current_scoring_rules_map_safely_without_rewriting_historical_attempt_snapshots(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
+        $test = $this->createPublishedTest($center, $admin, $language, $lowerLevel, $upperLevel);
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $assignmentId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id])
+            ->assertCreated()->json('data.id');
+        $attemptId = (int) $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($student))
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")->assertCreated()->json('data.id');
+        $attempt = ExerciseAttempt::query()->findOrFail($attemptId);
+        $historicalScoring = $attempt->placement_scoring_rules_snapshot;
+        $legacyRules = ['bands' => [
+            ['min_score' => 0, 'max_score' => 49.99, 'level_id' => $lowerLevel->id],
+            ['min_score' => 50, 'max_score' => 100, 'level_id' => $upperLevel->id],
+        ]];
+        $test->update(['scoring_rules_snapshot' => $legacyRules]);
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->putJson("{$base}/admin/placement-tests/{$test->id}", ['title' => 'Safely converted legacy scoring'])
+            ->assertOk()->assertJsonPath('data.scoring_rules.bands.0.level_template_id', $lowerLevel->level_template_id);
+        $this->assertSame($historicalScoring, ExerciseAttempt::query()->findOrFail($attemptId)->placement_scoring_rules_snapshot);
+        $this->assertArrayNotHasKey('level_id', PlacementTest::query()->findOrFail($test->id)->scoring_rules_snapshot['bands'][0]);
+
+        $unmappableRules = ['bands' => [
+            ['min_score' => 0, 'max_score' => 100, 'level_id' => 999999],
+        ]];
+        $test->update(['scoring_rules_snapshot' => $unmappableRules]);
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->putJson("{$base}/admin/placement-tests/{$test->id}", ['title' => 'Must not guess a mapping'])
+            ->assertUnprocessable();
+        $this->assertSame($unmappableRules, PlacementTest::query()->findOrFail($test->id)->scoring_rules_snapshot);
+    }
+
+    public function test_non_reviewer_center_admin_cannot_approve_or_review(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $test = $this->createPublishedTest($center, $admin, $language, $lowerLevel, $upperLevel);
+        $nonReviewer = $this->userWithRole($center, 'center_admin');
+        $nonReviewerToken = $this->tokenFor($nonReviewer);
+        $assignment = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id])
+            ->assertCreated()->json('data.id');
+        $attemptId = (int) $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($student))
+            ->postJson("{$base}/placement-tests/assignments/{$assignment}/attempts")->assertCreated()->json('data.id');
+        $answers = ExerciseAttempt::query()->with('answers')->findOrFail($attemptId)->answers
+            ->map(fn ($answer): array => ['question_id' => $answer->question_id, 'selected_option_id' => $answer->correct_option_id_snapshot])->all();
+        $resultId = (int) $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($student))
+            ->postJson("{$base}/placement-tests/assignments/{$assignment}/attempts/{$attemptId}/submit", ['answers' => $answers])
+            ->assertOk()->json('data.id');
+        $draft = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->putJson("{$base}/admin/placement-tests/{$test->id}", ['title' => 'New draft revision'])->assertOk();
+        $revisionId = (int) $draft->json('data.draft_revision.id');
+        $this->withHeader('Authorization', "Bearer {$nonReviewerToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/revisions/{$revisionId}/approve")->assertForbidden();
+        $this->withHeader('Authorization', "Bearer {$nonReviewerToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/results/{$resultId}/review", [
+                'confirmed_cefr_level_template_id' => LevelTemplate::query()->where('code', 'A1')->value('id'),
+            ])->assertForbidden();
+        $this->assertNull(PlacementTestResult::query()->findOrFail($resultId)->reviewed_at);
     }
 
     public function test_cross_center_assignments_non_students_and_attempt_ownership_are_rejected(): void
@@ -400,8 +553,8 @@ class PlacementTestTest extends TestCase
             'skills' => [
                 'grammar' => ['required' => true, 'min_questions' => 1],
                 'vocabulary' => ['required' => true, 'min_questions' => 1],
-                'reading' => ['required' => false, 'min_questions' => 0],
-                'listening' => ['required' => false, 'min_questions' => 0],
+                'reading' => ['required' => true, 'min_questions' => 1],
+                'listening' => ['required' => true, 'min_questions' => 1],
             ],
         ];
 
@@ -454,6 +607,11 @@ class PlacementTestTest extends TestCase
         $this->assertSame(0, Exercise::query()->where('assessment_type', Exercise::TYPE_PLACEMENT)->count());
         $this->assertSame(0, DB::table('questions')->count());
 
+        $missingBlueprint = $this->definitionPayload($language, $lowerLevel, $upperLevel);
+        unset($missingBlueprint['blueprint']);
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests", $missingBlueprint)->assertUnprocessable();
+
         // Client approval is rejected and a draft remains unpublished until reviewer approval.
         $forbiddenApproval = $this->definitionPayload($language, $lowerLevel, $upperLevel);
         $forbiddenApproval['blueprint']['approved'] = true;
@@ -476,6 +634,14 @@ class PlacementTestTest extends TestCase
                     ],
                 ],
             ])->assertUnprocessable();
+        $nonMandatory = $this->definitionPayload($language, $lowerLevel, $upperLevel);
+        $nonMandatory['blueprint']['skills']['vocabulary'] = ['required' => false, 'min_questions' => 1];
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests", $nonMandatory)->assertUnprocessable();
+        $zeroMinimum = $this->definitionPayload($language, $lowerLevel, $upperLevel);
+        $zeroMinimum['blueprint']['skills']['listening']['min_questions'] = 0;
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests", $zeroMinimum)->assertUnprocessable();
 
         // Approve the complete four-domain draft and publish its immutable revision.
         $this->publishTest($base, $draftId, $adminToken)->assertOk();
@@ -616,9 +782,9 @@ class PlacementTestTest extends TestCase
             'blueprint' => [
                 'skills' => [
                     'grammar' => ['required' => true, 'min_questions' => 1],
-                    'vocabulary' => ['required' => false, 'min_questions' => 0],
-                    'reading' => ['required' => false, 'min_questions' => 0],
-                    'listening' => ['required' => false, 'min_questions' => 0],
+                    'vocabulary' => ['required' => true, 'min_questions' => 1],
+                    'reading' => ['required' => true, 'min_questions' => 1],
+                    'listening' => ['required' => true, 'min_questions' => 1],
                 ],
             ],
             'questions' => array_map(fn (string $skill): array => [

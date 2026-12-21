@@ -260,7 +260,7 @@ Route::prefix('centers/{center}')
                 Route::get('/placement-tests/{placementTest}/assignments', [CenterAdminPlacementTestController::class, 'assignments'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.assignments.index');
                 Route::post('/placement-tests/{placementTest}/assignments', [CenterAdminPlacementTestController::class, 'assign'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.assignments.store');
                 Route::get('/placement-tests/{placementTest}/results', [CenterAdminPlacementTestController::class, 'results'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.results.index');
-                Route::post('/placement-tests/{placementTest}/results/{result}/review', [CenterAdminPlacementTestController::class, 'review'])->whereNumber(['placementTest', 'result'])->middleware('csrf.api')->name('api.centers.admin.placement-tests.results.review');
+                Route::post('/placement-tests/{placementTest}/results/{result}/review', [CenterAdminPlacementTestController::class, 'review'])->whereNumber(['placementTest', 'result'])->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-tests.results.review');
 
                 Route::get('/teachers', [CenterAdminTeacherController::class, 'index'])
                     ->name('api.centers.admin.teachers.index');

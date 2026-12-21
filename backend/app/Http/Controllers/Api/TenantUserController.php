@@ -101,10 +101,10 @@ class TenantUserController extends Controller
     /**
      * List available roles that can be assigned within the center.
      */
-    public function availableRoles(): JsonResponse
+    public function availableRoles(Request $request): JsonResponse
     {
         $roles = Role::query()
-            ->where('key', '!=', 'assessment_reviewer')
+            ->when(! $request->user()?->isPlatformAdmin(), fn ($query) => $query->where('key', '!=', 'assessment_reviewer'))
             ->select(['id', 'key', 'name', 'description'])
             ->orderBy('id')
             ->get();
@@ -128,7 +128,11 @@ class TenantUserController extends Controller
         ]);
 
         $normalizedEmail = strtolower(trim($validated['email']));
-        abort_unless(! in_array('assessment_reviewer', $validated['roles'], true), 403, 'Assessment reviewer access is assigned by a platform administrator.');
+        $assigningReviewer = in_array('assessment_reviewer', $validated['roles'], true);
+        abort_unless(! $assigningReviewer || $request->user()?->isPlatformAdmin(), 403, 'Assessment reviewer access is assigned by a platform administrator.');
+        if ($assigningReviewer) {
+            $validated['roles'] = array_values(array_unique([...$validated['roles'], 'center_admin']));
+        }
         $roleIds = Role::query()->whereIn('key', $validated['roles'])->pluck('id')->all();
 
         [$user, $centerUser] = DB::transaction(function () use ($center, $normalizedEmail, $validated, $roleIds): array {
@@ -199,7 +203,11 @@ class TenantUserController extends Controller
             'roles' => ['required', 'array', 'min:1'],
             'roles.*' => ['required', 'string', 'exists:roles,key'],
         ]);
-        abort_unless(! in_array('assessment_reviewer', $validated['roles'], true), 403, 'Assessment reviewer access is assigned by a platform administrator.');
+        $assigningReviewer = in_array('assessment_reviewer', $validated['roles'], true);
+        abort_unless(! $assigningReviewer || $request->user()?->isPlatformAdmin(), 403, 'Assessment reviewer access is assigned by a platform administrator.');
+        if ($assigningReviewer) {
+            $validated['roles'] = array_values(array_unique([...$validated['roles'], 'center_admin']));
+        }
 
         $centerUser = DB::transaction(function () use (
             $request,

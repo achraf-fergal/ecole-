@@ -9,6 +9,7 @@ return new class extends Migration
 {
     public function up(): void
     {
+        $sqlite = DB::connection()->getDriverName() === 'sqlite';
         Schema::create('placement_test_revisions', function (Blueprint $table): void {
             $table->id();
             $table->unsignedBigInteger('center_id');
@@ -42,10 +43,18 @@ return new class extends Migration
             $table->foreign(['center_id', 'id', 'published_revision_id'], 'placement_tests_published_revision_fk')
                 ->references(['center_id', 'placement_test_id', 'id'])->on('placement_test_revisions')->restrictOnDelete();
         });
-        Schema::table('placement_test_assignments', function (Blueprint $table): void {
+        Schema::table('placement_test_assignments', function (Blueprint $table) use ($sqlite): void {
             $table->unsignedBigInteger('placement_test_revision_id')->nullable();
+            // MySQL requires an index supporting this FK to remain present until
+            // the FK is dropped. The existing unique index is that support.
+            $sqlite
+                ? $table->dropForeign(['center_id', 'placement_test_id'])
+                : $table->dropForeign('placement_assignments_test_fk');
             $table->dropUnique('placement_assignments_student_test_unique');
             $table->unique(['center_id', 'placement_test_id', 'student_profile_id', 'placement_test_revision_id'], 'placement_assignments_revision_unique');
+            $table->index(['center_id', 'placement_test_id', 'placement_test_revision_id'], 'placement_assignments_revision_support_idx');
+            $table->foreign(['center_id', 'placement_test_id'], 'placement_assignments_test_fk')
+                ->references(['center_id', 'id'])->on('placement_tests')->restrictOnDelete();
             $table->foreign(['center_id', 'placement_test_id', 'placement_test_revision_id'], 'placement_assignments_revision_fk')
                 ->references(['center_id', 'placement_test_id', 'id'])->on('placement_test_revisions')->restrictOnDelete();
         });
@@ -81,43 +90,48 @@ return new class extends Migration
 
     public function down(): void
     {
+        $sqlite = DB::connection()->getDriverName() === 'sqlite';
         if (Schema::hasTable('placement_test_revisions') && Schema::hasTable('placement_test_assignments')
             && (DB::table('placement_test_revisions')->exists()
                 || DB::table('placement_test_assignments')->whereNotNull('placement_test_revision_id')->exists()
                 || DB::table('exercise_attempts')->whereNotNull('placement_test_revision_id')->exists())) {
             throw new \RuntimeException('Placement revision history is immutable. Export/archive revision-pinned assignments and attempts before rolling back this migration.');
         }
-        Schema::table('placement_test_results', function (Blueprint $table): void {
-            $table->dropForeign('placement_results_rec_cefr_fk');
-            $table->dropForeign('placement_results_conf_cefr_fk');
-            $table->dropForeign('placement_results_rec_center_level_fk');
-            $table->dropForeign('placement_results_conf_center_level_fk');
+        Schema::table('placement_test_results', function (Blueprint $table) use ($sqlite): void {
+            $table->dropForeign($sqlite ? ['recommended_cefr_level_template_id'] : 'placement_results_rec_cefr_fk');
+            $table->dropForeign($sqlite ? ['confirmed_cefr_level_template_id'] : 'placement_results_conf_cefr_fk');
+            $table->dropForeign($sqlite ? ['center_id', 'recommended_center_level_id'] : 'placement_results_rec_center_level_fk');
+            $table->dropForeign($sqlite ? ['center_id', 'confirmed_center_level_id'] : 'placement_results_conf_center_level_fk');
             $table->dropColumn(['recommended_cefr_level_template_id', 'confirmed_cefr_level_template_id', 'recommended_center_level_id', 'confirmed_center_level_id']);
         });
-        Schema::table('exercise_attempt_answers', function (Blueprint $table): void {
-            $table->dropForeign('exercise_answers_target_cefr_fk');
+        Schema::table('exercise_attempt_answers', function (Blueprint $table) use ($sqlite): void {
+            $table->dropForeign($sqlite ? ['target_cefr_level_template_id_snapshot'] : 'exercise_answers_target_cefr_fk');
             $table->dropColumn(['target_cefr_code_snapshot', 'target_cefr_level_template_id_snapshot']);
         });
-        Schema::table('questions', function (Blueprint $table): void {
-            $table->dropForeign('questions_target_cefr_fk');
+        Schema::table('questions', function (Blueprint $table) use ($sqlite): void {
+            $table->dropForeign($sqlite ? ['target_cefr_level_template_id'] : 'questions_target_cefr_fk');
             $table->dropColumn(['target_cefr_level_template_id', 'is_archived']);
         });
         Schema::table('question_options', function (Blueprint $table): void {
             $table->dropColumn('is_archived');
         });
-        Schema::table('exercise_attempts', function (Blueprint $table): void {
-            $table->dropForeign('exercise_attempts_placement_revision_fk');
+        Schema::table('exercise_attempts', function (Blueprint $table) use ($sqlite): void {
+            $table->dropForeign($sqlite ? ['center_id', 'placement_test_id', 'placement_test_revision_id'] : 'exercise_attempts_placement_revision_fk');
             $table->dropColumn('placement_test_revision_id');
         });
-        Schema::table('placement_test_assignments', function (Blueprint $table): void {
+        Schema::table('placement_test_assignments', function (Blueprint $table) use ($sqlite): void {
+            $table->dropForeign($sqlite ? ['center_id', 'placement_test_id', 'placement_test_revision_id'] : 'placement_assignments_revision_fk');
+            $table->dropForeign($sqlite ? ['center_id', 'placement_test_id'] : 'placement_assignments_test_fk');
+            $table->dropIndex('placement_assignments_revision_support_idx');
             $table->dropUnique('placement_assignments_revision_unique');
             $table->unique(['center_id', 'placement_test_id', 'student_profile_id'], 'placement_assignments_student_test_unique');
-            $table->dropForeign('placement_assignments_revision_fk');
+            $table->foreign(['center_id', 'placement_test_id'], 'placement_assignments_test_fk')
+                ->references(['center_id', 'id'])->on('placement_tests')->restrictOnDelete();
             $table->dropColumn('placement_test_revision_id');
         });
-        Schema::table('placement_tests', function (Blueprint $table): void {
-            $table->dropForeign('placement_tests_draft_revision_fk');
-            $table->dropForeign('placement_tests_published_revision_fk');
+        Schema::table('placement_tests', function (Blueprint $table) use ($sqlite): void {
+            $table->dropForeign($sqlite ? ['center_id', 'id', 'draft_revision_id'] : 'placement_tests_draft_revision_fk');
+            $table->dropForeign($sqlite ? ['center_id', 'id', 'published_revision_id'] : 'placement_tests_published_revision_fk');
             $table->dropColumn(['draft_revision_id', 'published_revision_id']);
         });
         Schema::dropIfExists('placement_test_revisions');

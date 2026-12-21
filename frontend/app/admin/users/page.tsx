@@ -625,6 +625,12 @@ export default function UsersManagementPage() {
               })}
             </div>
 
+            {selectedRoles.includes("assessment_reviewer") && (
+              <p className="mt-3 rounded-lg bg-indigo-50 p-3 text-xs leading-5 text-indigo-900">
+                Assessment reviewers retain the center admin role. Reviewer access is limited to this center membership.
+              </p>
+            )}
+
             <div className="mt-6 flex justify-end gap-3">
               <button
                 type="button"

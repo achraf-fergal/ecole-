@@ -589,7 +589,7 @@ class ExerciseAttemptService
 
             $revision = $lockedAssignment->revision()->where('center_id', $center->id)->first();
             abort_unless($revision && $revision->approved_at
-                && in_array($revision->status, [\App\Models\PlacementTestRevision::PUBLISHED, \App\Models\PlacementTestRevision::SUPERSEDED], true), 404, 'Placement revision is unavailable.');
+                && in_array($revision->status, [\App\Models\PlacementTestRevision::PUBLISHED, \App\Models\PlacementTestRevision::SUPERSEDED], true), 409, 'This legacy assignment has no pinned revision and cannot start. Ask a center administrator to issue a fresh assignment against the current approved revision.');
             $exercise = Exercise::query()->forCenter((int) $center->id)->whereKey($test->exercise_id)
                 ->where('assessment_type', Exercise::TYPE_PLACEMENT)->lockForUpdate()->firstOrFail();
 
@@ -599,6 +599,11 @@ class ExerciseAttemptService
             if ($completedCount >= (int) $revision->max_attempts) {
                 throw ValidationException::withMessages(['attempt' => ['Maximum number of attempts reached for this placement test.']]);
             }
+            // The shared exercise attempt table enforces unique attempt numbers
+            // per student/exercise, including across separate revision-pinned assignments.
+            $nextAttemptNumber = (int) (ExerciseAttempt::query()->forCenter((int) $center->id)
+                ->where('exercise_id', $exercise->id)->where('student_profile_id', $student->id)
+                ->max('attempt_number') ?? 0) + 1;
 
             $questionSnapshots = $revision->questions_snapshot ?? [];
             if ($questionSnapshots === []) {
@@ -634,7 +639,7 @@ class ExerciseAttemptService
                 'placement_scoring_rules_snapshot' => $revision->scoring_rules_snapshot,
                 'placement_blueprint_version' => $revision->blueprint_version,
                 'placement_blueprint_snapshot' => $revision->blueprint_snapshot,
-                'attempt_number' => $completedCount + 1,
+                'attempt_number' => $nextAttemptNumber,
                 'status' => ExerciseAttempt::STATUS_IN_PROGRESS,
                 'passing_score_snapshot' => $exercise->passing_score,
                 'max_attempts_snapshot' => $revision->max_attempts,
@@ -836,6 +841,12 @@ class ExerciseAttemptService
     ): array {
         $isFinished = $attempt->isFinished();
         $settings = $attempt->resolvedResultSettings();
+        $displayAttemptNumber = $attempt->attempt_number;
+        if ($attempt->placement_test_assignment_id !== null) {
+            $displayAttemptNumber = ExerciseAttempt::query()->forCenter((int) $attempt->center_id)
+                ->where('placement_test_assignment_id', $attempt->placement_test_assignment_id)
+                ->where('id', '<=', $attempt->id)->count();
+        }
 
         $resultsReleased = false;
         if ($isAdmin) {
@@ -899,7 +910,7 @@ class ExerciseAttemptService
                 'title' => $attempt->courseFinalExamRevision->title,
                 'instructions' => $attempt->courseFinalExamRevision->instructions,
             ] : null,
-            'attempt_number' => $attempt->attempt_number,
+            'attempt_number' => $displayAttemptNumber,
             'status' => $attempt->status,
             'passing_score' => (! $isFinished || $showPassFail) ? (float) $attempt->passing_score_snapshot : null,
             'max_score' => (! $isFinished || $showScore) ? (float) $attempt->max_score : null,

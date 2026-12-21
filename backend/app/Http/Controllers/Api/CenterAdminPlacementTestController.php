@@ -153,7 +153,7 @@ class CenterAdminPlacementTestController extends Controller
             ->whereKey((int) $assignment)->with('placementTest.language', 'placementTest.exercise.questions.options', 'revision')->firstOrFail();
         $latestResult = PlacementTestResult::query()->forCenter((int) $center->id)
             ->where('placement_test_assignment_id', $record->id)
-            ->with(['exerciseAttempt:id,submitted_at', 'confirmedCefrLevel:id,code,name', 'confirmedLevel.template'])
+            ->with(['exerciseAttempt:id,submitted_at', 'confirmedCefrLevel:id,code,name', 'confirmedLevel.template', 'confirmedCenterLevel:id,code,name'])
             ->latest('id')->first();
 
         return response()->json([
@@ -268,11 +268,11 @@ class CenterAdminPlacementTestController extends Controller
             'scoring_rules.bands.*.min_score' => ['required', 'numeric', 'min:0', 'max:100'],
             'scoring_rules.bands.*.max_score' => ['required', 'numeric', 'min:0', 'max:100'],
             'scoring_rules.bands.*.level_template_id' => ['required', 'integer', 'exists:level_templates,id'],
-            'blueprint' => ['sometimes', 'nullable', 'array:skills'],
+            'blueprint' => [$create ? 'required' : 'sometimes', 'array:skills'],
             'blueprint.skills' => ['required_with:blueprint', 'array'],
             'blueprint.skills.*' => ['required', 'array:required,min_questions'],
-            'blueprint.skills.*.required' => ['required', 'boolean'],
-            'blueprint.skills.*.min_questions' => ['required', 'integer', 'min:0', 'max:100'],
+            'blueprint.skills.*.required' => ['required', 'accepted'],
+            'blueprint.skills.*.min_questions' => ['required', 'integer', 'min:1', 'max:100'],
             'questions' => ['sometimes', 'array', 'max:100'],
             'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,target_cefr_level_template_id,answer_config,explanation,points,sort_order,options'],
             'questions.*.id' => ['sometimes', 'nullable', 'integer', 'min:1'],
@@ -291,7 +291,18 @@ class CenterAdminPlacementTestController extends Controller
             'questions.*.options.*.is_correct' => ['sometimes', 'boolean'],
             'questions.*.options.*.sort_order' => ['sometimes', 'integer', 'min:0'],
         ];
-        $validated = Validator::make($request->all(), $rules)->validate();
+        $validator = Validator::make($request->all(), $rules);
+        $validator->after(function ($validator) use ($request): void {
+            if (! $request->exists('blueprint') || $request->input('blueprint') === null) {
+                return;
+            }
+            $skills = $request->input('blueprint.skills');
+            if (! is_array($skills) || array_diff(Question::ASSESSMENT_SKILLS, array_keys($skills)) !== []
+                || array_diff(array_keys($skills), Question::ASSESSMENT_SKILLS) !== []) {
+                $validator->errors()->add('blueprint.skills', 'Blueprint must contain exactly grammar, vocabulary, reading and listening.');
+            }
+        });
+        $validated = $validator->validate();
 
         return $validated;
     }
@@ -387,6 +398,8 @@ class CenterAdminPlacementTestController extends Controller
             'source_enrollment_id' => $assignment->source_enrollment_id,
             'assigned_by_user_id' => $assignment->assigned_by_user_id,
             'assigned_at' => $assignment->assigned_at?->toIso8601String(),
+            'revision_state' => $assignment->placement_test_revision_id === null ? 'legacy_unversioned' : 'pinned',
+            'is_legacy_unversioned' => $assignment->placement_test_revision_id === null,
             'results_count' => $assignment->results_count ?? $assignment->results()->count(),
             'placement_test' => $assignment->placementTest ? [
                 'id' => $assignment->placementTest->id, 'title' => $assignment->placementTest->title,
@@ -449,7 +462,7 @@ class CenterAdminPlacementTestController extends Controller
                     ?? $result->confirmedLevel?->template?->only(['id', 'code', 'name']))
                 : null,
             'confirmed_center_level' => $result->reviewed_at !== null
-                ? $result->confirmedLevel?->only(['id', 'code', 'name'])
+                ? $result->confirmedCenterLevel?->only(['id', 'code', 'name'])
                 : null,
         ];
     }
