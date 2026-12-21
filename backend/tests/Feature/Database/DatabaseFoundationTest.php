@@ -51,7 +51,7 @@ class DatabaseFoundationTest extends TestCase
         $this->seed(RoleSeeder::class);
         $this->seed(RoleSeeder::class);
 
-        $this->assertDatabaseCount('roles', 3);
+        $this->assertDatabaseCount('roles', 4);
 
         $this->assertDatabaseHas('roles', [
             'key' => 'center_admin',
@@ -64,6 +64,10 @@ class DatabaseFoundationTest extends TestCase
         $this->assertDatabaseHas('roles', [
             'key' => 'student',
         ]);
+
+        $this->assertDatabaseHas('roles', [
+            'key' => 'assessment_reviewer',
+        ]);
     }
 
     public function test_level_template_seeder_is_idempotent(): void
@@ -71,19 +75,11 @@ class DatabaseFoundationTest extends TestCase
         $this->seed(LevelTemplateSeeder::class);
         $this->seed(LevelTemplateSeeder::class);
 
-        $this->assertDatabaseCount('level_templates', 6);
-
-        $this->assertDatabaseHas('level_templates', [
-            'code' => 'A1',
-        ]);
-
-        $this->assertDatabaseHas('level_templates', [
-            'code' => 'B2',
-        ]);
-
-        $this->assertDatabaseHas('level_templates', [
-            'code' => 'C2',
-        ]);
+        $this->assertDatabaseCount('level_templates', 7);
+        $this->assertSame(
+            ['Pre-A1', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'],
+            LevelTemplate::query()->orderBy('sort_order')->pluck('code')->all()
+        );
     }
 
     public function test_user_can_have_multiple_roles_in_same_center(): void
