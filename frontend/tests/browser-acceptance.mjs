@@ -463,6 +463,47 @@ async function launchBrowser() {
 }
 
 /**
+ * Parse the final JSON object emitted by the PHP fixture CLI.
+ *
+ * Laravel bootstrap hooks may write diagnostic text to stdout before the
+ * fixture manager writes its JSON result. Parse the structured result rather
+ * than treating harmless preceding output as part of the JSON document.
+ * A missing/invalid result still fails the test; execSync also propagates any
+ * non-zero PHP exit status before this parser is reached.
+ */
+function parseFixtureCommandOutput(stdout, operation) {
+  const lines = stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+
+  for (let lineIndex = lines.length - 1; lineIndex >= 0; lineIndex -= 1) {
+    const line = lines[lineIndex];
+    const firstObject = line.indexOf("{");
+
+    if (firstObject === -1) continue;
+
+    try {
+      const data = JSON.parse(line.slice(firstObject));
+      if (data && typeof data === "object" && !Array.isArray(data)) {
+        const prefix = line.slice(0, firstObject);
+        const precedingLines = lines.slice(0, lineIndex);
+
+        if (prefix || precedingLines.length > 0) {
+          const diagnostic = [...precedingLines, prefix].filter(Boolean).join(" ").slice(0, 500);
+          console.warn(`⚠ ${operation} emitted non-JSON stdout before its result: ${diagnostic}`);
+        }
+
+        return data;
+      }
+    } catch {
+      // Continue searching earlier lines for the fixture command's JSON result.
+    }
+  }
+
+  throw new Error(
+    `${operation} did not emit a valid JSON object. Output: ${stdout.trim().slice(0, 1200)}`
+  );
+}
+
+/**
  * Setup an isolated E2E test fixture in backend.
  */
 function setupFixture() {
@@ -471,7 +512,7 @@ function setupFixture() {
     encoding: "utf8",
     timeout: 30000,
   });
-  const data = JSON.parse(stdout.trim());
+  const data = parseFixtureCommandOutput(stdout, "E2E fixture command");
   console.log(`✓ Isolated fixture created: Center ID ${data.centerId} (${data.centerSlug}), Lesson ID ${data.lessonId}`);
   return data;
 }
@@ -487,7 +528,7 @@ function teardownFixture(centerId) {
     encoding: "utf8",
     timeout: 30000,
   });
-  const data = JSON.parse(stdout.trim());
+  const data = parseFixtureCommandOutput(stdout, "E2E fixture command");
   if (data.status !== "cleaned" || Number(data.centerId) !== Number(centerId)) {
     throw new Error(`Teardown validation failed: status=${data.status}, centerId=${data.centerId}`);
   }
