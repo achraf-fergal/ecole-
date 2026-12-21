@@ -141,7 +141,7 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
   await selectQuestion(builder, 3);
   await activeCard(builder).getByLabel("Prompt").fill(prompts[3]);
   await selectQuestionType(activeCard(builder), "short_answer");
-  await activeCard(builder).getByLabel("Explanation (shown only when answer review is allowed)").fill("Bonjour means hello.");
+  await activeCard(builder).getByLabel("Explanation").fill("Bonjour means hello.");
 
   // Q5: Fill in the Blanks
   await selectQuestion(builder, 4);
