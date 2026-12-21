@@ -41,9 +41,14 @@ class LessonAssetAccessController extends Controller
         ) {
             $center = $request->attributes->get('current_center');
             abort_unless($center instanceof Center, 404, 'Center not found.');
-            $student = $this->learningAccess->findActiveStudentProfile($request->user(), $center);
-            abort_unless($student instanceof StudentProfile, 403, 'Active student profile required.');
-            $access['tracking_token'] = $this->progression->issueVideoTrackingSession($asset, $student);
+
+            // Administrative previews do not represent a student playback session.
+            // Only enrolled students receive tracking tokens for video progress.
+            if (! $this->learningAccess->isAdministrativeViewer($request->user(), $center)) {
+                $student = $this->learningAccess->findActiveStudentProfile($request->user(), $center);
+                abort_unless($student instanceof StudentProfile, 403, 'Active student profile required.');
+                $access['tracking_token'] = $this->progression->issueVideoTrackingSession($asset, $student);
+            }
         }
 
         return response()->json([
