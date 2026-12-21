@@ -151,9 +151,9 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
   await activeCard(builder).getByRole("button", { name: "+ Add blank", exact: true }).click();
   await activeCard(builder).locator('input[aria-label="Blank 2 accepted answer 1"]').fill("is");
   assert.equal(
-    await activeCard(builder).getByLabel("Total points (from blanks)").inputValue(),
-    "2",
-    "FITB question total points automatically equals sum of blank points (2)."
+    await activeCard(builder).getByRole("heading", { name: "Blanks (2) · Total 2 pts", exact: true }).count(),
+    1,
+    "FITB question displays the sum of blank points as 2."
   );
   await selectQuestionType(activeCard(builder), "short_answer");
   await selectQuestionType(activeCard(builder), "fill_in_the_blanks");
