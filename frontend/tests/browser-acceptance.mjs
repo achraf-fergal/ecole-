@@ -2082,10 +2082,23 @@ async function main() {
     return true;
   });
 
+  const intentionalFailureStatuses = new Set(
+    [...intentionalAcceptanceFailures]
+      .map((failureKey) => Number(failureKey.slice(0, failureKey.indexOf(":"))))
+      .filter((status) => Number.isInteger(status))
+  );
+
   const criticalConsoleErrors = consoleErrors.filter((e) => {
     if (e.includes("favicon")) return false;
+    // HTTP failures are audited with their exact URL, method, and page above.
+    // Chromium also duplicates those responses as generic console messages
+    // without a resource URL. Suppress only statuses that have an explicitly
+    // recorded intentional request; unexpected paths still fail the HTTP audit.
     if (e.includes("Failed to load resource") && e.includes("403")) return false;
-    if (e.includes("Failed to load resource") && e.includes("422 (Unprocessable Content)")) return false;
+    if (
+      e.includes("Failed to load resource") &&
+      [...intentionalFailureStatuses].some((status) => e.includes(`${status} (`))
+    ) return false;
     return true;
   });
 
