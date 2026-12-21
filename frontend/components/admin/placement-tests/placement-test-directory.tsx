@@ -9,6 +9,7 @@ import { apiGetCenterAdminCourses } from "@/lib/admin";
 import {
   listPlacementTests, createPlacementTest, updatePlacementTest, publishPlacementTest,
   getPlacementResults, reviewPlacementResult, assignPlacementTest, getPlacementTest,
+  getPlacementLevelTemplates, approvePlacementRevision,
   type PlacementTest, type PlacementResult, type PlacementSkill,
 } from "@/lib/placement-tests";
 import { ExerciseQuestionAuthoring } from "@/components/admin/module-assessment/exercise-question-authoring";
@@ -19,9 +20,9 @@ import PlacementTestPreviewButton from "./placement-test-preview";
 
 const skills: PlacementSkill[] = ["grammar", "vocabulary", "reading", "listening"];
 const skillNames: Record<PlacementSkill, string> = { grammar: "Grammar", vocabulary: "Vocabulary", reading: "Reading", listening: "Listening" };
-type ScoreBandDraft = { min_score: string; max_score: string; level_id: string };
+type ScoreBandDraft = { min_score: string; max_score: string; level_template_id: string };
 type SkillRequirement = { required: boolean; min_questions: number };
-type SkillQuestion = DraftQuestion & { assessment_skill?: PlacementSkill };
+type SkillQuestion = DraftQuestion & { assessment_skill?: PlacementSkill; target_cefr_level_template_id?: number | null };
 
 function errorLines(error: unknown): string[] {
   if (!(error instanceof Error)) return ["The request failed. Please try again."];
@@ -33,13 +34,13 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
   const [tests, setTests] = useState<PlacementTest[]>([]);
   const [selected, setSelected] = useState<PlacementTest | null>(null);
   const [courses, setCourses] = useState<{ language_options: { id: number; name: string; code: string }[]; level_options: { id: number; name: string; code: string }[] }>({ language_options: [], level_options: [] });
+  const [levelTemplates, setLevelTemplates] = useState<{ id: number; name: string; code: string }[]>([]);
   const [questions, setQuestions] = useState<DraftQuestion[]>([]);
   const [results, setResults] = useState<PlacementResult[]>([]);
   const [title, setTitle] = useState("");
   const [instructions, setInstructions] = useState("");
   const [languageId, setLanguageId] = useState("");
-  const [bands, setBands] = useState<ScoreBandDraft[]>([{ min_score: "", max_score: "", level_id: "" }]);
-  const [approvalAttested, setApprovalAttested] = useState(false);
+  const [bands, setBands] = useState<ScoreBandDraft[]>([{ min_score: "", max_score: "", level_template_id: "" }]);
   const [serverApprovalAccepted, setServerApprovalAccepted] = useState(false);
   const [maxAttempts, setMaxAttempts] = useState("1");
   const [requirements, setRequirements] = useState<Record<string, SkillRequirement>>({});
@@ -49,23 +50,25 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
 
   const load = useCallback(async () => {
     try {
-      const [list, options] = await Promise.all([listPlacementTests(centerSlug), apiGetCenterAdminCourses(centerSlug, { perPage: 100 })]);
+      const [list, options, templates] = await Promise.all([listPlacementTests(centerSlug), apiGetCenterAdminCourses(centerSlug, { perPage: 100 }), getPlacementLevelTemplates(centerSlug)]);
       setTests(list);
       setCourses(options);
+      setLevelTemplates(templates);
     } catch (error) { setErrors(errorLines(error)); }
   }, [centerSlug]);
 
   useEffect(() => {
     apiGetMe().then(setUser).catch(error => setErrors(errorLines(error)));
-    apiGetCenterAdminCourses(centerSlug, { perPage: 100 }).then(setCourses).catch(error => setErrors(errorLines(error)));
+    Promise.all([apiGetCenterAdminCourses(centerSlug, { perPage: 100 }), getPlacementLevelTemplates(centerSlug)]).then(([options, templates]) => { setCourses(options); setLevelTemplates(templates); }).catch(error => setErrors(errorLines(error)));
   }, [centerSlug]);
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { if (user) void load(); }, [user, load]);
 
   const center = user ? resolveActiveCenter(user, centerSlug) : null;
   const allowed = Boolean(user && center && hasCenterRole(center, "center_admin"));
+  const canReviewBlueprint = Boolean(center && hasCenterRole(center, "assessment_reviewer"));
   const skillCounts = useMemo(() => Object.fromEntries(skills.map(skill => [skill, questions.filter(question => (question as SkillQuestion).assessment_skill === skill).length])), [questions]);
-  const blueprintConfigured = skills.some(skill => requirements[skill]?.required || (requirements[skill]?.min_questions ?? 0) > 0);
+  const blueprintConfigured = true;
   const blueprintCoverageErrors = skills.flatMap(skill => {
     const requirement = requirements[skill] ?? { required: false, min_questions: 0 };
     const count = skillCounts[skill] ?? 0;
@@ -75,11 +78,11 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     return messages;
   });
   const bandErrors = useMemo(() => {
-    const complete = bands.map((band, index) => ({ band, index })).filter(({ band }) => band.min_score !== "" || band.max_score !== "" || band.level_id !== "");
+    const complete = bands.map((band, index) => ({ band, index })).filter(({ band }) => band.min_score !== "" || band.max_score !== "" || band.level_template_id !== "");
     const issues: string[] = [];
     complete.forEach(({ band, index }) => {
       const min = Number(band.min_score); const max = Number(band.max_score);
-      if (band.min_score === "" || band.max_score === "" || band.level_id === "") issues.push(`Score band ${index + 1} is incomplete.`);
+      if (band.min_score === "" || band.max_score === "" || band.level_template_id === "") issues.push(`Score band ${index + 1} is incomplete.`);
       else if (!Number.isFinite(min) || !Number.isFinite(max) || min < 0 || max > 100 || min > max) issues.push(`Score band ${index + 1} needs a valid range from 0 to 100 with minimum no greater than maximum.`);
     });
     const sorted = complete.filter(({ band }) => band.min_score !== "" && band.max_score !== "").map(({ band }) => ({ min: Number(band.min_score), max: Number(band.max_score), bandIndex: bands.indexOf(band) + 1 })).sort((a, b) => a.min - b.min);
@@ -90,19 +93,17 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     ...(!title.trim() ? ["Add a test title."] : []),
     ...(!languageId ? ["Choose a language."] : []),
     ...(!questions.length ? ["Add at least one question."] : []),
-    ...(!blueprintConfigured ? ["Configure at least one required skill or skill question minimum using the approved assessment blueprint."] : []),
+    ...skills.filter(skill => (skillCounts[skill] ?? 0) < 1).map(skill => `Add at least one ${skillNames[skill]} question to cover the required domain.`),
     ...blueprintCoverageErrors,
-    ...(!approvalAttested ? ["An assessment specialist must explicitly approve the blueprint before publication."] : []),
-    ...(approvalAttested && !serverApprovalAccepted ? ["Save the attestation and let the server validate the blueprint before publishing."] : []),
-    ...(bands.every(band => !band.min_score && !band.max_score && !band.level_id) ? ["Add the approved score bands."] : []),
+    ...(bands.every(band => !band.min_score && !band.max_score && !band.level_template_id) ? ["Add the approved score bands."] : []),
     ...bandErrors,
   ];
   const publishReady = readinessIssues.length === 0 && serverApprovalAccepted;
 
   const clearEditor = () => {
     setSelected(null); setTitle(""); setInstructions(""); setLanguageId(""); setMaxAttempts("1");
-    setApprovalAttested(false); setServerApprovalAccepted(false); setRequirements({});
-    setBands([{ min_score: "", max_score: "", level_id: "" }]); setQuestions([]); setResults([]); setErrors([]); setNotice("");
+    setServerApprovalAccepted(false); setRequirements({});
+    setBands([{ min_score: "", max_score: "", level_template_id: "" }]); setQuestions([]); setResults([]); setErrors([]); setNotice("");
   };
 
   const begin = async (test: PlacementTest) => {
@@ -110,16 +111,15 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     try {
       const [full, resultList] = await Promise.all([getPlacementTest(centerSlug, test.id), getPlacementResults(centerSlug, test.id)]);
       setSelected(full); setTitle(full.title); setInstructions(full.instructions ?? ""); setLanguageId(String(full.language_id));
-      setApprovalAttested(full.blueprint_approved && Boolean(full.blueprint?.approved));
-      setServerApprovalAccepted(full.blueprint_approved && Boolean(full.blueprint?.approved));
+      setServerApprovalAccepted(Boolean(full.draft_revision?.approved_at));
       setMaxAttempts(String(full.max_attempts)); setRequirements(full.blueprint?.skills ?? {});
-      setBands((full.scoring_rules?.bands ?? []).map(band => ({ min_score: String(band.min_score), max_score: String(band.max_score), level_id: String(band.level_id) })));
+      setBands((full.scoring_rules?.bands ?? []).map(band => ({ min_score: String(band.min_score), max_score: String(band.max_score), level_template_id: String(band.level_template_id) })));
       setQuestions((full.questions ?? []).map((question, index) => Object.assign(toDraftQuestion({
         id: question.id, prompt: question.prompt, question_type: question.question_type,
         answer_config: question.answer_config ?? null, explanation: question.explanation ?? null,
         points: question.points ?? 1, sort_order: question.sort_order ?? index,
         options: question.options.map((option, optionIndex) => ({ id: option.id, option_text: option.option_text, is_correct: option.is_correct ?? false, sort_order: option.sort_order ?? optionIndex })),
-      } as AdminFullExercise["questions"][number]), { assessment_skill: question.assessment_skill })));
+      } as AdminFullExercise["questions"][number]), { assessment_skill: question.assessment_skill, target_cefr_level_template_id: question.target_cefr_level_template_id ?? null })));
       setResults(resultList); setNotice("");
     } catch (error) { setErrors(errorLines(error)); setNotice(""); }
   };
@@ -127,13 +127,14 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
   const payload = () => ({
     title: title.trim(), language_id: Number(languageId), instructions,
     max_attempts: Number(maxAttempts),
-    scoring_rules: { bands: bands.filter(band => band.min_score !== "" && band.max_score !== "" && band.level_id !== "").map(band => ({ min_score: Number(band.min_score), max_score: Number(band.max_score), level_id: Number(band.level_id) })) },
-    blueprint: { approved: approvalAttested, skills: Object.fromEntries(skills.map(skill => [skill, { required: requirements[skill]?.required ?? false, min_questions: requirements[skill]?.min_questions ?? 0 }])) },
+    scoring_rules: { bands: bands.filter(band => band.min_score !== "" && band.max_score !== "" && band.level_template_id !== "").map(band => ({ min_score: Number(band.min_score), max_score: Number(band.max_score), level_template_id: Number(band.level_template_id) })) },
+    blueprint: { skills: Object.fromEntries(skills.map(skill => [skill, { required: requirements[skill]?.required ?? false, min_questions: requirements[skill]?.min_questions ?? 0 }])) },
     questions: questions.map((question, index) => {
       const skillQuestion = question as SkillQuestion;
       return {
         ...(question.id ? { id: question.id } : {}), prompt: question.prompt, question_type: question.question_type,
         assessment_skill: skillQuestion.assessment_skill ?? "grammar", answer_config: question.answer_config,
+        target_cefr_level_template_id: skillQuestion.target_cefr_level_template_id ?? null,
         explanation: question.explanation, points: question.points ?? 1, sort_order: index,
         options: question.options.map((option, order) => ({ ...(option.id ? { id: option.id } : {}), option_text: option.option_text, is_correct: option.is_correct, sort_order: order })),
       };
@@ -144,7 +145,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     setBusy(true); setErrors([]); setNotice("");
     try {
       const saved = selected ? await updatePlacementTest(centerSlug, selected.id, payload()) : await createPlacementTest(centerSlug, payload());
-      setSelected(saved); setServerApprovalAccepted(saved.blueprint_approved && Boolean(saved.blueprint?.approved));
+      setSelected(saved); setServerApprovalAccepted(Boolean(saved.draft_revision?.approved_at));
       setNotice("Draft saved. Publication readiness is confirmed by the server after validating the blueprint and questions.");
       await load();
     } catch (error) { setErrors(errorLines(error)); }
@@ -156,8 +157,20 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     setBusy(true); setErrors([]); setNotice("");
     try {
       const updated = await publishPlacementTest(centerSlug, selected.id);
-      setSelected(updated); setServerApprovalAccepted(updated.blueprint_approved && Boolean(updated.blueprint?.approved));
+      setSelected(updated); setServerApprovalAccepted(Boolean(updated.draft_revision?.approved_at));
       setNotice("Placement test published successfully."); await load();
+    } catch (error) { setErrors(errorLines(error)); }
+    finally { setBusy(false); }
+  };
+
+  const approveDraft = async () => {
+    if (!selected?.draft_revision) return;
+    setBusy(true); setErrors([]);
+    try {
+      await approvePlacementRevision(centerSlug, selected.id, selected.draft_revision.id);
+      const refreshed = await getPlacementTest(centerSlug, selected.id);
+      setSelected(refreshed); setServerApprovalAccepted(Boolean(refreshed.draft_revision?.approved_at));
+      setNotice("This exact draft revision was approved by the assessment reviewer.");
     } catch (error) { setErrors(errorLines(error)); }
     finally { setBusy(false); }
   };
@@ -180,24 +193,24 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
         <label className="block text-sm font-bold">Student instructions<textarea rows={4} value={instructions} onChange={event => setInstructions(event.target.value)} placeholder="Write clear instructions for students…" className="mt-1 w-full rounded-lg border p-3 font-normal leading-6" /><span className="mt-1 block text-xs font-normal text-slate-500">These instructions are shown before the student starts and in the preview.</span></label>
         <label className="block max-w-sm text-sm font-bold">Maximum attempts<input type="number" min="1" max="20" value={maxAttempts} onChange={event => setMaxAttempts(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border p-3" /></label>
 
-        <section aria-labelledby="score-band-heading" className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4"><div><p className="text-xs font-bold uppercase tracking-widest text-indigo-800">Placement outcome</p><h3 id="score-band-heading" className="mt-1 font-black text-[#102b4c]">Score bands</h3><p className="mt-1 text-sm leading-5 text-slate-600">Assessment specialist supplied score ranges mapped to existing levels. These bands determine the recommended placement from the overall score.</p></div>{bands.map((band, index) => <div key={index} className="grid gap-2 rounded-lg bg-white p-3 sm:grid-cols-[1fr_1fr_2fr_auto]"><label className="text-xs font-bold">Minimum %<input type="number" min="0" max="100" value={band.min_score} onChange={event => setBands(previous => previous.map((item, i) => i === index ? { ...item, min_score: event.target.value } : item))} className="mt-1 min-h-10 w-full rounded border p-2" /></label><label className="text-xs font-bold">Maximum %<input type="number" min="0" max="100" value={band.max_score} onChange={event => setBands(previous => previous.map((item, i) => i === index ? { ...item, max_score: event.target.value } : item))} className="mt-1 min-h-10 w-full rounded border p-2" /></label><label className="text-xs font-bold">Recommended level<select value={band.level_id} onChange={event => setBands(previous => previous.map((item, i) => i === index ? { ...item, level_id: event.target.value } : item))} className="mt-1 min-h-10 w-full rounded border p-2"><option value="">Choose existing level</option>{courses.level_options.map(level => <option key={level.id} value={level.id}>{level.name} ({level.code})</option>)}</select></label><button type="button" onClick={() => setBands(previous => previous.filter((_, i) => i !== index))} disabled={bands.length === 1} aria-label={`Remove score band ${index + 1}`} className="min-h-10 self-end rounded border px-3 py-2 disabled:opacity-40">Remove</button></div>)}<button type="button" onClick={() => setBands(previous => [...previous, { min_score: "", max_score: "", level_id: "" }])} className="rounded-lg border border-indigo-300 bg-white px-3 py-2 text-sm font-bold">Add score band</button>{bandErrors.length > 0 && <ul className="list-inside list-disc text-sm text-rose-800">{bandErrors.map(error => <li key={error}>{error}</li>)}</ul>}</section>
+        <section aria-labelledby="score-band-heading" className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4"><div><p className="text-xs font-bold uppercase tracking-widest text-indigo-800">Placement outcome</p><h3 id="score-band-heading" className="mt-1 font-black text-[#102b4c]">Score bands</h3><p className="mt-1 text-sm leading-5 text-slate-600">Assessment specialist supplied score ranges mapped to global CEFR templates. These bands determine the recommended placement from the overall score.</p></div>{bands.map((band, index) => <div key={index} className="grid gap-2 rounded-lg bg-white p-3 sm:grid-cols-[1fr_1fr_2fr_auto]"><label className="text-xs font-bold">Minimum %<input type="number" min="0" max="100" value={band.min_score} onChange={event => setBands(previous => previous.map((item, i) => i === index ? { ...item, min_score: event.target.value } : item))} className="mt-1 min-h-10 w-full rounded border p-2" /></label><label className="text-xs font-bold">Maximum %<input type="number" min="0" max="100" value={band.max_score} onChange={event => setBands(previous => previous.map((item, i) => i === index ? { ...item, max_score: event.target.value } : item))} className="mt-1 min-h-10 w-full rounded border p-2" /></label><label className="text-xs font-bold">Recommended level<select value={band.level_template_id} onChange={event => setBands(previous => previous.map((item, i) => i === index ? { ...item, level_template_id: event.target.value } : item))} className="mt-1 min-h-10 w-full rounded border p-2"><option value="">Choose CEFR level</option>{levelTemplates.map(level => <option key={level.id} value={level.id}>{level.name} ({level.code})</option>)}</select></label><button type="button" onClick={() => setBands(previous => previous.filter((_, i) => i !== index))} disabled={bands.length === 1} aria-label={`Remove score band ${index + 1}`} className="min-h-10 self-end rounded border px-3 py-2 disabled:opacity-40">Remove</button></div>)}<button type="button" onClick={() => setBands(previous => [...previous, { min_score: "", max_score: "", level_template_id: "" }])} className="rounded-lg border border-indigo-300 bg-white px-3 py-2 text-sm font-bold">Add score band</button>{bandErrors.length > 0 && <ul className="list-inside list-disc text-sm text-rose-800">{bandErrors.map(error => <li key={error}>{error}</li>)}</ul>}</section>
 
-        <section aria-labelledby="blueprint-heading" className="space-y-4 rounded-xl border border-teal-200 bg-teal-50/40 p-4"><div><p className="text-xs font-bold uppercase tracking-widest text-teal-800">Question distribution</p><h3 id="blueprint-heading" className="mt-1 font-black text-[#102b4c]">Skill coverage requirements</h3><p className="mt-1 text-sm leading-5 text-slate-600">Set requirements from the approved assessment blueprint. They specify required skills and minimum question counts; they do not define score bands.</p></div><label className="flex items-start gap-3 rounded-lg border bg-white p-3 text-sm"><input type="checkbox" checked={approvalAttested} onChange={event => { setApprovalAttested(event.target.checked); setServerApprovalAccepted(false); }} className="mt-1 h-4 w-4 accent-teal-700" /><span><b>Assessment specialist approval attestation</b><span className="mt-1 block text-xs font-normal text-slate-600">Check only after the specialist has approved these skill requirements. Filled fields alone do not count as approval. Server confirmation: <strong>{serverApprovalAccepted ? "accepted" : "not yet accepted"}</strong>.</span></span></label><div className="grid gap-3 sm:grid-cols-2">{skills.map(skill => <div key={skill} className="rounded-xl border bg-white p-3"><div className="flex items-start justify-between gap-2"><label className="flex items-center gap-2 text-sm font-bold"><input type="checkbox" checked={requirements[skill]?.required ?? false} onChange={event => { setRequirements(previous => ({ ...previous, [skill]: { required: event.target.checked, min_questions: previous[skill]?.min_questions ?? 0 } })); setApprovalAttested(false); setServerApprovalAccepted(false); }} />{skillNames[skill]}</label><span className={`rounded-full px-2 py-1 text-xs font-bold ${(skillCounts[skill] ?? 0) >= (requirements[skill]?.min_questions ?? 0) ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{skillCounts[skill] ?? 0} / {requirements[skill]?.min_questions ?? 0}</span></div><label className="mt-3 flex items-center justify-between gap-3 text-xs font-semibold text-slate-700">Minimum questions<input aria-label={`${skillNames[skill]} minimum questions`} type="number" min="0" max="100" value={requirements[skill]?.min_questions ?? 0} onChange={event => { setRequirements(previous => ({ ...previous, [skill]: { required: previous[skill]?.required ?? false, min_questions: Math.max(0, Number(event.target.value)) } })); setApprovalAttested(false); setServerApprovalAccepted(false); }} className="min-h-9 w-24 rounded border px-2" /></label></div>)}</div>{!blueprintConfigured && <p className="text-sm text-amber-900">No skill requirement is configured yet. Follow the approved blueprint; do not guess question counts.</p>}</section>
+        <section aria-labelledby="blueprint-heading" className="space-y-4 rounded-xl border border-teal-200 bg-teal-50/40 p-4"><div><p className="text-xs font-bold uppercase tracking-widest text-teal-800">Question distribution</p><h3 id="blueprint-heading" className="mt-1 font-black text-[#102b4c]">Skill coverage requirements</h3><p className="mt-1 text-sm leading-5 text-slate-600">Set requirements from the approved assessment blueprint. They specify required skills and minimum question counts; they do not define score bands.</p></div><label className="flex items-start gap-3 rounded-lg border bg-white p-3 text-sm"><input type="checkbox" checked={serverApprovalAccepted} disabled className="mt-1 h-4 w-4 accent-teal-700" /><span><b>Reviewer approval status</b><span className="mt-1 block text-xs font-normal text-slate-600">Approval is server-authorized and tied to the saved draft revision. Server confirmation: <strong>{serverApprovalAccepted ? "accepted" : "not yet accepted"}</strong>.</span></span></label><div className="grid gap-3 sm:grid-cols-2">{skills.map(skill => <div key={skill} className="rounded-xl border bg-white p-3"><div className="flex items-start justify-between gap-2"><label className="flex items-center gap-2 text-sm font-bold"><input type="checkbox" checked={requirements[skill]?.required ?? false} onChange={event => { setRequirements(previous => ({ ...previous, [skill]: { required: event.target.checked, min_questions: previous[skill]?.min_questions ?? 0 } })); setServerApprovalAccepted(false); }} />{skillNames[skill]}</label><span className={`rounded-full px-2 py-1 text-xs font-bold ${(skillCounts[skill] ?? 0) >= (requirements[skill]?.min_questions ?? 0) ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{skillCounts[skill] ?? 0} / {requirements[skill]?.min_questions ?? 0}</span></div><label className="mt-3 flex items-center justify-between gap-3 text-xs font-semibold text-slate-700">Minimum questions<input aria-label={`${skillNames[skill]} minimum questions`} type="number" min="0" max="100" value={requirements[skill]?.min_questions ?? 0} onChange={event => { setRequirements(previous => ({ ...previous, [skill]: { required: previous[skill]?.required ?? false, min_questions: Math.max(0, Number(event.target.value)) } })); setServerApprovalAccepted(false); }} className="min-h-9 w-24 rounded border px-2" /></label></div>)}</div>{!blueprintConfigured && <p className="text-sm text-amber-900">No skill requirement is configured yet. Follow the approved blueprint; do not guess question counts.</p>}</section>
 
-        <ExerciseQuestionAuthoring questions={questions} onChange={next => { setQuestions(next); setApprovalAttested(false); setServerApprovalAccepted(false); }} previewTitle={title || "Placement test"} previewInstructions={instructions || "Student preview."} passingScore={0} showPreview={false} />
+        <ExerciseQuestionAuthoring questions={questions} onChange={next => { setQuestions(next); setServerApprovalAccepted(false); }} previewTitle={title || "Placement test"} previewInstructions={instructions || "Student preview."} passingScore={0} showPreview={false} />
         <section className="space-y-3" aria-labelledby="questions-by-skill-heading"><div><h3 id="questions-by-skill-heading" className="font-black text-[#102b4c]">Questions grouped by skill</h3><p className="text-xs text-slate-500">This view groups your authored questions for coverage review; it does not change their order in the exercise.</p></div><div className="grid gap-3 md:grid-cols-2">{skills.map(skill => {
           const group = questions.map((question, index) => ({ question: question as SkillQuestion, index })).filter(item => (item.question.assessment_skill ?? "grammar") === skill);
           const requirement = requirements[skill] ?? { required: false, min_questions: 0 };
           const sufficient = group.length >= requirement.min_questions;
-          return <section key={skill} className="rounded-xl border bg-slate-50 p-3"><div className="flex items-center justify-between gap-2"><h4 className="font-bold">{skillNames[skill]}</h4><span className={`text-xs font-bold ${sufficient ? "text-emerald-800" : "text-amber-800"}`}>{group.length} question{group.length === 1 ? "" : "s"} · minimum {requirement.min_questions}</span></div>{group.length ? <ul className="mt-2 space-y-2">{group.map(({ question, index }) => <li key={question.clientId} className="rounded-lg border bg-white p-2"><p className="line-clamp-2 text-xs text-slate-700">Q{index + 1}: {question.prompt || "Prompt not written"}</p><label className="mt-2 flex items-center gap-2 text-xs font-semibold">Classify as<select value={question.assessment_skill ?? "grammar"} onChange={event => { setQuestions(previous => previous.map((item, i) => i === index ? Object.assign({}, item, { assessment_skill: event.target.value as PlacementSkill }) : item)); setApprovalAttested(false); setServerApprovalAccepted(false); }} className="min-h-9 rounded border bg-white px-2">{skills.map(option => <option key={option} value={option}>{skillNames[option]}</option>)}</select></label></li>)}</ul> : <p className="mt-2 text-xs text-slate-500">No questions classified under this skill.</p>}</section>;
+          return <section key={skill} className="rounded-xl border bg-slate-50 p-3"><div className="flex items-center justify-between gap-2"><h4 className="font-bold">{skillNames[skill]}</h4><span className={`text-xs font-bold ${sufficient ? "text-emerald-800" : "text-amber-800"}`}>{group.length} question{group.length === 1 ? "" : "s"} · minimum {requirement.min_questions}</span></div>{group.length ? <ul className="mt-2 space-y-2">{group.map(({ question, index }) => <li key={question.clientId} className="rounded-lg border bg-white p-2"><p className="line-clamp-2 text-xs text-slate-700">Q{index + 1}: {question.prompt || "Prompt not written"}</p><label className="mt-2 flex items-center gap-2 text-xs font-semibold">Classify as<select value={question.assessment_skill ?? "grammar"} onChange={event => { setQuestions(previous => previous.map((item, i) => i === index ? Object.assign({}, item, { assessment_skill: event.target.value as PlacementSkill }) : item)); setServerApprovalAccepted(false); }} className="min-h-9 rounded border bg-white px-2">{skills.map(option => <option key={option} value={option}>{skillNames[option]}</option>)}</select></label><label className="mt-2 flex items-center gap-2 text-xs font-semibold">Target CEFR reference<select value={question.target_cefr_level_template_id ?? ""} onChange={event => { setQuestions(previous => previous.map((item, i) => i === index ? Object.assign({}, item, { target_cefr_level_template_id: event.target.value ? Number(event.target.value) : null }) : item)); setServerApprovalAccepted(false); }} className="min-h-9 rounded border bg-white px-2"><option value="">Not classified</option>{levelTemplates.map(level => <option key={level.id} value={level.id}>{level.code}</option>)}</select></label></li>)}</ul> : <p className="mt-2 text-xs text-slate-500">No questions classified under this skill.</p>}</section>;
         })}</div></section>
 
         <PlacementTestPreviewButton questions={questions} title={title} instructions={instructions} />
-        <div className="flex flex-wrap gap-3"><button disabled={busy || !title.trim() || !languageId} onClick={() => void save()} className="min-h-11 rounded-lg bg-[#092443] px-5 font-bold text-white disabled:opacity-50">{busy ? "Saving…" : "Save draft"}</button>{selected && <button disabled={busy || !publishReady} onClick={() => void publish()} className="min-h-11 rounded-lg bg-teal-700 px-5 font-bold text-white disabled:opacity-50">Publish test</button>}</div>
+        <div className="flex flex-wrap gap-3"><button disabled={busy || !title.trim() || !languageId} onClick={() => void save()} className="min-h-11 rounded-lg bg-[#092443] px-5 font-bold text-white disabled:opacity-50">{busy ? "Saving…" : "Save draft"}</button>{selected && canReviewBlueprint && selected.draft_revision && !selected.draft_revision.approved_at && <button disabled={busy || readinessIssues.length > 0} onClick={() => void approveDraft()} className="min-h-11 rounded-lg border border-indigo-700 px-5 font-bold text-indigo-800 disabled:opacity-50">Approve this draft revision</button>}{selected && <button disabled={busy || !publishReady} onClick={() => void publish()} className="min-h-11 rounded-lg bg-teal-700 px-5 font-bold text-white disabled:opacity-50">Publish test</button>}</div>
       </section>
 
-      <aside className="space-y-4"><section className="rounded-2xl border bg-white p-5"><p className="text-xs font-bold uppercase tracking-widest text-teal-800">Server-validated state</p><h2 className="mt-1 font-black">Publication readiness</h2><p className="mt-2 text-sm">Status: <b>{selected?.status ?? "New draft"}</b></p><p className="mt-1 text-sm">Blueprint approval: <b>{serverApprovalAccepted ? "Accepted by server" : approvalAttested ? "Attestation not saved/accepted" : "Not approved"}</b></p><p className="mt-1 text-sm">Questions: <b>{questions.length}</b></p>{readinessIssues.length ? <><h3 className="mt-4 text-sm font-bold">Items to resolve</h3><ul className="mt-2 list-inside list-disc space-y-1 text-xs text-amber-900">{readinessIssues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul></> : <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm font-semibold text-emerald-900">Local checks are complete. The server must still validate readiness before publication.</p>}<p className="mt-3 text-xs leading-5 text-slate-500">Only a successful server publish response marks this test published. Skill coverage requirements and score bands are validated independently.</p></section>
-        {selected && <section className="rounded-2xl border bg-white p-5"><h2 className="font-black">Results inbox ({results.length})</h2>{results.length ? results.map(result => <ReviewCard key={result.id} result={result} levels={courses.level_options} onReview={async (level, note) => { try { const updated = await reviewPlacementResult(centerSlug, selected.id, result.id, { confirmed_level_id: level, review_note: note || undefined }); setResults(previous => previous.map(item => item.id === updated.id ? updated : item)); setErrors([]); setNotice("Result review saved. Student enrollment and cohort were not changed."); } catch (error) { setErrors(errorLines(error)); } }} />) : <p className="mt-2 text-sm text-slate-500">No submitted results to review.</p>}</section>}
+      <aside className="space-y-4"><section className="rounded-2xl border bg-white p-5"><p className="text-xs font-bold uppercase tracking-widest text-teal-800">Server-validated state</p><h2 className="mt-1 font-black">Publication readiness</h2><p className="mt-2 text-sm">Status: <b>{selected?.status ?? "New draft"}</b></p><p className="mt-1 text-sm">Blueprint approval: <b>{serverApprovalAccepted ? "Approved by authorized reviewer" : "Not approved by authorized reviewer"}</b></p><p className="mt-1 text-sm">Questions: <b>{questions.length}</b></p>{readinessIssues.length ? <><h3 className="mt-4 text-sm font-bold">Items to resolve</h3><ul className="mt-2 list-inside list-disc space-y-1 text-xs text-amber-900">{readinessIssues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul></> : <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm font-semibold text-emerald-900">Local checks are complete. The server must still validate readiness before publication.</p>}<p className="mt-3 text-xs leading-5 text-slate-500">Only a successful server publish response marks this test published. Skill coverage requirements and score bands are validated independently.</p></section>
+        {selected && <section className="rounded-2xl border bg-white p-5"><h2 className="font-black">Results inbox ({results.length})</h2>{results.length ? results.map(result => <ReviewCard key={result.id} result={result} levels={levelTemplates} onReview={async (level, note) => { try { const updated = await reviewPlacementResult(centerSlug, selected.id, result.id, { confirmed_cefr_level_template_id: level, review_note: note || undefined }); setResults(previous => previous.map(item => item.id === updated.id ? updated : item)); setErrors([]); setNotice("Result review saved. Student enrollment and cohort were not changed."); } catch (error) { setErrors(errorLines(error)); } }} />) : <p className="mt-2 text-sm text-slate-500">No submitted results to review.</p>}</section>}
       </aside>
     </div></>}
     <p><Link href={`/admin/centers/${encodeURIComponent(centerSlug)}/students`} className="text-sm font-bold text-teal-800 underline">Student directory</Link></p>

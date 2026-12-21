@@ -130,6 +130,7 @@ class Exercise extends Model
     public function questions(): HasMany
     {
         $questions = $this->hasMany(Question::class);
+        $questions->where('is_archived', false);
         if ($this->isCourseFinalExam()) {
             $revisionId = $this->draft_final_exam_revision_id ?? $this->published_final_exam_revision_id;
             $questions->where('course_final_exam_revision_id', $revisionId ?? 0);

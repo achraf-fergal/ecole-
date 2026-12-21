@@ -21,6 +21,7 @@ class PlacementTestResult extends Model
         'language_id', 'total_score', 'skill_scores', 'recommended_level_id', 'confirmed_level_id', 'review_status',
         'reviewed_by_user_id', 'reviewed_at', 'review_note', 'scoring_rules_snapshot', 'scoring_version',
         'blueprint_version', 'blueprint_snapshot',
+        'recommended_cefr_level_template_id', 'confirmed_cefr_level_template_id', 'recommended_center_level_id', 'confirmed_center_level_id',
     ];
 
     protected function casts(): array
@@ -61,6 +62,11 @@ class PlacementTestResult extends Model
     {
         return $this->belongsTo(Level::class, 'confirmed_level_id');
     }
+
+    public function recommendedCefrLevel(): BelongsTo { return $this->belongsTo(LevelTemplate::class, 'recommended_cefr_level_template_id'); }
+    public function confirmedCefrLevel(): BelongsTo { return $this->belongsTo(LevelTemplate::class, 'confirmed_cefr_level_template_id'); }
+    public function recommendedCenterLevel(): BelongsTo { return $this->belongsTo(Level::class, 'recommended_center_level_id'); }
+    public function confirmedCenterLevel(): BelongsTo { return $this->belongsTo(Level::class, 'confirmed_center_level_id'); }
 
     public function scopeForCenter(Builder $query, int $centerId): Builder
     {

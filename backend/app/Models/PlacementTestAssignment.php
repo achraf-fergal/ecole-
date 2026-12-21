@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class PlacementTestAssignment extends Model
 {
     protected $fillable = [
-        'center_id', 'placement_test_id', 'student_profile_id', 'source_enrollment_id', 'assigned_by_user_id', 'assigned_at',
+        'center_id', 'placement_test_id', 'student_profile_id', 'source_enrollment_id', 'assigned_by_user_id', 'assigned_at', 'placement_test_revision_id',
     ];
 
     protected function casts(): array
@@ -22,6 +22,8 @@ class PlacementTestAssignment extends Model
     {
         return $this->belongsTo(PlacementTest::class);
     }
+
+    public function revision(): BelongsTo { return $this->belongsTo(PlacementTestRevision::class, 'placement_test_revision_id'); }
 
     public function studentProfile(): BelongsTo
     {

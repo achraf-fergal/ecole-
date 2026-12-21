@@ -251,10 +251,12 @@ Route::prefix('centers/{center}')
                     ->name('api.centers.admin.students.enrollments.store');
 
                 Route::get('/placement-tests', [CenterAdminPlacementTestController::class, 'index'])->name('api.centers.admin.placement-tests.index');
+                Route::get('/placement-tests/level-templates', [CenterAdminPlacementTestController::class, 'levelTemplates'])->name('api.centers.admin.placement-tests.level-templates');
                 Route::post('/placement-tests', [CenterAdminPlacementTestController::class, 'store'])->middleware('csrf.api')->name('api.centers.admin.placement-tests.store');
                 Route::get('/placement-tests/{placementTest}', [CenterAdminPlacementTestController::class, 'show'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.show');
                 Route::put('/placement-tests/{placementTest}', [CenterAdminPlacementTestController::class, 'update'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.update');
                 Route::post('/placement-tests/{placementTest}/publish', [CenterAdminPlacementTestController::class, 'publish'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.publish');
+                Route::post('/placement-tests/{placementTest}/revisions/{revision}/approve', [CenterAdminPlacementTestController::class, 'approveRevision'])->whereNumber(['placementTest', 'revision'])->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-tests.revisions.approve');
                 Route::get('/placement-tests/{placementTest}/assignments', [CenterAdminPlacementTestController::class, 'assignments'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.assignments.index');
                 Route::post('/placement-tests/{placementTest}/assignments', [CenterAdminPlacementTestController::class, 'assign'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.assignments.store');
                 Route::get('/placement-tests/{placementTest}/results', [CenterAdminPlacementTestController::class, 'results'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.results.index');

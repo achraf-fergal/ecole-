@@ -38,6 +38,8 @@ class Question extends Model
         'course_final_exam_revision_id',
         'question_type',
         'assessment_skill',
+        'target_cefr_level_template_id',
+        'is_archived',
         'prompt',
         'explanation',
         'answer_config',
@@ -51,6 +53,8 @@ class Question extends Model
     protected $hidden = [
         'explanation',
         'answer_config',
+        'target_cefr_level_template_id',
+        'is_archived',
     ];
 
     protected function casts(): array
@@ -59,6 +63,7 @@ class Question extends Model
             'points' => 'decimal:2',
             'sort_order' => 'integer',
             'answer_config' => 'array',
+            'is_archived' => 'boolean',
         ];
     }
 
@@ -83,12 +88,18 @@ class Question extends Model
         return $this->belongsTo(CourseFinalExamRevision::class, 'course_final_exam_revision_id');
     }
 
+    public function targetCefrLevelTemplate(): BelongsTo
+    {
+        return $this->belongsTo(LevelTemplate::class, 'target_cefr_level_template_id');
+    }
+
     /**
      * Options belonging to this question.
      */
     public function options(): HasMany
     {
         return $this->hasMany(QuestionOption::class)
+            ->where('is_archived', false)
             ->orderBy('sort_order')
             ->orderBy('id');
     }

@@ -426,12 +426,16 @@ class AdminExerciseService
             if ($lockedExercise->isPlacementTest()) {
                 abort_unless($lockedExercise->status === Exercise::STATUS_DRAFT, 409, 'Published placement test questions are immutable.');
             }
+              $placementHasPublishedRevision = $lockedExercise->isPlacementTest()
+                  && PlacementTest::query()->forCenter((int) $lockedExercise->center_id)
+                      ->where('exercise_id', $lockedExercise->id)->whereNotNull('published_revision_id')->exists();
 
             // Pre-validation: Strictly validate question and option IDs while locks are held.
             $submittedQuestionIds = [];
             $existingQuestionIdsInDb = Question::query()
                 ->where('center_id', $lockedExercise->center_id)
                 ->where('exercise_id', $lockedExercise->id)
+                  ->where('is_archived', false)
                 ->when($lockedExercise->isCourseFinalExam(), fn ($query) => $query->where('course_final_exam_revision_id', $revision->id))
                 ->lockForUpdate()
                 ->pluck('id')
@@ -530,6 +534,7 @@ class AdminExerciseService
                         $existingOptionIdsForQuestion = QuestionOption::query()
                             ->where('center_id', $lockedExercise->center_id)
                             ->where('question_id', $qId)
+                            ->where('is_archived', false)
                             ->lockForUpdate()
                             ->pluck('id')
                             ->map(fn ($id) => (int) $id)
@@ -570,22 +575,28 @@ class AdminExerciseService
             $deletedQuestionIds = Question::query()
                 ->where('center_id', $lockedExercise->center_id)
                 ->where('exercise_id', $lockedExercise->id)
+                ->where('is_archived', false)
                 ->when($lockedExercise->isCourseFinalExam(), fn ($query) => $query->where('course_final_exam_revision_id', $revision->id))
                 ->whereNotIn('id', $submittedQuestionIds)
                 ->pluck('id');
 
             if ($deletedQuestionIds->isNotEmpty()) {
-                QuestionOption::query()
+                $optionDeletion = QuestionOption::query()
                     ->where('center_id', $lockedExercise->center_id)
-                    ->whereIn('question_id', $deletedQuestionIds)
-                    ->delete();
+                    ->whereIn('question_id', $deletedQuestionIds);
 
-                Question::query()
+                $questionDeletion = Question::query()
                     ->where('center_id', $lockedExercise->center_id)
                     ->where('exercise_id', $lockedExercise->id)
                     ->when($lockedExercise->isCourseFinalExam(), fn ($query) => $query->where('course_final_exam_revision_id', $revision->id))
-                    ->whereIn('id', $deletedQuestionIds)
-                    ->delete();
+                    ->whereIn('id', $deletedQuestionIds);
+                if ($placementHasPublishedRevision) {
+                    $optionDeletion->update(['is_archived' => true]);
+                    $questionDeletion->update(['is_archived' => true]);
+                } else {
+                    $optionDeletion->delete();
+                    $questionDeletion->delete();
+                }
             }
 
             foreach ($questionsData as $qIndex => $qData) {
@@ -613,6 +624,7 @@ class AdminExerciseService
                     $q = Question::query()
                         ->where('center_id', $lockedExercise->center_id)
                         ->where('exercise_id', $lockedExercise->id)
+                        ->where('is_archived', false)
                         ->when($lockedExercise->isCourseFinalExam(), fn ($query) => $query->where('course_final_exam_revision_id', $revision->id))
                         ->lockForUpdate()
                         ->findOrFail($qId);
@@ -628,6 +640,9 @@ class AdminExerciseService
                     if (array_key_exists('assessment_skill', $qData)) {
                         $questionChanges['assessment_skill'] = $qData['assessment_skill'];
                     }
+                    if ($lockedExercise->isPlacementTest() && array_key_exists('target_cefr_level_template_id', $qData)) {
+                        $questionChanges['target_cefr_level_template_id'] = $qData['target_cefr_level_template_id'];
+                    }
                     $q->update($questionChanges);
                 } else {
                     $q = Question::query()->create([
@@ -636,6 +651,7 @@ class AdminExerciseService
                         'course_final_exam_revision_id' => $lockedExercise->isCourseFinalExam() ? $revision->id : null,
                         'question_type' => $questionType,
                         'assessment_skill' => $qData['assessment_skill'] ?? null,
+                        'target_cefr_level_template_id' => $lockedExercise->isPlacementTest() ? ($qData['target_cefr_level_template_id'] ?? null) : null,
                         'prompt' => $qData['prompt'] ?? '',
                         'explanation' => $qData['explanation'] ?? null,
                         'answer_config' => $normalizedAnswerConfig,
@@ -645,10 +661,11 @@ class AdminExerciseService
                 }
 
                 if (in_array($questionType, [Question::TYPE_SHORT_ANSWER, Question::TYPE_FILL_IN_THE_BLANKS], true)) {
-                    QuestionOption::query()
+                    $optionQuery = QuestionOption::query()
                         ->where('center_id', $lockedExercise->center_id)
                         ->where('question_id', $q->id)
-                        ->delete();
+                        ->where('is_archived', false);
+                    $placementHasPublishedRevision ? $optionQuery->update(['is_archived' => true]) : $optionQuery->delete();
                 } elseif (isset($qData['options']) && is_array($qData['options'])) {
                     $submittedOptIds = array_values(array_filter(
                         array_map(fn ($o) => isset($o['id']) && $o['id'] !== null ? (int) $o['id'] : null, $qData['options']),
@@ -658,8 +675,11 @@ class AdminExerciseService
                     QuestionOption::query()
                         ->where('center_id', $lockedExercise->center_id)
                         ->where('question_id', $q->id)
+                        ->where('is_archived', false)
                         ->whereNotIn('id', $submittedOptIds)
-                        ->delete();
+                        ->when($placementHasPublishedRevision,
+                            fn ($query) => $query->update(['is_archived' => true]),
+                            fn ($query) => $query->delete());
 
                     foreach ($qData['options'] as $oIndex => $oData) {
                         $oId = isset($oData['id']) && $oData['id'] !== null ? (int) $oData['id'] : null;
@@ -670,6 +690,7 @@ class AdminExerciseService
                             $opt = QuestionOption::query()
                                 ->where('center_id', $lockedExercise->center_id)
                                 ->where('question_id', $q->id)
+                                ->where('is_archived', false)
                                 ->lockForUpdate()
                                 ->findOrFail($oId);
 

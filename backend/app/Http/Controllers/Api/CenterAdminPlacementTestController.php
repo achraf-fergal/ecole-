@@ -9,7 +9,9 @@ use App\Models\ExerciseAttempt;
 use App\Models\PlacementTest;
 use App\Models\PlacementTestAssignment;
 use App\Models\PlacementTestResult;
+use App\Models\PlacementTestRevision;
 use App\Models\Question;
+use App\Models\LevelTemplate;
 use App\Models\StudentProfile;
 use App\Models\User;
 use App\Services\Learning\ExerciseAttemptService;
@@ -29,6 +31,12 @@ class CenterAdminPlacementTestController extends Controller
             ->map(fn (PlacementTest $test): array => $this->testPayload($test));
 
         return response()->json(['data' => $tests]);
+    }
+
+    public function levelTemplates(Request $request): JsonResponse
+    {
+        $this->center($request);
+        return response()->json(['data' => LevelTemplate::query()->where('is_active', true)->orderBy('sort_order')->get(['id', 'code', 'name'])]);
     }
 
     public function store(Request $request, PlacementTestService $placements): JsonResponse
@@ -97,7 +105,7 @@ class CenterAdminPlacementTestController extends Controller
         $center = $this->center($request);
         $test = $this->findTest($center, (int) $placementTest);
         $results = PlacementTestResult::query()->forCenter((int) $center->id)->where('placement_test_id', $test->id)
-            ->with(['studentProfile.user', 'recommendedLevel', 'confirmedLevel', 'exerciseAttempt.answers'])
+            ->with(['studentProfile.user', 'recommendedCefrLevel', 'confirmedCefrLevel', 'recommendedLevel.template', 'confirmedLevel.template', 'recommendedCenterLevel', 'confirmedCenterLevel', 'exerciseAttempt.answers'])
             ->orderByDesc('created_at')->orderByDesc('id')->get()
             ->map(fn (PlacementTestResult $result): array => $this->resultPayload($result, $attempts));
 
@@ -110,12 +118,21 @@ class CenterAdminPlacementTestController extends Controller
         $test = $this->findTest($center, (int) $placementTest);
         $record = PlacementTestResult::query()->forCenter((int) $center->id)->where('placement_test_id', $test->id)->whereKey((int) $result)->firstOrFail();
         $data = $request->validate([
-            'confirmed_level_id' => ['required', 'integer', 'min:1'],
+            'confirmed_cefr_level_template_id' => ['required', 'integer', 'exists:level_templates,id'],
+            'confirmed_center_level_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'review_note' => ['nullable', 'string', 'max:5000'],
         ]);
-        $reviewed = $placements->review($center, $record, (int) $data['confirmed_level_id'], $request->user(), $data['review_note'] ?? null);
+        $reviewed = $placements->review($center, $record, (int) $data['confirmed_cefr_level_template_id'], $request->user(), $data['review_note'] ?? null,
+            isset($data['confirmed_center_level_id']) ? (int) $data['confirmed_center_level_id'] : null);
 
         return response()->json(['data' => $this->resultPayload($reviewed, $attempts)]);
+    }
+
+    public function approveRevision(Request $request, string $centerSlug, string $placementTest, string $revision, PlacementTestService $placements): JsonResponse
+    {
+        $center = $this->center($request);
+        $approved = $placements->approveRevision($center, $this->findTest($center, (int) $placementTest), (int) $revision, $request->user());
+        return response()->json(['data' => ['id' => $approved->id, 'version_number' => $approved->version_number, 'approved_at' => $approved->approved_at?->toIso8601String(), 'approved_by_user_id' => $approved->approved_by_user_id]]);
     }
 
     public function studentAssignments(Request $request): JsonResponse
@@ -133,15 +150,15 @@ class CenterAdminPlacementTestController extends Controller
     {
         [$center, $user, $student] = $this->studentContext($request);
         $record = PlacementTestAssignment::query()->forCenter((int) $center->id)->where('student_profile_id', $student->id)
-            ->whereKey((int) $assignment)->with('placementTest.language', 'placementTest.exercise.questions.options')->firstOrFail();
+            ->whereKey((int) $assignment)->with('placementTest.language', 'placementTest.exercise.questions.options', 'revision')->firstOrFail();
         $latestResult = PlacementTestResult::query()->forCenter((int) $center->id)
             ->where('placement_test_assignment_id', $record->id)
-            ->with(['exerciseAttempt:id,submitted_at', 'confirmedLevel:id,code,name'])
+            ->with(['exerciseAttempt:id,submitted_at', 'confirmedCefrLevel:id,code,name', 'confirmedLevel.template'])
             ->latest('id')->first();
 
         return response()->json([
             'data' => $this->assignmentPayload($record),
-            'test' => $this->testPayload($record->placementTest, true, false, false),
+            'test' => $this->testPayload($record->placementTest, $record->revision !== null, false, false, $record->revision, false),
             'latest_result' => $latestResult ? $this->studentResultSummary($latestResult) : null,
         ]);
     }
@@ -247,22 +264,22 @@ class CenterAdminPlacementTestController extends Controller
             'max_attempts' => [$create ? 'required' : 'sometimes', 'integer', 'min:1', 'max:20'],
             'scoring_rules' => [$create ? 'required' : 'sometimes', 'array:bands'],
             'scoring_rules.bands' => [$create ? 'required' : 'required_with:scoring_rules', 'array', 'min:1', 'max:100'],
-            'scoring_rules.bands.*' => ['required', 'array:min_score,max_score,level_id'],
+            'scoring_rules.bands.*' => ['required', 'array:min_score,max_score,level_template_id'],
             'scoring_rules.bands.*.min_score' => ['required', 'numeric', 'min:0', 'max:100'],
             'scoring_rules.bands.*.max_score' => ['required', 'numeric', 'min:0', 'max:100'],
-            'scoring_rules.bands.*.level_id' => ['required', 'integer', 'min:1'],
-            'blueprint' => ['sometimes', 'nullable', 'array:approved,skills'],
-            'blueprint.approved' => ['required_with:blueprint', 'boolean'],
+            'scoring_rules.bands.*.level_template_id' => ['required', 'integer', 'exists:level_templates,id'],
+            'blueprint' => ['sometimes', 'nullable', 'array:skills'],
             'blueprint.skills' => ['required_with:blueprint', 'array'],
             'blueprint.skills.*' => ['required', 'array:required,min_questions'],
             'blueprint.skills.*.required' => ['required', 'boolean'],
             'blueprint.skills.*.min_questions' => ['required', 'integer', 'min:0', 'max:100'],
             'questions' => ['sometimes', 'array', 'max:100'],
-            'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,answer_config,explanation,points,sort_order,options'],
+            'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,target_cefr_level_template_id,answer_config,explanation,points,sort_order,options'],
             'questions.*.id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'questions.*.prompt' => ['required', 'string', 'max:10000'],
             'questions.*.question_type' => ['required', Rule::in(Question::TYPES)],
             'questions.*.assessment_skill' => ['required', Rule::in(Question::ASSESSMENT_SKILLS)],
+            'questions.*.target_cefr_level_template_id' => ['sometimes', 'nullable', 'integer', 'exists:level_templates,id'],
             'questions.*.answer_config' => ['sometimes', 'nullable', 'array:accepted_answers,normalization,blanks'],
             'questions.*.explanation' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'questions.*.points' => ['required', 'numeric', 'gt:0', 'max:99999999.99'],
@@ -302,24 +319,50 @@ class CenterAdminPlacementTestController extends Controller
         PlacementTest $test,
         bool $includeQuestions = false,
         bool $includeKeys = true,
-        bool $includeScoringRules = true
+        bool $includeScoringRules = true,
+        ?PlacementTestRevision $revisionOverride = null,
+        bool $useDraftRevision = true
     ): array {
+        $revision = $revisionOverride ?? ($useDraftRevision ? $test->draftRevision : null);
         $exercise = $test->relationLoaded('exercise') ? $test->exercise : null;
         $payload = [
             'id' => $test->id, 'center_id' => $test->center_id, 'language_id' => $test->language_id,
             'language' => $test->language ? ['id' => $test->language->id, 'code' => $test->language->code, 'name' => $test->language->name] : null,
-            'exercise_id' => $test->exercise_id, 'title' => $test->title, 'status' => $test->status,
-            'max_attempts' => $test->max_attempts, 'scoring_version' => $test->scoring_version,
-            'blueprint_version' => $test->blueprint_version, 'blueprint_approved' => (bool) $test->blueprint_approved,
+            'exercise_id' => $test->exercise_id, 'title' => $revision?->title ?? $test->title,
+            'status' => $revisionOverride ? PlacementTest::STATUS_PUBLISHED : $test->status,
+            'max_attempts' => $revision?->max_attempts ?? $test->max_attempts,
+            'draft_revision' => $revision && $revisionOverride === null ? [
+                'id' => $revision->id, 'version_number' => $revision->version_number,
+                'status' => $revision->status, 'approved_at' => $revision->approved_at?->toIso8601String(),
+                'approved_by_user_id' => $revision->approved_by_user_id,
+            ] : null,
         ];
         if ($includeScoringRules) {
-            $payload['scoring_rules'] = $test->scoring_rules_snapshot;
-            $payload['scoring_rules_snapshot'] = $test->scoring_rules_snapshot;
-            $payload['blueprint'] = $test->blueprint_snapshot;
+            $payload['scoring_version'] = $revision?->scoring_version ?? $test->scoring_version;
+            $payload['blueprint_version'] = $revision?->blueprint_version ?? $test->blueprint_version;
+            $payload['scoring_rules'] = $revision?->scoring_rules_snapshot ?? $test->scoring_rules_snapshot;
+            $payload['scoring_rules_snapshot'] = $payload['scoring_rules'];
+            $payload['blueprint'] = $revision?->blueprint_snapshot ?? $test->blueprint_snapshot;
+            $payload['blueprint_approved'] = (bool) ($revision?->approved_at);
+            $payload['published_revision'] = $test->publishedRevision ? ['id' => $test->publishedRevision->id, 'version_number' => $test->publishedRevision->version_number] : null;
+        } else {
+            unset($payload['draft_revision']);
         }
         if ($includeQuestions && $exercise instanceof Exercise) {
-            $payload['instructions'] = $exercise->instructions;
-            $payload['questions'] = $exercise->questions->map(fn ($question): array => [
+            $revisionQuestions = $revision?->questions_snapshot;
+            $payload['instructions'] = $revision?->instructions ?? $exercise->instructions;
+            $payload['questions'] = is_array($revisionQuestions) ? collect($revisionQuestions)->map(fn ($question): array => [
+                'id' => $question['id'], 'question_type' => $question['question_type'],
+                'assessment_skill' => $question['assessment_skill'],
+                ...($includeKeys ? ['target_cefr_level_template_id' => $question['target_cefr_level_template_id'] ?? null, 'target_cefr_level' => $question['target_cefr_code'] ?? null] : []),
+                'prompt' => $question['prompt'],
+                'points' => (float) $question['points'],
+                ...($includeKeys ? ['answer_config' => $question['answer_config'], 'explanation' => $question['explanation']] : []),
+                'options' => collect($question['options'] ?? [])->map(fn ($option): array => array_filter([
+                    'id' => $option['id'], 'option_text' => $option['option_text'], 'sort_order' => $option['sort_order'],
+                    'is_correct' => $includeKeys ? (bool) $option['is_correct'] : null,
+                ], fn ($value): bool => $value !== null))->values(),
+            ])->values() : $exercise->questions->map(fn ($question): array => [
                 'id' => $question->id, 'question_type' => $question->question_type,
                 'assessment_skill' => $question->assessment_skill, 'prompt' => $question->prompt,
                 'points' => (float) $question->points,
@@ -380,10 +423,15 @@ class CenterAdminPlacementTestController extends Controller
             'total_score' => (float) $result->total_score, 'skill_scores' => $result->skill_scores,
             'scoring_version' => $result->scoring_version,
             'blueprint_version' => $result->blueprint_version,
-            'recommended_level' => $result->recommendedLevel?->only(['id', 'code', 'name']),
-            'confirmed_level' => $result->reviewed_at !== null ? $result->confirmedLevel?->only(['id', 'code', 'name']) : null,
+            'recommended_level' => $result->recommendedCefrLevel?->only(['id', 'code', 'name'])
+                ?? $result->recommendedLevel?->template?->only(['id', 'code', 'name']),
+            'confirmed_level' => $result->reviewed_at !== null
+                ? ($result->confirmedCefrLevel?->only(['id', 'code', 'name']) ?? $result->confirmedLevel?->template?->only(['id', 'code', 'name']))
+                : null,
             'review_status' => $result->review_status,
-            'manual_review_required' => $result->recommended_level_id === null,
+            'manual_review_required' => $result->recommended_cefr_level_template_id === null && $result->recommended_level_id === null,
+            'recommended_center_level' => ($result->recommendedCenterLevel ?? $result->recommendedLevel)?->only(['id', 'code', 'name']),
+            'confirmed_center_level' => ($result->confirmedCenterLevel ?? $result->confirmedLevel)?->only(['id', 'code', 'name']),
             'notice' => 'This placement result is a recommendation, not an official CEFR certificate.',
         ];
     }
@@ -397,6 +445,10 @@ class CenterAdminPlacementTestController extends Controller
             'submitted_at' => $result->exerciseAttempt?->submitted_at?->toIso8601String(),
             'review_status' => $result->review_status,
             'confirmed_level' => $result->reviewed_at !== null
+                ? ($result->confirmedCefrLevel?->only(['id', 'code', 'name'])
+                    ?? $result->confirmedLevel?->template?->only(['id', 'code', 'name']))
+                : null,
+            'confirmed_center_level' => $result->reviewed_at !== null
                 ? $result->confirmedLevel?->only(['id', 'code', 'name'])
                 : null,
         ];

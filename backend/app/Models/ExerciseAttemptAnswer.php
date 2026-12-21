@@ -24,12 +24,16 @@ class ExerciseAttemptAnswer extends Model
         'answer_config_snapshot',
         'question_type_snapshot',
         'assessment_skill_snapshot',
+        'target_cefr_code_snapshot',
+        'target_cefr_level_template_id_snapshot',
         'prompt_snapshot',
         'explanation_snapshot',
         'options_snapshot',
         'points_possible',
         'is_correct',
         'points_awarded',
+        'target_cefr_level_template_id_snapshot',
+        'target_cefr_code_snapshot',
     ];
 
     /**

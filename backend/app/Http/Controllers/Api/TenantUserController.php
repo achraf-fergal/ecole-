@@ -104,6 +104,7 @@ class TenantUserController extends Controller
     public function availableRoles(): JsonResponse
     {
         $roles = Role::query()
+            ->where('key', '!=', 'assessment_reviewer')
             ->select(['id', 'key', 'name', 'description'])
             ->orderBy('id')
             ->get();
@@ -127,6 +128,7 @@ class TenantUserController extends Controller
         ]);
 
         $normalizedEmail = strtolower(trim($validated['email']));
+        abort_unless(! in_array('assessment_reviewer', $validated['roles'], true), 403, 'Assessment reviewer access is assigned by a platform administrator.');
         $roleIds = Role::query()->whereIn('key', $validated['roles'])->pluck('id')->all();
 
         [$user, $centerUser] = DB::transaction(function () use ($center, $normalizedEmail, $validated, $roleIds): array {
@@ -197,6 +199,7 @@ class TenantUserController extends Controller
             'roles' => ['required', 'array', 'min:1'],
             'roles.*' => ['required', 'string', 'exists:roles,key'],
         ]);
+        abort_unless(! in_array('assessment_reviewer', $validated['roles'], true), 403, 'Assessment reviewer access is assigned by a platform administrator.');
 
         $centerUser = DB::transaction(function () use (
             $request,

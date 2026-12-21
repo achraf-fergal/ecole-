@@ -18,7 +18,7 @@ class PlacementTest extends Model
     protected $fillable = [
         'center_id', 'language_id', 'exercise_id', 'created_by_user_id', 'title', 'status',
         'max_attempts', 'scoring_version', 'scoring_rules_snapshot',
-        'blueprint_version', 'blueprint_approved', 'blueprint_snapshot',
+        'blueprint_version', 'blueprint_approved', 'blueprint_snapshot', 'draft_revision_id', 'published_revision_id',
     ];
 
     protected function casts(): array
@@ -57,6 +57,10 @@ class PlacementTest extends Model
     {
         return $this->hasMany(PlacementTestResult::class);
     }
+
+    public function revisions(): HasMany { return $this->hasMany(PlacementTestRevision::class); }
+    public function draftRevision(): BelongsTo { return $this->belongsTo(PlacementTestRevision::class, 'draft_revision_id'); }
+    public function publishedRevision(): BelongsTo { return $this->belongsTo(PlacementTestRevision::class, 'published_revision_id'); }
 
     public function scopeForCenter(Builder $query, int $centerId): Builder
     {
