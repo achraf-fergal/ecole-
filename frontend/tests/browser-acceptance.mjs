@@ -1390,7 +1390,6 @@ async function main() {
     for (const title of expectedVideoTitleOrder) {
       const videoHeading = studentPage.locator("article h3").filter({ hasText: title });
       const videoCard = videoHeading.locator("xpath=ancestor::article[1]");
-      const loadButton = videoCard.getByRole("button", { name: "Load video" });
       const expectedProvider = title === youtubeTitle ? "youtube" : "google_drive";
       const accessRequest = studentPage.waitForResponse(
         (response) => {
@@ -1400,7 +1399,9 @@ async function main() {
         },
         { timeout: 15000 }
       );
-      await loadButton.click();
+      // Student video previews load automatically when the card approaches the viewport.
+      // Scrolling the card into view exercises the real IntersectionObserver-driven flow.
+      await videoCard.scrollIntoViewIfNeeded();
       const accessResponse = await accessRequest;
       const accessBody = await accessResponse.text();
       assert.equal(
