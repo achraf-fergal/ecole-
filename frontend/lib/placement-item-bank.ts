@@ -4,6 +4,7 @@ import type { QuestionType } from "@/lib/learning";
 export type BankSkill = "grammar" | "vocabulary" | "reading" | "listening";
 export type BankTaskType =
   | "selected_response" | "true_false" | "gap_fill" | "open_gap_fill"
+  | "word_in_context" | "collocation_choice" | "read_and_select" | "listen_and_select"
   | "extended_reading" | "short_listening" | "extended_listening"
   | "short_answer" | "other";
 
