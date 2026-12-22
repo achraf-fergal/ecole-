@@ -38,6 +38,7 @@ class Question extends Model
         'course_final_exam_revision_id',
         'question_type',
         'assessment_skill',
+        'placement_task_type',
         'target_cefr_level_template_id',
         'placement_stimulus_id',
         'source_placement_item_bank_revision_id',

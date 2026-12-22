@@ -271,17 +271,27 @@ class CenterAdminPlacementTestController extends Controller
             'scoring_rules.bands.*.min_score' => ['required', 'numeric', 'min:0', 'max:100'],
             'scoring_rules.bands.*.max_score' => ['required', 'numeric', 'min:0', 'max:100'],
             'scoring_rules.bands.*.level_template_id' => ['required', 'integer', 'exists:level_templates,id'],
-            'blueprint' => [$create ? 'required' : 'sometimes', 'array:skills'],
+            'blueprint' => [$create ? 'required' : 'sometimes', 'array:version,skills,cells'],
             'blueprint.skills' => ['required_with:blueprint', 'array'],
             'blueprint.skills.*' => ['required', 'array:required,min_questions'],
             'blueprint.skills.*.required' => ['required', 'accepted'],
             'blueprint.skills.*.min_questions' => ['required', 'integer', 'min:1', 'max:100'],
+            'blueprint.version' => ['sometimes', 'integer', Rule::in([1, 2])],
+            'blueprint.cells' => ['required_if:blueprint.version,2', 'array', 'min:1', 'max:100'],
+            'blueprint.cells.*' => ['required', 'array:skill,cefr_code,task_type,question_type,stimulus_policy,target_count'],
+            'blueprint.cells.*.skill' => ['required', Rule::in(Question::ASSESSMENT_SKILLS)],
+            'blueprint.cells.*.cefr_code' => ['required', 'string', 'max:16'],
+            'blueprint.cells.*.task_type' => ['required', Rule::in(PlacementItemBankService::taskTypes())],
+            'blueprint.cells.*.question_type' => ['required', Rule::in(Question::TYPES)],
+            'blueprint.cells.*.stimulus_policy' => ['required', Rule::in(["none", PlacementStimulus::READING, PlacementStimulus::LISTENING])],
+            'blueprint.cells.*.target_count' => ['required', 'integer', 'min:1', 'max:100'],
             'questions' => ['sometimes', 'array', 'max:100'],
-            'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,target_cefr_level_template_id,placement_stimulus_id,answer_config,explanation,points,sort_order,options'],
+            'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,placement_task_type,target_cefr_level_template_id,placement_stimulus_id,answer_config,explanation,points,sort_order,options'],
             'questions.*.id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'questions.*.prompt' => ['required', 'string', 'max:10000'],
             'questions.*.question_type' => ['required', Rule::in(Question::TYPES)],
             'questions.*.assessment_skill' => ['required', Rule::in(Question::ASSESSMENT_SKILLS)],
+            'questions.*.placement_task_type' => ['sometimes', 'nullable', Rule::in(PlacementItemBankService::taskTypes())],
             'questions.*.target_cefr_level_template_id' => ['sometimes', 'nullable', 'integer', 'exists:level_templates,id'],
             'questions.*.placement_stimulus_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'questions.*.answer_config' => ['sometimes', 'nullable', 'array:accepted_answers,normalization,blanks'],
@@ -369,6 +379,7 @@ class CenterAdminPlacementTestController extends Controller
             $payload['questions'] = is_array($revisionQuestions) ? collect($revisionQuestions)->map(fn ($question): array => [
                 'id' => $question['id'], 'question_type' => $question['question_type'],
                 'assessment_skill' => $question['assessment_skill'],
+                'placement_task_type' => $question['placement_task_type'] ?? null,
                 'placement_stimulus_id' => $question['placement_stimulus_id'] ?? null,
                 ...($includeKeys ? ['target_cefr_level_template_id' => $question['target_cefr_level_template_id'] ?? null, 'target_cefr_level' => $question['target_cefr_code'] ?? null] : []),
                 'prompt' => $question['prompt'],
@@ -462,6 +473,7 @@ class CenterAdminPlacementTestController extends Controller
             'total_score' => (float) $result->total_score,
             'overall_percentage' => $result->overall_percentage === null ? null : (float) $result->overall_percentage,
             'skill_scores' => $result->skill_scores,
+            'skill_score_spread_percentage_points' => $this->skillScoreSpread($result->skill_scores),
             'scoring_version' => $result->scoring_version,
             'blueprint_version' => $result->blueprint_version,
             'recommended_level' => $result->recommendedCefrLevel?->only(['id', 'code', 'name'])
@@ -475,6 +487,18 @@ class CenterAdminPlacementTestController extends Controller
             'confirmed_center_level' => ($result->confirmedCenterLevel ?? $result->confirmedLevel)?->only(['id', 'code', 'name']),
             'notice' => 'This placement result is a recommendation, not an official CEFR certificate.',
         ];
+    }
+
+    private function skillScoreSpread(?array $skillScores): ?float
+    {
+        $percentages = collect($skillScores ?? [])->pluck('percentage')
+            ->filter(fn ($value): bool => $value !== null)->map(fn ($value): float => (float) $value)->values();
+
+        if ($percentages->count() !== count(Question::ASSESSMENT_SKILLS)) {
+            return null;
+        }
+
+        return round((float) $percentages->max() - (float) $percentages->min(), 2);
     }
 
     /** @return array<string, mixed> */

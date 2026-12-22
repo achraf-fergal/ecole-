@@ -381,15 +381,20 @@ class PlacementTestService
             throw ValidationException::withMessages(['blueprint.approved' => ['Approval is recorded by an authorized reviewer, not by the client.']]);
         }
 
+        $version = filter_var($blueprint['version'] ?? 1, FILTER_VALIDATE_INT);
+        if (! in_array($version, [1, 2], true)) {
+            throw ValidationException::withMessages(['blueprint.version' => ['Supported blueprint versions are 1 and 2.']]);
+        }
+
         $rawSkills = $blueprint['skills'] ?? null;
         if (! is_array($rawSkills)) {
             throw ValidationException::withMessages(['blueprint.skills' => ['Blueprint skills configuration must be an object.']]);
         }
-
         if (array_diff(array_keys($rawSkills), Question::ASSESSMENT_SKILLS) !== []
             || array_diff(Question::ASSESSMENT_SKILLS, array_keys($rawSkills)) !== []) {
             throw ValidationException::withMessages(['blueprint.skills' => ['Blueprint must contain exactly grammar, vocabulary, reading and listening.']]);
         }
+
         $skills = [];
         foreach ($rawSkills as $skill => $config) {
             if (! in_array($skill, Question::ASSESSMENT_SKILLS, true) || ! is_array($config)) {
@@ -400,16 +405,98 @@ class PlacementTestService
             if ($required !== true) {
                 throw ValidationException::withMessages(["blueprint.skills.{$skill}.required" => ['All four assessment domains must be mandatory.']]);
             }
-            if ($minQuestions === false || $minQuestions < 1) {
-                throw ValidationException::withMessages(["blueprint.skills.{$skill}.min_questions" => ['Each mandatory domain must specify a positive integer question count.']]);
+            if ($minQuestions === false || $minQuestions < 1 || $minQuestions > 100) {
+                throw ValidationException::withMessages(["blueprint.skills.{$skill}.min_questions" => ['Each mandatory domain must specify a positive question count no greater than 100.']]);
             }
-            $skills[$skill] = [
-                'required' => true,
-                'min_questions' => (int) $minQuestions,
-            ];
+            $skills[$skill] = ['required' => true, 'min_questions' => (int) $minQuestions];
         }
 
-        return ['skills' => $skills];
+        if ($version === 1) {
+            return ['version' => 1, 'skills' => $skills];
+        }
+
+        $taskTypesBySkill = [
+            'grammar' => ['selected_response', 'true_false', 'gap_fill', 'open_gap_fill', 'short_answer', 'other'],
+            'vocabulary' => ['selected_response', 'true_false', 'word_in_context', 'collocation_choice', 'gap_fill', 'open_gap_fill', 'short_answer', 'other'],
+            'reading' => ['read_and_select', 'extended_reading', 'gap_fill', 'open_gap_fill', 'short_answer', 'other'],
+            'listening' => ['listen_and_select', 'short_listening', 'extended_listening', 'gap_fill', 'open_gap_fill', 'short_answer', 'other'],
+        ];
+        $rawCells = $blueprint['cells'] ?? null;
+        if (! is_array($rawCells) || $rawCells === [] || count($rawCells) > 100) {
+            throw ValidationException::withMessages(['blueprint.cells' => ['Blueprint v2 requires between 1 and 100 explicit distribution cells.']]);
+        }
+
+        $cells = [];
+        $seen = [];
+        $targetTotal = 0;
+        foreach ($rawCells as $index => $cell) {
+            if (! is_array($cell)) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}" => ['Each blueprint cell must be an object.']]);
+            }
+            $skill = $cell['skill'] ?? null;
+            $cefrCode = trim((string) ($cell['cefr_code'] ?? ''));
+            $taskType = $cell['task_type'] ?? null;
+            $questionType = $cell['question_type'] ?? null;
+            $stimulusPolicy = $cell['stimulus_policy'] ?? null;
+            $targetCount = filter_var($cell['target_count'] ?? null, FILTER_VALIDATE_INT);
+
+            if (! in_array($skill, Question::ASSESSMENT_SKILLS, true)) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.skill" => ['Cell skill must be one of the four supported domains.']]);
+            }
+            if ($cefrCode === '' || ! LevelTemplate::query()->where('is_active', true)->whereRaw('UPPER(code) = ?', [strtoupper($cefrCode)])->exists()) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.cefr_code" => ['Cell CEFR code must match an active CEFR level template.']]);
+            }
+            if (! in_array($taskType, $taskTypesBySkill[$skill], true)) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.task_type" => ["Task type is not supported for the {$skill} domain."]]);
+            }
+            if (! in_array($questionType, Question::TYPES, true)) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.question_type" => ['Cell response type is unsupported.']]);
+            }
+            $expectedStimulus = match ($skill) {
+                'grammar', 'vocabulary' => 'none',
+                'reading' => PlacementStimulus::READING,
+                'listening' => PlacementStimulus::LISTENING,
+            };
+            if ($stimulusPolicy !== $expectedStimulus) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.stimulus_policy" => ["The {$skill} domain requires stimulus policy '{$expectedStimulus}'."]]);
+            }
+            if ($targetCount === false || $targetCount < 1 || $targetCount > 100) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.target_count" => ['Cell target count must be an integer between 1 and 100.']]);
+            }
+
+            $normalized = [
+                'skill' => $skill,
+                'cefr_code' => strtoupper($cefrCode),
+                'task_type' => $taskType,
+                'question_type' => $questionType,
+                'stimulus_policy' => $stimulusPolicy,
+                'target_count' => (int) $targetCount,
+            ];
+            $key = $this->placementBlueprintCellKey($normalized);
+            if (isset($seen[$key])) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}" => ['Duplicate distribution cells are not allowed.']]);
+            }
+            $seen[$key] = true;
+            $targetTotal += (int) $targetCount;
+            $cells[] = $normalized;
+        }
+
+        if ($targetTotal > 100) {
+            throw ValidationException::withMessages(['blueprint.cells' => ['The sum of target counts cannot exceed 100 questions.']]);
+        }
+
+        return ['version' => 2, 'skills' => $skills, 'cells' => $cells];
+    }
+
+    private function placementBlueprintCellKey(array $cell): string
+    {
+        return implode("\x1F", [
+            (string) ($cell['skill'] ?? ''),
+            strtoupper((string) ($cell['cefr_code'] ?? '')),
+            (string) ($cell['task_type'] ?? ''),
+            (string) ($cell['question_type'] ?? ''),
+            (string) ($cell['stimulus_policy'] ?? ''),
+        ]);
     }
 
     /** @param Collection<int, Question> $questions */
@@ -432,6 +519,14 @@ class PlacementTestService
         }
 
         $counts = [];
+        $version = (int) ($blueprint['version'] ?? 1);
+        $expectedCells = [];
+        $actualCells = [];
+        if ($version === 2) {
+            foreach ($blueprint['cells'] ?? [] as $cell) {
+                $expectedCells[$this->placementBlueprintCellKey($cell)] = (int) $cell['target_count'];
+            }
+        }
         $revisionQuestions = collect($revision->questions_snapshot ?? [])->keyBy(fn (array $question): int => (int) ($question['id'] ?? 0));
         $revisionStimuli = collect($revision->stimuli_snapshot ?? [])->keyBy(fn (array $stimulus): int => (int) ($stimulus['id'] ?? 0));
         foreach ($questions as $question) {
@@ -445,6 +540,23 @@ class PlacementTestService
                 ]);
             }
             $counts[$skill] = ($counts[$skill] ?? 0) + 1;
+            if ($version === 2) {
+                $questionSnapshot = $revisionQuestions->get((int) $question->id);
+                $stimulusId = $questionSnapshot['placement_stimulus_id'] ?? null;
+                $stimulusSnapshot = $stimulusId === null ? null : $revisionStimuli->get((int) $stimulusId);
+                $actualCell = [
+                    'skill' => $skill,
+                    'cefr_code' => strtoupper((string) $targetLevel->code),
+                    'task_type' => (string) ($question->placement_task_type ?? ''),
+                    'question_type' => (string) $question->question_type,
+                    'stimulus_policy' => $stimulusId === null ? 'none' : (string) ($stimulusSnapshot['kind'] ?? 'missing'),
+                ];
+                $cellKey = $this->placementBlueprintCellKey($actualCell);
+                if (! isset($expectedCells[$cellKey])) {
+                    throw ValidationException::withMessages(['blueprint.cells' => ["Question {$question->id} does not match any declared Blueprint v2 cell (skill, CEFR, task, response type and stimulus policy)."]]);
+                }
+                $actualCells[$cellKey] = ($actualCells[$cellKey] ?? 0) + 1;
+            }
             $this->assertQuestionStimulusReady(
                 $question,
                 $revision,
@@ -464,6 +576,17 @@ class PlacementTestService
         foreach (Question::ASSESSMENT_SKILLS as $skill) {
             if (($counts[$skill] ?? 0) < 1) {
                 throw ValidationException::withMessages(['blueprint' => ["At least one {$skill} question is required before publication."]]);
+            }
+        }
+        if ($version === 2) {
+            foreach ($expectedCells as $cellKey => $targetCount) {
+                $actualCount = (int) ($actualCells[$cellKey] ?? 0);
+                if ($actualCount !== $targetCount) {
+                    throw ValidationException::withMessages(['blueprint.cells' => ["Blueprint cell target is {$targetCount}, but {$actualCount} matching question(s) were found."]]);
+                }
+            }
+            if (array_sum($expectedCells) !== $questions->count()) {
+                throw ValidationException::withMessages(['blueprint.cells' => ['Blueprint v2 target counts must equal the complete number of questions in the test.']]);
             }
         }
     }
@@ -744,6 +867,7 @@ class PlacementTestService
             'id' => (int) $question->id,
             'question_type' => $question->question_type,
             'assessment_skill' => $question->assessment_skill,
+            'placement_task_type' => $question->placement_task_type,
             'target_cefr_level_template_id' => $question->target_cefr_level_template_id,
             'target_cefr_code' => $question->targetCefrLevelTemplate?->code,
             'prompt' => $question->prompt,

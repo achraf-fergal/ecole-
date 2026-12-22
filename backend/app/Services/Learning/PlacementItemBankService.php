@@ -27,6 +27,7 @@ class PlacementItemBankService
 {
     private const TASK_TYPES = [
         'selected_response', 'true_false', 'gap_fill', 'open_gap_fill',
+        'word_in_context', 'collocation_choice', 'read_and_select', 'listen_and_select',
         'extended_reading', 'short_listening', 'extended_listening',
         'short_answer', 'other',
     ];
@@ -363,6 +364,7 @@ class PlacementItemBankService
                         'prompt' => $question->prompt,
                         'question_type' => $question->question_type,
                         'assessment_skill' => $question->assessment_skill,
+                        'placement_task_type' => $question->placement_task_type,
                         'target_cefr_level_template_id' => $question->target_cefr_level_template_id,
                         'placement_stimulus_id' => $question->placement_stimulus_id,
                         'answer_config' => $question->answer_config,
@@ -392,6 +394,7 @@ class PlacementItemBankService
                         'prompt' => $snapshot['prompt'],
                         'question_type' => $revision->question_type,
                         'assessment_skill' => $revision->assessment_skill,
+                        'placement_task_type' => $revision->task_type,
                         'target_cefr_level_template_id' => $revision->target_cefr_level_template_id,
                         'placement_stimulus_id' => $stimulusId,
                         'source_placement_item_bank_revision_id' => $revision->id,

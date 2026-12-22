@@ -41,7 +41,7 @@ class PlacementItemBankTest extends TestCase
         $authorToken = $this->tokenFor($author);
         $payload = $this->bankPayload($language, 'reading');
         $payload['stimulus'] = [
-            'kind' => 'reading', 'title' => 'Shared passage',
+            'kind' => 'reading_passage', 'title' => 'Shared passage',
             'reading_content' => ['blocks' => [['type' => 'paragraph', 'text' => 'A short passage shared by two related questions.']]],
             'attribution' => 'Created by the language center.',
             'content_license' => 'Original content owned by the language center.',
