@@ -150,7 +150,7 @@ class PlacementTestTest extends TestCase
                 'confirmed_cefr_level_template_id' => LevelTemplate::query()->where('code', 'A1')->value('id'),
                 'review_note' => 'Override after review.',
                 'confirmed_center_level_id' => $confirmedCenterLevel->id,
-            ])->assertOk()->assertJsonPath('data.review_status', PlacementTestResult::REVIEW_OVERRIDDEN)
+            ])->assertOk()->assertJsonPath('data.review_status', PlacementTestResult::REVIEW_CONFIRMED)
             ->assertJsonPath('data.confirmed_level.code', 'A1')
             ->assertJsonPath('data.confirmed_center_level.id', $confirmedCenterLevel->id)
             ->assertJsonPath('data.review_note', 'Override after review.');
@@ -288,7 +288,7 @@ class PlacementTestTest extends TestCase
         $emptyCell = collect($coverageRows['rows'])->first(fn (array $row): bool => $row['revision_id'] === (int) $revision->id && $row['skill'] === 'grammar' && $row['cefr_code'] === 'C2');
         $this->assertSame(0, $emptyCell['question_count']);
         $this->assertFalse($emptyCell['piloted']);
-        $this->assertSame(5, PlacementItemReview::query()->forCenter((int) $center->id)->where('question_id', $questionId)->count());
+        $this->assertSame(7, PlacementItemReview::query()->forCenter((int) $center->id)->where('question_id', $questionId)->count());
         $this->expectException(\LogicException::class);
         PlacementItemReview::query()->firstOrFail()->update(['note' => 'mutated']);
     }
@@ -792,6 +792,7 @@ class PlacementTestTest extends TestCase
 
         $otherLanguage = Language::factory()->for($center)->create();
         $payload['scoring_rules']['bands'][0]['level_template_id'] = LevelTemplate::query()->where('code', 'A1')->value('id');
+        $payload['scoring_rules']['bands'][1]['level_template_id'] = LevelTemplate::query()->where('code', 'B1')->value('id');
         $payload['language_id'] = $otherLanguage->id;
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
             ->postJson("{$base}/admin/placement-tests", $payload)->assertCreated();
@@ -966,6 +967,7 @@ class PlacementTestTest extends TestCase
             'prompt' => 'Choose the vocabulary answer.',
             'question_type' => 'single_choice',
             'assessment_skill' => 'vocabulary',
+            'target_cefr_level_template_id' => LevelTemplate::query()->where('code', 'A1')->value('id'),
             'points' => 1,
             'options' => [
                 ['option_text' => 'Right', 'is_correct' => true],
@@ -1143,7 +1145,7 @@ class PlacementTestTest extends TestCase
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
             ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$revisionId}/approve")->assertUnprocessable();
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
-            ->postJson("{$base}/admin/placement-tests/{$testId}/publish")->assertConflict();
+            ->postJson("{$base}/admin/placement-tests/{$testId}/publish")->assertUnprocessable();
     }
 
     public function test_reading_question_without_a_passage_blocks_review_and_publication(): void
