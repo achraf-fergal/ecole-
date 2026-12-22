@@ -418,6 +418,8 @@ class CenterAdminPlacementTestController extends Controller
         return [
             'id' => $assignment->id, 'placement_test_id' => $assignment->placement_test_id,
             'student_profile_id' => $assignment->student_profile_id,
+            'revision_id' => $assignment->placement_test_revision_id,
+            'pilot_run_id' => $assignment->placement_pilot_run_id,
             'student_name' => $assignment->studentProfile?->user?->name,
             'source_enrollment_id' => $assignment->source_enrollment_id,
             'assigned_by_user_id' => $assignment->assigned_by_user_id,

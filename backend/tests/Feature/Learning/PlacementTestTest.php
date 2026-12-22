@@ -11,14 +11,18 @@ use App\Models\ExerciseAttempt;
 use App\Models\Language;
 use App\Models\Level;
 use App\Models\LevelTemplate;
+use App\Models\PlacementItemReview;
 use App\Models\PlacementMediaAsset;
+use App\Models\PlacementPilotRun;
 use App\Models\PlacementStimulus;
 use App\Models\PlacementTest;
 use App\Models\PlacementTestAssignment;
 use App\Models\PlacementTestResult;
+use App\Models\QuestionOption;
 use App\Models\Role;
 use App\Models\StudentProfile;
 use App\Models\User;
+use App\Services\Learning\PlacementPilotAnalyticsService;
 use App\Services\Learning\PlacementTestService;
 use App\Services\Learning\PrivateStoredMediaAccessService;
 use Database\Seeders\LevelTemplateSeeder;
@@ -164,6 +168,151 @@ class PlacementTestTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts", [])
             ->assertUnprocessable();
+    }
+
+    public function test_controlled_pilot_is_revision_pinned_center_scoped_and_item_reviews_are_append_only(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
+        [$otherCenter, $otherAdmin] = array_slice($this->context(), 0, 2);
+        $test = $this->createPublishedTest($center, $admin, $language, $lower, $upper);
+        $revision = $test->publishedRevision()->firstOrFail();
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $created = $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-tests/{$test->id}/pilot-runs", [
+            'revision_id' => $revision->id, 'name' => 'A1 teacher-check pilot', 'purpose' => 'Compare diagnostic recommendations with teacher estimates.', 'target_population_notes' => 'Existing students with teacher-estimated levels.',
+        ])->assertCreated()->assertJsonPath('data.revision_id', $revision->id);
+        $runId = (int) $created->json('data.id');
+        $assignment = $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id])->assertCreated();
+        $assignmentId = (int) $assignment->json('data.id');
+        $foreignAdminToken = $this->tokenFor($otherAdmin);
+        $foreignBase = "/api/centers/{$otherCenter->slug}";
+        $this->withHeader('Authorization', "Bearer {$foreignAdminToken}")->getJson("{$foreignBase}/admin/placement-pilots/{$runId}")->assertNotFound();
+
+        $questionId = (int) $revision->questions_snapshot[0]['id'];
+        $checklist = array_fill_keys(['target_alignment', 'objective_alignment', 'linguistic_clarity', 'answer_key', 'distractors', 'fairness_accessibility', 'stimulus_rights_quality'], 'satisfied');
+        $reviewUrl = "{$base}/admin/placement-tests/{$test->id}/revisions/{$revision->id}/item-reviews";
+        $adminOnly = $this->userWithRole($center, 'center_admin');
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($adminOnly))->postJson($reviewUrl, [
+            'question_id' => $questionId, 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot', 'checklist' => $checklist,
+        ])->assertForbidden();
+        $review = null;
+        foreach ($revision->questions_snapshot as $question) {
+            $response = $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [
+                'question_id' => $question['id'], 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot', 'note' => 'Key and distractors verified.', 'checklist' => $checklist,
+            ])->assertCreated()->assertJsonPath('data.revision_id', $revision->id);
+            if ((int) $question['id'] === $questionId) {
+                $review = $response;
+            }
+        }
+        $this->assertDatabaseHas('placement_item_reviews', ['id' => $review->json('data.id'), 'center_id' => $center->id, 'placement_test_revision_id' => $revision->id, 'question_id' => $questionId]);
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->patchJson("{$base}/admin/placement-pilots/{$runId}", ['status' => PlacementPilotRun::OPEN])->assertOk();
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-pilots/{$runId}/assignments", ['assignment_ids' => [$assignmentId]])->assertOk()->assertJsonPath('data.linked_count', 1);
+        $this->assertSame($runId, (int) PlacementTestAssignment::query()->findOrFail($assignmentId)->placement_pilot_run_id);
+        $otherTest = $this->createPublishedTest($center, $admin, $language, $lower, $upper);
+        $otherAssignment = app(PlacementTestService::class)->assign($center, $otherTest, $profile, $admin, null);
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-pilots/{$runId}/assignments", ['assignment_ids' => [$otherAssignment->id]])->assertUnprocessable();
+        $this->assertNull($otherAssignment->fresh()->placement_pilot_run_id);
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [
+            'question_id' => $questionId, 'stage' => 'post_pilot', 'round' => 1, 'decision' => 'retain', 'note' => 'Fixture is not piloted yet.', 'checklist' => $checklist,
+        ])->assertStatus(409);
+        $this->assertSame(1, PlacementItemReview::query()->forCenter((int) $center->id)->where('question_id', $questionId)->count());
+        $this->expectException(\LogicException::class);
+        PlacementItemReview::query()->firstOrFail()->update(['note' => 'mutated']);
+    }
+
+    public function test_pilot_report_uses_attempt_and_option_snapshots_and_separates_incomplete_attempts(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $payload = $this->definitionPayload($language, $lower, $upper);
+        $payload['max_attempts'] = 3;
+        $extraGrammar = $payload['questions'][0];
+        $extraGrammar['prompt'] = 'Second grammar item for corrected item-rest analysis.';
+        $payload['questions'][] = $extraGrammar;
+        $created = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))->postJson("{$base}/admin/placement-tests", $payload)->assertCreated();
+        $test = PlacementTest::query()->findOrFail($created->json('data.id'));
+        $this->publishTest($base, (int) $test->id, $this->tokenFor($admin))->assertOk();
+        $test->refresh();
+        $revision = $test->publishedRevision()->firstOrFail();
+        $run = PlacementPilotRun::query()->create(['center_id' => $center->id, 'placement_test_id' => $test->id, 'placement_test_revision_id' => $revision->id, 'created_by_user_id' => $admin->id, 'name' => 'Fixture pilot', 'purpose' => 'Verify snapshot statistics.', 'status' => PlacementPilotRun::OPEN, 'started_at' => now()]);
+        $placements = app(PlacementTestService::class);
+        $profiles = [$profile, $this->profileWithRole($center, 'student'), $this->profileWithRole($center, 'student'), $this->profileWithRole($center, 'student')];
+        $firstItemScores = [1.0, 0.5, 0.0, 0.0];
+        $restItemScores = [1.0, 0.0, 1.0, 0.0];
+        $firstAttempt = null;
+        foreach ($profiles as $index => $studentProfile) {
+            $assignment = $placements->assign($center, $test, $studentProfile, $admin, null);
+            $assignment->update(['placement_pilot_run_id' => $run->id]);
+            $attempt = $placements->start($studentProfile->user, $center, $assignment);
+            $grammarAnswers = $attempt->answers->where('assessment_skill_snapshot', 'grammar')->values();
+            foreach ($grammarAnswers as $grammarIndex => $answer) {
+                $awarded = $grammarIndex === 0 ? $firstItemScores[$index] : $restItemScores[$index];
+                $correctId = (int) $answer->correct_option_id_snapshot;
+                $wrongId = (int) collect($answer->options_snapshot)->first(fn (array $option): bool => (int) $option['id'] !== $correctId)['id'];
+                $answer->update(['selected_option_id' => $awarded > 0 ? $correctId : $wrongId, 'points_awarded' => $awarded, 'is_correct' => $awarded === 1.0]);
+            }
+            $attempt->update(['status' => ExerciseAttempt::STATUS_GRADED, 'submitted_at' => now()->addSeconds($index), 'percentage' => 50]);
+            if ($index === 0) {
+                $firstAttempt = $attempt->fresh('answers');
+            }
+        }
+
+        $firstGrammarAnswer = $firstAttempt->answers->first(fn ($answer): bool => $answer->assessment_skill_snapshot === 'grammar');
+        QuestionOption::query()->whereKey($firstGrammarAnswer->options_snapshot[0]['id'])->update(['option_text' => 'Changed after attempts were recorded.']);
+
+        $retake = $firstAttempt->replicate();
+        $retake->attempt_number = 5;
+        $retake->submission_fingerprint = null;
+        $retake->submitted_at = $firstAttempt->submitted_at->copy()->addMinute();
+        $retake->save();
+        foreach ($firstAttempt->answers as $answer) {
+            $retakeAnswer = $answer->replicate();
+            $retakeAnswer->exercise_attempt_id = $retake->id;
+            $retakeAnswer->points_awarded = 0;
+            $retakeAnswer->is_correct = false;
+            $retakeAnswer->save();
+        }
+        $incompleteProfile = $this->profileWithRole($center, 'student');
+        $incompleteAssignment = $placements->assign($center, $test, $incompleteProfile, $admin, null);
+        $incompleteAssignment->update(['placement_pilot_run_id' => $run->id]);
+        $placements->start($incompleteProfile->user, $center, $incompleteAssignment);
+
+        $report = app(PlacementPilotAnalyticsService::class)->report($run->fresh(['placementTest', 'revision']));
+        $this->assertSame(4, $report['population']['first_attempt_students']);
+        $this->assertSame(1, $report['population']['retake_attempts']);
+        $this->assertSame(1, $report['population']['incomplete_attempts']);
+        $this->assertSame(5, $report['population']['assigned_students']);
+        $grammarItem = collect($report['items'])->first(fn (array $item): bool => $item['prompt'] === 'Choose the grammar answer.');
+        $this->assertSame(0.375, $grammarItem['facility']['value']);
+        $this->assertNull($grammarItem['facility']['ci95'], 'Partial-credit facility does not use a dichotomous Wilson interval.');
+        $this->assertSame(4, $grammarItem['n']);
+        $this->assertEqualsWithDelta(0.301511, $grammarItem['corrected_item_rest']['value'], 0.00001);
+        $this->assertSame(4, $grammarItem['corrected_item_rest']['n']);
+        $this->assertSame(2, $grammarItem['options'][0]['selected_count']);
+        $this->assertSame('Correct', $grammarItem['options'][0]['text'], 'Option analysis reads the immutable answer option snapshot.');
+        $this->assertCount(2, $report['breakdowns']['shared_stimulus']);
+        $this->assertSame(0, $grammarItem['unanswered_count']);
+        $this->assertArrayNotHasKey('student_id', $grammarItem);
+
+        ExerciseAttempt::query()->whereIn('placement_test_assignment_id', $run->assignments()->select('id'))->with('answers')->get()->each(function (ExerciseAttempt $itemAttempt): void {
+            $itemAttempt->answers->where('assessment_skill_snapshot', 'grammar')->each(fn ($answer) => $answer->update(['points_awarded' => $answer->points_possible, 'is_correct' => true]));
+        });
+        $zeroVariance = collect(app(PlacementPilotAnalyticsService::class)->report($run->fresh(['placementTest', 'revision']))['items'])
+            ->first(fn (array $item): bool => $item['prompt'] === 'Choose the grammar answer.');
+        $this->assertNull($zeroVariance['corrected_item_rest']['value']);
+        $this->assertStringContainsString('zero variance', $zeroVariance['corrected_item_rest']['reason']);
+
+        $placements->update($center, $test, ['title' => 'Version B with unchanged question identity']);
+        $draftRevision = $test->fresh()->draftRevision;
+        $this->assertSame($revision->questions_snapshot[0]['id'], $draftRevision->questions_snapshot[0]['id']);
+        $placements->approveRevision($center, $test->fresh(), (int) $draftRevision->id, $admin);
+        $placements->publish($center, $test->fresh());
+        $newRevisionAssignment = $placements->assign($center, $test->fresh(), $profiles[0], $admin, null);
+        $newRevisionAttempt = $placements->start($student, $center, $newRevisionAssignment);
+        $newRevisionAttempt->update(['status' => ExerciseAttempt::STATUS_GRADED, 'submitted_at' => now()->addMinutes(10), 'percentage' => 25]);
+        $reportAfterRevisionB = app(PlacementPilotAnalyticsService::class)->report($run->fresh(['placementTest', 'revision']));
+        $this->assertSame(4, $reportAfterRevisionB['population']['first_attempt_students']);
+        $this->assertSame(5, $reportAfterRevisionB['population']['completed_attempts']);
     }
 
     public function test_unstarted_assignment_stays_pinned_to_its_published_revision(): void

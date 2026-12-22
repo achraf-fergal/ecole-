@@ -19,6 +19,7 @@ import { toDraftQuestion } from "@/components/admin/lesson-editor/exercise-build
 import type { AdminFullExercise } from "@/lib/admin-learning";
 import PlacementTestPreviewButton from "./placement-test-preview";
 import PlacementStimulusAuthoring from "./placement-stimulus-authoring";
+import PlacementPilotWorkspace from "./placement-pilot-workspace";
 
 const skills: PlacementSkill[] = ["grammar", "vocabulary", "reading", "listening"];
 const skillNames: Record<PlacementSkill, string> = { grammar: "Grammar", vocabulary: "Vocabulary", reading: "Reading", listening: "Listening" };
@@ -238,6 +239,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
         {selected && <section className="rounded-2xl border bg-white p-5"><h2 className="font-black">Results inbox ({results.length})</h2>{results.length ? results.map(result => <ReviewCard key={result.id} result={result} levels={levelTemplates} onReview={async (level, note) => { try { const updated = await reviewPlacementResult(centerSlug, selected.id, result.id, { confirmed_cefr_level_template_id: level, review_note: note || undefined }); setResults(previous => previous.map(item => item.id === updated.id ? updated : item)); setErrors([]); setNotice("Result review saved. Student enrollment and cohort were not changed."); } catch (error) { setErrors(errorLines(error)); } }} />) : <p className="mt-2 text-sm text-slate-500">No submitted results to review.</p>}</section>}
       </aside>
     </div></>}
+    {!studentId && tests.length > 0 && <PlacementPilotWorkspace centerSlug={centerSlug} tests={tests} />}
     <p><Link href={`/admin/centers/${encodeURIComponent(centerSlug)}/students`} className="text-sm font-bold text-teal-800 underline">Student directory</Link></p>
   </main></DashboardLayout>;
 }
