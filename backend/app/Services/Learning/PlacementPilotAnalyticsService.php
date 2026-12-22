@@ -149,7 +149,7 @@ class PlacementPilotAnalyticsService
                 ->whereIn('status', [ExerciseAttempt::STATUS_SUBMITTED, ExerciseAttempt::STATUS_GRADED])
                 ->whereNotNull('submitted_at')->distinct()->count('student_profile_id');
             $revisionPiloted = $completedStudentCount > 0;
-            $authorId = (int) ($revision->placementTest->created_by_user_id ?? 0);
+            $testCreatorId = (int) ($revision->placementTest->created_by_user_id ?? 0);
             $latestPrePilotDecisions = $revisionReviews->where('stage', PlacementItemReview::STAGE_PRE_PILOT)
                 ->groupBy('question_id')
                 ->map(fn (Collection $questionReviews): Collection => $questionReviews->groupBy('reviewer_user_id')
@@ -164,9 +164,10 @@ class PlacementPilotAnalyticsService
                     }
                     foreach ($taskTypes as $taskType) {
                         $items = $levelItems->filter(fn (array $item): bool => (string) ($item['placement_task_type'] ?? 'unclassified') === $taskType);
-                        $reviewedCount = $items->filter(function (array $item) use ($latestPrePilotDecisions, $authorId): bool {
+                        $reviewedCount = $items->filter(function (array $item) use ($latestPrePilotDecisions, $testCreatorId): bool {
+                            $itemAuthorId = (int) ($item['item_author_user_id'] ?? $testCreatorId);
                             $reviewerDecisions = $latestPrePilotDecisions->get($item['id']) ?? collect();
-                            $independent = $reviewerDecisions->reject(fn (PlacementItemReview $review, $reviewerId): bool => (int) $reviewerId === $authorId);
+                            $independent = $reviewerDecisions->reject(fn (PlacementItemReview $review, $reviewerId): bool => (int) $reviewerId === $itemAuthorId);
 
                             return $independent->count() >= 2
                                 && $independent->every(fn (PlacementItemReview $review): bool => $review->decision === 'approved_for_pilot');

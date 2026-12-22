@@ -8,6 +8,7 @@ use App\Models\Language;
 use App\Models\LevelTemplate;
 use App\Models\PlacementItemBankEntry;
 use App\Models\PlacementItemBankRevision;
+use App\Models\PlacementTestRevision;
 use App\Models\Question;
 use App\Models\Role;
 use App\Models\User;
@@ -35,6 +36,8 @@ class PlacementItemBankTest extends TestCase
     public function test_item_requires_two_independent_reviewers_and_import_keeps_source_revision_provenance(): void
     {
         [$center, $author, $language] = $this->context();
+        $testCreator = $this->userWithRoles($center, ['center_admin']);
+        $testCreatorToken = $this->tokenFor($testCreator);
         $reviewerOne = $this->userWithRoles($center, ['center_admin', 'assessment_reviewer']);
         $reviewerTwo = $this->userWithRoles($center, ['center_admin', 'assessment_reviewer']);
         $base = "/api/centers/{$center->slug}";
@@ -108,12 +111,12 @@ class PlacementItemBankTest extends TestCase
             'id' => $revisionId, 'status' => 'approved',
         ]);
 
-        $test = $this->withHeader('Authorization', "Bearer {$adminToken}")
+        $test = $this->withHeader('Authorization', "Bearer {$testCreatorToken}")
             ->postJson("{$base}/admin/placement-tests", $this->placementTestPayload($language))
             ->assertCreated();
         $testId = (int) $test->json('data.id');
 
-        $imported = $this->withHeader('Authorization', "Bearer {$adminToken}")
+        $imported = $this->withHeader('Authorization', "Bearer {$testCreatorToken}")
             ->postJson("{$base}/admin/placement-tests/{$testId}/item-bank-imports", ['revision_ids' => [$revisionId, $secondRevisionId]])
             ->assertCreated()->assertJsonPath('data.imported_count', 2);
 
@@ -122,7 +125,10 @@ class PlacementItemBankTest extends TestCase
         $this->assertCount(2, $importedQuestions);
         $this->assertNotNull($importedQuestions[0]->placement_stimulus_id);
         $this->assertSame((int) $importedQuestions[0]->placement_stimulus_id, (int) $importedQuestions[1]->placement_stimulus_id);
-        $this->withHeader('Authorization', "Bearer {$adminToken}")
+        $testRevision = PlacementTestRevision::query()->where('placement_test_id', $testId)->orderByDesc('version_number')->firstOrFail();
+        $snapshotItem = collect($testRevision->questions_snapshot)->firstWhere('source_placement_item_bank_revision_id', $revisionId);
+        $this->assertSame((int) $author->id, (int) $snapshotItem['item_author_user_id']);
+        $this->withHeader('Authorization', "Bearer {$testCreatorToken}")
             ->postJson("{$base}/admin/placement-tests/{$testId}/item-bank-imports", ['revision_ids' => [$revisionId]])
             ->assertCreated()->assertJsonPath('data.imported_count', 1);
         $reimportedQuestion = Question::query()->where('source_placement_item_bank_revision_id', $revisionId)->orderByDesc('id')->firstOrFail();

@@ -8,6 +8,7 @@ use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
 use App\Models\Level;
 use App\Models\LevelTemplate;
+use App\Models\PlacementItemBankRevision;
 use App\Models\PlacementMediaAsset;
 use App\Models\PlacementStimulus;
 use App\Models\PlacementTest;
@@ -868,25 +869,39 @@ class PlacementTestService
                 'checksum_sha256' => $stimulus->mediaAsset->checksum_sha256,
             ] : null,
         ])->values()->all();
-        $snapshot = $questions->map(fn (Question $question): array => [
-            'id' => (int) $question->id,
-            'question_type' => $question->question_type,
-            'assessment_skill' => $question->assessment_skill,
-            'placement_task_type' => $question->placement_task_type,
-            'target_cefr_level_template_id' => $question->target_cefr_level_template_id,
-            'target_cefr_code' => $question->targetCefrLevelTemplate?->code,
-            'prompt' => $question->prompt,
-            'explanation' => $question->explanation,
-            'answer_config' => $question->answer_config,
-            'points' => $question->points,
-            'sort_order' => $question->sort_order,
-            'placement_stimulus_id' => $question->placement_stimulus_id === null ? null : (int) $question->placement_stimulus_id,
-            'source_placement_item_bank_revision_id' => $question->source_placement_item_bank_revision_id === null ? null : (int) $question->source_placement_item_bank_revision_id,
-            'options' => $question->options->map(fn ($option): array => [
-                'id' => (int) $option->id, 'option_text' => $option->option_text,
-                'is_correct' => (bool) $option->is_correct, 'sort_order' => (int) $option->sort_order,
-            ])->values()->all(),
-        ])->values()->all();
+        $sourceRevisionIds = $questions->pluck('source_placement_item_bank_revision_id')
+            ->filter()->map(fn ($id): int => (int) $id)->unique()->values();
+        $sourceAuthors = $sourceRevisionIds->isEmpty()
+            ? collect()
+            : PlacementItemBankRevision::query()->forCenter((int) $test->center_id)
+                ->whereIn('id', $sourceRevisionIds)->pluck('created_by_user_id', 'id');
+        $testCreatorId = (int) $test->created_by_user_id;
+        $snapshot = $questions->map(function (Question $question) use ($sourceAuthors, $testCreatorId): array {
+            $sourceRevisionId = $question->source_placement_item_bank_revision_id === null
+                ? null : (int) $question->source_placement_item_bank_revision_id;
+            $itemAuthorId = $sourceRevisionId === null ? null : $sourceAuthors->get($sourceRevisionId);
+
+            return [
+                'id' => (int) $question->id,
+                'question_type' => $question->question_type,
+                'assessment_skill' => $question->assessment_skill,
+                'placement_task_type' => $question->placement_task_type,
+                'target_cefr_level_template_id' => $question->target_cefr_level_template_id,
+                'target_cefr_code' => $question->targetCefrLevelTemplate?->code,
+                'prompt' => $question->prompt,
+                'explanation' => $question->explanation,
+                'answer_config' => $question->answer_config,
+                'points' => $question->points,
+                'sort_order' => $question->sort_order,
+                'placement_stimulus_id' => $question->placement_stimulus_id === null ? null : (int) $question->placement_stimulus_id,
+                'source_placement_item_bank_revision_id' => $sourceRevisionId,
+                'item_author_user_id' => (int) ($itemAuthorId ?? $testCreatorId),
+                'options' => $question->options->map(fn ($option): array => [
+                    'id' => (int) $option->id, 'option_text' => $option->option_text,
+                    'is_correct' => (bool) $option->is_correct, 'sort_order' => (int) $option->sort_order,
+                ])->values()->all(),
+            ];
+        })->values()->all();
         $version = (int) $test->revisions()->max('version_number') + 1;
         $scoringRules = $this->scoringRulesForCurrentDefinition($test);
         if ($test->scoring_rules_snapshot !== $scoringRules) {

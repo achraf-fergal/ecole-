@@ -218,15 +218,22 @@ class PlacementTestTest extends TestCase
         $questionId = (int) $revision->questions_snapshot[0]['id'];
         $checklist = array_fill_keys(['target_alignment', 'objective_alignment', 'linguistic_clarity', 'answer_key', 'distractors', 'fairness_accessibility', 'stimulus_rights_quality'], 'satisfied');
         $reviewUrl = "{$base}/admin/placement-tests/{$test->id}/revisions/{$revision->id}/item-reviews";
+        $firstReviewer = $this->userWithRole($center, 'center_admin');
+        $firstReviewer->centerMemberships()->firstOrFail()->roles()->attach(Role::query()->where('key', 'assessment_reviewer')->value('id'));
+        $firstReviewerToken = $this->tokenFor($firstReviewer);
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [
+            'question_id' => $questionId, 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
+            'note' => 'An item author must not review their own question.', 'checklist' => $checklist,
+        ])->assertForbidden();
         $invalidChecklist = $checklist;
         $invalidChecklist['answer_key'] = 'needs_attention';
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [
+        $this->withHeader('Authorization', 'Bearer '.$firstReviewerToken)->postJson($reviewUrl, [
             'question_id' => $questionId, 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
             'note' => 'This approval must be rejected because a required criterion is unresolved.', 'checklist' => $invalidChecklist,
         ])->assertUnprocessable();
         $invalidDistractors = $checklist;
         $invalidDistractors['distractors'] = 'needs_attention';
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [
+        $this->withHeader('Authorization', 'Bearer '.$firstReviewerToken)->postJson($reviewUrl, [
             'question_id' => $questionId, 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
             'note' => 'This approval must be rejected because distractors are unresolved.', 'checklist' => $invalidDistractors,
         ])->assertUnprocessable();
@@ -238,7 +245,7 @@ class PlacementTestTest extends TestCase
         $secondReviewer->centerMemberships()->firstOrFail()->roles()->attach(Role::query()->where('key', 'assessment_reviewer')->value('id'));
         $review = null;
         foreach ($revision->questions_snapshot as $question) {
-            $response = $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [
+            $response = $this->withHeader('Authorization', 'Bearer '.$firstReviewerToken)->postJson($reviewUrl, [
                 'question_id' => $question['id'], 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot', 'note' => 'Key and distractors verified.', 'checklist' => $checklist,
             ])->assertCreated()->assertJsonPath('data.revision_id', $revision->id);
             if ((int) $question['id'] === $questionId) {
@@ -295,17 +302,17 @@ class PlacementTestTest extends TestCase
         $postReview = [
             'question_id' => $questionId, 'stage' => 'post_pilot', 'round' => 1, 'decision' => 'retain', 'note' => 'Fixture is not piloted yet.', 'checklist' => $checklist,
         ];
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertStatus(409);
+        $this->withHeader('Authorization', 'Bearer '.$firstReviewerToken)->postJson($reviewUrl, $postReview)->assertStatus(409);
         $placements = app(PlacementTestService::class);
         $attempt = $placements->start($student, $center, PlacementTestAssignment::query()->findOrFail($assignmentId));
         $answers = $attempt->answers->map(fn (ExerciseAttemptAnswer $answer): array => ['question_id' => $answer->question_id, 'selected_option_id' => $answer->correct_option_id_snapshot])->all();
         $placements->submit($student, $center, PlacementTestAssignment::query()->findOrFail($assignmentId), (int) $attempt->id, $answers);
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertStatus(409);
+        $this->withHeader('Authorization', 'Bearer '.$firstReviewerToken)->postJson($reviewUrl, $postReview)->assertStatus(409);
         $this->withHeader('Authorization', "Bearer {$adminToken}")->patchJson("{$base}/admin/placement-pilots/{$runId}", ['status' => PlacementPilotRun::CLOSED])->assertOk();
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertCreated();
+        $this->withHeader('Authorization', 'Bearer '.$firstReviewerToken)->postJson($reviewUrl, $postReview)->assertCreated();
         $postReview['round'] = 2;
         $postReview['decision'] = 'revise';
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertCreated();
+        $this->withHeader('Authorization', 'Bearer '.$firstReviewerToken)->postJson($reviewUrl, $postReview)->assertCreated();
         $coverageRows = app(PlacementPilotAnalyticsService::class)->coverage((int) $center->id);
         $item = $revision->questions_snapshot[0];
         $cell = collect($coverageRows['rows'])->first(fn (array $row): bool => $row['revision_id'] === (int) $revision->id && $row['skill'] === $item['assessment_skill'] && $row['cefr_code'] === ($item['target_cefr_code'] ?? 'A1'));
@@ -317,7 +324,7 @@ class PlacementTestTest extends TestCase
         $cell = collect($coverageRows['rows'])->first(fn (array $row): bool => $row['revision_id'] === (int) $revision->id && $row['skill'] === $item['assessment_skill'] && $row['cefr_code'] === ($item['target_cefr_code'] ?? 'A1'));
         $this->assertSame(0, $cell['retained_count'], 'Conflicting latest reviewer decisions do not retain an item.');
         $postReview['round'] = 3;
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertCreated();
+        $this->withHeader('Authorization', 'Bearer '.$firstReviewerToken)->postJson($reviewUrl, $postReview)->assertCreated();
         $coverageRows = app(PlacementPilotAnalyticsService::class)->coverage((int) $center->id);
         $cell = collect($coverageRows['rows'])->first(fn (array $row): bool => $row['revision_id'] === (int) $revision->id && $row['skill'] === $item['assessment_skill'] && $row['cefr_code'] === ($item['target_cefr_code'] ?? 'A1'));
         $this->assertSame(1, $cell['retained_count'], 'The item is retained once every reviewer’s latest decision is retain.');
@@ -406,9 +413,9 @@ class PlacementTestTest extends TestCase
                 'stage' => 'pre_pilot',
                 'round' => 1,
                 'decision' => 'approved_for_pilot',
-                'note' => 'Ready for pilot.',
+                'note' => 'The test creator authored this direct question.',
                 'checklist' => $checklist,
-            ])->assertCreated();
+            ])->assertForbidden();
             $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, [
                 'question_id' => $question['id'], 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
                 'note' => 'First independent reviewer approved the item.', 'checklist' => $checklist,
@@ -476,12 +483,12 @@ class PlacementTestTest extends TestCase
             'note' => 'Post-pilot evaluation.',
             'checklist' => $checklist,
         ];
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertStatus(409);
+        $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, $postReview)->assertStatus(409);
 
         // Close Run B -> still blocked because startedAttempt in Run A is in progress.
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->patchJson("{$base}/admin/placement-pilots/{$runB}", ['status' => PlacementPilotRun::CLOSED])->assertOk();
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertStatus(409);
+        $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, $postReview)->assertStatus(409);
 
         // Submit the in-progress attempt after closure -> unstarted assignment in Run A does not block review.
         $answers = $startedAttempt->answers->map(fn (ExerciseAttemptAnswer $answer): array => [
@@ -491,14 +498,14 @@ class PlacementTestTest extends TestCase
         $placements->submit($studentStarted, $center, $assignmentStarted->fresh(), (int) $startedAttempt->id, $answers);
 
         // Now post-pilot review round 1 succeeds.
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertCreated();
+        $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, $postReview)->assertCreated();
 
         // Monotonic rounds: equal or lower round returns 409; higher round succeeds.
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [...$postReview, 'round' => 1, 'decision' => 'revise'])->assertStatus(409);
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [...$postReview, 'round' => 2, 'decision' => 'revise'])->assertCreated();
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [...$postReview, 'round' => 1, 'decision' => 'retire'])->assertStatus(409);
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [...$postReview, 'round' => 2, 'decision' => 'retire'])->assertStatus(409);
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [...$postReview, 'round' => 3, 'decision' => 'retain'])->assertCreated();
+        $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, [...$postReview, 'round' => 1, 'decision' => 'revise'])->assertStatus(409);
+        $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, [...$postReview, 'round' => 2, 'decision' => 'revise'])->assertCreated();
+        $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, [...$postReview, 'round' => 1, 'decision' => 'retire'])->assertStatus(409);
+        $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, [...$postReview, 'round' => 2, 'decision' => 'retire'])->assertStatus(409);
+        $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, [...$postReview, 'round' => 3, 'decision' => 'retain'])->assertCreated();
     }
 
     public function test_pilot_report_uses_attempt_and_option_snapshots_and_separates_incomplete_attempts(): void

@@ -28,7 +28,7 @@ The band boundaries are configuration inputs, not empirically calibrated CEFR cu
 
 ## Item review and pilot evidence
 
-Every question must have two distinct authorized assessment reviewers, other than the test creator, whose latest pre-pilot decisions are approved_for_pilot before a pilot run can open. The test creator is excluded as a conservative author proxy because question-level authorship is not yet persisted. Every recorded reviewer decision must remain approved; a later needs_revision or rejected decision blocks opening.
+Every question must have two distinct authorized assessment reviewers, other than that question's author, whose latest pre-pilot decisions are approved_for_pilot before a pilot run can open. Item-bank imports pin the source revision author into the immutable Placement Test revision snapshot; directly authored and legacy questions conservatively use the test creator as author fallback. An item author cannot submit either a pre-pilot or post-pilot review for that item. Every independent reviewer's latest decision must remain approved; a later needs_revision or rejected decision blocks opening.
 
 Pilot analytics report two facility views: all completed first attempts, with omissions scored as zero; and answered responses only, excluding omitted items. Omission count and proportion remain separately visible.
 
