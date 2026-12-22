@@ -1,0 +1,252 @@
+<?php
+
+namespace Tests\Feature\Learning;
+
+use App\Models\Center;
+use App\Models\CenterUser;
+use App\Models\Language;
+use App\Models\LevelTemplate;
+use App\Models\PlacementItemBankEntry;
+use App\Models\PlacementItemBankRevision;
+use App\Models\Question;
+use App\Models\Role;
+use App\Models\User;
+use Database\Seeders\LevelTemplateSeeder;
+use Database\Seeders\RoleSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use PHPOpenSourceSaver\JWTAuth\JWTGuard;
+use Tests\TestCase;
+
+class PlacementItemBankTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Storage::fake('private');
+        config(['learning.media.upload_disk' => 'private', 'learning.media.allowed_disks' => ['private', 's3']]);
+        $this->seed(RoleSeeder::class);
+        $this->seed(LevelTemplateSeeder::class);
+    }
+
+    public function test_item_requires_two_independent_reviewers_and_import_keeps_source_revision_provenance(): void
+    {
+        [$center, $author, $language] = $this->context();
+        $reviewerOne = $this->userWithRoles($center, ['center_admin', 'assessment_reviewer']);
+        $reviewerTwo = $this->userWithRoles($center, ['center_admin', 'assessment_reviewer']);
+        $base = "/api/centers/{$center->slug}";
+        $authorToken = $this->tokenFor($author);
+        $payload = $this->bankPayload($language, 'grammar');
+
+        $created = $this->withHeader('Authorization', "Bearer {$authorToken}")
+            ->postJson("{$base}/admin/placement-item-bank", $payload)
+            ->assertCreated()
+            ->assertJsonPath('data.latest_revision.status', 'draft');
+        $entryId = (int) $created->json('data.id');
+        $revisionId = (int) $created->json('data.latest_revision.id');
+
+        $this->withHeader('Authorization', "Bearer {$authorToken}")
+            ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/reviews", $this->reviewPayload())
+            ->assertForbidden();
+
+        $notApplicable = $this->reviewPayload();
+        $notApplicable['checklist']['source_rights'] = 'not_applicable';
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($reviewerOne))
+            ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/reviews", $notApplicable)
+            ->assertUnprocessable();
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($reviewerOne))
+            ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/reviews", $this->reviewPayload())
+            ->assertCreated()->assertJsonPath('data.round', 1);
+        $adminToken = $this->tokenFor($author);
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/publish", [])
+            ->assertStatus(409);
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($reviewerTwo))
+            ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/reviews", $this->reviewPayload())
+            ->assertCreated();
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/publish", [])
+            ->assertOk()->assertJsonPath('data.status', 'approved');
+
+        $editingPayload = $payload;
+        $editingPayload['title'] = 'Next draft while the approved revision remains live';
+        $editingPayload['prompt'] = 'Choose the best meaning in the revised item.';
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->putJson("{$base}/admin/placement-item-bank/{$entryId}", $editingPayload)
+            ->assertOk()->assertJsonPath('data.latest_revision.version_number', 2)
+            ->assertJsonPath('data.latest_revision.status', 'draft');
+        $this->assertDatabaseHas('placement_item_bank_revisions', [
+            'id' => $revisionId, 'status' => 'approved',
+        ]);
+
+        $test = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests", $this->placementTestPayload($language))
+            ->assertCreated();
+        $testId = (int) $test->json('data.id');
+
+        $imported = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/item-bank-imports", ['revision_ids' => [$revisionId]])
+            ->assertCreated()->assertJsonPath('data.imported_count', 1);
+
+        $question = Question::query()->where('source_placement_item_bank_revision_id', $revisionId)->firstOrFail();
+        $this->assertSame((int) $test->json('data.exercise_id'), (int) $question->exercise_id);
+        $this->assertDatabaseHas('placement_item_bank_revisions', [
+            'id' => $revisionId, 'center_id' => $center->id, 'status' => 'approved',
+        ]);
+        $this->assertDatabaseHas('placement_test_revisions', [
+            'id' => (int) $test->json('data.draft_revision.id'),
+            'center_id' => $center->id,
+        ]);
+
+        $latestSnapshot = DB::table('placement_test_revisions')
+            ->where('id', (int) $imported->json('data.draft_revision_id'))
+            ->value('questions_snapshot');
+        $latestQuestions = json_decode((string) $latestSnapshot, true, flags: JSON_THROW_ON_ERROR);
+        $importedSnapshotQuestion = collect($latestQuestions)->firstWhere('source_placement_item_bank_revision_id', $revisionId);
+        $this->assertNotNull($importedSnapshotQuestion);
+    }
+
+    public function test_editing_a_bank_entry_creates_a_new_draft_version_and_never_rewrites_the_old_content(): void
+    {
+        [$center, $author, $language] = $this->context();
+        $token = $this->tokenFor($author);
+        $base = "/api/centers/{$center->slug}";
+        $created = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/admin/placement-item-bank", $this->bankPayload($language, 'vocabulary'))
+            ->assertCreated();
+        $entryId = (int) $created->json('data.id');
+        $firstRevisionId = (int) $created->json('data.latest_revision.id');
+        $updatedPayload = $this->bankPayload($language, 'vocabulary');
+        $updatedPayload['title'] = 'Revised vocabulary item';
+        $updatedPayload['prompt'] = 'Choose the best meaning of the revised word.';
+
+        $updated = $this->withHeader('Authorization', "Bearer {$token}")
+            ->putJson("{$base}/admin/placement-item-bank/{$entryId}", $updatedPayload)
+            ->assertOk()
+            ->assertJsonPath('data.latest_revision.version_number', 2)
+            ->assertJsonPath('data.latest_revision.content.prompt', 'Choose the best meaning of the revised word.');
+
+        $first = PlacementItemBankRevision::query()->findOrFail($firstRevisionId);
+        $this->assertSame('Choose the best meaning of the word.', $first->content_snapshot['prompt']);
+        $this->assertSame('Vocabulary item', $first->content_snapshot['title']);
+        $this->assertSame('superseded', $first->status);
+        $this->assertSame(2, (int) $updated->json('data.latest_revision.version_number'));
+    }
+
+    public function test_bank_entries_and_imports_are_isolated_by_center(): void
+    {
+        [$center, $author, $language] = $this->context();
+        $created = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($author))
+            ->postJson("/api/centers/{$center->slug}/admin/placement-item-bank", $this->bankPayload($language, 'grammar'))
+            ->assertCreated();
+        $entryId = (int) $created->json('data.id');
+
+        $otherCenter = Center::factory()->create();
+        $otherAdmin = $this->userWithRoles($otherCenter, ['center_admin', 'assessment_reviewer']);
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($otherAdmin))
+            ->getJson("/api/centers/{$otherCenter->slug}/admin/placement-item-bank/{$entryId}")
+            ->assertNotFound();
+    }
+
+    private function context(): array
+    {
+        $center = Center::factory()->create();
+        $author = $this->userWithRoles($center, ['center_admin', 'assessment_reviewer']);
+        $language = Language::factory()->for($center)->create(['code' => 'en', 'name' => 'English']);
+
+        return [$center, $author, $language];
+    }
+
+    private function userWithRoles(Center $center, array $roles): User
+    {
+        $user = User::factory()->create(['email_verified_at' => now()]);
+        $membership = CenterUser::query()->create([
+            'center_id' => $center->id, 'user_id' => $user->id, 'status' => 'active',
+        ]);
+        $roleIds = Role::query()->whereIn('key', $roles)->pluck('id')->all();
+        $membership->roles()->attach($roleIds);
+
+        return $user;
+    }
+
+    private function tokenFor(User $user): string
+    {
+        /** @var JWTGuard $guard */
+        $guard = auth('api');
+
+        return $guard->login($user);
+    }
+
+    private function bankPayload(Language $language, string $skill): array
+    {
+        return [
+            'title' => ucfirst($skill).' item',
+            'language_id' => $language->id,
+            'assessment_skill' => $skill,
+            'target_cefr_level_template_id' => LevelTemplate::query()->where('code', 'A1')->value('id'),
+            'question_type' => 'single_choice',
+            'task_type' => 'selected_response',
+            'learning_objective' => 'Identify a basic meaning in a short context.',
+            'cefr_descriptor' => 'Can understand familiar words and simple phrases.',
+            'prompt' => 'Choose the best meaning of the word.',
+            'explanation' => 'The correct option matches the target meaning.',
+            'points' => 1,
+            'options' => [
+                ['option_text' => 'Correct meaning', 'is_correct' => true, 'sort_order' => 0],
+                ['option_text' => 'Incorrect meaning', 'is_correct' => false, 'sort_order' => 1],
+            ],
+            'source_title' => 'Original item authoring',
+            'source_url' => null,
+            'attribution' => 'Created by the language center.',
+            'content_license' => 'Original content owned by the language center.',
+            'accessibility_notes' => 'No color-only or audio-only response cue.',
+        ];
+    }
+
+    private function placementTestPayload(Language $language): array
+    {
+        $a1 = (int) LevelTemplate::query()->where('code', 'A1')->value('id');
+        $b1 = (int) LevelTemplate::query()->where('code', 'B1')->value('id');
+
+        return [
+            'language_id' => $language->id,
+            'title' => 'Bank import test',
+            'instructions' => 'Answer all questions.',
+            'max_attempts' => 1,
+            'scoring_rules' => ['bands' => [
+                ['min_score' => 0, 'max_score' => 49.99, 'level_template_id' => $a1],
+                ['min_score' => 50, 'max_score' => 100, 'level_template_id' => $b1],
+            ]],
+            'blueprint' => ['skills' => array_fill_keys(['grammar', 'vocabulary', 'reading', 'listening'], ['required' => true, 'min_questions' => 1])],
+            'questions' => array_map(fn (string $skill): array => [
+                'prompt' => "Choose the {$skill} answer.",
+                'question_type' => 'single_choice',
+                'assessment_skill' => $skill,
+                'target_cefr_level_template_id' => $a1,
+                'points' => 1,
+                'options' => [
+                    ['option_text' => 'Correct', 'is_correct' => true],
+                    ['option_text' => 'Incorrect', 'is_correct' => false],
+                ],
+            ], ['grammar', 'vocabulary', 'reading', 'listening']),
+        ];
+    }
+
+    private function reviewPayload(): array
+    {
+        return [
+            'decision' => 'approve',
+            'note' => 'Reviewed against the published item quality checklist.',
+            'checklist' => array_fill_keys([
+                'content_accuracy', 'cefr_alignment', 'task_validity', 'answer_key',
+                'distractors', 'language_quality', 'fairness_accessibility', 'source_rights',
+            ], 'satisfied'),
+        ];
+    }
+}

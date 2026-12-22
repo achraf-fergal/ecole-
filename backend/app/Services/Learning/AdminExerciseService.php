@@ -686,6 +686,7 @@ class AdminExerciseService
                         'assessment_skill' => $qData['assessment_skill'] ?? null,
                         'target_cefr_level_template_id' => $lockedExercise->isPlacementTest() ? ($qData['target_cefr_level_template_id'] ?? null) : null,
                         'placement_stimulus_id' => $lockedExercise->isPlacementTest() ? ($qData['placement_stimulus_id'] ?? null) : null,
+                        'source_placement_item_bank_revision_id' => $lockedExercise->isPlacementTest() ? ($qData['source_placement_item_bank_revision_id'] ?? null) : null,
                         'prompt' => $qData['prompt'] ?? '',
                         'explanation' => $qData['explanation'] ?? null,
                         'answer_config' => $normalizedAnswerConfig,
