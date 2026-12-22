@@ -39,7 +39,13 @@ class PlacementItemBankTest extends TestCase
         $reviewerTwo = $this->userWithRoles($center, ['center_admin', 'assessment_reviewer']);
         $base = "/api/centers/{$center->slug}";
         $authorToken = $this->tokenFor($author);
-        $payload = $this->bankPayload($language, 'grammar');
+        $payload = $this->bankPayload($language, 'reading');
+        $payload['stimulus'] = [
+            'kind' => 'reading', 'title' => 'Shared passage',
+            'reading_content' => ['blocks' => [['type' => 'paragraph', 'text' => 'A short passage shared by two related questions.']]],
+            'attribution' => 'Created by the language center.',
+            'content_license' => 'Original content owned by the language center.',
+        ];
 
         $created = $this->withHeader('Authorization', "Bearer {$authorToken}")
             ->postJson("{$base}/admin/placement-item-bank", $payload)
@@ -74,6 +80,23 @@ class PlacementItemBankTest extends TestCase
             ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/publish", [])
             ->assertOk()->assertJsonPath('data.status', 'approved');
 
+        $secondPayload = $payload;
+        $secondPayload['title'] = 'Second item using the same passage';
+        $secondPayload['prompt'] = 'Which statement is supported by the passage?';
+        $secondCreated = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-item-bank", $secondPayload)
+            ->assertCreated();
+        $secondEntryId = (int) $secondCreated->json('data.id');
+        $secondRevisionId = (int) $secondCreated->json('data.latest_revision.id');
+        foreach ([$reviewerOne, $reviewerTwo] as $reviewer) {
+            $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($reviewer))
+                ->postJson("{$base}/admin/placement-item-bank/{$secondEntryId}/revisions/{$secondRevisionId}/reviews", $this->reviewPayload())
+                ->assertCreated();
+        }
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-item-bank/{$secondEntryId}/revisions/{$secondRevisionId}/publish", [])
+            ->assertOk()->assertJsonPath('data.status', 'approved');
+
         $editingPayload = $payload;
         $editingPayload['title'] = 'Next draft while the approved revision remains live';
         $editingPayload['prompt'] = 'Choose the best meaning in the revised item.';
@@ -91,10 +114,14 @@ class PlacementItemBankTest extends TestCase
         $testId = (int) $test->json('data.id');
 
         $imported = $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$testId}/item-bank-imports", ['revision_ids' => [$revisionId]])
-            ->assertCreated()->assertJsonPath('data.imported_count', 1);
+            ->postJson("{$base}/admin/placement-tests/{$testId}/item-bank-imports", ['revision_ids' => [$revisionId, $secondRevisionId]])
+            ->assertCreated()->assertJsonPath('data.imported_count', 2);
 
         $question = Question::query()->where('source_placement_item_bank_revision_id', $revisionId)->firstOrFail();
+        $importedQuestions = Question::query()->whereIn('source_placement_item_bank_revision_id', [$revisionId, $secondRevisionId])->orderBy('id')->get();
+        $this->assertCount(2, $importedQuestions);
+        $this->assertNotNull($importedQuestions[0]->placement_stimulus_id);
+        $this->assertSame((int) $importedQuestions[0]->placement_stimulus_id, (int) $importedQuestions[1]->placement_stimulus_id);
         $this->assertSame((int) $test->json('data.exercise_id'), (int) $question->exercise_id);
         $this->assertDatabaseHas('placement_item_bank_revisions', [
             'id' => $revisionId, 'center_id' => $center->id, 'status' => 'approved',
