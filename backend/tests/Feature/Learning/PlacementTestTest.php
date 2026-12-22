@@ -194,6 +194,18 @@ class PlacementTestTest extends TestCase
         $questionId = (int) $revision->questions_snapshot[0]['id'];
         $checklist = array_fill_keys(['target_alignment', 'objective_alignment', 'linguistic_clarity', 'answer_key', 'distractors', 'fairness_accessibility', 'stimulus_rights_quality'], 'satisfied');
         $reviewUrl = "{$base}/admin/placement-tests/{$test->id}/revisions/{$revision->id}/item-reviews";
+        $invalidChecklist = $checklist;
+        $invalidChecklist['answer_key'] = 'needs_attention';
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [
+            'question_id' => $questionId, 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
+            'note' => 'This approval must be rejected because a required criterion is unresolved.', 'checklist' => $invalidChecklist,
+        ])->assertUnprocessable();
+        $invalidDistractors = $checklist;
+        $invalidDistractors['distractors'] = 'needs_attention';
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [
+            'question_id' => $questionId, 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
+            'note' => 'This approval must be rejected because distractors are unresolved.', 'checklist' => $invalidDistractors,
+        ])->assertUnprocessable();
         $adminOnly = $this->userWithRole($center, 'center_admin');
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($adminOnly))->postJson($reviewUrl, [
             'question_id' => $questionId, 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot', 'checklist' => $checklist,
