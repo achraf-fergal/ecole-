@@ -11,6 +11,7 @@ use App\Models\ExerciseAttempt;
 use App\Models\Language;
 use App\Models\Level;
 use App\Models\LevelTemplate;
+use App\Models\PlacementMediaAsset;
 use App\Models\PlacementStimulus;
 use App\Models\PlacementTest;
 use App\Models\PlacementTestAssignment;
@@ -36,6 +37,8 @@ class PlacementTestTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Storage::fake('private');
+        config(['learning.media.upload_disk' => 'private', 'learning.media.allowed_disks' => ['private', 's3']]);
         $this->seed(RoleSeeder::class);
         $this->seed(LevelTemplateSeeder::class);
     }
@@ -625,6 +628,7 @@ class PlacementTestTest extends TestCase
         $validDraft = $this->definitionPayload($language, $lowerLevel, $upperLevel);
         $draftId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests", $validDraft)->assertCreated()->json('data.id');
+        $this->ensurePublicationStimulusFixtures($base, $draftId, $adminToken);
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests/{$draftId}/publish")->assertConflict();
         $this->assertSame(PlacementTest::STATUS_DRAFT, PlacementTest::query()->findOrFail($draftId)->status);
@@ -707,6 +711,63 @@ class PlacementTestTest extends TestCase
         $this->assertSame(1, ExerciseAttempt::query()->findOrFail($attemptId)->placement_blueprint_version);
         $attempt = ExerciseAttempt::query()->findOrFail($attemptId);
         $this->assertSame(1, $attempt->placement_blueprint_snapshot['skills']['grammar']['min_questions']);
+    }
+
+    public function test_reading_question_without_a_passage_blocks_review_and_publication(): void
+    {
+        [$center, $admin, , , $language, $lower, $upper] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $token = $this->tokenFor($admin);
+        $testId = $this->createDraft($base, $token, $language, $lower, $upper);
+
+        $this->assertReviewerApprovalAndPublicationAreRejected($base, $testId, $token);
+    }
+
+    public function test_listening_question_without_a_stimulus_blocks_review_and_publication(): void
+    {
+        [$center, $admin, , , $language, $lower, $upper] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $token = $this->tokenFor($admin);
+        $testId = $this->createDraft($base, $token, $language, $lower, $upper);
+        $reading = $this->createStimulus($base, $testId, $token, PlacementStimulus::READING);
+        $this->linkQuestionToStimulus($base, $testId, $token, 'reading', (int) $reading['id']);
+
+        $this->assertReviewerApprovalAndPublicationAreRejected($base, $testId, $token);
+    }
+
+    public function test_listening_question_with_stimulus_but_no_active_audio_blocks_review_and_publication(): void
+    {
+        [$center, $admin, , , $language, $lower, $upper] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $token = $this->tokenFor($admin);
+        $testId = $this->createDraft($base, $token, $language, $lower, $upper);
+        $reading = $this->createStimulus($base, $testId, $token, PlacementStimulus::READING);
+        $listening = $this->createStimulus($base, $testId, $token, PlacementStimulus::LISTENING);
+        $this->linkQuestionToStimulus($base, $testId, $token, 'reading', (int) $reading['id']);
+        $this->linkQuestionToStimulus($base, $testId, $token, 'listening', (int) $listening['id']);
+
+        $this->assertReviewerApprovalAndPublicationAreRejected($base, $testId, $token);
+    }
+
+    public function test_wrong_kind_and_non_reading_domain_stimulus_associations_block_review_and_publication(): void
+    {
+        foreach ([
+            ['reading', PlacementStimulus::LISTENING],
+            ['grammar', PlacementStimulus::READING],
+            ['vocabulary', PlacementStimulus::LISTENING],
+        ] as [$skill, $kind]) {
+            [$center, $admin, , , $language, $lower, $upper] = $this->context();
+            $base = "/api/centers/{$center->slug}";
+            $token = $this->tokenFor($admin);
+            $testId = $this->createDraft($base, $token, $language, $lower, $upper);
+            $stimulus = $this->createStimulus($base, $testId, $token, $kind);
+            $test = PlacementTest::query()->with('exercise.questions')->findOrFail($testId);
+            $test->exercise->questions()->where('assessment_skill', $skill)->firstOrFail()
+                ->update(['placement_stimulus_id' => $stimulus['id']]);
+            app(PlacementTestService::class)->contentChanged($center, $test);
+
+            $this->assertReviewerApprovalAndPublicationAreRejected($base, $testId, $token);
+        }
     }
 
     public function test_shared_stimuli_are_revision_pinned_private_and_safe_for_students(): void
@@ -903,6 +964,57 @@ class PlacementTestTest extends TestCase
         return UploadedFile::fake()->createWithContent('assessment.wav', $header.$data);
     }
 
+    private function createDraft(string $base, string $token, Language $language, Level $lower, Level $upper): int
+    {
+        return (int) $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/admin/placement-tests", $this->definitionPayload($language, $lower, $upper))
+            ->assertCreated()->json('data.id');
+    }
+
+    private function createStimulus(string $base, int $testId, string $token, string $kind): array
+    {
+        return $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/stimuli", [
+                'kind' => $kind,
+                'title' => 'Gate test stimulus',
+                ...($kind === PlacementStimulus::READING
+                    ? ['reading_content' => ['blocks' => [['type' => 'paragraph', 'text' => 'Fixture passage content.']]]]
+                    : ['transcript' => 'Private test fixture transcript.']),
+                'attribution' => 'Test fixture',
+                'content_license' => 'Test fixture',
+            ])->assertCreated()->json('data');
+    }
+
+    private function linkQuestionToStimulus(string $base, int $testId, string $token, string $skill, int $stimulusId): void
+    {
+        $questions = $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/admin/placement-tests/{$testId}")->assertOk()->json('data.questions');
+        foreach ($questions as &$question) {
+            if ($question['assessment_skill'] === $skill) {
+                $question['placement_stimulus_id'] = $stimulusId;
+            }
+            $question = array_intersect_key($question, array_flip([
+                'id', 'prompt', 'question_type', 'assessment_skill', 'target_cefr_level_template_id',
+                'placement_stimulus_id', 'answer_config', 'explanation', 'points', 'sort_order', 'options',
+            ]));
+        }
+        unset($question);
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->putJson("{$base}/admin/placement-tests/{$testId}", ['questions' => $questions])->assertOk();
+    }
+
+    private function assertReviewerApprovalAndPublicationAreRejected(string $base, int $testId, string $token): void
+    {
+        $path = "{$base}/admin/placement-tests/{$testId}";
+        $revisionId = $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson($path)->assertOk()->json('data.draft_revision.id');
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$path}/revisions/{$revisionId}/approve")->assertUnprocessable();
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$path}/publish")->assertUnprocessable();
+        $this->assertSame(PlacementTest::STATUS_DRAFT, PlacementTest::query()->findOrFail($testId)->status);
+    }
+
     private function createPublishedTest(Center $center, User $admin, Language $language, Level $lower, Level $upper): PlacementTest
     {
         $base = "/api/centers/{$center->slug}";
@@ -916,11 +1028,80 @@ class PlacementTestTest extends TestCase
 
     private function publishTest(string $base, int $testId, string $token): TestResponse
     {
+        $this->ensurePublicationStimulusFixtures($base, $testId, $token);
         $path = "{$base}/admin/placement-tests/{$testId}";
         $revisionId = $this->withHeader('Authorization', "Bearer {$token}")->getJson($path)->assertOk()->json('data.draft_revision.id');
         $this->withHeader('Authorization', "Bearer {$token}")->postJson("{$path}/revisions/{$revisionId}/approve")->assertOk();
 
         return $this->withHeader('Authorization', "Bearer {$token}")->postJson("{$path}/publish");
+    }
+
+    private function ensurePublicationStimulusFixtures(string $base, int $testId, string $token): void
+    {
+        $test = PlacementTest::query()->with('exercise.questions')->findOrFail($testId);
+        $questions = $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/admin/placement-tests/{$testId}")->assertOk()->json('data.questions');
+        $readingStimulus = PlacementStimulus::query()->where('center_id', $test->center_id)
+            ->where('exercise_id', $test->exercise_id)->where('kind', PlacementStimulus::READING)->orderBy('id')->first();
+        if ($readingStimulus === null || ! $this->validReadingFixture($readingStimulus->reading_content)) {
+            $readingStimulus = PlacementStimulus::query()->create([
+                'center_id' => $test->center_id, 'exercise_id' => $test->exercise_id,
+                'kind' => PlacementStimulus::READING, 'title' => 'Test reading passage',
+                'reading_content' => ['blocks' => [['type' => 'paragraph', 'text' => 'Fixture passage for publication tests.']]],
+                'attribution' => 'Test fixture', 'content_license' => 'Test fixture',
+            ]);
+        }
+
+        $listeningStimulus = PlacementStimulus::query()->where('center_id', $test->center_id)
+            ->where('exercise_id', $test->exercise_id)->where('kind', PlacementStimulus::LISTENING)->orderBy('id')->first();
+        if ($listeningStimulus === null) {
+            $listeningStimulus = PlacementStimulus::query()->create([
+                'center_id' => $test->center_id, 'exercise_id' => $test->exercise_id,
+                'kind' => PlacementStimulus::LISTENING, 'title' => 'Test listening audio',
+                'transcript' => 'Private test fixture transcript.', 'attribution' => 'Test fixture', 'content_license' => 'Test fixture',
+            ]);
+        }
+        $asset = $listeningStimulus->mediaAsset;
+        $audioIsAvailable = $asset !== null && $asset->status === PlacementMediaAsset::STATUS_ACTIVE
+            && in_array($asset->storage_disk, config('learning.media.allowed_disks', []), true)
+            && in_array($asset->storage_disk, ['private', 's3'], true)
+            && Storage::disk($asset->storage_disk)->exists($asset->storage_key);
+        if (! $audioIsAvailable) {
+            $this->withHeader('Authorization', "Bearer {$token}")->post("{$base}/admin/placement-tests/{$testId}/stimuli/{$listeningStimulus->id}/audio", [
+                'file' => $this->waveUpload(),
+            ])->assertCreated();
+        }
+
+        $needsQuestionUpdate = false;
+        foreach ($questions as &$question) {
+            if ($question['assessment_skill'] === 'reading') {
+                $needsQuestionUpdate = $needsQuestionUpdate || (int) ($question['placement_stimulus_id'] ?? 0) !== (int) $readingStimulus->id;
+                $question['placement_stimulus_id'] = $readingStimulus->id;
+            } elseif ($question['assessment_skill'] === 'listening') {
+                $needsQuestionUpdate = $needsQuestionUpdate || (int) ($question['placement_stimulus_id'] ?? 0) !== (int) $listeningStimulus->id;
+                $question['placement_stimulus_id'] = $listeningStimulus->id;
+            }
+            $question = array_intersect_key($question, array_flip([
+                'id', 'prompt', 'question_type', 'assessment_skill', 'target_cefr_level_template_id',
+                'placement_stimulus_id', 'answer_config', 'explanation', 'points', 'sort_order', 'options',
+            ]));
+        }
+        unset($question);
+
+        if ($needsQuestionUpdate) {
+            $this->withHeader('Authorization', "Bearer {$token}")
+                ->putJson("{$base}/admin/placement-tests/{$testId}", ['questions' => $questions])->assertOk();
+        }
+    }
+
+    private function validReadingFixture(mixed $content): bool
+    {
+        $blocks = is_array($content) ? ($content['blocks'] ?? null) : null;
+
+        return is_array($blocks) && $blocks !== [] && collect($blocks)->every(fn (array $block): bool => in_array($block['type'] ?? null, ['paragraph', 'heading', 'list'], true)
+            && (($block['type'] === 'list' && is_array($block['items'] ?? null) && $block['items'] !== [])
+                || (in_array($block['type'], ['paragraph', 'heading'], true) && is_string($block['text'] ?? null) && trim($block['text']) !== ''))
+        );
     }
 
     private function context(): array

@@ -80,6 +80,25 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     if (count < requirement.min_questions) messages.push(`${skillNames[skill]} needs ${requirement.min_questions - count} more question(s) to meet its configured minimum.`);
     return messages;
   });
+  const stimulusReadinessErrors = questions.flatMap((question, index) => {
+    const classified = question as SkillQuestion;
+    const stimulus = stimuli.find(item => item.id === classified.placement_stimulus_id);
+    if (classified.assessment_skill === "reading") {
+      const blocks = stimulus?.reading_content?.blocks ?? [];
+      const hasValidPassage = stimulus?.kind === "reading_passage" && blocks.length > 0 && blocks.every(block =>
+        block.type === "list" ? block.items.length > 0 && block.items.every(item => item.trim().length > 0) : block.text.trim().length > 0
+      );
+      return hasValidPassage ? [] : [`Reading question ${index + 1} needs a valid shared Reading passage with content.`];
+    }
+    if (classified.assessment_skill === "listening") {
+      const hasActiveAudio = stimulus?.kind === "listening_audio" && stimulus.media_asset?.status === "active";
+      return hasActiveAudio ? [] : [`Listening question ${index + 1} needs a shared Listening stimulus with active audio uploaded.`];
+    }
+    if ((classified.assessment_skill === "grammar" || classified.assessment_skill === "vocabulary") && classified.placement_stimulus_id) {
+      return [`${skillNames[classified.assessment_skill]} question ${index + 1} cannot reference a Reading or Listening stimulus.`];
+    }
+    return [];
+  });
   const bandErrors = useMemo(() => {
     const complete = bands.map((band, index) => ({ band, index })).filter(({ band }) => band.min_score !== "" || band.max_score !== "" || band.level_template_id !== "");
     const issues: string[] = [];
@@ -98,6 +117,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     ...(!questions.length ? ["Add at least one question."] : []),
     ...skills.filter(skill => (skillCounts[skill] ?? 0) < 1).map(skill => `Add at least one ${skillNames[skill]} question to cover the required domain.`),
     ...blueprintCoverageErrors,
+    ...stimulusReadinessErrors,
     ...(bands.every(band => !band.min_score && !band.max_score && !band.level_template_id) ? ["Add the approved score bands."] : []),
     ...bandErrors,
   ];

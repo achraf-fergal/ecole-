@@ -19,6 +19,7 @@ use App\Models\StudentProfile;
 use App\Models\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
 class PlacementTestService
@@ -429,22 +430,17 @@ class PlacementTestService
         }
 
         $counts = [];
+        $revisionQuestions = collect($revision->questions_snapshot ?? [])->keyBy(fn (array $question): int => (int) ($question['id'] ?? 0));
+        $revisionStimuli = collect($revision->stimuli_snapshot ?? [])->keyBy(fn (array $stimulus): int => (int) ($stimulus['id'] ?? 0));
         foreach ($questions as $question) {
             $skill = (string) $question->assessment_skill;
             $counts[$skill] = ($counts[$skill] ?? 0) + 1;
-            $stimulus = $question->placementStimulus;
-            if ($stimulus !== null) {
-                $expectedKind = match ($skill) {
-                    'reading' => PlacementStimulus::READING,
-                    'listening' => PlacementStimulus::LISTENING,
-                    default => null,
-                };
-                if ($expectedKind === null || $stimulus->kind !== $expectedKind
-                    || ($stimulus->kind === PlacementStimulus::LISTENING
-                        && ($stimulus->mediaAsset === null || $stimulus->mediaAsset->status !== PlacementMediaAsset::STATUS_ACTIVE))) {
-                    throw ValidationException::withMessages(['questions' => ['A linked stimulus must match its domain and have active private audio before publication.']]);
-                }
-            }
+            $this->assertQuestionStimulusReady(
+                $question,
+                $revision,
+                $revisionQuestions->get((int) $question->id),
+                $revisionStimuli
+            );
         }
 
         foreach ($skills as $skill => $config) {
@@ -459,6 +455,119 @@ class PlacementTestService
             if (($counts[$skill] ?? 0) < 1) {
                 throw ValidationException::withMessages(['blueprint' => ["At least one {$skill} question is required before publication."]]);
             }
+        }
+    }
+
+    /** @param array<string, mixed>|null $questionSnapshot
+     * @param  Collection<int, array<string, mixed>>  $revisionStimuli
+     */
+    private function assertQuestionStimulusReady(
+        Question $question,
+        PlacementTestRevision $revision,
+        ?array $questionSnapshot,
+        Collection $revisionStimuli
+    ): void {
+        $stimulusId = $question->placement_stimulus_id === null ? null : (int) $question->placement_stimulus_id;
+        $snapshotStimulusId = isset($questionSnapshot['placement_stimulus_id'])
+            ? (int) $questionSnapshot['placement_stimulus_id']
+            : null;
+        if ($questionSnapshot === null || $stimulusId !== $snapshotStimulusId) {
+            throw ValidationException::withMessages(['questions' => ['Question stimulus references must match the assessment revision snapshot.']]);
+        }
+
+        if (in_array($question->assessment_skill, ['grammar', 'vocabulary'], true)) {
+            if ($stimulusId !== null) {
+                throw ValidationException::withMessages(['questions' => ['Grammar and Vocabulary questions cannot reference Reading or Listening stimuli.']]);
+            }
+
+            return;
+        }
+
+        $expectedKind = match ($question->assessment_skill) {
+            'reading' => PlacementStimulus::READING,
+            'listening' => PlacementStimulus::LISTENING,
+            default => null,
+        };
+        if ($expectedKind === null || $stimulusId === null) {
+            throw ValidationException::withMessages(['questions' => ["Every {$question->assessment_skill} question must reference a matching stimulus."]]);
+        }
+
+        $stimulus = $question->placementStimulus;
+        $snapshot = $revisionStimuli->get($stimulusId);
+        if ($stimulus === null || $snapshot === null
+            || (int) $stimulus->center_id !== (int) $revision->center_id
+            || (int) $stimulus->exercise_id !== (int) $question->exercise_id
+            || $stimulus->kind !== $expectedKind
+            || ($snapshot['kind'] ?? null) !== $expectedKind) {
+            throw ValidationException::withMessages(['questions' => ['Every Reading and Listening question must reference a valid stimulus of its matching type in this test.']]);
+        }
+
+        if ($expectedKind === PlacementStimulus::READING) {
+            if ($stimulus->reading_content !== ($snapshot['reading_content'] ?? null)
+                || ! $this->hasValidReadingBlocks($snapshot['reading_content'] ?? null)) {
+                throw ValidationException::withMessages(['questions' => ['Every Reading question must reference a passage with non-empty valid content blocks in this revision.']]);
+            }
+
+            return;
+        }
+
+        $asset = $stimulus->mediaAsset;
+        $mediaSnapshot = $snapshot['media'] ?? null;
+        $allowedDisks = config('learning.media.allowed_disks', []);
+        if ($asset === null || ! is_array($mediaSnapshot)
+            || $asset->status !== PlacementMediaAsset::STATUS_ACTIVE
+            || (int) $asset->center_id !== (int) $revision->center_id
+            || (int) $asset->exercise_id !== (int) $question->exercise_id
+            || (int) ($mediaSnapshot['id'] ?? 0) !== (int) $asset->id
+            || ($mediaSnapshot['storage_disk'] ?? null) !== $asset->storage_disk
+            || ($mediaSnapshot['storage_key'] ?? null) !== $asset->storage_key
+            || ($mediaSnapshot['checksum_sha256'] ?? null) !== $asset->checksum_sha256
+            || ! is_array($allowedDisks)
+            || ! in_array($asset->storage_disk, ['private', 's3'], true)
+            || ! in_array($asset->storage_disk, $allowedDisks, true)
+            || ! $this->privateAudioExists($asset->storage_disk, $asset->storage_key)) {
+            throw ValidationException::withMessages(['questions' => ['Every Listening question must reference active audio on an available allowed private disk in this revision.']]);
+        }
+    }
+
+    private function hasValidReadingBlocks(mixed $content): bool
+    {
+        $blocks = is_array($content) ? ($content['blocks'] ?? null) : null;
+        if (! is_array($blocks) || $blocks === []) {
+            return false;
+        }
+
+        foreach ($blocks as $block) {
+            if (! is_array($block)) {
+                return false;
+            }
+            if (in_array($block['type'] ?? null, ['paragraph', 'heading'], true)) {
+                $text = $block['text'] ?? null;
+                if (! is_string($text) || trim($text) === '' || strip_tags($text) !== $text) {
+                    return false;
+                }
+
+                continue;
+            }
+            if (($block['type'] ?? null) !== 'list' || ! is_array($block['items'] ?? null) || $block['items'] === []) {
+                return false;
+            }
+            foreach ($block['items'] as $item) {
+                if (! is_string($item) || trim($item) === '' || strip_tags($item) !== $item) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private function privateAudioExists(string $diskName, string $storageKey): bool
+    {
+        try {
+            return Storage::disk($diskName)->exists($storageKey);
+        } catch (\Throwable) {
+            return false;
         }
     }
 

@@ -228,7 +228,7 @@ class PlacementStimulusController extends Controller
             'media_asset' => $item->mediaAsset ? [
                 'id' => $item->mediaAsset->id, 'original_filename' => $item->mediaAsset->original_filename,
                 'mime_type' => $item->mediaAsset->mime_type, 'size_bytes' => $item->mediaAsset->size_bytes,
-                'checksum_sha256' => $item->mediaAsset->checksum_sha256,
+                'checksum_sha256' => $item->mediaAsset->checksum_sha256, 'status' => $item->mediaAsset->status,
             ] : null,
         ];
     }
