@@ -26,6 +26,7 @@ class CenterAdminPlacementItemBankController extends Controller
             'language_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'skill' => ['sometimes', 'nullable', Rule::in(Question::ASSESSMENT_SKILLS)],
             'question_type' => ['sometimes', 'nullable', Rule::in(Question::TYPES)],
+            'task_type' => ['sometimes', 'nullable', Rule::in(PlacementItemBankService::taskTypes())],
             'cefr_code' => ['sometimes', 'nullable', 'string', 'max:16'],
             'status' => ['sometimes', Rule::in(['active', 'retired', 'all'])],
         ]);
@@ -245,6 +246,9 @@ class CenterAdminPlacementItemBankController extends Controller
             'language' => $entry->language ? ['id' => (int) $entry->language->id, 'code' => $entry->language->code, 'name' => $entry->language->name] : null,
             'created_by_user_id' => (int) $entry->created_by_user_id,
             'latest_revision' => $latest ? $this->revisionPayload($latest) : null,
+            'latest_approved_revision' => $entry->relationLoaded('latestApprovedRevision') && $entry->latestApprovedRevision
+                ? $this->revisionPayload($entry->latestApprovedRevision)
+                : null,
         ];
         if ($withHistory) {
             $payload['revisions'] = $entry->revisions->map(fn (PlacementItemBankRevision $revision): array => $this->revisionPayload($revision))->values()->all();

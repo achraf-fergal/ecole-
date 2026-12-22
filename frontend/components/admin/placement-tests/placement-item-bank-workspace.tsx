@@ -209,8 +209,11 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
   const [selectedImports, setSelectedImports] = useState<number[]>([]);
   const [targetTestId, setTargetTestId] = useState("");
   const [filterQuery, setFilterQuery] = useState("");
+  const [filterLanguage, setFilterLanguage] = useState("");
   const [filterSkill, setFilterSkill] = useState<BankSkill | "">("");
   const [filterCefr, setFilterCefr] = useState("");
+  const [filterQuestionType, setFilterQuestionType] = useState<QuestionType | "">("");
+  const [filterTaskType, setFilterTaskType] = useState<BankTaskType | "">("");
   const [filterStatus, setFilterStatus] = useState<"active" | "retired" | "all">("active");
   const [reviewDecision, setReviewDecision] = useState<"approve" | "needs_revision" | "reject">("approve");
   const [reviewNote, setReviewNote] = useState("");
@@ -227,7 +230,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
 
   const loadItems = useCallback(async () => {
     const list = await listPlacementItemBank(centerSlug, {
-      q: filterQuery, skill: filterSkill, cefr_code: filterCefr, status: filterStatus,
+      q: filterQuery, language_id: filterLanguage ? Number(filterLanguage) : undefined, skill: filterSkill, cefr_code: filterCefr, question_type: filterQuestionType, task_type: filterTaskType, status: filterStatus,
     });
     setItems(list);
     if (selected) {
@@ -239,7 +242,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
         setSelected(null);
       }
     }
-  }, [centerSlug, filterQuery, filterSkill, filterCefr, filterStatus, selected]);
+  }, [centerSlug, filterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType, filterStatus, selected]);
 
   useEffect(() => {
     apiGetMe().then(setUser).catch(error => setError(errorMessage(error)));
@@ -248,12 +251,11 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
   useEffect(() => {
     if (!user || !allowed) return;
     let active = true;
-    setLoading(true);
     Promise.all([
       apiGetCenterAdminCourses(centerSlug, { perPage: 100 }),
       getPlacementLevelTemplates(centerSlug),
       listPlacementTests(centerSlug),
-      listPlacementItemBank(centerSlug, { status: filterStatus, q: filterQuery, skill: filterSkill, cefr_code: filterCefr }),
+      listPlacementItemBank(centerSlug, { status: filterStatus, q: filterQuery, language_id: filterLanguage ? Number(filterLanguage) : undefined, skill: filterSkill, cefr_code: filterCefr, question_type: filterQuestionType, task_type: filterTaskType }),
     ]).then(([options, templates, testList, bankItems]) => {
       if (!active) return;
       setLanguages(options.language_options);
@@ -264,7 +266,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
     }).catch(error => { if (active) setError(errorMessage(error)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [user, allowed, centerSlug, filterStatus, filterQuery, filterSkill, filterCefr]);
+  }, [user, allowed, centerSlug, filterStatus, filterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType]);
 
   const selectedRevision: PlacementItemBankRevision | null = selected?.latest_revision ?? null;
   const approvals = useMemo(() => {
@@ -431,8 +433,11 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
               <h2 className="font-bold text-slate-900">Search and filters</h2>
               <label className="mt-3 block text-xs font-semibold text-slate-700">Search title, objective or CEFR descriptor<input value={filterQuery} onChange={event => setFilterQuery(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" placeholder="e.g. basic meaning"/></label>
               <div className="mt-3 grid grid-cols-2 gap-2">
+                <label className="text-xs font-semibold text-slate-700">Language<select value={filterLanguage} onChange={event => setFilterLanguage(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"><option value="">All languages</option>{languages.map(language => <option key={language.id} value={language.id}>{language.code}</option>)}</select></label>
                 <label className="text-xs font-semibold text-slate-700">Skill<select value={filterSkill} onChange={event => setFilterSkill(event.target.value as BankSkill | "")} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"><option value="">All skills</option>{skills.map(skill => <option key={skill} value={skill}>{skillLabels[skill]}</option>)}</select></label>
                 <label className="text-xs font-semibold text-slate-700">CEFR<select value={filterCefr} onChange={event => setFilterCefr(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"><option value="">All levels</option>{levels.map(level => <option key={level.id} value={level.code}>{level.code}</option>)}</select></label>
+                <label className="text-xs font-semibold text-slate-700">Question type<select value={filterQuestionType} onChange={event => setFilterQuestionType(event.target.value as QuestionType | "")} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"><option value="">All question types</option>{questionTypes.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label>
+                <label className="text-xs font-semibold text-slate-700 col-span-2">Task type<select value={filterTaskType} onChange={event => setFilterTaskType(event.target.value as BankTaskType | "")} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"><option value="">All task types</option>{taskTypes.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label>
               </div>
               <label className="mt-3 block text-xs font-semibold text-slate-700">Entry status<select value={filterStatus} onChange={event => setFilterStatus(event.target.value as typeof filterStatus)} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"><option value="active">Active</option><option value="retired">Retired</option><option value="all">All</option></select></label>
               <button type="button" onClick={() => void loadItems()} className="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Apply filters</button>
@@ -534,10 +539,10 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
 
             <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
               <h2 className="text-lg font-bold text-slate-900">Import approved items into a draft placement test</h2>
-              <p className="mt-1 text-xs text-slate-500">Only current approved revisions in the same language are eligible. The import copies stimuli and pins source revision IDs.</p>
+              <p className="mt-1 text-xs text-slate-500">The latest approved revision remains reusable while a newer draft is under review. Items must match the test language; import copies stimuli and pins source revision IDs.</p>
               <div className="mt-3 grid gap-2 md:grid-cols-[minmax(0,1fr)_auto]"><label className="text-xs font-semibold text-slate-700">Target placement test<select value={targetTestId} onChange={event => setTargetTestId(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"><option value="">Select a draft test</option>{tests.filter(test => test.status === "draft").map(test => <option key={test.id} value={test.id}>{test.title} · {test.language?.code ?? "language"}</option>)}</select></label><button type="button" onClick={() => void importSelected()} disabled={busy || !targetTestId || selectedImports.length === 0} className="self-end rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-40">Import selected ({selectedImports.length})</button></div>
-              <div className="mt-3 space-y-2">{items.filter(item => item.status === "active" && item.latest_revision?.status === "approved" && item.latest_revision.id && (item.language_id === tests.find(test => test.id === Number(targetTestId))?.language_id || !targetTestId)).map(item => {
-                const revision = item.latest_revision!;
+              <div className="mt-3 space-y-2">{items.filter(item => item.status === "active" && item.latest_approved_revision?.status === "approved" && item.latest_approved_revision.id && (item.language_id === tests.find(test => test.id === Number(targetTestId))?.language_id || !targetTestId)).map(item => {
+                const revision = item.latest_approved_revision!;
                 return <label key={revision.id} className="flex items-start gap-3 rounded-lg border border-slate-200 p-3 text-sm"><input type="checkbox" checked={selectedImports.includes(revision.id)} onChange={event => toggleImport(revision.id, event.target.checked)} className="mt-1"/><span className="min-w-0 flex-1"><span className="font-bold text-slate-900">{item.title}</span><span className="mt-0.5 block text-xs text-slate-500">{skillLabels[revision.assessment_skill]} · {revision.target_cefr_level?.code ?? "Unmapped"} · revision {revision.version_number} · {item.language?.code}</span><span className="mt-1 block text-xs text-slate-600">{revision.content.prompt}</span></span></label>;
               })}</div>
             </section>

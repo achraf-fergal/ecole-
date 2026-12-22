@@ -81,6 +81,7 @@ class PlacementItemBankService
             ->with([
                 'language:id,center_id,code,name',
                 'latestRevision' => fn ($revision) => $revision->with(['targetCefrLevel:id,code,name', 'reviews.reviewer:id,name'])->withCount('questions'),
+                'latestApprovedRevision' => fn ($revision) => $revision->with(['targetCefrLevel:id,code,name', 'reviews.reviewer:id,name'])->withCount('questions'),
             ])
             ->orderByDesc('updated_at')->orderByDesc('id');
 
@@ -107,6 +108,9 @@ class PlacementItemBankService
         if (! empty($filters['question_type'])) {
             $query->whereHas('latestRevision', fn ($revision) => $revision->where('question_type', $filters['question_type']));
         }
+        if (! empty($filters['task_type'])) {
+            $query->whereHas('latestRevision', fn ($revision) => $revision->where('task_type', $filters['task_type']));
+        }
         if (! empty($filters['cefr_code'])) {
             $query->whereHas('latestRevision', fn ($revision) => $revision->whereHas('targetCefrLevel', fn ($level) => $level->where('code', $filters['cefr_code'])));
         }
@@ -121,6 +125,7 @@ class PlacementItemBankService
                 'language:id,center_id,code,name',
                 'creator:id,name',
                 'latestRevision' => fn ($query) => $query->with(['targetCefrLevel:id,code,name', 'reviews.reviewer:id,name'])->withCount('questions'),
+                'latestApprovedRevision' => fn ($query) => $query->with(['targetCefrLevel:id,code,name', 'reviews.reviewer:id,name'])->withCount('questions'),
                 'revisions' => fn ($query) => $query->with(['creator:id,name', 'targetCefrLevel:id,code,name', 'reviews.reviewer:id,name'])->withCount('questions')->orderByDesc('version_number'),
             ])
             ->whereKey($entryId)->firstOrFail();
@@ -185,8 +190,20 @@ class PlacementItemBankService
             abort_if((int) $revision->created_by_user_id === (int) $reviewer->id, 403, 'An item author cannot review their own bank revision.');
 
             $checklist = $data['checklist'];
-            if ($data['decision'] === 'approve' && collect($checklist)->contains(fn ($value): bool => $value === 'needs_attention')) {
-                throw ValidationException::withMessages(['checklist' => ['An item with unresolved checklist concerns cannot be approved.']]);
+            if ($data['decision'] === 'approve') {
+                $requiredChecks = [
+                    'content_accuracy', 'cefr_alignment', 'task_validity', 'answer_key',
+                    'language_quality', 'fairness_accessibility', 'source_rights',
+                ];
+                foreach ($requiredChecks as $key) {
+                    if (($checklist[$key] ?? null) !== 'satisfied') {
+                        throw ValidationException::withMessages(['checklist.'.$key => ['This criterion must be marked satisfied before an item can be approved.']]);
+                    }
+                }
+                $hasDistractors = ! empty($revision->content_snapshot['options']);
+                if ($hasDistractors && ($checklist['distractors'] ?? null) !== 'satisfied') {
+                    throw ValidationException::withMessages(['checklist.distractors' => ['Items with response options must pass the distractor review before approval.']]);
+                }
             }
             $round = (int) PlacementItemBankReview::query()->forCenter((int) $center->id)
                 ->where('placement_item_bank_revision_id', $revision->id)
@@ -319,18 +336,24 @@ class PlacementItemBankService
                 abort_unless($exercise->status === Exercise::STATUS_DRAFT, 409, 'The placement exercise must be in draft status.');
 
                 $revisions = PlacementItemBankRevision::query()->forCenter((int) $center->id)
-                    ->whereIn('id', $revisionIds)->with('entry')->orderBy('id')->get()->keyBy('id');
+                    ->whereIn('id', $revisionIds)->orderBy('id')->get()->keyBy('id');
                 if ($revisions->count() !== count($revisionIds)) {
                     abort(404, 'One or more item bank revisions were not found in this center.');
                 }
+                $entries = PlacementItemBankEntry::query()->forCenter((int) $center->id)
+                    ->whereIn('id', $revisions->pluck('entry_id')->unique()->all())
+                    ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
                 $ordered = collect($revisionIds)->map(fn ($id) => $revisions->get($id))->values();
                 foreach ($ordered as $revision) {
-                    $entry = $revision->entry;
+                    $entry = $entries->get((int) $revision->entry_id);
+                    $latestApprovedId = $entry?->revisions()
+                        ->where('status', PlacementItemBankRevision::STATUS_APPROVED)
+                        ->orderByDesc('version_number')->value('id');
                     abort_unless($entry && $entry->status === PlacementItemBankEntry::STATUS_ACTIVE
                         && $revision->status === PlacementItemBankRevision::STATUS_APPROVED
-                        && (int) $entry->language_id === (int) $lockedTest->language_id
-                        && (int) $entry->revisions()->max('id') === (int) $revision->id,
-                        409, 'Only current approved items for the placement test language can be imported.');
+                        && (int) $latestApprovedId === (int) $revision->id
+                        && (int) $entry->language_id === (int) $lockedTest->language_id,
+                        409, 'Only the latest approved item revision for an active entry and matching test language can be imported.');
                 }
 
                 $beforeIds = $exercise->questions()->pluck('id')->map(fn ($id): int => (int) $id)->all();
@@ -470,6 +493,8 @@ class PlacementItemBankService
         if ($previous && $previous->status === PlacementItemBankRevision::STATUS_DRAFT) {
             $previous->update(['status' => PlacementItemBankRevision::STATUS_SUPERSEDED]);
         }
+
+        $content['title'] = trim((string) ($data['title'] ?? $entry->title));
 
         return $entry->revisions()->create([
             'center_id' => $entry->center_id,

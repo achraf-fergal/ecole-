@@ -14,6 +14,7 @@ use App\Models\User;
 use Database\Seeders\LevelTemplateSeeder;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use PHPOpenSourceSaver\JWTAuth\JWTGuard;
 use Tests\TestCase;
@@ -51,6 +52,12 @@ class PlacementItemBankTest extends TestCase
             ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/reviews", $this->reviewPayload())
             ->assertForbidden();
 
+        $notApplicable = $this->reviewPayload();
+        $notApplicable['checklist']['source_rights'] = 'not_applicable';
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($reviewerOne))
+            ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/reviews", $notApplicable)
+            ->assertUnprocessable();
+
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($reviewerOne))
             ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/reviews", $this->reviewPayload())
             ->assertCreated()->assertJsonPath('data.round', 1);
@@ -66,6 +73,17 @@ class PlacementItemBankTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/publish", [])
             ->assertOk()->assertJsonPath('data.status', 'approved');
+
+        $editingPayload = $payload;
+        $editingPayload['title'] = 'Next draft while the approved revision remains live';
+        $editingPayload['prompt'] = 'Choose the best meaning in the revised item.';
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->putJson("{$base}/admin/placement-item-bank/{$entryId}", $editingPayload)
+            ->assertOk()->assertJsonPath('data.latest_revision.version_number', 2)
+            ->assertJsonPath('data.latest_revision.status', 'draft');
+        $this->assertDatabaseHas('placement_item_bank_revisions', [
+            'id' => $revisionId, 'status' => 'approved',
+        ]);
 
         $test = $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests", $this->placementTestPayload($language))
@@ -116,6 +134,7 @@ class PlacementItemBankTest extends TestCase
 
         $first = PlacementItemBankRevision::query()->findOrFail($firstRevisionId);
         $this->assertSame('Choose the best meaning of the word.', $first->content_snapshot['prompt']);
+        $this->assertSame('Vocabulary item', $first->content_snapshot['title']);
         $this->assertSame('superseded', $first->status);
         $this->assertSame(2, (int) $updated->json('data.latest_revision.version_number'));
     }

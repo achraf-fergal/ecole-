@@ -30,6 +30,7 @@ export interface PlacementItemBankRevision {
   learning_objective: string;
   cefr_descriptor: string;
   content: {
+    title: string;
     prompt: string;
     explanation: string | null;
     answer_config: Record<string, unknown> | null;
@@ -65,6 +66,7 @@ export interface PlacementItemBankEntry {
   language: { id: number; code: string; name: string } | null;
   created_by_user_id: number;
   latest_revision: PlacementItemBankRevision | null;
+  latest_approved_revision: PlacementItemBankRevision | null;
   revisions?: PlacementItemBankRevision[];
 }
 
@@ -119,7 +121,7 @@ const json = (method: string, data: unknown): RequestInit => ({
 
 export function listPlacementItemBank(
   center: string,
-  filters: { q?: string; skill?: BankSkill | ""; cefr_code?: string; question_type?: QuestionType | ""; status?: "active" | "retired" | "all" } = {}
+  filters: { q?: string; language_id?: number; skill?: BankSkill | ""; cefr_code?: string; question_type?: QuestionType | ""; task_type?: BankTaskType | ""; status?: "active" | "retired" | "all" } = {}
 ): Promise<PlacementItemBankEntry[]> {
   const params = new URLSearchParams();
   Object.entries(filters).forEach(([key, value]) => {

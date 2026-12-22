@@ -35,6 +35,14 @@ class PlacementItemBankEntry extends Model
         return $this->hasOne(PlacementItemBankRevision::class, 'entry_id')->latestOfMany('version_number');
     }
 
+    public function latestApprovedRevision(): HasOne
+    {
+        return $this->hasOne(PlacementItemBankRevision::class, 'entry_id')->ofMany(
+            ['version_number' => 'max', 'id' => 'max'],
+            fn (Builder $query) => $query->where('status', PlacementItemBankRevision::STATUS_APPROVED)
+        );
+    }
+
     public function scopeForCenter(Builder $query, int $centerId): Builder
     {
         return $query->where('center_id', $centerId);
