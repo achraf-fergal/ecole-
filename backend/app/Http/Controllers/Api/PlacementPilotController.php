@@ -155,7 +155,6 @@ class PlacementPilotController extends Controller
             ? ['approved_for_pilot', 'needs_revision', 'rejected'] : ['retain', 'revise', 'retire', 'insufficient_evidence'];
         abort_unless(in_array($data['decision'], $allowedDecisions, true), 422, 'Decision is not valid for the selected review stage.');
         if ($data['stage'] === PlacementItemReview::STAGE_PRE_PILOT) {
-            abort_if((int) $test->created_by_user_id === (int) $request->user()->id, 403, 'The placement test author cannot approve its questions for pilot.');
             if ($data['decision'] === 'approved_for_pilot') {
                 foreach (['target_alignment', 'objective_alignment', 'linguistic_clarity', 'answer_key', 'fairness_accessibility', 'stimulus_rights_quality'] as $criterion) {
                     abort_unless(($data['checklist'][$criterion] ?? null) === 'satisfied', 422, "The {$criterion} criterion must be marked satisfied before approving an item for pilot.");
