@@ -375,11 +375,18 @@ class PlacementItemBankService
                         ])->values()->all(),
                     ])->values()->all();
 
+                $stimulusIdsByFingerprint = [];
                 foreach ($ordered as $revision) {
                     $snapshot = $revision->content_snapshot;
                     $stimulusId = null;
                     if (is_array($snapshot['stimulus'] ?? null)) {
-                        $stimulusId = $this->cloneStimulusForExercise($center, $lockedTest, $exercise, $revision, $actor, $copiedFiles);
+                        $fingerprint = hash('sha256', json_encode($snapshot['stimulus'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+                        if (isset($stimulusIdsByFingerprint[$fingerprint])) {
+                            $stimulusId = $stimulusIdsByFingerprint[$fingerprint];
+                        } else {
+                            $stimulusId = $this->cloneStimulusForExercise($center, $lockedTest, $exercise, $revision, $actor, $copiedFiles);
+                            $stimulusIdsByFingerprint[$fingerprint] = $stimulusId;
+                        }
                     }
                     $payload[] = [
                         'prompt' => $snapshot['prompt'],
