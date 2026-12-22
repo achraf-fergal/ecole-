@@ -459,7 +459,9 @@ class CenterAdminPlacementTestController extends Controller
         return [
             'id' => $result->id, 'placement_test_assignment_id' => $result->placement_test_assignment_id,
             'exercise_attempt_id' => $result->exercise_attempt_id, 'language_id' => $result->language_id,
-            'total_score' => (float) $result->total_score, 'skill_scores' => $result->skill_scores,
+            'total_score' => (float) $result->total_score,
+            'overall_percentage' => $result->overall_percentage === null ? null : (float) $result->overall_percentage,
+            'skill_scores' => $result->skill_scores,
             'scoring_version' => $result->scoring_version,
             'blueprint_version' => $result->blueprint_version,
             'recommended_level' => $result->recommendedCefrLevel?->only(['id', 'code', 'name'])

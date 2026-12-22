@@ -270,8 +270,8 @@ class PlacementTestService
             }
             $skillScores = $this->skillScores($graded);
             $rules = $graded->placement_scoring_rules_snapshot ?? [];
-            $percentage = (float) $graded->percentage;
-            $recommendedLevelId = $this->recommendedLevelId($rules, $percentage);
+            $percentage = $this->weightedOverallPercentage($skillScores, $rules);
+            $recommendedLevelId = $percentage === null ? null : $this->recommendedLevelId($rules, $percentage);
 
             return PlacementTestResult::query()->create([
                 'center_id' => $center->id,
@@ -281,6 +281,7 @@ class PlacementTestService
                 'exercise_attempt_id' => $graded->id,
                 'language_id' => $graded->placement_language_id,
                 'total_score' => $graded->score,
+                'overall_percentage' => $percentage,
                 'skill_scores' => $skillScores,
                 'recommended_level_id' => null,
                 'confirmed_level_id' => null,
@@ -435,6 +436,14 @@ class PlacementTestService
         $revisionStimuli = collect($revision->stimuli_snapshot ?? [])->keyBy(fn (array $stimulus): int => (int) ($stimulus['id'] ?? 0));
         foreach ($questions as $question) {
             $skill = (string) $question->assessment_skill;
+            $targetLevel = $question->target_cefr_level_template_id === null
+                ? null
+                : LevelTemplate::query()->whereKey($question->target_cefr_level_template_id)->where('is_active', true)->first();
+            if ($targetLevel === null) {
+                throw ValidationException::withMessages([
+                    'questions' => ["Question {$question->id} must target an active CEFR level before the revision can be approved or published."],
+                ]);
+            }
             $counts[$skill] = ($counts[$skill] ?? 0) + 1;
             $this->assertQuestionStimulusReady(
                 $question,
@@ -586,7 +595,7 @@ class PlacementTestService
     }
 
     /** @param array<string, mixed> $rules
-     * @return array{bands: array<int, array{min_score: float, max_score: float, level_template_id: int}>}
+     * @return array{bands: array<int, array{min_score: float, max_score: float, level_template_id: int}>, skill_weights: array<string, float>}
      */
     private function validateScoringRules(Center $center, int $languageId, array $rules): array
     {
@@ -594,6 +603,7 @@ class PlacementTestService
         if (! is_array($bands) || $bands === []) {
             throw ValidationException::withMessages(['scoring_rules.bands' => ['At least one score band is required.']]);
         }
+
         $normalized = [];
         foreach ($bands as $index => $band) {
             $min = filter_var($band['min_score'] ?? null, FILTER_VALIDATE_FLOAT);
@@ -605,45 +615,95 @@ class PlacementTestService
             if (! LevelTemplate::query()->whereKey($levelId)->where('is_active', true)->exists()) {
                 throw ValidationException::withMessages(["scoring_rules.bands.{$index}.level_template_id" => ['Level must be an active global CEFR template.']]);
             }
-            $normalized[] = ['min_score' => round((float) $min, 2), 'max_score' => round((float) $max, 2), 'level_template_id' => (int) $levelId];
+            $normalized[] = [
+                'min_score' => round((float) $min, 2),
+                'max_score' => round((float) $max, 2),
+                'level_template_id' => (int) $levelId,
+            ];
         }
+
         usort($normalized, fn (array $left, array $right): int => $left['min_score'] <=> $right['min_score']);
-        for ($index = 1, $count = count($normalized); $index < $count; $index++) {
-            if ($normalized[$index]['min_score'] <= $normalized[$index - 1]['max_score']) {
-                throw ValidationException::withMessages(['scoring_rules.bands' => ['Score bands must not overlap.']]);
+        $levelOrder = LevelTemplate::query()
+            ->whereIn('id', array_column($normalized, 'level_template_id'))
+            ->get(['id', 'sort_order'])
+            ->keyBy('id');
+
+        for ($index = 0, $count = count($normalized); $index < $count; $index++) {
+            $band = $normalized[$index];
+            $template = $levelOrder->get($band['level_template_id']);
+            if ($template === null) {
+                throw ValidationException::withMessages(["scoring_rules.bands.{$index}.level_template_id" => ['Level must be an active global CEFR template.']]);
+            }
+            if ($index > 0) {
+                $previous = $normalized[$index - 1];
+                if ($band['min_score'] <= $previous['max_score']) {
+                    throw ValidationException::withMessages(['scoring_rules.bands' => ['Score bands must not overlap.']]);
+                }
+                $previousTemplate = $levelOrder->get($previous['level_template_id']);
+                if ($previousTemplate === null || (int) $template->sort_order <= (int) $previousTemplate->sort_order) {
+                    throw ValidationException::withMessages(['scoring_rules.bands' => ['CEFR levels must increase strictly as score bands increase.']]);
+                }
             }
         }
 
-        return ['bands' => $normalized];
+        return [
+            'bands' => $normalized,
+            'skill_weights' => array_fill_keys(Question::ASSESSMENT_SKILLS, 25.0),
+        ];
     }
-
-    /** @return array<string, array{score: float, max_score: float, percentage: float}> */
+    /** @return array<string, array{score: float, max_score: float, percentage: float|null, weight_percentage: float}> */
     private function skillScores(ExerciseAttempt $attempt): array
     {
         $scores = [];
+        foreach (Question::ASSESSMENT_SKILLS as $skill) {
+            $scores[$skill] = ['score_minor' => 0, 'max_minor' => 0];
+        }
+
         foreach ($attempt->answers as $answer) {
             $skill = $answer->assessment_skill_snapshot;
-            if ($skill === null) {
+            if (! in_array($skill, Question::ASSESSMENT_SKILLS, true)) {
                 continue;
             }
-            $scores[$skill] ??= ['score_minor' => 0, 'max_minor' => 0];
             $scores[$skill]['score_minor'] += (int) round((float) $answer->points_awarded * 100);
             $scores[$skill]['max_minor'] += (int) round((float) $answer->points_possible * 100);
         }
 
         $result = [];
         foreach ($scores as $skill => $scoresForSkill) {
+            $maxMinor = $scoresForSkill['max_minor'];
             $result[$skill] = [
                 'score' => round($scoresForSkill['score_minor'] / 100, 2),
-                'max_score' => round($scoresForSkill['max_minor'] / 100, 2),
-                'percentage' => $scoresForSkill['max_minor'] > 0 ? round($scoresForSkill['score_minor'] * 100 / $scoresForSkill['max_minor'], 2) : 0,
+                'max_score' => round($maxMinor / 100, 2),
+                'percentage' => $maxMinor > 0 ? round($scoresForSkill['score_minor'] * 100 / $maxMinor, 2) : null,
+                'weight_percentage' => 25.0,
             ];
         }
 
         return $result;
     }
 
-    /** @param array<string, mixed> $rules */
+    /** @param array<string, array{percentage: float|null}> $skillScores
+     * @param array<string, mixed> $rules
+     */
+    private function weightedOverallPercentage(array $skillScores, array $rules): ?float
+    {
+        $weights = $rules['skill_weights'] ?? array_fill_keys(Question::ASSESSMENT_SKILLS, 25.0);
+        $weightedScore = 0.0;
+        $totalWeight = 0.0;
+
+        foreach (Question::ASSESSMENT_SKILLS as $skill) {
+            $weight = (float) ($weights[$skill] ?? 0);
+            $score = $skillScores[$skill]['percentage'] ?? null;
+            if ($weight <= 0 || $score === null) {
+                return null;
+            }
+            $weightedScore += max(0.0, min(100.0, (float) $score)) * $weight;
+            $totalWeight += $weight;
+        }
+
+        return $totalWeight > 0 ? round($weightedScore / $totalWeight, 2) : null;
+    }
+
     private function recommendedLevelId(array $rules, float $percentage): ?int
     {
         foreach ($rules['bands'] ?? [] as $band) {
