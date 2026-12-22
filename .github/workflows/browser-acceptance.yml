@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - feat/ops-integration-ci-stabilization
+      - feat/placement-assessment-integrated
   pull_request:
     branches:
       - main
+      - feat/ops-integration-ci-stabilization
   workflow_dispatch:
 
 permissions:
