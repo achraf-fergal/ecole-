@@ -39,7 +39,7 @@ The coverage report distinguishes no completed pilot attempts from descriptive p
 - Published revisions and attempts remain immutable and pinned.
 - Student payloads do not disclose answer keys, CEFR targets, scoring bands, or provisional skill scores.
 - Staff result review remains center-scoped and requires a reason when overriding the recommendation.
-- No adaptive testing (CAT/IRT), automatic student certification, or AI semantic grading is introduced in the fixed-blueprint placement release. The shared item bank is delivered as a separate, stacked phase.
+- No adaptive testing (CAT/IRT), automatic student certification, or AI semantic grading is introduced in this fixed-blueprint placement release. The item bank is included in this same consolidated Stage 2 delivery, but remains a separately governed authoring domain.
 
 ## External design references
 
@@ -73,7 +73,9 @@ An item starts as a draft. The author cannot review their own item. Two distinct
 
 The latest approved revision for an active entry remains reusable while a newer draft is being authored or reviewed. When the newer revision passes the same approval gate, it becomes the latest approved version and the former approved version is marked superseded. Only the latest approved revision and a matching test language can be imported. Import is limited to a draft placement test. It copies the item into the existing Exercise Question model, retains the source revision ID, and clones the stimulus into destination-owned storage. Identical normalized stimulus content is reused across both one import batch and later import batches into the same draft Exercise. Listening audio is copied into destination-owned private storage once per distinct stimulus, and the copy is re-verified with SHA-256 before the question is linked. This avoids test-to-test media coupling. Imported questions remain editable as part of the draft test; the source bank revision remains unchanged.
 
-The usage count currently counts destination Question records referencing that source revision. It is not a student exposure count, last-used timestamp, or item security/leakage metric.
+The usage count currently counts destination Question records referencing that source revision. It is not a student exposure count, last-used timestamp, or item security/leakage metric. Item-bank browsing is currently bounded to 200 entries rather than cursor-paginated; before the bank grows beyond that operational envelope, the API and UI should adopt server-side filters plus cursor/page metadata.
+
+Stimulus content is version-pinned inside each item revision rather than represented by an independent bank-level Stimulus identity. During import, identical stimulus revisions are deduplicated into one test-owned stimulus within the destination Exercise, including across later import requests. Independent editing/versioning of a passage used by many bank items remains a future schema enhancement.
 
 ### Comparison with external assessment systems
 

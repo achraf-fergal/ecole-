@@ -381,9 +381,21 @@ class PlacementItemBankService
                 $existingStimuli = PlacementStimulus::query()->forCenter((int) $center->id)
                     ->where('exercise_id', $exercise->id)->with('mediaAsset')->get();
                 foreach ($existingStimuli as $existingStimulus) {
-                    if ($existingStimulus->kind === PlacementStimulus::LISTENING
-                        && ($existingStimulus->mediaAsset === null || $existingStimulus->mediaAsset->status !== PlacementMediaAsset::STATUS_ACTIVE)) {
-                        continue;
+                    if ($existingStimulus->kind === PlacementStimulus::LISTENING) {
+                        $asset = $existingStimulus->mediaAsset;
+                        $diskName = (string) ($asset?->storage_disk ?? '');
+                        $key = (string) ($asset?->storage_key ?? '');
+                        $allowedDisks = config('learning.media.allowed_disks', []);
+                        if ($asset === null || $asset->status !== PlacementMediaAsset::STATUS_ACTIVE
+                            || ! is_array($allowedDisks) || ! in_array($diskName, $allowedDisks, true)
+                            || ! in_array($diskName, ['private', 's3'], true)
+                            || ! Storage::disk($diskName)->exists($key)) {
+                            continue;
+                        }
+                        $actualChecksum = $this->storageChecksum($diskName, $key);
+                        if (! is_string($actualChecksum) || ! hash_equals((string) $asset->checksum_sha256, $actualChecksum)) {
+                            continue;
+                        }
                     }
                     $fingerprint = $this->runtimeStimulusFingerprint($existingStimulus);
                     $stimulusIdsByFingerprint[$fingerprint] = (int) $existingStimulus->id;

@@ -157,6 +157,7 @@ class PlacementTestTest extends TestCase
             ->assertJsonPath('data.0.overall_percentage', 25)
             ->assertJsonPath('data.0.skill_scores.grammar.percentage', 100)
             ->assertJsonPath('data.0.skill_scores.grammar.weight_percentage', 25)
+            ->assertJsonPath('data.0.skill_score_spread_percentage_points', 100)
             ->assertJsonPath('data.0.recommended_level.id', LevelTemplate::query()->where('code', 'A1')->value('id'));
         $otherLanguage = Language::factory()->for($center)->create();
         $otherLanguageLevel = Level::factory()->for($center)->create();
