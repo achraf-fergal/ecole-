@@ -55,6 +55,25 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
     await root.locator('nav[aria-label="Question list"] button').nth(idx).click();
   };
   const activeCard = (root) => root.locator("fieldset.rounded-xl.border-slate-200").first();
+  const questionTypeLabels = {
+    single_choice: "Single choice",
+    true_false: "True / False",
+    multiple_select: "Multiple select",
+    short_answer: "Short answer",
+    fill_in_the_blanks: "Fill in the Blanks",
+  };
+  const selectQuestionType = async (card, type) => {
+    const typeGroup = card.getByRole("radiogroup").first();
+    const typeButton = typeGroup.getByRole("radio").filter({
+      hasText: questionTypeLabels[type],
+    });
+    assert.equal(
+      await typeButton.count(),
+      1,
+      `Question type "${type}" has exactly one selectable radio button.`
+    );
+    await typeButton.click();
+  };
   const questionNavItems = builder.locator('nav[aria-label="Question list"] button');
   const addQuestion = builder.getByRole("button", { name: "+ Add question", exact: true });
   for (let index = 0; index < 5; index += 1) await addQuestion.click();
@@ -70,7 +89,7 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
 
   // Q1: Single Choice
   await selectQuestion(builder, 0);
-  await activeCard(builder).getByLabel("Question type").selectOption("single_choice");
+  await selectQuestionType(activeCard(builder), "single_choice");
   await activeCard(builder).getByLabel("Prompt").fill(prompts[0]);
   await activeCard(builder).getByLabel("Question 1 option 1").fill("Salut");
   await activeCard(builder).getByLabel("Question 1 option 2").fill("Au revoir");
@@ -80,37 +99,37 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
   await activeCard(builder).getByRole("button", { name: "Remove option 3", exact: true }).click();
   assert.equal(await activeCard(builder).getByLabel("Question 1 option 3").count(), 0, "Draft builder removes an unused option.");
 
-  await activeCard(builder).getByLabel("Question type").selectOption("short_answer");
+  await selectQuestionType(activeCard(builder), "short_answer");
   await activeCard(builder).locator('input[aria-label="Accepted answer 1"]').fill("hello");
   await activeCard(builder).getByLabel("Case sensitive").check();
-  await activeCard(builder).getByLabel("Question type").selectOption("single_choice");
+  await selectQuestionType(activeCard(builder), "single_choice");
   assert.equal(await activeCard(builder).getByLabel("Question 1 option 1").inputValue(), "Salut", "Switching back restores the original single-choice options.");
   assert.equal(await activeCard(builder).getByLabel("Question 1 option 2").inputValue(), "Au revoir", "Switching back preserves option order and text.");
   assert.equal(await activeCard(builder).getByLabel("Mark option 2 correct").isChecked(), true, "Switching back preserves the correct option.");
-  await activeCard(builder).getByLabel("Question type").selectOption("short_answer");
+  await selectQuestionType(activeCard(builder), "short_answer");
   assert.equal(await activeCard(builder).locator('input[aria-label="Accepted answer 1"]').inputValue(), "hello", "Short-answer settings are retained across type switches.");
   assert.equal(await activeCard(builder).getByLabel("Case sensitive").isChecked(), true, "Short-answer normalization settings are retained across type switches.");
-  await activeCard(builder).getByLabel("Question type").selectOption("single_choice");
+  await selectQuestionType(activeCard(builder), "single_choice");
 
   // Q2: True / False
   await selectQuestion(builder, 1);
   await activeCard(builder).getByLabel("Prompt").fill(prompts[1]);
-  await activeCard(builder).getByLabel("Question type").selectOption("multiple_select");
+  await selectQuestionType(activeCard(builder), "multiple_select");
   await activeCard(builder).getByLabel("Question 2 option 1").fill("Yes");
   await activeCard(builder).getByLabel("Question 2 option 2").fill("No");
   await activeCard(builder).getByLabel("Question 2 option 3").fill("Maybe");
-  await activeCard(builder).getByLabel("Question type").selectOption("true_false");
+  await selectQuestionType(activeCard(builder), "true_false");
   await activeCard(builder).getByLabel("Mark True correct").check();
-  await activeCard(builder).getByLabel("Question type").selectOption("multiple_select");
+  await selectQuestionType(activeCard(builder), "multiple_select");
   assert.equal(await activeCard(builder).getByLabel("Question 2 option 1").inputValue(), "Yes", "Multiple-select option text is restored after switching types.");
   assert.equal(await activeCard(builder).getByLabel("Mark option 2 correct").isChecked(), true, "Multiple-select correct answers are restored after switching types.");
-  await activeCard(builder).getByLabel("Question type").selectOption("true_false");
+  await selectQuestionType(activeCard(builder), "true_false");
   assert.equal(await activeCard(builder).getByLabel("Mark True correct").isChecked(), true, "True/False configuration is restored after switching back.");
 
   // Q3: Multiple Select
   await selectQuestion(builder, 2);
   await activeCard(builder).getByLabel("Prompt").fill(prompts[2]);
-  await activeCard(builder).getByLabel("Question type").selectOption("multiple_select");
+  await selectQuestionType(activeCard(builder), "multiple_select");
   await activeCard(builder).getByLabel("Question 3 option 1").fill("Green");
   await activeCard(builder).getByLabel("Question 3 option 2").fill("Orange");
   await activeCard(builder).getByLabel("Question 3 option 3").fill("White");
@@ -121,23 +140,23 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
   // Q4: Short Answer (initially missing accepted answer to test validation jump)
   await selectQuestion(builder, 3);
   await activeCard(builder).getByLabel("Prompt").fill(prompts[3]);
-  await activeCard(builder).getByLabel("Question type").selectOption("short_answer");
-  await activeCard(builder).getByLabel("Explanation (shown only when answer review is allowed)").fill("Bonjour means hello.");
+  await selectQuestionType(activeCard(builder), "short_answer");
+  await activeCard(builder).getByLabel("Explanation").fill("Bonjour means hello.");
 
   // Q5: Fill in the Blanks
   await selectQuestion(builder, 4);
-  await activeCard(builder).getByLabel("Question type").selectOption("fill_in_the_blanks");
+  await selectQuestionType(activeCard(builder), "fill_in_the_blanks");
   await activeCard(builder).getByLabel("Prompt").fill(prompts[4]);
   await activeCard(builder).locator('input[aria-label="Blank 1 accepted answer 1"]').fill("am");
   await activeCard(builder).getByRole("button", { name: "+ Add blank", exact: true }).click();
   await activeCard(builder).locator('input[aria-label="Blank 2 accepted answer 1"]').fill("is");
   assert.equal(
-    await activeCard(builder).getByLabel("Total points (from blanks)").inputValue(),
-    "2",
-    "FITB question total points automatically equals sum of blank points (2)."
+    await activeCard(builder).getByRole("heading", { name: "Blanks (2) · Total 2 pts", exact: true }).count(),
+    1,
+    "FITB question displays the sum of blank points as 2."
   );
-  await activeCard(builder).getByLabel("Question type").selectOption("short_answer");
-  await activeCard(builder).getByLabel("Question type").selectOption("fill_in_the_blanks");
+  await selectQuestionType(activeCard(builder), "short_answer");
+  await selectQuestionType(activeCard(builder), "fill_in_the_blanks");
   assert.equal(await activeCard(builder).locator('input[aria-label="Blank 1 accepted answer 1"]').inputValue(), "am", "FITB accepted answers survive changing question type.");
   assert.equal(await activeCard(builder).locator('input[aria-label="Blank 2 accepted answer 1"]').inputValue(), "is", "All FITB blanks return after changing question type.");
 
@@ -293,8 +312,8 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
   await activeCard(reopenedBuilder).getByLabel("Question 1 option 2").fill("Goodbye");
   await activeCard(reopenedBuilder).getByLabel("Mark option 1 correct").check();
   await selectQuestion(reopenedBuilder, 1);
-  await activeCard(reopenedBuilder).getByLabel("Question type").selectOption("multiple_select");
-  await activeCard(reopenedBuilder).getByLabel("Question type").selectOption("true_false");
+  await selectQuestionType(activeCard(reopenedBuilder), "multiple_select");
+  await selectQuestionType(activeCard(reopenedBuilder), "true_false");
   await activeCard(reopenedBuilder).getByLabel("Mark True correct").check();
   await selectQuestion(reopenedBuilder, 2);
   await activeCard(reopenedBuilder).getByRole("button", { name: "+ Add option", exact: true }).click();
@@ -351,7 +370,15 @@ async function verifyAdminExerciseDraftBuilder(page, fixture, intentionalFailure
   await preview.getByLabel("Question 5, blank 1").fill("am");
   await page.keyboard.press("Escape");
   await preview.waitFor({ state: "detached" });
+  const previewButtonHandle = await previewButton.elementHandle();
+  assert.ok(previewButtonHandle, "Preview button remains mounted after closing the dialog.");
+  await page.waitForFunction(
+    (button) => button === document.activeElement,
+    previewButtonHandle,
+    { timeout: 5000 }
+  );
   assert.equal(await previewButton.evaluate((element) => element === document.activeElement), true, "Closing preview restores focus to the Preview button.");
+  await previewButtonHandle.dispose();
   page.off("request", onPreviewAttemptRequest);
   assert.equal(previewAttemptRequests, 0, "Admin preview does not create or save a student attempt.");
 
@@ -436,6 +463,47 @@ async function launchBrowser() {
 }
 
 /**
+ * Parse the final JSON object emitted by the PHP fixture CLI.
+ *
+ * Laravel bootstrap hooks may write diagnostic text to stdout before the
+ * fixture manager writes its JSON result. Parse the structured result rather
+ * than treating harmless preceding output as part of the JSON document.
+ * A missing/invalid result still fails the test; execSync also propagates any
+ * non-zero PHP exit status before this parser is reached.
+ */
+function parseFixtureCommandOutput(stdout, operation) {
+  const lines = stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+
+  for (let lineIndex = lines.length - 1; lineIndex >= 0; lineIndex -= 1) {
+    const line = lines[lineIndex];
+    const firstObject = line.indexOf("{");
+
+    if (firstObject === -1) continue;
+
+    try {
+      const data = JSON.parse(line.slice(firstObject));
+      if (data && typeof data === "object" && !Array.isArray(data)) {
+        const prefix = line.slice(0, firstObject);
+        const precedingLines = lines.slice(0, lineIndex);
+
+        if (prefix || precedingLines.length > 0) {
+          const diagnostic = [...precedingLines, prefix].filter(Boolean).join(" ").slice(0, 500);
+          console.warn(`⚠ ${operation} emitted non-JSON stdout before its result: ${diagnostic}`);
+        }
+
+        return data;
+      }
+    } catch {
+      // Continue searching earlier lines for the fixture command's JSON result.
+    }
+  }
+
+  throw new Error(
+    `${operation} did not emit a valid JSON object. Output: ${stdout.trim().slice(0, 1200)}`
+  );
+}
+
+/**
  * Setup an isolated E2E test fixture in backend.
  */
 function setupFixture() {
@@ -444,7 +512,7 @@ function setupFixture() {
     encoding: "utf8",
     timeout: 30000,
   });
-  const data = JSON.parse(stdout.trim());
+  const data = parseFixtureCommandOutput(stdout, "E2E fixture command");
   console.log(`✓ Isolated fixture created: Center ID ${data.centerId} (${data.centerSlug}), Lesson ID ${data.lessonId}`);
   return data;
 }
@@ -460,7 +528,7 @@ function teardownFixture(centerId) {
     encoding: "utf8",
     timeout: 30000,
   });
-  const data = JSON.parse(stdout.trim());
+  const data = parseFixtureCommandOutput(stdout, "E2E fixture command");
   if (data.status !== "cleaned" || Number(data.centerId) !== Number(centerId)) {
     throw new Error(`Teardown validation failed: status=${data.status}, centerId=${data.centerId}`);
   }
@@ -516,6 +584,23 @@ async function main() {
   const intentionalAcceptanceFailures = new Set();
   const consoleErrors = [];
   const failedRequests = [];
+  const successfulGetResponses = [];
+
+  function trackPageResponse(pageName, response) {
+    const request = response.request();
+    const entry = {
+      page: pageName,
+      url: response.url(),
+      method: request.method(),
+      status: response.status(),
+    };
+
+    if (response.status() >= 400 && !response.url().includes("/favicon.ico")) {
+      failedRequests.push(entry);
+    } else if (request.method() === "GET" && response.status() === 200) {
+      successfulGetResponses.push(entry);
+    }
+  }
 
   try {
     // 1. Validate frontend and backend first.
@@ -559,11 +644,7 @@ async function main() {
     adminPage.on("pageerror", (err) => {
       consoleErrors.push(`[Admin Page Error] ${err.message}`);
     });
-    adminPage.on("response", (resp) => {
-      if (resp.status() >= 400 && !resp.url().includes("/favicon.ico")) {
-        failedRequests.push({ url: resp.url(), status: resp.status() });
-      }
-    });
+    adminPage.on("response", (resp) => trackPageResponse("admin", resp));
     adminPage.on("dialog", async (dialog) => {
       console.log(`[Admin Dialog] Auto-accepting dialog: "${dialog.message()}"`);
       await dialog.accept();
@@ -633,9 +714,10 @@ async function main() {
     assert.equal(authenticatedMe.status, 200, "Authenticated /api/auth/me succeeds through the proxy.");
     assert.equal((authenticatedMe.body.user ?? authenticatedMe.body).email, fixture.adminEmail, "Authenticated /me returns the logged-in admin.");
 
+    const expectedAdminDashboardPath = `/admin/centers/${encodeURIComponent(fixture.centerSlug)}/dashboard`;
     await adminPage.waitForURL(
-      (url) => url.pathname === "/admin/users",
-      { timeout: 10000 }
+      (url) => url.pathname === expectedAdminDashboardPath,
+      { waitUntil: "domcontentloaded", timeout: 10000 }
     );
     console.log("✓ Center admin authenticated successfully. Landed at:", adminPage.url());
 
@@ -693,11 +775,24 @@ async function main() {
     assert.ok((await boldBtn.count()) > 0, "Bold formatting control present");
     await boldBtn.click();
 
-    // Verify H1-H6 toolbar buttons exist
-    for (let level = 1; level <= 6; level++) {
-      const hBtn = adminPage.locator(`button[aria-label="Heading ${level}"]`);
-      assert.ok((await hBtn.count()) > 0, `Toolbar includes H${level} control`);
-    }
+    // Verify the current block-style selector and apply a real H1 heading.
+    const blockStyleTrigger = adminPage.locator('button[aria-haspopup="listbox"]');
+    assert.equal(await blockStyleTrigger.count(), 1, "Block style selector is present");
+    await blockStyleTrigger.click();
+
+    const documentTitleOption = adminPage
+      .locator('[role="listbox"] [role="option"]')
+      .filter({ hasText: "Document Title" });
+    assert.equal(await documentTitleOption.count(), 1, "Block style menu includes the H1 Document Title option");
+    await documentTitleOption.click();
+
+    const editorH1 = editor.locator("h1");
+    await editorH1.waitFor({ state: "visible" });
+    assert.equal(
+      (await editorH1.innerText()).trim(),
+      "G5.2.1 Rigorous Production Acceptance: Verifying persisted TipTap formatting.",
+      "Selecting Document Title applies an H1 node to the selected text"
+    );
 
     // Verify formatting mark buttons
     const italicBtn = adminPage.locator('button[aria-label="Italic"]');
@@ -725,6 +820,10 @@ async function main() {
       timelineAfterReload.includes("G5.2.1 Rigorous Production Acceptance"),
       "Persisted text block formatting survived reload!"
     );
+    const persistedH1 = adminPage.locator("main h1").filter({
+      hasText: "G5.2.1 Rigorous Production Acceptance",
+    });
+    assert.equal(await persistedH1.count(), 1, "H1 block style persisted after reload");
 
     // Verify formatting tag in rendered DOM
     const strongElement = adminPage.locator("strong");
@@ -1277,6 +1376,7 @@ async function main() {
     });
     assert.ok([200, 204].includes(logoutResult.logoutStatus), "Logout succeeds through the same-origin proxy.");
     assert.ok([401, 403].includes(logoutResult.meStatus), "Authenticated /me rejects the session after logout.");
+    intentionalAcceptanceFailures.add(`${logoutResult.meStatus}:/api/auth/me`);
     console.log("Logout and post-logout authentication rejection verified through the proxy.");
 
     await adminContext.close();
@@ -1322,6 +1422,22 @@ async function main() {
     // -----------------------------------------------------------------------
     console.log("\n[Assertion 16] Student Lesson View, Media Retrieval, and Assessment Lifecycle Verification...");
     const studentLessonUrl = `${BASE_URL}/courses/${fixture.courseSlug}/learn/lessons/${fixture.lessonId}?center=${fixture.centerSlug}`;
+    // Student images use autoPreviewImages by default, so the protected asset request
+    // starts as soon as the lesson components mount. Register the waiter before navigation.
+    const imageAccessPromise = studentPage.waitForResponse(
+      (response) => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith(`/assets/${fixture.imageAssetId}/access`)
+          && response.request().method() === "GET";
+      },
+      { timeout: 15000 }
+    );
+    // Register the private-file waiter before navigation too: the browser may start
+    // loading the lazy image as soon as its signed temporary URL is rendered.
+    const imageFileResponsePromise = studentPage.waitForResponse(
+      (response) => new URL(response.url()).pathname.includes("/private-storage/"),
+      { timeout: 15000 }
+    );
     const studentRes = await studentPage.goto(studentLessonUrl, { waitUntil: "networkidle" });
     assert.equal(studentRes.status(), 200, "Student lesson page returned HTTP 200");
     studentPage.on("console", (msg) => {
@@ -1330,11 +1446,7 @@ async function main() {
     studentPage.on("pageerror", (err) => {
       consoleErrors.push(`[Student Page Error] ${err.message}`);
     });
-    studentPage.on("response", (resp) => {
-      if (resp.status() >= 400 && !resp.url().includes("/favicon.ico")) {
-        failedRequests.push({ url: resp.url(), status: resp.status() });
-      }
-    });
+    studentPage.on("response", (resp) => trackPageResponse("student", resp));
 
     const studentMain = await studentPage.locator("main").innerText();
     assert.ok(
@@ -1353,7 +1465,6 @@ async function main() {
     for (const title of expectedVideoTitleOrder) {
       const videoHeading = studentPage.locator("article h3").filter({ hasText: title });
       const videoCard = videoHeading.locator("xpath=ancestor::article[1]");
-      const loadButton = videoCard.getByRole("button", { name: "Load video" });
       const expectedProvider = title === youtubeTitle ? "youtube" : "google_drive";
       const accessRequest = studentPage.waitForResponse(
         (response) => {
@@ -1363,7 +1474,9 @@ async function main() {
         },
         { timeout: 15000 }
       );
-      await loadButton.click();
+      // Student video previews load automatically when the card approaches the viewport.
+      // Scrolling the card into view exercises the real IntersectionObserver-driven flow.
+      await videoCard.scrollIntoViewIfNeeded();
       const accessResponse = await accessRequest;
       const accessBody = await accessResponse.text();
       assert.equal(
@@ -1378,22 +1491,8 @@ async function main() {
     console.log("✓ Student sees and can request playback for external videos in published order (provider pages mocked).");
 
     // 16a. Verify Media Retrieval (Image Asset)
-    const imageCard = studentPage.locator("article").filter({
-      has: studentPage.locator("h3").filter({ hasText: "E2E Diagram Asset" }),
-    });
-    const imageAccessPromise = studentPage.waitForResponse(
-      (response) => {
-        const url = new URL(response.url());
-        return url.pathname.endsWith(`/assets/${fixture.imageAssetId}/access`)
-          && response.request().method() === "GET";
-      },
-      { timeout: 15000 }
-    );
-    const imageFileResponsePromise = studentPage.waitForResponse(
-      (response) => new URL(response.url()).pathname.includes("/private-storage/"),
-      { timeout: 15000 }
-    );
-    await imageCard.getByRole("button", { name: "View image" }).click();
+    // The student lesson uses the compact automatic image preview; there is no
+    // manual "View image" button. The access request was observed before navigation.
     const imageAccessResponse = await imageAccessPromise;
     const imageAccessBody = await imageAccessResponse.text();
     assert.equal(
@@ -1401,6 +1500,11 @@ async function main() {
       200,
       `Student image access failed: HTTP ${imageAccessResponse.status()}\n${imageAccessBody}`
     );
+    const imgElement = studentPage.locator('img[alt="E2E Diagram Asset"]');
+    await imgElement.waitFor({ state: "visible", timeout: 10000 });
+    // The compact image uses loading="lazy"; move it into view if the browser
+    // has not already requested the private file during initial page rendering.
+    await imgElement.scrollIntoViewIfNeeded();
     const imageFileResponse = await imageFileResponsePromise;
     assert.equal(
       imageFileResponse.status(),
@@ -1408,10 +1512,6 @@ async function main() {
       `Student image file failed: HTTP ${imageFileResponse.status()}`
     );
     assert.match(imageFileResponse.headers()["content-type"] ?? "", /^image\/png/);
-
-    const imgElement = studentPage.locator('img[alt="E2E Diagram Asset"]');
-    await imgElement.waitFor({ state: "visible", timeout: 10000 });
-    await imgElement.scrollIntoViewIfNeeded();
     await imgElement.evaluate((img) => img.decode());
     const imgLoaded = await imgElement.evaluate((img) => img.complete && img.naturalWidth > 0);
     assert.ok(imgLoaded, "Image 'E2E Diagram Asset' is fully loaded in DOM with naturalWidth > 0");
@@ -1617,10 +1717,45 @@ async function main() {
     await q5Blank1.fill("am");
 
     const q5Nav = authoredBlock.getByRole("navigation", { name: "Question navigation" }).locator("button").nth(4);
-    assert.ok((await q5Nav.innerText()).includes("Incomplete"), "Q5 shows Incomplete when only 1 of 2 blanks is filled.");
+    // The navigation button communicates status through its accessible name and
+    // status icon; the visible status word belongs to the active question card.
+    await q5Card.getByText("Incomplete", { exact: true }).waitFor({ state: "visible", timeout: 5000 });
+    assert.match(
+      (await q5Nav.getAttribute("aria-label")) ?? "",
+      /incomplete/i,
+      "Q5 navigation announces Incomplete when only 1 of 2 blanks is filled."
+    );
+
+    // Register the autosave waiter before the final answer change. The student UI
+    // saves answers automatically; this PATCH must contain both completed FITB blanks.
+    const autosavePromise = studentPage.waitForResponse(
+      (response) => {
+        const requestUrl = new URL(response.url());
+        if (
+          response.request().method() !== "PATCH"
+          || !requestUrl.pathname.endsWith("/exercises/" + authoredExercise.id + "/attempts/current")
+        ) return false;
+        try {
+          const body = response.request().postDataJSON();
+          const savedQ5 = body.answers?.find(
+            (answer) => Number(answer.question_id) === Number(q5.id)
+          );
+          return savedQ5?.blank_answers?.blank_1 === "am"
+            && savedQ5?.blank_answers?.blank_2 === "is";
+        } catch {
+          return false;
+        }
+      },
+      { timeout: 15000 }
+    );
 
     await q5Blank2.fill("is");
-    assert.ok((await q5Nav.innerText()).includes("Answered"), "Q5 shows Answered when both blanks are filled.");
+    await q5Card.getByText("Answered", { exact: true }).waitFor({ state: "visible", timeout: 5000 });
+    assert.match(
+      (await q5Nav.getAttribute("aria-label")) ?? "",
+      /answered/i,
+      "Q5 navigation announces Answered when both blanks are filled."
+    );
 
     await authoredBlock.getByRole("button", { name: "Previous question" }).click();
     await authoredBlock.getByRole("button", { name: "Next question" }).click();
@@ -1628,24 +1763,9 @@ async function main() {
     assert.equal(await q5Blank2.inputValue(), "is", "Navigation preserves Q5 blank_2.");
     console.log("✓ Question navigation state preservation verified.");
 
-    // Save progress
-    const saveProgressButton = authoredBlock.locator('button:has-text("Save Progress")');
-    await saveProgressButton.waitFor({ state: "visible", timeout: 10000 });
-
-    const saveProgressPromise = studentPage.waitForResponse(
-      (response) => {
-        const pathname = new URL(response.url()).pathname;
-        return (
-          response.request().method() === "PATCH" &&
-          pathname.endsWith(`/exercises/${authoredExercise.id}/attempts/current`) &&
-          response.status() === 200
-        );
-      },
-      { timeout: 15000 }
-    );
-    await saveProgressButton.click();
-    const saveResponse = await saveProgressPromise;
-    assert.equal(saveResponse.status(), 200, "Save progress returns HTTP 200.");
+    // Answers autosave; wait for the PATCH carrying both completed FITB blanks.
+    const saveResponse = await autosavePromise;
+    assert.equal(saveResponse.status(), 200, "Automatic progress save returns HTTP 200.");
     const saveJson = await saveResponse.json();
     const savePayload = saveJson.data ?? saveJson;
 
@@ -1756,6 +1876,10 @@ async function main() {
     console.log("✓ Duplicate submission is idempotent (HTTP 200).");
 
     // Altered submission payload verification (HTTP 409 Conflict)
+    // This conflict is the expected security response for changing a graded attempt.
+    const conflictingSubmitPath =
+      `/api/centers/${encodeURIComponent(fixture.centerSlug)}/courses/${encodeURIComponent(fixture.courseSlug)}/learn/lessons/${fixture.lessonId}/exercises/${authoredExercise.id}/attempts/${attemptId}/submit`;
+    intentionalAcceptanceFailures.add(`409:${conflictingSubmitPath}`);
     const conflictingSubmitProbe = await studentPage.evaluate(
       async ({ apiUrl, centerSlug, courseSlug, lessonId, exerciseId, attemptId, wrongOptionId, q1Id }) => {
         const csrfMatch = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/);
@@ -1931,9 +2055,24 @@ async function main() {
   }
 
   // Strictly assert no unexpected failed requests or critical errors occurred
+  const recoveredAuthenticationRetries = failedRequests.filter((failure) =>
+    failure.status === 401 &&
+    failure.method === "GET" &&
+    successfulGetResponses.some((success) =>
+      success.page === failure.page &&
+      success.url === failure.url
+    )
+  );
+
   const unexpectedFailedRequests = failedRequests.filter((r) => {
     const failureKey = `${r.status}:${new URL(r.url).pathname}`;
     if (intentionalAcceptanceFailures.has(failureKey)) return false;
+
+    // authFetch retries a 401 after a successful cookie refresh. Count that
+    // request as recovered only when the same page receives HTTP 200 for the
+    // exact same GET URL later in the run.
+    if (recoveredAuthenticationRetries.includes(r)) return false;
+
     // Exclude deliberate student admin probe which must return 403
     if (r.status === 403 && r.url.includes("/admin/courses/")) return false;
     // Exclude deliberate deceptive-host validation which must return 422.
@@ -1943,17 +2082,30 @@ async function main() {
     return true;
   });
 
+  const intentionalFailureStatuses = new Set(
+    [...intentionalAcceptanceFailures]
+      .map((failureKey) => Number(failureKey.slice(0, failureKey.indexOf(":"))))
+      .filter((status) => Number.isInteger(status))
+  );
+
   const criticalConsoleErrors = consoleErrors.filter((e) => {
     if (e.includes("favicon")) return false;
+    // HTTP failures are audited with their exact URL, method, and page above.
+    // Chromium also duplicates those responses as generic console messages
+    // without a resource URL. Suppress only statuses that have an explicitly
+    // recorded intentional request; unexpected paths still fail the HTTP audit.
     if (e.includes("Failed to load resource") && e.includes("403")) return false;
-    if (e.includes("Failed to load resource") && e.includes("422 (Unprocessable Content)")) return false;
+    if (
+      e.includes("Failed to load resource") &&
+      [...intentionalFailureStatuses].some((status) => e.includes(`${status} (`))
+    ) return false;
     return true;
   });
 
   assert.equal(
     unexpectedFailedRequests.length,
     0,
-    `Unexpected failed HTTP requests: ${JSON.stringify(unexpectedFailedRequests)}`
+    `Unexpected failed HTTP requests: ${JSON.stringify(unexpectedFailedRequests)}. Recovered authentication retries: ${JSON.stringify(recoveredAuthenticationRetries)}`
   );
   assert.equal(
     criticalConsoleErrors.length,

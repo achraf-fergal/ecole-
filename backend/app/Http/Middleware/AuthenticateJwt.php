@@ -78,6 +78,12 @@ class AuthenticateJwt
             auth()->setUser($user);
 
         } catch (TokenExpiredException $e) {
+            // The refresh operation must be allowed to validate an expired JWT
+            // within its configured refresh window. The token is not accepted
+            // by protected endpoints; AuthController::refresh rotates it.
+            if ($request->routeIs('api.auth.refresh')) {
+                return $next($request);
+            }
             return response()->json([
                 'message' => 'Token has expired.',
             ], 401);

@@ -22,6 +22,7 @@ import {
   extractPromptPlaceholders,
   extractFirstErrorQuestionIndex,
   sumBlankPoints,
+  sumExercisePoints,
   validateExerciseDraft,
 } from "@/lib/exercise-authoring.mjs";
 import type { QuestionType } from "@/lib/learning";
@@ -37,13 +38,7 @@ import {
   type ExerciseDraft,
 } from "./exercise-builder-types";
 import ExercisePreview from "./exercise-preview";
-import {
-  FillInTheBlanksEditor,
-  MultipleSelectEditor,
-  ShortAnswerEditor,
-  SingleChoiceEditor,
-  TrueFalseEditor,
-} from "./exercise-question-editors";
+import { ExerciseQuestionAuthoring } from "../module-assessment/exercise-question-authoring";
 
 interface ExerciseDraftBuilderProps {
   centerSlug: string;
@@ -249,6 +244,7 @@ export default function ExerciseDraftBuilder({
     const updated = update(current);
     const nextDraft = {
       ...updated,
+      total_points: sumExercisePoints(updated.questions),
       questions: updated.questions.map((question, sort_order) => ({
         ...question,
         sort_order,
@@ -286,6 +282,7 @@ export default function ExerciseDraftBuilder({
     try {
       const created = await createAdminExercise(centerSlug, courseSlug, lessonId, {
         title: "Untitled Exercise",
+        total_points: 0,
         passing_score: 70,
       });
       const nextDraft = toDraftExercise(created);
@@ -311,6 +308,7 @@ export default function ExerciseDraftBuilder({
     return {
       title: value.title,
       instructions: value.instructions,
+      total_points: sumExercisePoints(value.questions),
       passing_score: value.passing_score,
       max_attempts: value.max_attempts,
       show_correct_answers_after_submission: resolvedSettings.show_correct_answers,
@@ -570,14 +568,6 @@ export default function ExerciseDraftBuilder({
       }),
     }));
 
-  const updateQuestion = (index: number, patch: Partial<DraftQuestion>) =>
-    updateDraft((current) => ({
-      ...current,
-      questions: current.questions.map((question, questionIndex) =>
-        questionIndex === index ? { ...question, ...patch } : question
-      ),
-    }));
-
   const moveQuestion = (index: number, direction: -1 | 1) =>
     updateDraft((current) => {
       const destination = index + direction;
@@ -695,17 +685,6 @@ export default function ExerciseDraftBuilder({
   const readError = (path: string) => fieldErrors[path];
   const editable = draft?.status === "draft";
 
-  const selectedQuestionIndex = draft
-    ? Math.max(
-        0,
-        draft.questions.findIndex((q) => q.clientId === selectedQuestionClientId)
-      )
-    : -1;
-  const selectedQuestion =
-    draft && selectedQuestionIndex >= 0 && selectedQuestionIndex < draft.questions.length
-      ? draft.questions[selectedQuestionIndex]
-      : null;
-
   return (
     <section
       className="mt-4 rounded-2xl border border-teal-200 bg-white p-4 sm:p-5"
@@ -758,6 +737,64 @@ export default function ExerciseDraftBuilder({
           </button>
         </div>
       </div>
+
+      {draft && (() => {
+        const assignedPoints = sumExercisePoints(draft.questions);
+        const storedPoints = Number(draft.total_points);
+        const hasLegacyMismatch = Math.round(storedPoints * 100) !== Math.round(assignedPoints * 100);
+        const typeCounts = QUESTION_TYPE_OPTIONS
+          .map((type) => ({
+            label: type.shortLabel,
+            count: draft.questions.filter((question) => question.question_type === type.value).length,
+          }))
+          .filter((item) => item.count > 0);
+        const readiness = hasLegacyMismatch
+          ? "Needs attention"
+          : draft.questions.length === 0
+            ? "Empty Draft"
+            : liveValidation?.valid
+              ? "Ready"
+              : "Incomplete";
+        const readinessStyle = readiness === "Ready"
+          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+          : readiness === "Needs attention"
+            ? "border-rose-200 bg-rose-50 text-rose-800"
+            : "border-amber-200 bg-amber-50 text-amber-800";
+
+        return (
+          <section aria-label="Exercise summary" className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-700">
+                <span><strong>{draft.questions.length}</strong> {draft.questions.length === 1 ? "question" : "questions"}</span>
+                <span><strong>{assignedPoints.toFixed(2)}</strong> total points</span>
+                <span>Passing score: <strong>{Number(draft.passing_score).toFixed(0)}%</strong></span>
+              </div>
+              <span className={`rounded-full border px-2.5 py-1 text-xs font-bold ${readinessStyle}`}>
+                {readiness}
+              </span>
+            </div>
+            {typeCounts.length > 0 && (
+              <ul aria-label="Question counts by type" className="mt-3 flex flex-wrap gap-2">
+                {typeCounts.map((item) => (
+                  <li key={item.label} className="rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 ring-1 ring-slate-200">
+                    {item.label}: {item.count}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {hasLegacyMismatch && (
+              <p role="status" className="mt-3 rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs leading-5 text-rose-800">
+                Saved total ({storedPoints.toFixed(2)}) differs from assigned question points ({assignedPoints.toFixed(2)}). Saving recalculates the total from its questions.
+              </p>
+            )}
+            {draft.questions.length === 0 && (
+              <p className="mt-2 text-xs leading-5 text-slate-600">
+                Empty drafts can be saved. Add questions with positive points before publishing.
+              </p>
+            )}
+          </section>
+        );
+      })()}
 
       {error && (
         <div role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
@@ -1141,6 +1178,63 @@ export default function ExerciseDraftBuilder({
                           Set a finite Maximum attempts limit above to enable releasing results after the final permitted attempt.
                         </p>
                       )}
+                      {readError("result_settings.release_timing") && (
+                        <p role="alert" className="text-xs font-medium text-rose-700">
+                          {readError("result_settings.release_timing")}
+                        </p>
+                      )}
+                      {(() => {
+                        const matchedExercise = draft.id ? exercises.find((item) => item.id === draft.id) : undefined;
+                        if (!matchedExercise?.has_incompatible_release_configuration) return null;
+                        const affected = matchedExercise.incompatible_release_affected_attempts ?? 0;
+                        return (
+                          <div role="alert" className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2">
+                            <p className="text-xs font-bold text-amber-900">
+                              Incompatible Result Release Configuration
+                            </p>
+                            <p className="text-[11px] text-amber-800">
+                              This exercise has unlimited attempts with &quot;After final attempt&quot; release timing, which keeps student results withheld indefinitely.{" "}
+                              {affected > 0
+                                ? `${affected} existing attempt(s) may be affected.`
+                                : "No existing attempts are currently affected."}
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  if (
+                                    window.confirm(
+                                      `Switch release timing to "Immediately after submission"? This affects ${affected} existing attempt(s) once saved.`
+                                    )
+                                  ) {
+                                    updateRs({ release_timing: "immediately" as ResultReleaseTiming });
+                                  }
+                                }}
+                                className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                              >
+                                Switch to Immediate Release
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  if (
+                                    window.confirm(
+                                      `Set a finite limit of 3 attempts? This affects ${affected} existing attempt(s) once saved.`
+                                    )
+                                  ) {
+                                    updateDraft((cur) => ({ ...cur, max_attempts: 3 }), ["max_attempts"]);
+                                  }
+                                }}
+                                className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                              >
+                                Set Max Attempts = 3
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="rounded-lg border border-teal-100 bg-teal-50/50 p-2.5 text-[11px] text-teal-950">
@@ -1156,268 +1250,23 @@ export default function ExerciseDraftBuilder({
                 );
               })()}
 
-              {/* C. Question Management */}
-              <div className="flex items-center justify-between border-t border-slate-100 pt-3">
-                <h4 className="text-xs font-black text-[#102b4c]">
-                  Questions ({draft.questions.length})
-                </h4>
-                <button
-                  type="button"
-                  onClick={addQuestion}
-                  className="rounded-lg border border-teal-300 px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-50"
-                >
-                  + Add question
-                </button>
-              </div>
-
-              {draft.questions.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">
-                  No questions yet. Click &quot;+ Add question&quot; to create your first question.
-                </div>
-              ) : (
-                <div className="grid gap-4 xl:grid-cols-[230px_minmax(0,1fr)]">
-                  {/* Question List */}
-                  <nav aria-label="Question list" className="space-y-2">
-                    {draft.questions.map((question, qIndex) => {
-                      const isSelected = question.clientId === selectedQuestion?.clientId;
-                      const typeMeta = QUESTION_TYPE_OPTIONS.find((t) => t.value === question.question_type);
-                      const hasErr = Boolean(liveValidation?.questionErrors[qIndex]);
-                      return (
-                        <button
-                          key={question.clientId}
-                          type="button"
-                          aria-current={isSelected ? "step" : undefined}
-                          onClick={() => setSelectedQuestionClientId(question.clientId)}
-                          className={`w-full rounded-xl border p-2.5 text-left transition ${
-                            isSelected
-                              ? "border-[#0e8988] bg-teal-50/70"
-                              : "border-slate-200 bg-white hover:bg-slate-50"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-slate-800">
-                              Q{qIndex + 1} · {typeMeta?.shortLabel ?? question.question_type}
-                            </span>
-                            <span className="text-[10px] font-semibold text-slate-500">
-                              {question.points ?? 1} pts
-                            </span>
-                          </div>
-                          <p className="mt-1 truncate text-[11px] text-slate-600">
-                            {question.prompt || "Empty prompt"}
-                          </p>
-                          <div className="mt-1.5 flex items-center justify-between">
-                            <span
-                              className={`text-[10px] font-semibold ${
-                                hasErr ? "text-amber-700" : "text-emerald-700"
-                              }`}
-                            >
-                              {hasErr ? "Needs attention" : "Ready"}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </nav>
-
-                  {/* D. Active Question Editor */}
-                  {selectedQuestion && (
-                    <fieldset
-                      key={selectedQuestion.clientId}
-                      className="rounded-xl border border-slate-200 p-3 sm:p-4"
-                    >
-                      <legend className="px-1 text-xs font-bold text-slate-700">
-                        Question {selectedQuestionIndex + 1}
-                      </legend>
-
-                      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_160px]">
-                        <label className="text-xs font-semibold text-slate-700">
-                          Question type
-                          <select
-                            value={selectedQuestion.question_type}
-                            onChange={(event) =>
-                              changeQuestionType(selectedQuestionIndex, event.target.value as QuestionType)
-                            }
-                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2"
-                          >
-                            {QUESTION_TYPE_OPTIONS.map((type) => (
-                              <option key={type.value} value={type.value}>
-                                {type.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-
-                        <label className="text-xs font-semibold text-slate-700">
-                          {selectedQuestion.question_type === "fill_in_the_blanks"
-                            ? "Total points (from blanks)"
-                            : "Points"}
-                          <input
-                            type="number"
-                            min={0.01}
-                            step={0.25}
-                            readOnly={selectedQuestion.question_type === "fill_in_the_blanks"}
-                            aria-readonly={
-                              selectedQuestion.question_type === "fill_in_the_blanks" ? "true" : undefined
-                            }
-                            aria-invalid={Boolean(readError(`questions.${selectedQuestionIndex}.points`))}
-                            aria-describedby={readError(`questions.${selectedQuestionIndex}.points`) ? `field-error-question-${selectedQuestionIndex}-points` : undefined}
-                            data-field-path={`questions.${selectedQuestionIndex}.points`}
-                            value={
-                              selectedQuestion.question_type === "fill_in_the_blanks"
-                                ? sumBlankPoints(
-                                    (selectedQuestion.answer_config as BlankAnswerConfigPayload | null)
-                                      ?.blanks ?? []
-                                  )
-                                : (selectedQuestion.points ?? 1)
-                            }
-                            onChange={(event) => {
-                              if (selectedQuestion.question_type !== "fill_in_the_blanks") {
-                                updateQuestion(selectedQuestionIndex, {
-                                  points: Number(event.target.value),
-                                });
-                              }
-                            }}
-                            className={`mt-1 w-full rounded-lg border p-2 ${
-                              readError(`questions.${selectedQuestionIndex}.points`)
-                                ? "border-rose-400"
-                                : "border-slate-300"
-                            } ${
-                              selectedQuestion.question_type === "fill_in_the_blanks"
-                                ? "cursor-not-allowed bg-slate-100 text-slate-600"
-                                : "bg-white"
-                            }`}
-                          />
-                          {readError(`questions.${selectedQuestionIndex}.points`) && (
-                            <span id={`field-error-question-${selectedQuestionIndex}-points`} role="alert" className="mt-1 block text-rose-700">
-                              {readError(`questions.${selectedQuestionIndex}.points`)}
-                            </span>
-                          )}
-                        </label>
-
-                        {selectedQuestion.question_type !== "fill_in_the_blanks" && (
-                          <label className="text-xs font-semibold text-slate-700 sm:col-span-2">
-                            Prompt
-                            <textarea
-                              value={selectedQuestion.prompt}
-                              onChange={(event) =>
-                                updateQuestion(selectedQuestionIndex, { prompt: event.target.value })
-                              }
-                              rows={2}
-                              aria-invalid={Boolean(readError(`questions.${selectedQuestionIndex}.prompt`))}
-                              aria-describedby={readError(`questions.${selectedQuestionIndex}.prompt`) ? `field-error-question-${selectedQuestionIndex}-prompt` : undefined}
-                              data-field-path={`questions.${selectedQuestionIndex}.prompt`}
-                              className={`mt-1 w-full rounded-lg border bg-white p-2 ${
-                                readError(`questions.${selectedQuestionIndex}.prompt`)
-                                  ? "border-rose-400"
-                                  : "border-slate-300"
-                              }`}
-                            />
-                            {readError(`questions.${selectedQuestionIndex}.prompt`) && (
-                              <span id={`field-error-question-${selectedQuestionIndex}-prompt`} role="alert" className="mt-1 block text-rose-700">
-                                {readError(`questions.${selectedQuestionIndex}.prompt`)}
-                              </span>
-                            )}
-                          </label>
-                        )}
-                      </div>
-
-                      {selectedQuestion.question_type === "single_choice" && (
-                        <SingleChoiceEditor
-                          question={selectedQuestion}
-                          questionIndex={selectedQuestionIndex}
-                          readError={readError}
-                          onUpdateQuestion={(patch) => updateQuestion(selectedQuestionIndex, patch)}
-                        />
-                      )}
-                      {selectedQuestion.question_type === "true_false" && (
-                        <TrueFalseEditor
-                          question={selectedQuestion}
-                          questionIndex={selectedQuestionIndex}
-                          readError={readError}
-                          onUpdateQuestion={(patch) => updateQuestion(selectedQuestionIndex, patch)}
-                        />
-                      )}
-                      {selectedQuestion.question_type === "multiple_select" && (
-                        <MultipleSelectEditor
-                          question={selectedQuestion}
-                          questionIndex={selectedQuestionIndex}
-                          readError={readError}
-                          onUpdateQuestion={(patch) => updateQuestion(selectedQuestionIndex, patch)}
-                        />
-                      )}
-                      {selectedQuestion.question_type === "short_answer" && (
-                        <ShortAnswerEditor
-                          question={selectedQuestion}
-                          questionIndex={selectedQuestionIndex}
-                          readError={readError}
-                          onUpdateQuestion={(patch) => updateQuestion(selectedQuestionIndex, patch)}
-                        />
-                      )}
-                      {selectedQuestion.question_type === "fill_in_the_blanks" && (
-                        <FillInTheBlanksEditor
-                          question={selectedQuestion}
-                          questionIndex={selectedQuestionIndex}
-                          readError={readError}
-                          onUpdateQuestion={(patch) => updateQuestion(selectedQuestionIndex, patch)}
-                        />
-                      )}
-
-                      <label className="mt-3 block text-xs font-semibold text-slate-700">
-                        Explanation (shown only when answer review is allowed)
-                        <textarea
-                          value={selectedQuestion.explanation ?? ""}
-                          onChange={(event) =>
-                            updateQuestion(selectedQuestionIndex, { explanation: event.target.value })
-                          }
-                          rows={2}
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2"
-                        />
-                      </label>
-
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                        <span className="text-[10px] text-slate-500">
-                          {selectedQuestion.question_type.replaceAll("_", " ")} · {selectedQuestion.points} points ·{" "}
-                          {selectedQuestion.id ? `ID ${selectedQuestion.id}` : "new"}
-                        </span>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            disabled={selectedQuestionIndex === 0}
-                            onClick={() => moveQuestion(selectedQuestionIndex, -1)}
-                            className="rounded border px-2 py-1 text-xs disabled:opacity-40"
-                          >
-                            Move up
-                          </button>
-                          <button
-                            type="button"
-                            disabled={selectedQuestionIndex === draft.questions.length - 1}
-                            onClick={() => moveQuestion(selectedQuestionIndex, 1)}
-                            className="rounded border px-2 py-1 text-xs disabled:opacity-40"
-                          >
-                            Move down
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => duplicateQuestion(selectedQuestionIndex)}
-                            className="rounded border px-2 py-1 text-xs"
-                          >
-                            Duplicate
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteQuestion(selectedQuestionIndex)}
-                            className="rounded border border-rose-200 px-2 py-1 text-xs text-rose-700"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    </fieldset>
-                  )}
-                </div>
-              )}
+              <ExerciseQuestionAuthoring
+                questions={draft.questions}
+                onChange={(questions) => updateDraft((current) => ({ ...current, questions }))}
+                disabled={!editable || isBusy}
+                previewTitle={draft.title}
+                previewInstructions={draft.instructions ?? ""}
+                passingScore={draft.passing_score}
+                showPreview={false}
+                selectedQuestionId={selectedQuestionClientId}
+                onSelectQuestion={setSelectedQuestionClientId}
+                onAddQuestion={addQuestion}
+                onMoveQuestion={moveQuestion}
+                onDuplicateQuestion={duplicateQuestion}
+                onDeleteQuestion={deleteQuestion}
+                onChangeQuestionType={changeQuestionType}
+              />
             </fieldset>
-
             {/* Footer Action Bar */}
             <div className="flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-3">
               <div className="flex flex-wrap gap-2">

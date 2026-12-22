@@ -68,6 +68,7 @@ class AdminExerciseController extends Controller
         $validated = $request->validate([
             'title' => ['required', 'string', 'max:255'],
             'instructions' => ['nullable', 'string'],
+            'total_points' => ['sometimes', 'numeric', 'min:0', 'max:99999999.99'],
             'max_attempts' => ['nullable', 'integer', 'min:1'],
             'passing_score' => ['sometimes', 'numeric', 'min:0', 'max:100'],
             'show_correct_answers_after_submission' => ['sometimes', 'boolean'],
@@ -83,10 +84,11 @@ class AdminExerciseController extends Controller
             'result_settings.release_timing' => ['sometimes', 'string', Rule::in(Exercise::RELEASE_TIMINGS)],
             'sort_order' => ['sometimes', 'integer', 'min:0'],
             'questions' => ['sometimes', 'array'],
-            'questions.*' => ['array:id,prompt,question_type,answer_config,explanation,points,sort_order,options'],
+            'questions.*' => ['array:id,prompt,question_type,assessment_skill,answer_config,explanation,points,sort_order,options'],
             'questions.*.id' => ['prohibited'],
             'questions.*.prompt' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'questions.*.question_type' => ['sometimes', 'string', Rule::in(Question::TYPES)],
+            'questions.*.assessment_skill' => ['sometimes', 'nullable', Rule::in(Question::ASSESSMENT_SKILLS)],
             'questions.*.answer_config' => ['sometimes', 'nullable', 'array:accepted_answers,normalization,blanks'],
             'questions.*.answer_config.accepted_answers' => ['sometimes', 'array', 'max:20'],
             'questions.*.answer_config.accepted_answers.*' => ['nullable', 'string', 'max:500'],
@@ -99,7 +101,7 @@ class AdminExerciseController extends Controller
             'questions.*.answer_config.blanks' => ['sometimes', 'array', 'max:20'],
             'questions.*.answer_config.blanks.*' => ['array:id,points,accepted_answers,normalization'],
             'questions.*.answer_config.blanks.*.id' => ['sometimes', 'string', 'max:50'],
-            'questions.*.answer_config.blanks.*.points' => ['sometimes', 'numeric', 'min:0.01'],
+            'questions.*.answer_config.blanks.*.points' => ['sometimes', 'numeric', 'min:0'],
             'questions.*.answer_config.blanks.*.accepted_answers' => ['sometimes', 'array', 'max:20'],
             'questions.*.answer_config.blanks.*.accepted_answers.*' => ['nullable', 'string', 'max:500'],
             'questions.*.answer_config.blanks.*.normalization' => ['sometimes', 'array:case_sensitive,trim_whitespace,collapse_internal_whitespace,punctuation_sensitive,diacritic_sensitive'],
@@ -109,7 +111,7 @@ class AdminExerciseController extends Controller
             'questions.*.answer_config.blanks.*.normalization.punctuation_sensitive' => ['sometimes', 'boolean'],
             'questions.*.answer_config.blanks.*.normalization.diacritic_sensitive' => ['sometimes', 'boolean'],
             'questions.*.explanation' => ['sometimes', 'nullable', 'string', 'max:10000'],
-            'questions.*.points' => ['sometimes', 'numeric', 'min:0.01'],
+            'questions.*.points' => ['sometimes', 'numeric', 'min:0'],
             'questions.*.sort_order' => ['sometimes', 'integer', 'min:0'],
             'questions.*.options' => ['sometimes', 'array', 'max:100'],
             'questions.*.options.*' => ['array:id,option_text,is_correct,sort_order'],
@@ -143,6 +145,7 @@ class AdminExerciseController extends Controller
         $validated = $request->validate([
             'title' => ['sometimes', 'required', 'string', 'max:255'],
             'instructions' => ['sometimes', 'nullable', 'string'],
+            'total_points' => ['sometimes', 'numeric', 'min:0', 'max:99999999.99'],
             'max_attempts' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'passing_score' => ['sometimes', 'numeric', 'min:0', 'max:100'],
             'show_correct_answers_after_submission' => ['sometimes', 'boolean'],
@@ -174,7 +177,7 @@ class AdminExerciseController extends Controller
             'questions.*.answer_config.blanks' => ['sometimes', 'array', 'max:20'],
             'questions.*.answer_config.blanks.*' => ['array:id,points,accepted_answers,normalization'],
             'questions.*.answer_config.blanks.*.id' => ['sometimes', 'string', 'max:50'],
-            'questions.*.answer_config.blanks.*.points' => ['sometimes', 'numeric', 'min:0.01'],
+            'questions.*.answer_config.blanks.*.points' => ['sometimes', 'numeric', 'min:0'],
             'questions.*.answer_config.blanks.*.accepted_answers' => ['sometimes', 'array', 'max:20'],
             'questions.*.answer_config.blanks.*.accepted_answers.*' => ['nullable', 'string', 'max:500'],
             'questions.*.answer_config.blanks.*.normalization' => ['sometimes', 'array:case_sensitive,trim_whitespace,collapse_internal_whitespace,punctuation_sensitive,diacritic_sensitive'],
@@ -184,7 +187,7 @@ class AdminExerciseController extends Controller
             'questions.*.answer_config.blanks.*.normalization.punctuation_sensitive' => ['sometimes', 'boolean'],
             'questions.*.answer_config.blanks.*.normalization.diacritic_sensitive' => ['sometimes', 'boolean'],
             'questions.*.explanation' => ['sometimes', 'nullable', 'string', 'max:10000'],
-            'questions.*.points' => ['sometimes', 'numeric', 'min:0.01'],
+            'questions.*.points' => ['sometimes', 'numeric', 'min:0'],
             'questions.*.sort_order' => ['sometimes', 'integer', 'min:0'],
             'questions.*.options' => ['sometimes', 'array', 'max:100'],
             'questions.*.options.*' => ['array:id,option_text,is_correct,sort_order'],
@@ -239,6 +242,38 @@ class AdminExerciseController extends Controller
 
         return response()->json([
             'message' => 'Exercise deleted successfully.',
+        ]);
+    }
+
+    /**
+     * Grade a simulated student attempt in memory without persisting any records.
+     */
+    public function simulateGrade(Request $request): JsonResponse
+    {
+        [$center, $course, $lesson] = $this->resolveLessonContext($request);
+        $exercise = $this->resolveExercise($lesson, (string) $request->route('exercise'));
+
+        $validated = $request->validate([
+            'attempt_scenario' => ['nullable', 'string', 'in:first,final'],
+            'answers' => ['present', 'array'],
+            'answers.*' => ['array:question_id,selected_option_id,selected_option_ids,text_answer,blank_answers'],
+            'answers.*.question_id' => ['required', 'integer', 'min:1'],
+            'answers.*.selected_option_id' => ['nullable', 'integer'],
+            'answers.*.selected_option_ids' => ['nullable', 'array'],
+            'answers.*.selected_option_ids.*' => ['integer'],
+            'answers.*.text_answer' => ['nullable', 'string', 'max:5000'],
+            'answers.*.blank_answers' => ['nullable', 'array'],
+            'answers.*.blank_answers.*' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $result = $this->exerciseService->simulateGrade(
+            $exercise,
+            $validated['answers'],
+            (string) ($validated['attempt_scenario'] ?? 'first')
+        );
+
+        return response()->json([
+            'data' => $result,
         ]);
     }
 
@@ -303,15 +338,25 @@ class AdminExerciseController extends Controller
     private function exercisePayload(Exercise $exercise): array
     {
         $resolvedResultSettings = $exercise->resolvedResultSettings();
+        $isIncompatible = $this->exerciseService->isIncompatibleReleaseConfiguration(
+            $exercise->max_attempts,
+            $resolvedResultSettings
+        );
+        $affectedAttempts = $isIncompatible
+            ? $exercise->attempts()->count()
+            : 0;
 
         return [
             'id' => $exercise->id,
             'title' => $exercise->title,
             'instructions' => $exercise->instructions,
+            'total_points' => (float) $exercise->total_points,
             'max_attempts' => $exercise->max_attempts,
             'passing_score' => (float) $exercise->passing_score,
             'show_correct_answers_after_submission' => (bool) $resolvedResultSettings['show_correct_answers'],
             'result_settings' => $resolvedResultSettings,
+            'has_incompatible_release_configuration' => $isIncompatible,
+            'incompatible_release_affected_attempts' => $affectedAttempts,
             'sort_order' => $exercise->sort_order,
             'status' => $exercise->status,
             'published_at' => $exercise->published_at?->toIso8601String(),
@@ -319,6 +364,7 @@ class AdminExerciseController extends Controller
                 return [
                     'id' => $q->id,
                     'question_type' => $q->question_type,
+                    'assessment_skill' => $q->assessment_skill,
                     'prompt' => $q->prompt,
                     'answer_config' => in_array($q->question_type, [Question::TYPE_SHORT_ANSWER, Question::TYPE_FILL_IN_THE_BLANKS], true)
                         ? $q->answer_config

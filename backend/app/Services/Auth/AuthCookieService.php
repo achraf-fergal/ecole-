@@ -31,7 +31,13 @@ class AuthCookieService
      */
     public function createAuthCookie(string $token): Cookie
     {
-        $minutes = (int) config('jwt.ttl', 15);
+        // Keep the expired JWT cookie available for the configured refresh
+        // window. Protected routes still reject it; only /auth/refresh may
+        // rotate it before refresh_ttl elapses.
+        $minutes = max(
+            (int) config('jwt.ttl', 15),
+            (int) config('jwt.refresh_ttl', 10080)
+        );
         $expires = time() + ($minutes * 60);
         $secure = (bool) env('JWT_COOKIE_SECURE', app()->isProduction());
         $sameSite = (string) env('JWT_COOKIE_SAMESITE', 'lax');

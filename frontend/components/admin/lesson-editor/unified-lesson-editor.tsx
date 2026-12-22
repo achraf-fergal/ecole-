@@ -16,7 +16,6 @@ import {
   addAdminTextBlock,
   addAdminMediaBlock,
   addAdminExerciseBlock,
-  createAndInsertAdminExerciseBlock,
   updateAdminBlock,
   deleteAdminBlock,
   reorderAdminBlocks,
@@ -88,7 +87,7 @@ export default function UnifiedLessonEditor({
   const [metaDuration, setMetaDuration] = useState<number | "">("");
 
   // Block creation states
-  const [composerMode, setComposerMode] = useState<"none" | "text" | "media" | "exercise" | "exercise_builder">("none");
+  const [composerMode, setComposerMode] = useState<"none" | "text" | "media" | "exercise_builder">("none");
 
   // Rich text composer
   const [editingBlockId, setEditingBlockId] = useState<number | null>(null);
@@ -118,38 +117,8 @@ export default function UnifiedLessonEditor({
   const tusUploadRef = useRef<import("tus-js-client").Upload | null>(null);
   const videoSessionKeyRef = useRef<string | null>(null);
 
-  // Exercise selection & creation
-  const [selectedExerciseId, setSelectedExerciseId] = useState<number | "">("");
-  const [isCreatingExercise, setIsCreatingExercise] = useState(false);
-  const [newExerciseTitle, setNewExerciseTitle] = useState("");
-  const [newExerciseInstructions, setNewExerciseInstructions] = useState("");
-  const [newExercisePassingScore, setNewExercisePassingScore] = useState<number>(70);
-  const [newExerciseMaxAttempts, setNewExerciseMaxAttempts] = useState<number | "">("");
-  const [newExerciseShowAnswers, setNewExerciseShowAnswers] = useState<boolean>(true);
+  // Exercise authoring dirty state
   const [isExerciseDirty, setIsExerciseDirty] = useState(false);
-  const [newExerciseQuestions, setNewExerciseQuestions] = useState<
-    Array<{
-      prompt: string;
-      points: number;
-      question_type: "single_choice" | "true_false";
-      explanation: string;
-      options: Array<{
-        option_text: string;
-        is_correct: boolean;
-      }>;
-    }>
-  >([
-    {
-      prompt: "",
-      points: 1,
-      question_type: "single_choice",
-      explanation: "",
-      options: [
-        { option_text: "", is_correct: true },
-        { option_text: "", is_correct: false },
-      ],
-    },
-  ]);
 
   const routeParams = { centerSlug, courseSlug, lessonId };
 
@@ -399,37 +368,6 @@ export default function UnifiedLessonEditor({
 
   const resetExerciseComposer = () => {
     setIsExerciseDirty(false);
-    setSelectedExerciseId("");
-    setIsCreatingExercise(false);
-    setNewExerciseTitle("");
-    setNewExerciseInstructions("");
-    setNewExercisePassingScore(70);
-    setNewExerciseMaxAttempts("");
-    setNewExerciseShowAnswers(true);
-    setNewExerciseQuestions([{
-      prompt: "",
-      points: 1,
-      question_type: "single_choice",
-      explanation: "",
-      options: [
-        { option_text: "", is_correct: true },
-        { option_text: "", is_correct: false },
-      ],
-    }]);
-  };
-
-  const switchExerciseComposerMode = (createNew: boolean) => {
-    if (createNew === isCreatingExercise) return;
-
-    if (
-      isExerciseDirty
-      && !window.confirm("Discard the current exercise selection or authoring changes?")
-    ) {
-      return;
-    }
-
-    resetExerciseComposer();
-    setIsCreatingExercise(createNew);
   };
 
   const handleCloseComposer = () => {
@@ -452,7 +390,7 @@ export default function UnifiedLessonEditor({
   };
 
   const handleSwitchComposer = (
-    nextMode: "text" | "media" | "exercise" | "exercise_builder"
+    nextMode: "text" | "media" | "exercise_builder"
   ) => {
     if (composerMode === nextMode) {
       handleCloseComposer();
@@ -472,9 +410,6 @@ export default function UnifiedLessonEditor({
     setUploadTitle("");
     setUploadAltText("");
     setSelectedAssetId("");
-    if (composerMode === "exercise" || nextMode === "exercise") {
-      resetExerciseComposer();
-    }
     setComposerMode(nextMode);
   };
 
@@ -1352,9 +1287,30 @@ export default function UnifiedLessonEditor({
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-black text-[#102b4c]">Content Composer</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-black text-[#102b4c]">Content Composer</h2>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-slate-700">
+                {content.lesson.content_type === "video"
+                  ? "Video Lesson"
+                  : content.lesson.content_type === "reading" || content.lesson.content_type === "text"
+                  ? "Reading Lesson"
+                  : content.lesson.content_type === "resources" || content.lesson.content_type === "file" || content.lesson.content_type === "image"
+                  ? "Resources Lesson"
+                  : content.lesson.content_type === "exercise" || content.lesson.content_type === "quiz"
+                  ? "Exercise Lesson"
+                  : "Legacy Mixed Lesson"}
+              </span>
+            </div>
             <p className="mt-0.5 text-xs text-slate-500">
-              Add rich text, media assets, or assessment exercises to this revision.
+              {content.lesson.content_type === "video"
+                ? "Upload or link your primary video, and optionally add a transcript or supporting notes."
+                : content.lesson.content_type === "reading" || content.lesson.content_type === "text"
+                ? "Author structured reading content with headings, lists, links, and inline images."
+                : content.lesson.content_type === "resources" || content.lesson.content_type === "file" || content.lesson.content_type === "image"
+                ? "Upload and organize downloadable files, documents, audio, or images."
+                : content.lesson.content_type === "exercise" || content.lesson.content_type === "quiz"
+                ? "Build, preview, and publish your graded exercise assessment."
+                : "Add rich text, media assets, or assessment exercises to this revision."}
             </p>
           </div>
 
@@ -1373,26 +1329,25 @@ export default function UnifiedLessonEditor({
 
             <button
               type="button"
-              onClick={() => handleSwitchComposer("media")}
+              onClick={() => {
+                if (content.lesson.content_type === "video") {
+                  setUploadType("video");
+                } else if (content.lesson.content_type === "resources" || content.lesson.content_type === "file") {
+                  setUploadType("file");
+                }
+                handleSwitchComposer("media");
+              }}
               className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
                 composerMode === "media"
                   ? "bg-[#0e8988] text-white"
                   : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
               }`}
             >
-              + Add Media
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleSwitchComposer("exercise")}
-              className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
-                composerMode === "exercise"
-                  ? "bg-[#0e8988] text-white"
-                  : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              + Add Exercise
+              {content.lesson.content_type === "video"
+                ? "+ Add Video"
+                : content.lesson.content_type === "resources" || content.lesson.content_type === "file"
+                ? "+ Add Resource"
+                : "+ Add Media"}
             </button>
 
             <button
@@ -1426,6 +1381,7 @@ export default function UnifiedLessonEditor({
               onCancel={handleCancelTextEditor}
               onDirtyChange={setIsTextDirty}
               onSave={(document) => handleAddText(document)}
+              locale={(metaLocale || metadataSource?.content_locale || "en").toLowerCase().startsWith("fr") ? "fr" : "en"}
               routeParams={routeParams}
               imageAssets={assets}
               onImageAssetUploaded={(uploaded) =>
@@ -1576,9 +1532,16 @@ export default function UnifiedLessonEditor({
               && (
                 <div className="rounded-xl border border-slate-200 bg-white p-3">
                   <p className="mb-2 text-xs font-bold text-slate-700">Preview selected video</p>
-                  <LessonAssetViewer asset={selectedAsset} params={routeParams} />
+                  <LessonAssetViewer asset={selectedAsset} params={routeParams} autoPreviewVideos={false} />
                 </div>
               )}
+
+            {selectedAsset?.asset_type === "image" && selectedAsset.status === "active" && (
+              <div className="rounded-xl border border-slate-200 bg-white p-3">
+                <p className="mb-2 text-xs font-bold text-slate-700">Preview selected image</p>
+                <LessonAssetViewer asset={selectedAsset} params={routeParams} />
+              </div>
+            )}
 
             {/* Upload New Asset */}
             <div className="border-t border-slate-200/60 pt-4">
@@ -1848,6 +1811,7 @@ export default function UnifiedLessonEditor({
                         onCancel={handleCancelTextEditor}
                         onDirtyChange={setIsTextDirty}
                         onSave={(document) => handleUpdateTextBlock(block.id, document)}
+                        locale={(metaLocale || metadataSource?.content_locale || "en").toLowerCase().startsWith("fr") ? "fr" : "en"}
                         routeParams={routeParams}
                         imageAssets={assets}
                         onImageAssetUploaded={(uploaded) =>
@@ -1863,7 +1827,7 @@ export default function UnifiedLessonEditor({
                           <LessonMediaBlock block={block} params={routeParams} />
                         )}
                         {block.block_type === "exercise" && (
-                          <LessonExerciseBlock block={block} isAdminPreview={true} />
+                          <LessonExerciseBlock block={block} isAdminPreview={true} params={routeParams} />
                         )}
                       </>
                     )}
@@ -1986,7 +1950,7 @@ export default function UnifiedLessonEditor({
                       <LessonMediaBlock block={block} params={routeParams} />
                     )}
                     {block.block_type === "exercise" && (
-                      <LessonExerciseBlock block={block} isAdminPreview={true} />
+                      <LessonExerciseBlock block={block} isAdminPreview={true} params={routeParams} />
                     )}
                   </article>
                 ))}

@@ -4,20 +4,39 @@ use App\Http\Controllers\Api\Auth\AuthController;
 use App\Http\Controllers\Api\Auth\EmailVerificationController;
 use App\Http\Controllers\Api\Auth\GoogleAuthController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
+use App\Http\Controllers\Api\CenterAdminCertificateController;
+use App\Http\Controllers\Api\CenterAdminCourseController;
+use App\Http\Controllers\Api\CenterAdminDashboardController;
+use App\Http\Controllers\Api\CenterAdminEnrollmentBillingController;
+use App\Http\Controllers\Api\CenterAdminEnrollmentController;
+use App\Http\Controllers\Api\CenterAdminLeadController;
+use App\Http\Controllers\Api\CenterAdminPlacementTestController;
+use App\Http\Controllers\Api\CenterAdminStudentController;
+use App\Http\Controllers\Api\CenterAdminTeacherController;
+use App\Http\Controllers\Api\LeadStudentInvitationController;
+use App\Http\Controllers\Api\Learning\AdminCurriculumController;
 use App\Http\Controllers\Api\Learning\AdminExerciseController;
 use App\Http\Controllers\Api\Learning\CloudflareStreamWebhookController;
+use App\Http\Controllers\Api\Learning\CourseFinalExamController;
 use App\Http\Controllers\Api\Learning\ExerciseAttemptController;
 use App\Http\Controllers\Api\Learning\LearningLessonController;
 use App\Http\Controllers\Api\Learning\LearningOverviewController;
 use App\Http\Controllers\Api\Learning\LessonAssetAccessController;
 use App\Http\Controllers\Api\Learning\LessonAssetManagementController;
 use App\Http\Controllers\Api\Learning\LessonContentController;
+use App\Http\Controllers\Api\Learning\ModuleAssessmentAttemptController;
+use App\Http\Controllers\Api\Learning\ModuleAssessmentManagementController;
+use App\Http\Controllers\Api\Learning\StudentMyLearningController;
+use App\Http\Controllers\Api\Learning\TeacherLearningController;
+use App\Http\Controllers\Api\PlacementPilotController;
+use App\Http\Controllers\Api\PlacementStimulusController;
 use App\Http\Controllers\Api\PlatformCenterController;
 use App\Http\Controllers\Api\PlatformCourseController;
 use App\Http\Controllers\Api\PlatformUserController;
 use App\Http\Controllers\Api\PublicCourseController;
 use App\Http\Controllers\Api\PublicCourseDetailsController;
 use App\Http\Controllers\Api\PublicLeadController;
+use App\Http\Controllers\Api\TenantLearningAssignmentController;
 use App\Http\Controllers\Api\TenantUserController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -56,6 +75,20 @@ Route::prefix('public/centers/{center:slug}')->group(function () {
         ->scopeBindings()
         ->name('api.public.centers.courses.show');
 });
+
+Route::get('/my-learning', StudentMyLearningController::class)
+    ->middleware(['auth.jwt', 'verified.api'])
+    ->name('api.student.my-learning');
+
+Route::get('/public/certificates/{token}', [CourseFinalExamController::class, 'verify'])
+    ->middleware('throttle:30,1')
+    ->name('api.public.certificates.verify');
+
+// A short-lived signed capability issued only after the student authorization checks below.
+Route::get('/placement-media/centers/{centerSlug}/{assignment}/{attempt}/{stimulus}', [PlacementStimulusController::class, 'streamAudio'])
+    ->whereNumber(['assignment', 'attempt', 'stimulus'])
+    ->middleware(['signed', 'throttle:120,1'])
+    ->name('api.placement-media.stream');
 
 /*
 |--------------------------------------------------------------------------
@@ -107,6 +140,7 @@ Route::prefix('auth')->group(function () {
     // Authenticated auth endpoints.
     Route::middleware(['csrf.api', 'auth.jwt'])->group(function () {
         Route::get('/me', [AuthController::class, 'me'])
+            ->middleware('throttle:120,1')
             ->name('api.auth.me');
 
         Route::post('/logout', [AuthController::class, 'logout'])
@@ -133,6 +167,15 @@ Route::prefix('auth')->group(function () {
 |--------------------------------------------------------------------------
 */
 
+Route::get('/student-invitations/{token}', [LeadStudentInvitationController::class, 'show'])
+    ->where('token', '[A-Za-z0-9_-]{16,128}')
+    ->name('api.student-invitations.show');
+
+Route::post('/student-invitations/{token}/accept', [LeadStudentInvitationController::class, 'accept'])
+    ->where('token', '[A-Za-z0-9_-]{16,128}')
+    ->middleware(['auth.jwt', 'verified.api', 'csrf.api'])
+    ->name('api.student-invitations.accept');
+
 Route::prefix('centers/{center}')
     ->middleware(['auth.jwt', 'verified.api', 'tenant'])
     ->group(function () {
@@ -148,12 +191,105 @@ Route::prefix('centers/{center}')
         Route::prefix('admin')
             ->middleware('role:center_admin')
             ->group(function () {
-                Route::get('/dashboard', function (Request $request) {
-                    return response()->json([
-                        'message' => 'Center admin access granted.',
-                        'center_id' => $request->attributes->get('current_center')->id,
-                    ]);
-                })->name('api.centers.admin.dashboard');
+                Route::get('/courses', [CenterAdminCourseController::class, 'index'])
+                    ->name('api.centers.admin.courses.index');
+
+                Route::get('/enrollments', [CenterAdminEnrollmentController::class, 'index'])
+                    ->name('api.centers.admin.enrollments.index');
+
+                Route::get('/enrollments/{enrollment}/billing', [CenterAdminEnrollmentBillingController::class, 'show'])
+                    ->whereNumber('enrollment')->name('api.centers.admin.enrollments.billing.show');
+                Route::post('/enrollments/{enrollment}/billing/activate', [CenterAdminEnrollmentBillingController::class, 'activate'])
+                    ->whereNumber('enrollment')->middleware('csrf.api')->name('api.centers.admin.enrollments.billing.activate');
+                Route::post('/enrollments/{enrollment}/payments', [CenterAdminEnrollmentBillingController::class, 'storePayment'])
+                    ->whereNumber('enrollment')->middleware('csrf.api')->name('api.centers.admin.enrollments.payments.store');
+                Route::post('/enrollments/{enrollment}/payments/{payment}/void', [CenterAdminEnrollmentBillingController::class, 'voidPayment'])
+                    ->whereNumber('enrollment')->whereNumber('payment')->middleware('csrf.api')->name('api.centers.admin.enrollments.payments.void');
+                Route::post('/enrollments/{enrollment}/payments/{payment}/correct', [CenterAdminEnrollmentBillingController::class, 'correctPayment'])
+                    ->whereNumber('enrollment')->whereNumber('payment')->middleware('csrf.api')->name('api.centers.admin.enrollments.payments.correct');
+
+                Route::get('/certificates', [CenterAdminCertificateController::class, 'index'])
+                    ->name('api.centers.admin.certificates.index');
+                Route::patch('/certificates/{certificate}/revoke', [CenterAdminCertificateController::class, 'revoke'])
+                    ->whereNumber('certificate')
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.certificates.revoke');
+
+                Route::post('/courses', [CenterAdminCourseController::class, 'store'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.courses.store');
+
+                Route::get('/leads', [CenterAdminLeadController::class, 'index'])
+                    ->name('api.centers.admin.leads.index');
+                Route::get('/leads/{lead}', [CenterAdminLeadController::class, 'show'])
+                    ->whereNumber('lead')
+                    ->name('api.centers.admin.leads.show');
+                Route::patch('/leads/{lead}', [CenterAdminLeadController::class, 'update'])
+                    ->whereNumber('lead')
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.leads.update');
+                Route::post('/leads/{lead}/activities', [CenterAdminLeadController::class, 'storeActivity'])
+                    ->whereNumber('lead')
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.leads.activities.store');
+                Route::get('/leads/{lead}/activities/older', [CenterAdminLeadController::class, 'olderActivities'])
+                    ->whereNumber('lead')
+                    ->name('api.centers.admin.leads.activities.older');
+                Route::post('/leads/{lead}/student-invitations', [LeadStudentInvitationController::class, 'store'])
+                    ->whereNumber('lead')
+                    ->middleware(['csrf.api', 'throttle:20,1'])
+                    ->name('api.centers.admin.leads.invitations.store');
+                Route::post('/leads/{lead}/student-invitations/resend', [LeadStudentInvitationController::class, 'resend'])
+                    ->whereNumber('lead')
+                    ->middleware(['csrf.api', 'throttle:20,1'])
+                    ->name('api.centers.admin.leads.invitations.resend');
+                Route::post('/leads/{lead}/student-invitations/cancel', [LeadStudentInvitationController::class, 'cancel'])
+                    ->whereNumber('lead')
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.leads.invitations.cancel');
+
+                Route::get('/students', [CenterAdminStudentController::class, 'index'])
+                    ->name('api.centers.admin.students.index');
+                Route::get('/students/{studentProfile}', [CenterAdminStudentController::class, 'show'])
+                    ->whereNumber('studentProfile')
+                    ->name('api.centers.admin.students.show');
+                Route::post('/students/{studentProfile}/enrollments', [CenterAdminStudentController::class, 'enroll'])
+                    ->whereNumber('studentProfile')
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.students.enrollments.store');
+
+                Route::get('/placement-tests', [CenterAdminPlacementTestController::class, 'index'])->name('api.centers.admin.placement-tests.index');
+                Route::get('/placement-tests/level-templates', [CenterAdminPlacementTestController::class, 'levelTemplates'])->name('api.centers.admin.placement-tests.level-templates');
+                Route::post('/placement-tests', [CenterAdminPlacementTestController::class, 'store'])->middleware('csrf.api')->name('api.centers.admin.placement-tests.store');
+                Route::get('/placement-tests/{placementTest}', [CenterAdminPlacementTestController::class, 'show'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.show');
+                Route::get('/placement-tests/{placementTest}/stimuli', [PlacementStimulusController::class, 'index'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.stimuli.index');
+                Route::post('/placement-tests/{placementTest}/stimuli', [PlacementStimulusController::class, 'store'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.stimuli.store');
+                Route::put('/placement-tests/{placementTest}/stimuli/{stimulus}', [PlacementStimulusController::class, 'update'])->whereNumber(['placementTest', 'stimulus'])->middleware('csrf.api')->name('api.centers.admin.placement-tests.stimuli.update');
+                Route::post('/placement-tests/{placementTest}/stimuli/{stimulus}/audio', [PlacementStimulusController::class, 'uploadAudio'])->whereNumber(['placementTest', 'stimulus'])->middleware('csrf.api')->name('api.centers.admin.placement-tests.stimuli.audio');
+                Route::get('/placement-tests/{placementTest}/stimuli/{stimulus}/preview', [PlacementStimulusController::class, 'adminPreview'])->whereNumber(['placementTest', 'stimulus'])->name('api.centers.admin.placement-tests.stimuli.preview');
+                Route::put('/placement-tests/{placementTest}', [CenterAdminPlacementTestController::class, 'update'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.update');
+                Route::post('/placement-tests/{placementTest}/publish', [CenterAdminPlacementTestController::class, 'publish'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.publish');
+                Route::post('/placement-tests/{placementTest}/revisions/{revision}/approve', [CenterAdminPlacementTestController::class, 'approveRevision'])->whereNumber(['placementTest', 'revision'])->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-tests.revisions.approve');
+                Route::get('/placement-tests/{placementTest}/assignments', [CenterAdminPlacementTestController::class, 'assignments'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.assignments.index');
+                Route::post('/placement-tests/{placementTest}/assignments', [CenterAdminPlacementTestController::class, 'assign'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.assignments.store');
+                Route::get('/placement-tests/{placementTest}/results', [CenterAdminPlacementTestController::class, 'results'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.results.index');
+                Route::post('/placement-tests/{placementTest}/results/{result}/review', [CenterAdminPlacementTestController::class, 'review'])->whereNumber(['placementTest', 'result'])->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-tests.results.review');
+                Route::get('/placement-pilot-coverage', [PlacementPilotController::class, 'coverage'])->middleware('role:assessment_reviewer')->name('api.centers.admin.placement-pilots.coverage');
+                Route::get('/placement-tests/{placementTest}/pilot-runs', [PlacementPilotController::class, 'runs'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.pilots.index');
+                Route::post('/placement-tests/{placementTest}/pilot-runs', [PlacementPilotController::class, 'createRun'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.pilots.store');
+                Route::post('/placement-tests/{placementTest}/revisions/{revision}/item-reviews', [PlacementPilotController::class, 'createItemReview'])->whereNumber(['placementTest', 'revision'])->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-tests.item-reviews.store');
+                Route::get('/placement-pilots/{pilotRun}', [PlacementPilotController::class, 'report'])->whereNumber('pilotRun')->middleware('role:assessment_reviewer')->name('api.centers.admin.placement-pilots.show');
+                Route::patch('/placement-pilots/{pilotRun}', [PlacementPilotController::class, 'updateRun'])->whereNumber('pilotRun')->middleware('csrf.api')->name('api.centers.admin.placement-pilots.update');
+                Route::post('/placement-pilots/{pilotRun}/assignments', [PlacementPilotController::class, 'linkAssignments'])->whereNumber('pilotRun')->middleware('csrf.api')->name('api.centers.admin.placement-pilots.assignments.store');
+
+                Route::get('/teachers', [CenterAdminTeacherController::class, 'index'])
+                    ->name('api.centers.admin.teachers.index');
+                Route::get('/teachers/{teacher}', [CenterAdminTeacherController::class, 'show'])
+                    ->whereNumber('teacher')
+                    ->name('api.centers.admin.teachers.show');
+
+                Route::get('/dashboard', [CenterAdminDashboardController::class, 'show'])
+                    ->name('api.centers.admin.dashboard');
 
                 // User & Role Management within this center.
                 Route::get('/roles', [TenantUserController::class, 'availableRoles'])
@@ -186,6 +322,181 @@ Route::prefix('centers/{center}')
                 ])
                     ->middleware('csrf.api')
                     ->name('api.tenant.users.destroy');
+
+                Route::get('/training-assignments', [TenantLearningAssignmentController::class, 'index'])
+                    ->name('api.tenant.training-assignments.index');
+                Route::get('/courses/{course}/enrollments', [TenantLearningAssignmentController::class, 'enrollCourseStudent'])
+                    ->name('api.tenant.courses.enrollments.index');
+                Route::post('/courses/{course}/enrollments', [TenantLearningAssignmentController::class, 'enrollCourseStudent'])
+                    ->middleware('csrf.api')->name('api.tenant.courses.enrollments.store');
+                Route::patch('/enrollments/{enrollment}', [TenantLearningAssignmentController::class, 'updateEnrollment'])
+                    ->middleware('csrf.api')->name('api.tenant.enrollments.update');
+                Route::get('/courses/{course}/teachers', [TenantLearningAssignmentController::class, 'assignCourseTeacher'])
+                    ->name('api.tenant.courses.teachers.index');
+                Route::post('/courses/{course}/teachers', [TenantLearningAssignmentController::class, 'assignCourseTeacher'])
+                    ->middleware('csrf.api')->name('api.tenant.courses.teachers.store');
+                Route::delete('/courses/{course}/teachers/{teacher}', [TenantLearningAssignmentController::class, 'removeCourseTeacher'])
+                    ->middleware('csrf.api')->name('api.tenant.courses.teachers.destroy');
+                Route::post('/courses/{course}/cohorts', [TenantLearningAssignmentController::class, 'createCohort'])
+                    ->middleware('csrf.api')->name('api.tenant.courses.cohorts.store');
+                Route::patch('/cohorts/{cohort}', [TenantLearningAssignmentController::class, 'updateCohort'])
+                    ->middleware('csrf.api')->name('api.tenant.cohorts.update');
+                Route::put('/cohorts/{cohort}/schedules', [TenantLearningAssignmentController::class, 'saveCohortSchedules'])
+                    ->middleware('csrf.api')->name('api.tenant.cohorts.schedules.update');
+                Route::get('/cohorts/{cohort}/schedule-versions', [TenantLearningAssignmentController::class, 'listScheduleVersions'])
+                    ->whereNumber('cohort')->name('api.tenant.cohorts.schedule-versions.index');
+                Route::post('/cohorts/{cohort}/schedule-versions', [TenantLearningAssignmentController::class, 'createScheduleVersionDraft'])
+                    ->whereNumber('cohort')->middleware('csrf.api')->name('api.tenant.cohorts.schedule-versions.store');
+                Route::put('/cohorts/{cohort}/schedule-versions/{version}', [TenantLearningAssignmentController::class, 'updateScheduleVersionDraft'])
+                    ->whereNumber(['cohort', 'version'])->middleware('csrf.api')->name('api.tenant.cohorts.schedule-versions.update');
+                Route::post('/cohorts/{cohort}/schedule-versions/{version}/publish', [TenantLearningAssignmentController::class, 'publishScheduleVersion'])
+                    ->whereNumber(['cohort', 'version'])->middleware('csrf.api')->name('api.tenant.cohorts.schedule-versions.publish');
+                Route::post('/cohorts/{cohort}/schedule-versions/{version}/withdraw', [TenantLearningAssignmentController::class, 'withdrawScheduleVersion'])
+                    ->whereNumber(['cohort', 'version'])->middleware('csrf.api')->name('api.tenant.cohorts.schedule-versions.withdraw');
+                Route::post('/cohorts/{cohort}/schedule-versions/{version}/discard', [TenantLearningAssignmentController::class, 'discardScheduleVersion'])
+                    ->whereNumber(['cohort', 'version'])->middleware('csrf.api')->name('api.tenant.cohorts.schedule-versions.discard');
+                Route::get('/cohorts/{cohort}/schedule-versions/{version}/slots/{slot}/teaching-assignments', [TenantLearningAssignmentController::class, 'listSlotTeachingAssignments'])
+                    ->whereNumber(['cohort', 'version', 'slot'])->name('api.tenant.cohorts.schedule-versions.slots.teaching-assignments.index');
+                Route::post('/cohorts/{cohort}/schedule-versions/{version}/slots/{slot}/teaching-assignments', [TenantLearningAssignmentController::class, 'storeSlotTeachingAssignment'])
+                    ->whereNumber(['cohort', 'version', 'slot'])->middleware('csrf.api')->name('api.tenant.cohorts.schedule-versions.slots.teaching-assignments.store');
+                Route::post('/cohorts/{cohort}/schedule-versions/{version}/slots/{slot}/teaching-assignments/{teachingAssignment}/end', [TenantLearningAssignmentController::class, 'endSlotTeachingAssignment'])
+                    ->whereNumber(['cohort', 'version', 'slot', 'teachingAssignment'])->middleware('csrf.api')->name('api.tenant.cohorts.schedule-versions.slots.teaching-assignments.end');
+                Route::post('/cohorts/{cohort}/schedule-versions/{version}/slots/{slot}/teaching-assignments/{teachingAssignment}/cancel', [TenantLearningAssignmentController::class, 'cancelSlotTeachingAssignment'])
+                    ->whereNumber(['cohort', 'version', 'slot', 'teachingAssignment'])->middleware('csrf.api')->name('api.tenant.cohorts.schedule-versions.slots.teaching-assignments.cancel');
+                Route::post('/cohorts/{cohort}/students', [TenantLearningAssignmentController::class, 'enrollStudent'])
+                    ->middleware('csrf.api')
+                    ->name('api.tenant.cohorts.students.store');
+                Route::put('/cohorts/{cohort}/teacher', [TenantLearningAssignmentController::class, 'assignTeacher'])
+                    ->middleware('csrf.api')
+                    ->name('api.tenant.cohorts.teacher.update');
+                Route::get('/courses/{course}/teaching-assignments', [TenantLearningAssignmentController::class, 'listTeachingAssignments'])
+                    ->name('api.tenant.courses.teaching-assignments.index');
+                Route::post('/courses/{course}/teaching-assignments', [TenantLearningAssignmentController::class, 'storeTeachingAssignment'])
+                    ->middleware('csrf.api')
+                    ->name('api.tenant.courses.teaching-assignments.store');
+                Route::post('/teaching-assignments/{teachingAssignment}/end', [TenantLearningAssignmentController::class, 'endTeachingAssignment'])
+                    ->whereNumber('teachingAssignment')
+                    ->middleware('csrf.api')
+                    ->name('api.tenant.teaching-assignments.end');
+                Route::post('/teaching-assignments/{teachingAssignment}/cancel', [TenantLearningAssignmentController::class, 'cancelTeachingAssignment'])
+                    ->whereNumber('teachingAssignment')
+                    ->middleware('csrf.api')
+                    ->name('api.tenant.teaching-assignments.cancel');
+
+                /*
+                |--------------------------------------------------------------------------
+                | Curriculum Management (Modules & Lessons)
+                |--------------------------------------------------------------------------
+                */
+
+                Route::prefix('courses/{course}')
+                    ->group(function () {
+                        Route::get('/curriculum', [AdminCurriculumController::class, 'curriculum'])
+                            ->name('api.centers.admin.learning.curriculum.show');
+
+                        Route::patch('/settings', [AdminCurriculumController::class, 'updateCourseSettings'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.course.settings');
+
+                        Route::post('/publish', [AdminCurriculumController::class, 'publishCourse'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.course.publish');
+
+                        Route::post('/unpublish', [AdminCurriculumController::class, 'unpublishCourse'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.course.unpublish');
+
+                        Route::patch('/archive', [AdminCurriculumController::class, 'archiveCourse'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.course.archive');
+
+                        Route::get('/final-exam', [CourseFinalExamController::class, 'adminShow'])
+                            ->name('api.centers.admin.learning.course.final-exam.show');
+                        Route::put('/final-exam', [CourseFinalExamController::class, 'save'])
+                            ->middleware('csrf.api')->name('api.centers.admin.learning.course.final-exam.save');
+                        Route::patch('/final-exam/availability', [CourseFinalExamController::class, 'setAvailability'])
+                            ->middleware('csrf.api')->name('api.centers.admin.learning.course.final-exam.availability');
+                        Route::post('/final-exam/publish', [CourseFinalExamController::class, 'publish'])
+                            ->middleware('csrf.api')->name('api.centers.admin.learning.course.final-exam.publish');
+                        Route::post('/final-exam/unpublish', [CourseFinalExamController::class, 'unpublish'])
+                            ->middleware('csrf.api')->name('api.centers.admin.learning.course.final-exam.unpublish');
+                        Route::get('/certificate-settings', [CourseFinalExamController::class, 'certificateSettings'])
+                            ->name('api.centers.admin.learning.course.certificate-settings.show');
+                        Route::put('/certificate-settings', [CourseFinalExamController::class, 'saveCertificateSettings'])
+                            ->middleware('csrf.api')->name('api.centers.admin.learning.course.certificate-settings.save');
+                        Route::get('/certificates', [CourseFinalExamController::class, 'certificates'])
+                            ->name('api.centers.admin.learning.course.certificates.index');
+                        Route::patch('/certificates/{certificate}/revoke', [CourseFinalExamController::class, 'revokeCertificate'])
+                            ->middleware('csrf.api')->whereNumber('certificate')->name('api.centers.admin.learning.course.certificates.revoke');
+
+                        Route::post('/restore', [AdminCurriculumController::class, 'restoreCourse'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.course.restore');
+
+                        Route::post('/modules', [AdminCurriculumController::class, 'storeModule'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.modules.store');
+
+                        Route::put('/modules/order', [AdminCurriculumController::class, 'reorderModules'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.modules.reorder');
+
+                        Route::patch('/modules/{module}', [AdminCurriculumController::class, 'updateModule'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.modules.update');
+
+                        Route::post('/modules/{module}/publish', [AdminCurriculumController::class, 'publishModule'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.modules.publish');
+
+                        Route::patch('/modules/{module}/archive', [AdminCurriculumController::class, 'archiveModule'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.modules.archive');
+
+                        Route::post('/modules/{module}/restore', [AdminCurriculumController::class, 'restoreModule'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.modules.restore');
+
+                        Route::get('/modules/{module}/assessment', [ModuleAssessmentManagementController::class, 'show'])
+                            ->name('api.centers.admin.learning.module-assessment.show');
+                        Route::put('/modules/{module}/assessment', [ModuleAssessmentManagementController::class, 'save'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.module-assessment.save');
+                        Route::post('/modules/{module}/assessment/publish', [ModuleAssessmentManagementController::class, 'publish'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.module-assessment.publish');
+                        Route::patch('/modules/{module}/assessment/archive', [ModuleAssessmentManagementController::class, 'archive'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.module-assessment.archive');
+
+                        Route::post('/modules/{module}/lessons', [AdminCurriculumController::class, 'storeLesson'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.lessons.store');
+
+                        Route::put('/modules/{module}/lessons/order', [AdminCurriculumController::class, 'reorderLessons'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.lessons.reorder');
+
+                        Route::patch('/lessons/{lesson}', [AdminCurriculumController::class, 'updateLesson'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.lessons.update');
+
+                        Route::post('/lessons/{lesson}/move', [AdminCurriculumController::class, 'moveLesson'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.lessons.move');
+
+                        Route::post('/lessons/{lesson}/duplicate', [AdminCurriculumController::class, 'duplicateLesson'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.lessons.duplicate');
+
+                        Route::patch('/lessons/{lesson}/archive', [AdminCurriculumController::class, 'archiveLesson'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.lessons.archive');
+
+                        Route::post('/lessons/{lesson}/restore', [AdminCurriculumController::class, 'restoreLesson'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.lessons.restore');
+                    });
 
                 /*
                 |--------------------------------------------------------------------------
@@ -407,6 +718,10 @@ Route::prefix('centers/{center}')
                         Route::post('/{exercise}/publish', [AdminExerciseController::class, 'publish'])
                             ->middleware('csrf.api')
                             ->name('api.centers.admin.learning.exercises.publish');
+
+                        Route::post('/{exercise}/simulate-grade', [AdminExerciseController::class, 'simulateGrade'])
+                            ->middleware('csrf.api')
+                            ->name('api.centers.admin.learning.exercises.simulate-grade');
                     });
             });
 
@@ -414,12 +729,60 @@ Route::prefix('centers/{center}')
         Route::prefix('teacher')
             ->middleware('role:teacher')
             ->group(function () {
-                Route::get('/cohorts', function (Request $request) {
-                    return response()->json([
-                        'message' => 'Teacher access granted.',
-                    ]);
-                })->name('api.centers.teacher.cohorts');
+                Route::get('/courses', [TeacherLearningController::class, 'courses'])
+                    ->name('api.centers.teacher.courses.index');
+                Route::get('/cohorts', [TeacherLearningController::class, 'cohorts'])
+                    ->name('api.centers.teacher.cohorts');
+                Route::get('/cohorts/{cohort}/roster', [TeacherLearningController::class, 'cohortRoster'])
+                    ->whereNumber('cohort')
+                    ->name('api.centers.teacher.cohorts.roster');
+                Route::get('/courses/{course}', [TeacherLearningController::class, 'showCourse'])
+                    ->name('api.centers.teacher.courses.show');
+                Route::get('/courses/{course}/overview', LearningOverviewController::class)
+                    ->name('api.centers.teacher.learning.overview');
+                Route::get('/courses/{course}/final-exam', [CourseFinalExamController::class, 'adminShow'])
+                    ->name('api.centers.teacher.learning.course.final-exam.show');
+                Route::put('/courses/{course}/final-exam', [CourseFinalExamController::class, 'save'])
+                    ->middleware('csrf.api')->name('api.centers.teacher.learning.course.final-exam.save');
+                Route::patch('/courses/{course}/final-exam/availability', [CourseFinalExamController::class, 'setAvailability'])
+                    ->middleware('csrf.api')->name('api.centers.teacher.learning.course.final-exam.availability');
+                Route::post('/courses/{course}/final-exam/publish', [CourseFinalExamController::class, 'publish'])
+                    ->middleware('csrf.api')->name('api.centers.teacher.learning.course.final-exam.publish');
+                Route::post('/courses/{course}/final-exam/unpublish', [CourseFinalExamController::class, 'unpublish'])
+                    ->middleware('csrf.api')->name('api.centers.teacher.learning.course.final-exam.unpublish');
+                Route::get('/courses/{course}/certificate-settings', [CourseFinalExamController::class, 'certificateSettings'])
+                    ->name('api.centers.teacher.learning.course.certificate-settings.show');
+                Route::put('/courses/{course}/certificate-settings', [CourseFinalExamController::class, 'saveCertificateSettings'])
+                    ->middleware('csrf.api')->name('api.centers.teacher.learning.course.certificate-settings.save');
+                Route::get('/courses/{course}/lessons/{lesson}', [LearningLessonController::class, 'show'])
+                    ->name('api.centers.teacher.learning.lessons.show');
+                Route::get('/courses/{course}/lessons/{lesson}/assets/{asset}/access', [LessonAssetAccessController::class, 'show'])
+                    ->middleware('throttle:30,1')
+                    ->name('api.centers.teacher.learning.lessons.assets.access');
+                Route::get('/courses/{course}/lessons/{lesson}/assets/{asset}/download', [LessonAssetAccessController::class, 'download'])
+                    ->middleware('throttle:30,1')
+                    ->name('api.centers.teacher.learning.lessons.assets.download');
+
+                Route::get('/courses/{course}/modules/{module}/assessment', [ModuleAssessmentManagementController::class, 'show'])
+                    ->name('api.centers.teacher.module-assessment.show');
+                Route::put('/courses/{course}/modules/{module}/assessment', [ModuleAssessmentManagementController::class, 'save'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.teacher.module-assessment.save');
+                Route::post('/courses/{course}/modules/{module}/assessment/publish', [ModuleAssessmentManagementController::class, 'publish'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.teacher.module-assessment.publish');
             });
+
+        Route::prefix('placement-tests')->middleware('role:student')->group(function (): void {
+            Route::get('/assignments', [CenterAdminPlacementTestController::class, 'studentAssignments'])->name('api.centers.placement-tests.assignments.index');
+            Route::get('/assignments/{assignment}', [CenterAdminPlacementTestController::class, 'studentAssignment'])->whereNumber('assignment')->name('api.centers.placement-tests.assignments.show');
+            Route::get('/assignments/{assignment}/attempts', [CenterAdminPlacementTestController::class, 'studentAttempts'])->whereNumber('assignment')->name('api.centers.placement-tests.attempts.index');
+            Route::post('/assignments/{assignment}/attempts', [CenterAdminPlacementTestController::class, 'startAttempt'])->whereNumber('assignment')->middleware('csrf.api')->name('api.centers.placement-tests.attempts.start');
+            Route::get('/assignments/{assignment}/attempts/{attempt}', [CenterAdminPlacementTestController::class, 'studentAttempt'])->whereNumber(['assignment', 'attempt'])->name('api.centers.placement-tests.attempts.show');
+            Route::patch('/assignments/{assignment}/attempts/{attempt}', [CenterAdminPlacementTestController::class, 'saveAnswers'])->whereNumber(['assignment', 'attempt'])->middleware('csrf.api')->name('api.centers.placement-tests.attempts.save');
+            Route::post('/assignments/{assignment}/attempts/{attempt}/submit', [CenterAdminPlacementTestController::class, 'submitAttempt'])->whereNumber(['assignment', 'attempt'])->middleware('csrf.api')->name('api.centers.placement-tests.attempts.submit');
+            Route::get('/assignments/{assignment}/attempts/{attempt}/stimuli/{stimulus}/access', [PlacementStimulusController::class, 'studentAudioAccess'])->whereNumber(['assignment', 'attempt', 'stimulus'])->name('api.centers.placement-tests.stimuli.access');
+        });
 
         /*
         |--------------------------------------------------------------------------
@@ -462,6 +825,35 @@ Route::prefix('centers/{center}')
                 Route::get('/', LearningOverviewController::class)
                     ->name('api.centers.courses.learn.overview');
 
+                Route::get('/final-exam', [CourseFinalExamController::class, 'studentStatus'])
+                    ->name('api.centers.courses.learn.final-exam.status');
+                Route::post('/final-exam/attempts', [CourseFinalExamController::class, 'start'])
+                    ->middleware(['role:student', 'csrf.api'])->name('api.centers.courses.learn.final-exam.attempts.start');
+                Route::get('/final-exam/attempts/{attempt}/status', [CourseFinalExamController::class, 'attemptStatus'])
+                    ->middleware('role:student')->whereNumber('attempt')->name('api.centers.courses.learn.final-exam.attempts.status');
+                Route::patch('/final-exam/attempts/current', [CourseFinalExamController::class, 'saveAnswers'])
+                    ->middleware(['role:student', 'csrf.api'])->name('api.centers.courses.learn.final-exam.attempts.save');
+                Route::post('/final-exam/attempts/current/submit', [CourseFinalExamController::class, 'submit'])
+                    ->middleware(['role:student', 'csrf.api'])->name('api.centers.courses.learn.final-exam.attempts.submit');
+                Route::get('/final-exam/attempts/history', [CourseFinalExamController::class, 'history'])
+                    ->middleware('role:student')->name('api.centers.courses.learn.final-exam.attempts.history');
+
+                Route::get('/modules/{module}/assessment', [ModuleAssessmentAttemptController::class, 'show'])
+                    ->name('api.centers.courses.learn.module-assessment.show');
+                Route::get('/modules/{module}/assessment/attempts/current', [ModuleAssessmentAttemptController::class, 'current'])
+                    ->name('api.centers.courses.learn.module-assessment.attempts.current');
+                Route::post('/modules/{module}/assessment/attempts', [ModuleAssessmentAttemptController::class, 'start'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.courses.learn.module-assessment.attempts.start');
+                Route::patch('/modules/{module}/assessment/attempts/current', [ModuleAssessmentAttemptController::class, 'save'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.courses.learn.module-assessment.attempts.save');
+                Route::post('/modules/{module}/assessment/attempts/current/submit', [ModuleAssessmentAttemptController::class, 'submit'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.courses.learn.module-assessment.attempts.submit');
+                Route::get('/modules/{module}/assessment/attempts/history', [ModuleAssessmentAttemptController::class, 'history'])
+                    ->name('api.centers.courses.learn.module-assessment.attempts.history');
+
                 // Retrieve one authorized lesson.
                 Route::get('/lessons/{lesson}', [
                     LearningLessonController::class,
@@ -497,6 +889,14 @@ Route::prefix('centers/{center}')
                 ])
                 ->name('api.centers.courses.learn.lessons.progress.update');
 
+            Route::post('/lessons/{lesson}/steps/{step}/complete', [
+                LearningLessonController::class,
+                'completeStep',
+            ])
+                ->middleware(['role:student', 'enrollment', 'csrf.api'])
+                ->whereNumber('step')
+                ->name('api.centers.courses.learn.lessons.steps.complete');
+
             // Student exercise assessment lifecycle.
             Route::prefix('lessons/{lesson}/exercises/{exercise}/attempts')
                 ->middleware([
@@ -528,6 +928,10 @@ Route::prefix('centers/{center}')
                         ->name('api.centers.courses.learn.lessons.exercises.attempts.history');
                 });
         });
+
+        Route::get('/certificates/{certificate}/download', [CourseFinalExamController::class, 'downloadCertificate'])
+            ->middleware(['role:student,center_admin', 'throttle:30,1'])
+            ->whereNumber('certificate')->name('api.centers.certificates.download');
         // Backward-compatible route used by the existing authentication test.
         Route::get('/player', function (Request $request) {
             return response()->json([
@@ -606,4 +1010,23 @@ Route::prefix('platform-admin')
             ->where('courseSlug', '[^/]+')
             ->middleware('csrf.api')
             ->name('api.platform.centers.courses.update');
+
+        Route::get('/centers/{center:slug}/courses/{course}/final-exam', [CourseFinalExamController::class, 'adminShow'])
+            ->name('api.platform.centers.courses.final-exam.show');
+        Route::get('/centers/{center:slug}/courses/{course}/certificate-settings', [CourseFinalExamController::class, 'certificateSettings'])
+            ->name('api.platform.centers.courses.certificate-settings.show');
+        Route::put('/centers/{center:slug}/courses/{course}/final-exam', [CourseFinalExamController::class, 'save'])
+            ->middleware('csrf.api')->name('api.platform.centers.courses.final-exam.save');
+        Route::patch('/centers/{center:slug}/courses/{course}/final-exam/availability', [CourseFinalExamController::class, 'setAvailability'])
+            ->middleware('csrf.api')->name('api.platform.centers.courses.final-exam.availability');
+        Route::post('/centers/{center:slug}/courses/{course}/final-exam/publish', [CourseFinalExamController::class, 'publish'])
+            ->middleware('csrf.api')->name('api.platform.centers.courses.final-exam.publish');
+        Route::post('/centers/{center:slug}/courses/{course}/final-exam/unpublish', [CourseFinalExamController::class, 'unpublish'])
+            ->middleware('csrf.api')->name('api.platform.centers.courses.final-exam.unpublish');
+        Route::put('/centers/{center:slug}/courses/{course}/certificate-settings', [CourseFinalExamController::class, 'saveCertificateSettings'])
+            ->middleware('csrf.api')->name('api.platform.centers.courses.certificate-settings.save');
+        Route::get('/centers/{center:slug}/courses/{course}/certificates', [CourseFinalExamController::class, 'certificates'])
+            ->name('api.platform.centers.courses.certificates.index');
+        Route::patch('/centers/{center:slug}/courses/{course}/certificates/{certificate}/revoke', [CourseFinalExamController::class, 'revokeCertificate'])
+            ->middleware('csrf.api')->whereNumber('certificate')->name('api.platform.centers.courses.certificates.revoke');
     });

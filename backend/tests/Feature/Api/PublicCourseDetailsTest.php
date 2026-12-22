@@ -6,6 +6,7 @@ use App\Models\Center;
 use App\Models\CenterUser;
 use App\Models\Cohort;
 use App\Models\CohortSchedule;
+use App\Models\CohortScheduleVersion;
 use App\Models\Course;
 use App\Models\CourseModule;
 use App\Models\CourseOutcome;
@@ -14,6 +15,7 @@ use App\Models\Language;
 use App\Models\Lesson;
 use App\Models\Level;
 use App\Models\Role;
+use App\Models\TeachingAssignment;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -73,9 +75,39 @@ class PublicCourseDetailsTest extends TestCase
         Cohort $cohort,
         array $attributes = []
     ): CohortSchedule {
-        return CohortSchedule::factory()
+        $schedule = CohortSchedule::factory()
             ->forCohort($cohort)
             ->create($attributes);
+
+        $version = CohortScheduleVersion::query()->find($schedule->schedule_version_id);
+        if ($version !== null && $version->status === CohortScheduleVersion::STATUS_DRAFT && $cohort->status === Cohort::STATUS_OPEN) {
+            $anchorUtc = $cohort->starts_at?->copy()->setTimezone('UTC') ?? now('UTC');
+            if ($anchorUtc->lt(now('UTC'))) {
+                $anchorUtc = now('UTC');
+            }
+            $timezone = $version->timezone_snapshot ?: 'Africa/Casablanca';
+            $version->update([
+                'status' => CohortScheduleVersion::STATUS_PUBLISHED,
+                'effective_from_date' => $anchorUtc->copy()->setTimezone($timezone)->toDateString(),
+                'effective_from_at_utc' => $anchorUtc->format('Y-m-d H:i:s.u'),
+                'published_at' => now('UTC')->format('Y-m-d H:i:s'),
+            ]);
+        }
+
+        return $schedule->fresh();
+    }
+
+    private function createCohortLeadAssignment(Cohort $cohort, int $teacherUserId): TeachingAssignment
+    {
+        return TeachingAssignment::query()->create([
+            'center_id' => $cohort->center_id,
+            'teacher_user_id' => $teacherUserId,
+            'course_id' => $cohort->course_id,
+            'cohort_id' => $cohort->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+            'role' => TeachingAssignment::ROLE_LEAD,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
     }
 
     public function test_source_course_details_are_returned(): void
@@ -491,6 +523,11 @@ class PublicCourseDetailsTest extends TestCase
                 'name' => 'Available group',
                 'location_label' => 'Main Campus',
             ]
+        );
+
+        $this->createCohortLeadAssignment(
+            $availableGroup,
+            $teacherMembership->user_id
         );
 
         $this->createCohortSchedule($availableGroup, [

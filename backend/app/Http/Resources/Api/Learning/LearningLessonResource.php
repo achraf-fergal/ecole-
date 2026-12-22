@@ -32,9 +32,11 @@ class LearningLessonResource extends JsonResource
         $progress = $this->resource['progress'];
 
         $isAdminPreview = $this->resource['access_mode'] === 'admin_preview';
+        $isTeacher = $this->resource['access_mode'] === 'teacher';
 
         return [
             'access_mode' => $this->resource['access_mode'],
+            'progress_available' => $this->resource['access_mode'] === 'student',
 
             'course' => [
                 'id' => $course->id,
@@ -42,6 +44,7 @@ class LearningLessonResource extends JsonResource
                 'slug' => $course->slug,
                 'status' => $course->status,
                 'published_at' => $course->published_at?->toIso8601String(),
+                'progression_mode' => $course->progression_mode ?? 'free',
             ],
 
             'module' => [
@@ -83,10 +86,10 @@ class LearningLessonResource extends JsonResource
             ] : null,
 
             'blocks' => $blocks->map(
-                fn (LessonBlock $block): array => $this->blockPayload($block, $isAdminPreview)
+                fn (LessonBlock $block): array => $this->blockPayload($block, $isAdminPreview, $isTeacher)
             )->values(),
 
-            'progress' => [
+            'progress' => $isTeacher ? null : [
                 'status' => $progress?->status ?? 'not_started',
                 'last_position_seconds' => $progress?->last_position_seconds ?? 0,
                 'started_at' => $progress?->started_at?->toIso8601String(),
@@ -94,13 +97,19 @@ class LearningLessonResource extends JsonResource
                 'last_accessed_at' => $progress?->last_accessed_at?->toIso8601String(),
             ],
 
+            'progression' => $isTeacher ? null : ($this->resource['progression'] ?? [
+                'mode' => $course->progression_mode ?? 'free',
+                'lesson_status' => $progress?->status ?? 'not_started',
+                'steps' => [],
+            ]),
+
             // Deprecated compatibility fields for the current frontend.
             'assets' => $this->resource['assets']->map(
                 fn (LessonAsset $asset): array => $this->assetPayload($asset)
             )->values(),
 
             'exercises' => $this->resource['exercises']->map(
-                fn (Exercise $exercise): array => $this->exercisePayload($exercise, $isAdminPreview)
+                fn (Exercise $exercise): array => $this->exercisePayload($exercise, $isAdminPreview, $isTeacher)
             )->values(),
 
             'navigation' => [
@@ -116,8 +125,13 @@ class LearningLessonResource extends JsonResource
 
     private function blockPayload(
         LessonBlock $block,
-        bool $isAdminPreview
+        bool $isAdminPreview,
+        bool $isTeacher
     ): array {
+        $stepStates = collect($this->resource['progression']['steps'] ?? [])
+            ->where('lesson_block_id', $block->id)
+            ->values();
+
         return [
             'id' => $block->id,
             'block_type' => $block->block_type,
@@ -134,9 +148,11 @@ class LearningLessonResource extends JsonResource
             'exercise' => $block->exercise instanceof Exercise
                 ? $this->exercisePayload(
                     $block->exercise,
-                    $isAdminPreview
+                    $isAdminPreview,
+                    $isTeacher
                 )
                 : null,
+            'steps' => $stepStates,
         ];
     }
 
@@ -150,6 +166,7 @@ class LearningLessonResource extends JsonResource
             'mime_type' => $asset->mime_type,
             'size_bytes' => $asset->size_bytes,
             'duration_seconds' => $asset->duration_seconds,
+            'video_thumbnail_url' => $asset->videoThumbnailUrl(),
             'alt_text' => $asset->alt_text,
             'caption' => $asset->caption,
             'is_downloadable' => $asset->is_downloadable,
@@ -160,24 +177,22 @@ class LearningLessonResource extends JsonResource
 
     private function exercisePayload(
         Exercise $exercise,
-        bool $isAdminPreview
+        bool $isAdminPreview,
+        bool $isTeacher
     ): array {
-        return [
+        $payload = [
             'id' => $exercise->id,
             'title' => $exercise->title,
             'instructions' => $exercise->instructions,
-            'max_attempts' => $exercise->max_attempts,
-            'passing_score' => $exercise->passing_score,
             'sort_order' => $exercise->sort_order,
             'status' => $exercise->status,
             'published_at' => $exercise->published_at?->toIso8601String(),
             'questions' => $exercise->questions->map(
-                function ($question) use ($isAdminPreview): array {
+                function ($question) use ($isAdminPreview, $isTeacher): array {
                     $questionData = [
                         'id' => $question->id,
                         'question_type' => $question->question_type,
                         'prompt' => $question->prompt,
-                        'points' => $question->points,
                         'sort_order' => $question->sort_order,
                         'options' => $question->options->map(
                             function ($option) use ($isAdminPreview): array {
@@ -196,6 +211,8 @@ class LearningLessonResource extends JsonResource
                         )->values(),
                     ];
 
+                    $questionData['points'] = $isTeacher ? null : $question->points;
+
                     if ($isAdminPreview) {
                         $questionData['explanation'] = $question->explanation;
                         if ($question->question_type === Question::TYPE_SHORT_ANSWER) {
@@ -207,6 +224,18 @@ class LearningLessonResource extends JsonResource
                 }
             )->values(),
         ];
+
+        if (! $isTeacher) {
+            $payload['total_points'] = $exercise->total_points;
+            $payload['max_attempts'] = $exercise->max_attempts;
+            $payload['passing_score'] = $exercise->passing_score;
+        } else {
+            $payload['total_points'] = null;
+            $payload['max_attempts'] = null;
+            $payload['passing_score'] = null;
+        }
+
+        return $payload;
     }
 
     private function lessonReference(?Lesson $lesson): ?array

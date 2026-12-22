@@ -6,6 +6,7 @@ import { Suspense, useState, type FormEvent } from "react";
 
 import AuthCard from "@/components/auth/auth-card";
 import GoogleAuthButton from "@/components/auth/google-button";
+import { sanitizeInvitationRedirect } from "@/components/auth/student-invitation-helpers.mjs";
 import { apiLogin, apiResendVerification, sanitizeRedirect } from "@/lib/auth";
 
 function LoginForm() {
@@ -52,15 +53,29 @@ function LoginForm() {
 
       let destination = redirectTarget;
       if (!rawRedirect) {
-        if (
-          data.user?.is_platform_admin ||
-          data.user?.role === "center_admin" ||
-          data.user?.role === "super_admin" ||
-          data.user?.centers?.some((c) =>
-            c.roles.some((r) => r.key === "center_admin")
-          )
-        ) {
+        const user = data.user;
+        const activeCenters = user?.centers.filter((center) => center.status === "active" && center.center_status === "active") ?? [];
+        const hasStudentAccess = activeCenters.some((center) => center.roles.some((role) => role.key === "student"));
+        const teacherCenters = activeCenters.filter((center) => center.roles.some((role) => role.key === "teacher"));
+        const adminCenter = activeCenters.find((center) =>
+          center.roles.some((role) => role.key === "center_admin")
+        );
+        if (adminCenter) {
+          destination = `/admin/centers/${encodeURIComponent(adminCenter.slug)}/dashboard`;
+        } else if (user?.is_platform_admin || user?.role === "super_admin") {
+          destination = "/admin/learning";
+        } else if (user?.role === "center_admin") {
           destination = "/admin/users";
+        } else if (hasStudentAccess && teacherCenters.length > 0) {
+          destination = "/learning-portal";
+        } else if (hasStudentAccess) {
+          destination = "/my-learning";
+        } else if (teacherCenters.length === 1) {
+          destination = `/teacher/centers/${encodeURIComponent(teacherCenters[0].slug)}/courses`;
+        } else if (teacherCenters.length > 1) {
+          destination = "/teacher/courses";
+        } else {
+          destination = "/courses";
         }
       }
 
@@ -106,7 +121,7 @@ function LoginForm() {
       }
     >
       <div className="mb-6 space-y-4">
-        <GoogleAuthButton mode="signin" label="Sign in with Google" />
+        <GoogleAuthButton mode="signin" label="Sign in with Google" redirectPath={sanitizeInvitationRedirect(rawRedirect)} />
 
         <div className="relative flex items-center justify-center">
           <div className="w-full border-t border-slate-200" />

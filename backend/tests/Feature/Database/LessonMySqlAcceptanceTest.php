@@ -462,6 +462,7 @@ class LessonMySqlAcceptanceTest extends TestCase
         DB::table('exercise_attempt_answers')->where('center_id', $centerId)->delete();
         DB::table('exercise_attempts')->where('center_id', $centerId)->delete();
         DB::table('lesson_progresses')->where('center_id', $centerId)->delete();
+        DB::table('lesson_step_progresses')->where('center_id', $centerId)->delete();
 
         $cohortIds = DB::table('cohorts')->where('center_id', $centerId)->pluck('id');
         if ($cohortIds->isNotEmpty()) {
@@ -477,6 +478,7 @@ class LessonMySqlAcceptanceTest extends TestCase
             'published_revision_id' => null,
         ]);
 
+        DB::table('lesson_revision_steps')->where('center_id', $centerId)->delete();
         DB::table('lesson_blocks')->where('center_id', $centerId)->delete();
         DB::table('lesson_revisions')->where('center_id', $centerId)->delete();
         DB::table('lesson_assets')->where('center_id', $centerId)->delete();

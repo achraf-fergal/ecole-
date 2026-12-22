@@ -43,17 +43,253 @@ export interface PaginatedResponse<T> {
   total: number;
 }
 
+export interface TrainingAssignmentCohort {
+  id: number;
+  name: string;
+  code: string | null;
+  status: "draft" | "open" | "in_progress" | "completed" | "cancelled";
+  capacity: number;
+  starts_at: string | null;
+  ends_at: string | null;
+  location_label: string | null;
+  schedules: { day_of_week: number; start_time: string; end_time: string; location_label: string | null }[];
+  active_enrollment_count: number;
+  teacher: { id: number; name: string; email: string } | null;
+}
+
+export interface TrainingAssignmentCourse {
+  id: number;
+  title: string;
+  slug: string;
+  study_format: "online" | "in_person" | "hybrid";
+  enrollment_mode: "individual" | "cohort_based";
+  final_exam_policy?: "none" | "optional" | "required";
+  pricing_mode: "free" | "fixed" | "from" | "upon_request";
+  active_student_count: number;
+  teachers: { id: number; name: string; email: string }[];
+  cohorts: TrainingAssignmentCohort[];
+}
+
+export interface TrainingAssignmentMember {
+  id: number;
+  name: string;
+  email: string;
+  roles: string[];
+}
+
+export interface TrainingAssignmentData {
+  center?: { id: number; name: string; slug: string; timezone: string };
+  courses: TrainingAssignmentCourse[];
+}
+
+export interface CenterAdminCourse {
+  id: number;
+  title: string;
+  slug: string;
+  short_description: string | null;
+  cover_image_url: string | null;
+  source_locale: string;
+  study_format: "online" | "in_person" | "hybrid";
+  enrollment_mode: "individual" | "cohort_based";
+  price: string | null;
+  currency: string;
+  pricing_mode: "free" | "fixed" | "from" | "upon_request";
+  monthly_billing_enabled: boolean;
+  monthly_fee_amount: string | null;
+  final_exam_policy?: "none" | "optional" | "required";
+  duration_hours: number | null;
+  status: "draft" | "published" | "archived";
+  published_at: string | null;
+  updated_at: string | null;
+  modules_count: number;
+  enrollments_count: number;
+  language: { id: number; code: string; name: string; native_name: string | null } | null;
+  level: { id: number; code: string; name: string } | null;
+}
+
+export interface CenterAdminCourseOptions {
+  id: number;
+  code: string;
+  name: string;
+  native_name?: string | null;
+}
+
+export interface CenterAdminCourseListResponse {
+  center: { id: number; name: string; slug: string; status: string; default_locale: string };
+  language_options: CenterAdminCourseOptions[];
+  level_options: CenterAdminCourseOptions[];
+  courses: PaginatedResponse<CenterAdminCourse>;
+}
+
+export class CenterAdminCourseValidationError extends Error {
+  field: string;
+
+  constructor(field: string, message: string) {
+    super(message);
+    this.name = "CenterAdminCourseValidationError";
+    this.field = field;
+  }
+}
+
+export async function apiGetCenterAdminCourses(
+  centerSlug: string,
+  options: { search?: string; status?: string; page?: number; perPage?: number } = {}
+): Promise<CenterAdminCourseListResponse> {
+  const query = new URLSearchParams();
+  if (options.search?.trim()) query.set("search", options.search.trim());
+  if (options.status) query.set("status", options.status);
+  if (options.page) query.set("page", String(options.page));
+  if (options.perPage) query.set("per_page", String(options.perPage));
+  const suffix = query.size ? `?${query.toString()}` : "";
+  const response = await authFetch(
+    `/api/centers/${encodeURIComponent(centerSlug)}/admin/courses${suffix}`
+  );
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Failed to load courses.");
+  return data as CenterAdminCourseListResponse;
+}
+
+export async function apiCreateCenterAdminCourse(
+  centerSlug: string,
+  payload: {
+    title: string;
+    slug: string;
+    language_id: number;
+    level_id: number;
+    study_format: "online" | "in_person" | "hybrid";
+    source_locale: string;
+  }
+): Promise<CenterAdminCourse> {
+  const response = await authFetch(
+    `/api/centers/${encodeURIComponent(centerSlug)}/admin/courses`,
+    { method: "POST", body: JSON.stringify(payload) }
+  );
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const firstValidationEntry = data?.errors && Object.entries(data.errors)[0];
+    const field = firstValidationEntry?.[0];
+    const firstValidationError = firstValidationEntry?.[1];
+    if (field && Array.isArray(firstValidationError)) {
+      throw new CenterAdminCourseValidationError(field, String(firstValidationError[0]));
+    }
+    throw new Error(
+      data?.message || "Failed to create course."
+    );
+  }
+  return data.data as CenterAdminCourse;
+}
+
+export async function apiGetTrainingAssignments(centerSlug: string): Promise<TrainingAssignmentData> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/training-assignments`);
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Failed to load training assignments.");
+  return data as TrainingAssignmentData;
+}
+
+export interface CourseEnrollmentRow {
+  id: number; status: string; start_at: string; end_at: string | null;
+  student: { id: number; name: string; email: string };
+  cohort: { id: number; name: string; status: string } | null;
+}
+
+export async function apiGetCourseEnrollments(centerSlug: string, courseSlug: string, search = ""): Promise<CourseEnrollmentRow[]> {
+  const query = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : "";
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/enrollments${query}`);
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Could not load course students.");
+  return (data?.data ?? []) as CourseEnrollmentRow[];
+}
+
+export async function apiAddCourseEnrollment(centerSlug: string, courseSlug: string, userId: number, cohortId?: number, financialAuthorization?: { confirmed: boolean; note: string }): Promise<{ message: string; already_enrolled?: boolean; enrollment?: { id: number; status: string } }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/enrollments`, {
+    method: "POST", body: JSON.stringify({ user_id: userId, ...(cohortId ? { cohort_id: cohortId } : {}), ...(financialAuthorization ? { financial_confirmed: financialAuthorization.confirmed, financial_authorization_note: financialAuthorization.note } : {}) }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.errors?.user_id?.[0] || data?.errors?.cohort_id?.[0] || data?.message || "Could not enroll student.");
+  return data as { message: string };
+}
+
+export async function apiUpdateEnrollmentStatus(centerSlug: string, enrollmentId: number, status: string, cohortId?: number): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/enrollments/${enrollmentId}`, { method: "PATCH", body: JSON.stringify({ status, ...(cohortId ? { cohort_id: cohortId } : {}) }) });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.errors?.status?.[0] || data?.message || "Could not update enrollment.");
+  return data as { message: string };
+}
+
+export async function apiGetCourseTeachers(centerSlug: string, courseSlug: string): Promise<{ id: number; name: string; email: string }[]> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/teachers`);
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Could not load instructors.");
+  return data.teachers as { id: number; name: string; email: string }[];
+}
+
+export async function apiAssignCourseTeacher(centerSlug: string, courseSlug: string, teacherUserId: number): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/teachers`, {
+    method: "POST", body: JSON.stringify({ teacher_user_id: teacherUserId }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.errors?.teacher_user_id?.[0] || data?.message || "Could not assign instructor.");
+  return data as { message: string };
+}
+
+export async function apiRemoveCourseTeacher(centerSlug: string, courseSlug: string, teacherUserId: number): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/teachers/${teacherUserId}`, { method: "DELETE" });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Could not remove instructor.");
+  return data as { message: string };
+}
+
+export async function apiCreateCourseCohort(centerSlug: string, courseSlug: string, payload: { name: string; code?: string; capacity: number; location_label?: string }): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/courses/${encodeURIComponent(courseSlug)}/cohorts`, { method: "POST", body: JSON.stringify(payload) });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Could not create class group.");
+  return { message: "Class group created as a draft." };
+}
+
+export async function apiUpdateCohort(centerSlug: string, cohortId: number, payload: { status?: string; teacher_user_id?: number | null; name?: string; code?: string | null; capacity?: number; location_label?: string | null; starts_at?: string | null; ends_at?: string | null }): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/cohorts/${cohortId}`, { method: "PATCH", body: JSON.stringify(payload) });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.message || "Could not update class group.");
+  return { message: "Class group updated." };
+}
+
+export async function apiSaveCohortSchedules(centerSlug: string, cohortId: number, schedules: TrainingAssignmentCohort["schedules"]): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/cohorts/${cohortId}/schedules`, { method: "PUT", body: JSON.stringify({ schedules }) });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.errors?.schedules?.[0] || data?.message || "Could not save class schedule.");
+  return { message: "Weekly schedule saved." };
+}
+
+export async function apiEnrollStudentInCohort(centerSlug: string, cohortId: number, userId: number, financialAuthorization?: { confirmed: boolean; note: string }): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/cohorts/${cohortId}/students`, {
+    method: "POST", body: JSON.stringify({ user_id: userId, ...(financialAuthorization ? { financial_confirmed: financialAuthorization.confirmed, financial_authorization_note: financialAuthorization.note } : {}) }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.errors?.user_id?.[0] || data?.errors?.cohort_id?.[0] || data?.message || "Could not link student to the training group.");
+  return data as { message: string };
+}
+
+export async function apiAssignTeacherToCohort(centerSlug: string, cohortId: number, teacherUserId: number): Promise<{ message: string }> {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(centerSlug)}/admin/cohorts/${cohortId}/teacher`, {
+    method: "PUT", body: JSON.stringify({ teacher_user_id: teacherUserId }),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.errors?.teacher_user_id?.[0] || data?.message || "Could not assign teacher to the training group.");
+  return data as { message: string };
+}
+
 /**
  * Fetch all users belonging to a center.
  */
 export async function apiGetCenterUsers(
   centerSlug: string,
-  params: { search?: string; role?: string; page?: number } = {}
+  params: { search?: string; role?: string; page?: number; activeOnly?: boolean } = {}
 ): Promise<PaginatedResponse<CenterMember>> {
   const query = new URLSearchParams();
   if (params.search) query.set("search", params.search);
   if (params.role) query.set("role", params.role);
   if (params.page) query.set("page", params.page.toString());
+  if (params.activeOnly) query.set("active_only", "1");
 
   const response = await authFetch(
     `/api/centers/${encodeURIComponent(centerSlug)}/admin/users?${query.toString()}`
@@ -329,8 +565,11 @@ export interface PlatformCourseMetadata {
   slug: string;
   short_description: string | null;
   description: string | null;
+  description_content_json?: import("@/lib/learning").TipTapDocument | null;
   source_locale: string;
   study_format: "online" | "in_person" | "hybrid";
+  enrollment_mode: "individual" | "cohort_based";
+  final_exam_policy?: "none" | "optional" | "required";
   duration_hours: number | null;
   cover_image_url: string | null;
   cover_image_alt: string | null;
@@ -377,6 +616,7 @@ export interface PlatformCourseUpdatePayload {
   slug?: string;
   short_description?: string | null;
   description?: string | null;
+  description_content_json?: import("@/lib/learning").TipTapDocument | null;
   language_id?: number;
   level_id?: number;
   source_locale?: string;

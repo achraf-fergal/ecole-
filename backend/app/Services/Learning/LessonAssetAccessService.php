@@ -10,7 +10,8 @@ class LessonAssetAccessService
 {
     public function __construct(
         protected CloudflareStreamService $cloudflareStream,
-        protected ExternalVideoService $externalVideo
+        protected ExternalVideoService $externalVideo,
+        protected PrivateStoredMediaAccessService $privateMedia
     ) {}
 
     /**
@@ -54,52 +55,19 @@ class LessonAssetAccessService
     {
         [$diskName, $storageKey] = $this->resolveStorageLocation($asset);
 
-        $disk = Storage::disk($diskName);
-
-        abort_unless(
-            $disk->exists($storageKey),
-            404,
-            'Asset file not found.'
-        );
-
-        $ttl = max(
-            1,
-            min(
-                15,
-                (int) config(
-                    'learning.media.temporary_url_ttl_minutes',
-                    3
-                )
-            )
-        );
-
-        $expiresAt = now()->addMinutes($ttl);
-
-        $options = [];
-
-        if ($diskName === 's3') {
-            $options = [
-                'ResponseContentType' => $asset->mime_type
-                    ?: 'application/octet-stream',
-
-                'ResponseContentDisposition' => 'inline; filename="'
-                    .$this->safeFilename($asset)
-                    .'"',
-            ];
-        }
-
-        $url = $disk->temporaryUrl(
+        $access = $this->privateMedia->createInlineUrl(
+            $diskName,
             $storageKey,
-            $expiresAt,
-            $options
+            $asset->mime_type ?: 'application/octet-stream',
+            $this->safeFilename($asset)
         );
 
         return [
             'type' => 'stored_asset',
             'asset_id' => $asset->id,
             'asset_type' => $asset->asset_type,
-            'url' => $url,
-            'expires_at' => $expiresAt->toIso8601String(),
+            'url' => $access['url'],
+            'expires_at' => $access['expires_at'],
             'mime_type' => $asset->mime_type,
             'can_download' => $asset->is_downloadable,
             'alt_text' => $asset->alt_text,

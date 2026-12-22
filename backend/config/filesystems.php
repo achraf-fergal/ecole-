@@ -10,6 +10,9 @@ return [
 
     'default' => env('FILESYSTEM_DISK', 'local'),
 
+    // Set to "s3" in production when the private S3 disk is configured.
+    'certificate_disk' => env('CERTIFICATE_STORAGE_DISK', 'private'),
+
     /*
     |--------------------------------------------------------------------------
     | Filesystem Disks

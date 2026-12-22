@@ -8,7 +8,9 @@ use App\Models\Course;
 use App\Models\Lesson;
 use App\Models\LessonAsset;
 use App\Models\LessonBlock;
+use App\Models\StudentProfile;
 use App\Services\Learning\LearningAccessService;
+use App\Services\Learning\LearningProgressionService;
 use App\Services\Learning\LessonAssetAccessService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -20,7 +22,8 @@ class LessonAssetAccessController extends Controller
 {
     public function __construct(
         protected LessonAssetAccessService $assetAccess,
-        protected LearningAccessService $learningAccess
+        protected LearningAccessService $learningAccess,
+        protected LearningProgressionService $progression
     ) {}
 
     /**
@@ -29,9 +32,27 @@ class LessonAssetAccessController extends Controller
     public function show(Request $request): JsonResponse
     {
         $asset = $this->resolveAsset($request);
+        $access = $this->assetAccess->createPreviewAccess($asset);
+
+        if (
+            $asset->asset_type === LessonAsset::TYPE_VIDEO
+            && in_array($asset->video_provider, [LessonAsset::VIDEO_PROVIDER_CLOUDFLARE_STREAM, LessonAsset::VIDEO_PROVIDER_YOUTUBE], true)
+            && $request->routeIs('api.centers.courses.learn.*')
+        ) {
+            $center = $request->attributes->get('current_center');
+            abort_unless($center instanceof Center, 404, 'Center not found.');
+
+            // Administrative previews do not represent a student playback session.
+            // Only enrolled students receive tracking tokens for video progress.
+            if (! $this->learningAccess->isAdministrativeViewer($request->user(), $center)) {
+                $student = $this->learningAccess->findActiveStudentProfile($request->user(), $center);
+                abort_unless($student instanceof StudentProfile, 403, 'Active student profile required.');
+                $access['tracking_token'] = $this->progression->issueVideoTrackingSession($asset, $student);
+            }
+        }
 
         return response()->json([
-            'data' => $this->assetAccess->createPreviewAccess($asset),
+            'data' => $access,
         ]);
     }
 
@@ -71,12 +92,16 @@ class LessonAssetAccessController extends Controller
 
         $course = $courseQuery->firstOrFail();
 
-        Gate::authorize(
-            'viewLearning',
-            [$course, $center]
-        );
+        $isTeacherRoute = $request->routeIs('api.centers.teacher.learning.*');
+        if ($isTeacherRoute) {
+            abort_unless($this->learningAccess->canTeachCourse($request->user(), $course, $center), 403, 'Teacher assignment required.');
+        }
 
-        $isAdminPreview = $this->learningAccess
+        if (! $isTeacherRoute) {
+            Gate::authorize('viewLearning', [$course, $center]);
+        }
+
+        $isAdminPreview = ! $isTeacherRoute && $this->learningAccess
             ->isAdministrativeViewer(
                 $request->user(),
                 $center
@@ -126,10 +151,9 @@ class LessonAssetAccessController extends Controller
 
         $lesson = $lessonQuery->firstOrFail();
 
-        Gate::authorize(
-            'viewLearning',
-            [$lesson, $course, $center]
-        );
+        if (! $isTeacherRoute) {
+            Gate::authorize('viewLearning', [$lesson, $course, $center]);
+        }
 
         $assetParam = (string) $request->route('asset');
 
@@ -165,6 +189,20 @@ class LessonAssetAccessController extends Controller
             );
         }
 
-        return $assetQuery->firstOrFail();
+        $asset = $assetQuery->firstOrFail();
+        if (! $isTeacherRoute && ! $isAdminPreview && $this->progression->isSequential($course)) {
+            $student = $this->learningAccess->findActiveStudentProfile($request->user(), $center);
+            abort_unless($student instanceof StudentProfile, 403, 'Active student profile required.');
+            $block = LessonBlock::query()
+                ->where('center_id', $center->id)
+                ->where('lesson_id', $lesson->id)
+                ->where('lesson_revision_id', $lesson->published_revision_id)
+                ->where('block_type', LessonBlock::TYPE_MEDIA)
+                ->where('lesson_asset_id', $asset->id)
+                ->firstOrFail();
+            $this->progression->assertBlockUnlocked($course, $lesson, $block, $student);
+        }
+
+        return $asset;
     }
 }

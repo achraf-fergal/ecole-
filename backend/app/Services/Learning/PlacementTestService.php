@@ -1,0 +1,755 @@
+<?php
+
+namespace App\Services\Learning;
+
+use App\Models\Center;
+use App\Models\Enrollment;
+use App\Models\Exercise;
+use App\Models\ExerciseAttempt;
+use App\Models\Level;
+use App\Models\LevelTemplate;
+use App\Models\PlacementMediaAsset;
+use App\Models\PlacementStimulus;
+use App\Models\PlacementTest;
+use App\Models\PlacementTestAssignment;
+use App\Models\PlacementTestResult;
+use App\Models\PlacementTestRevision;
+use App\Models\Question;
+use App\Models\StudentProfile;
+use App\Models\User;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+
+class PlacementTestService
+{
+    public function __construct(
+        private ExerciseAttemptService $attempts,
+        private AdminExerciseService $authoring,
+    ) {}
+
+    /** @param array<string, mixed> $data */
+    public function create(Center $center, User $actor, array $data): PlacementTest
+    {
+        if (! isset($data['blueprint']) || ! is_array($data['blueprint'])) {
+            throw ValidationException::withMessages(['blueprint' => ['Configure all four mandatory assessment domains before creating a placement test.']]);
+        }
+        abort_unless($center->languages()->whereKey($data['language_id'])->where('is_active', true)->exists(), 422, 'Language must be active and belong to this center.');
+        $rules = $this->validateScoringRules($center, (int) $data['language_id'], $data['scoring_rules']);
+        $blueprint = $this->validateBlueprint($data['blueprint']);
+
+        $test = DB::transaction(function () use ($center, $actor, $data, $rules, $blueprint): PlacementTest {
+            $exercise = Exercise::query()->create([
+                'center_id' => $center->id,
+                'lesson_id' => null,
+                'assessment_type' => Exercise::TYPE_PLACEMENT,
+                'course_final_exam_course_id' => null,
+                'enabled' => false,
+                'title' => $data['title'],
+                'instructions' => $data['instructions'] ?? null,
+                'max_attempts' => $data['max_attempts'],
+                'passing_score' => 0,
+                'total_points' => 0,
+                'show_correct_answers_after_submission' => false,
+                'result_settings' => Exercise::defaultResultSettings(),
+                'sort_order' => 0,
+                'status' => Exercise::STATUS_DRAFT,
+            ]);
+
+            $created = PlacementTest::query()->create([
+                'center_id' => $center->id,
+                'language_id' => $data['language_id'],
+                'exercise_id' => $exercise->id,
+                'created_by_user_id' => $actor->id,
+                'title' => $data['title'],
+                'status' => PlacementTest::STATUS_DRAFT,
+                'max_attempts' => $data['max_attempts'],
+                'scoring_version' => 1,
+                'scoring_rules_snapshot' => $rules,
+                'blueprint_version' => 1,
+                'blueprint_approved' => false,
+                'blueprint_snapshot' => $blueprint,
+            ]);
+
+            if (array_key_exists('questions', $data)) {
+                $this->authoring->syncQuestionsAndOptions($exercise, $data['questions']);
+                $this->assertPlacementQuestionConfiguration($exercise->questions()->with('options')->get());
+            }
+
+            $this->createDraftRevision($created, $exercise);
+
+            return $created;
+        }, 3);
+
+        return $test->fresh(['language', 'exercise.questions.options']);
+    }
+
+    /** @param array<string, mixed> $data */
+    public function update(Center $center, PlacementTest $test, array $data): PlacementTest
+    {
+        return DB::transaction(function () use ($center, $test, $data): PlacementTest {
+            $locked = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
+            $nextLanguageId = (int) ($data['language_id'] ?? $locked->language_id);
+            $rulesChanged = array_key_exists('scoring_rules', $data) && $data['scoring_rules'] !== $locked->scoring_rules_snapshot;
+            $languageChanged = $nextLanguageId !== (int) $locked->language_id;
+            $rules = $rulesChanged || $languageChanged
+                ? $this->validateScoringRules($center, $nextLanguageId, $data['scoring_rules'] ?? $locked->scoring_rules_snapshot)
+                : $locked->scoring_rules_snapshot;
+            $hasBlueprint = array_key_exists('blueprint', $data);
+            if ($hasBlueprint && ! is_array($data['blueprint'])) {
+                throw ValidationException::withMessages(['blueprint' => ['Configure all four mandatory assessment domains.']]);
+            }
+            $nextBlueprint = $hasBlueprint
+                ? $this->validateBlueprint($data['blueprint'])
+                : $locked->blueprint_snapshot;
+            $blueprintChanged = $hasBlueprint && $nextBlueprint !== $locked->blueprint_snapshot;
+
+            if (array_key_exists('language_id', $data)) {
+                abort_unless($center->languages()->whereKey($nextLanguageId)->where('is_active', true)->exists(), 422, 'Language must be active and belong to this center.');
+                if ($nextLanguageId !== (int) $locked->language_id && $locked->assignments()->exists()) {
+                    abort(409, 'Language cannot change after student assignments exist.');
+                }
+            }
+            if (array_key_exists('max_attempts', $data) && (int) $data['max_attempts'] !== (int) $locked->max_attempts && $locked->assignments()->exists()) {
+                abort(409, 'Attempt limit cannot change after student assignments exist.');
+            }
+
+            $updates = array_filter([
+                'language_id' => $data['language_id'] ?? null,
+                'title' => $data['title'] ?? null,
+                'max_attempts' => $data['max_attempts'] ?? null,
+                'scoring_rules_snapshot' => $rulesChanged ? $rules : null,
+                'scoring_version' => $rulesChanged ? $locked->scoring_version + 1 : null,
+            ], fn (mixed $value): bool => $value !== null);
+
+            if ($blueprintChanged) {
+                $updates['blueprint_version'] = $locked->blueprint_version + 1;
+                $updates['blueprint_approved'] = false;
+                $updates['blueprint_snapshot'] = $nextBlueprint;
+            }
+
+            $requiresRepublish = $blueprintChanged || array_key_exists('questions', $data)
+                || $rulesChanged || $languageChanged || array_key_exists('title', $data)
+                || array_key_exists('instructions', $data) || array_key_exists('max_attempts', $data);
+            if ($requiresRepublish) {
+                $updates['status'] = PlacementTest::STATUS_DRAFT;
+            }
+
+            $locked->update($updates);
+            $exerciseChanges = [];
+            foreach (['title', 'max_attempts'] as $field) {
+                if (array_key_exists($field, $data)) {
+                    $exerciseChanges[$field] = $data[$field];
+                }
+            }
+            if (array_key_exists('instructions', $data)) {
+                $exerciseChanges['instructions'] = $data['instructions'];
+            }
+            if ($requiresRepublish) {
+                $exerciseChanges['status'] = Exercise::STATUS_DRAFT;
+                $exerciseChanges['enabled'] = false;
+                $exerciseChanges['published_at'] = null;
+            }
+            if ($exerciseChanges !== []) {
+                $locked->exercise()->update($exerciseChanges);
+            }
+
+            if (array_key_exists('questions', $data)) {
+                $this->authoring->syncQuestionsAndOptions($locked->exercise, $data['questions']);
+            }
+
+            if ($requiresRepublish) {
+                $this->createDraftRevision($locked, $locked->exercise()->firstOrFail());
+            }
+
+            return $locked->fresh(['language', 'exercise.questions.options']);
+        }, 3);
+    }
+
+    public function publish(Center $center, PlacementTest $test): PlacementTest
+    {
+        return DB::transaction(function () use ($center, $test): PlacementTest {
+            $locked = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
+            $draft = $locked->draftRevision()->lockForUpdate()->firstOrFail();
+            $this->validateScoringRules($center, (int) $locked->language_id, $draft->scoring_rules_snapshot);
+            $exercise = $locked->exercise()->with(['questions.options', 'questions.placementStimulus.mediaAsset'])->lockForUpdate()->firstOrFail();
+            if ($exercise->questions->isEmpty()) {
+                throw ValidationException::withMessages(['questions' => ['A placement test must contain at least one question.']]);
+            }
+            $this->assertPlacementQuestionConfiguration($exercise->questions);
+            $this->assertPublishableBlueprint($draft, $exercise->questions);
+            abort_unless($draft->approved_at !== null && $draft->approved_by_user_id !== null, 409, 'This exact revision requires assessment reviewer approval before publication.');
+            $draft->update(['status' => PlacementTestRevision::PUBLISHED, 'published_at' => now()]);
+            if ($locked->published_revision_id) {
+                PlacementTestRevision::query()->whereKey($locked->published_revision_id)->update(['status' => PlacementTestRevision::SUPERSEDED]);
+            }
+            $exercise->update(['status' => Exercise::STATUS_PUBLISHED, 'enabled' => true, 'published_at' => now()]);
+            $locked->update(['status' => PlacementTest::STATUS_PUBLISHED, 'published_revision_id' => $draft->id, 'blueprint_approved' => false]);
+
+            return $locked->fresh(['language', 'exercise.questions.options']);
+        }, 3);
+    }
+
+    /** Save a new immutable draft revision after stimulus content has changed. */
+    public function contentChanged(Center $center, PlacementTest $test): PlacementTestRevision
+    {
+        return DB::transaction(function () use ($center, $test): PlacementTestRevision {
+            $locked = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
+            $exercise = $locked->exercise()->with('questions.options')->lockForUpdate()->firstOrFail();
+            $locked->update(['status' => PlacementTest::STATUS_DRAFT]);
+            $exercise->update(['status' => Exercise::STATUS_DRAFT, 'enabled' => false, 'published_at' => null]);
+
+            return $this->createDraftRevision($locked, $exercise);
+        }, 3);
+    }
+
+    public function assign(Center $center, PlacementTest $test, StudentProfile $student, User $actor, ?int $sourceEnrollmentId): PlacementTestAssignment
+    {
+        return DB::transaction(function () use ($center, $test, $student, $actor, $sourceEnrollmentId): PlacementTestAssignment {
+            $lockedTest = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
+            abort_unless($lockedTest->status === PlacementTest::STATUS_PUBLISHED, 409, 'Only published placement tests can be assigned.');
+            $revision = $lockedTest->publishedRevision()->first();
+            abort_unless($revision && $revision->status === PlacementTestRevision::PUBLISHED && $revision->approved_at, 409, 'An approved published revision is required before assigning a placement test.');
+            $lockedStudent = StudentProfile::query()->forCenter((int) $center->id)->whereKey($student->id)
+                ->where('status', StudentProfile::STATUS_ACTIVE)->with('user')->lockForUpdate()->firstOrFail();
+            abort_unless($lockedStudent->user?->isActive() && $lockedStudent->user->hasRoleInCenter($center, 'student'), 422, 'The student must have an active student membership in this center.');
+
+            if ($sourceEnrollmentId !== null) {
+                $sourceEnrollment = Enrollment::query()->forCenter((int) $center->id)->forStudentProfile($lockedStudent->id)
+                    ->with('course:id,center_id,language_id')->whereKey($sourceEnrollmentId)->firstOrFail();
+                if ((int) $sourceEnrollment->course?->language_id !== (int) $lockedTest->language_id) {
+                    throw ValidationException::withMessages([
+                        'source_enrollment_id' => ['Source enrollment course language must match the placement test language.'],
+                    ]);
+                }
+            }
+
+            return PlacementTestAssignment::query()->firstOrCreate(
+                ['center_id' => $center->id, 'placement_test_id' => $lockedTest->id, 'student_profile_id' => $lockedStudent->id, 'placement_test_revision_id' => $revision->id],
+                [
+                    'source_enrollment_id' => $sourceEnrollmentId,
+                    'assigned_by_user_id' => $actor->id,
+                    'assigned_at' => now(),
+                ]
+            );
+        }, 3);
+    }
+
+    public function start(User $user, Center $center, PlacementTestAssignment $assignment): ExerciseAttempt
+    {
+        return DB::transaction(function () use ($user, $center, $assignment): ExerciseAttempt {
+            $lockedAssignment = PlacementTestAssignment::query()->forCenter((int) $center->id)
+                ->whereKey($assignment->id)->lockForUpdate()->firstOrFail();
+            $test = PlacementTest::query()->forCenter((int) $center->id)
+                ->whereKey($lockedAssignment->placement_test_id)->lockForUpdate()->firstOrFail();
+
+            return $this->attempts->startOrResumePlacementAttempt($user, $center, $lockedAssignment);
+        }, 3);
+    }
+
+    /** @param array<int, array<string, mixed>> $answers */
+    public function saveAnswers(User $user, Center $center, PlacementTestAssignment $assignment, int $attemptId, array $answers): ExerciseAttempt
+    {
+        $attempt = $this->ownedAttempt($user, $center, $assignment, $attemptId, true);
+
+        return $this->attempts->saveAnswers($attempt, $answers);
+    }
+
+    /** @param array<int, array<string, mixed>> $answers */
+    public function submit(User $user, Center $center, PlacementTestAssignment $assignment, int $attemptId, array $answers, bool $answersWereProvided = true): PlacementTestResult
+    {
+        return DB::transaction(function () use ($user, $center, $assignment, $attemptId, $answers, $answersWereProvided): PlacementTestResult {
+            $attempt = $this->ownedAttempt($user, $center, $assignment, $attemptId, false);
+            $graded = $this->attempts->submitAttempt($attempt, $answers, $answersWereProvided);
+            $graded = ExerciseAttempt::query()->forCenter((int) $center->id)
+                ->whereKey($graded->id)->lockForUpdate()->with('answers')->firstOrFail();
+            $existing = PlacementTestResult::query()->forCenter((int) $center->id)->where('exercise_attempt_id', $graded->id)->first();
+            if ($existing !== null) {
+                return $existing;
+            }
+            $skillScores = $this->skillScores($graded);
+            $rules = $graded->placement_scoring_rules_snapshot ?? [];
+            $percentage = (float) $graded->percentage;
+            $recommendedLevelId = $this->recommendedLevelId($rules, $percentage);
+
+            return PlacementTestResult::query()->create([
+                'center_id' => $center->id,
+                'placement_test_assignment_id' => $assignment->id,
+                'student_profile_id' => $graded->student_profile_id,
+                'placement_test_id' => $graded->placement_test_id,
+                'exercise_attempt_id' => $graded->id,
+                'language_id' => $graded->placement_language_id,
+                'total_score' => $graded->score,
+                'skill_scores' => $skillScores,
+                'recommended_level_id' => null,
+                'confirmed_level_id' => null,
+                'recommended_cefr_level_template_id' => $recommendedLevelId,
+                'confirmed_cefr_level_template_id' => null,
+                'review_status' => $recommendedLevelId === null
+                    ? PlacementTestResult::REVIEW_MANUAL_REQUIRED
+                    : PlacementTestResult::REVIEW_PENDING,
+                'scoring_rules_snapshot' => $rules,
+                'scoring_version' => $graded->placement_scoring_version,
+                'blueprint_version' => $graded->placement_blueprint_version,
+                'blueprint_snapshot' => $graded->placement_blueprint_snapshot,
+            ]);
+        }, 3);
+    }
+
+    public function review(Center $center, PlacementTestResult $result, int $levelId, User $reviewer, ?string $note, ?int $centerLevelId = null): PlacementTestResult
+    {
+        abort_unless($reviewer->isActive()
+            && $reviewer->hasRoleInCenter($center, 'center_admin')
+            && $reviewer->hasRoleInCenter($center, 'assessment_reviewer'), 403, 'Active center admin assessment reviewer role required in this center.');
+
+        return DB::transaction(function () use ($center, $result, $levelId, $reviewer, $note, $centerLevelId): PlacementTestResult {
+            $locked = PlacementTestResult::query()->forCenter((int) $center->id)->whereKey($result->id)->lockForUpdate()->firstOrFail();
+            abort_unless($locked->reviewed_at === null, 409, 'This placement result has already been reviewed.');
+            if (! LevelTemplate::query()->whereKey($levelId)->where('is_active', true)->exists()) {
+                throw ValidationException::withMessages([
+                    'confirmed_cefr_level_template_id' => ['Choose an active global CEFR Level template.'],
+                ]);
+            }
+            $overridden = (int) ($locked->recommended_cefr_level_template_id ?? 0) !== $levelId;
+            if ($overridden && trim((string) $note) === '') {
+                throw ValidationException::withMessages(['review_note' => ['A reason is required when overriding the recommended level.']]);
+            }
+            $centerLevel = null;
+            if ($centerLevelId !== null) {
+                $centerLevel = Level::query()->where('center_id', $center->id)->whereKey($centerLevelId)->first();
+                if ($centerLevel === null || (int) $centerLevel->level_template_id !== $levelId) {
+                    throw ValidationException::withMessages(['confirmed_center_level_id' => ['Center Level must belong to this center and map to the confirmed CEFR template.']]);
+                }
+            }
+            $locked->update([
+                'confirmed_cefr_level_template_id' => $levelId,
+                'confirmed_center_level_id' => $centerLevel?->id,
+                'review_status' => $overridden ? PlacementTestResult::REVIEW_OVERRIDDEN : PlacementTestResult::REVIEW_CONFIRMED,
+                'reviewed_by_user_id' => $reviewer->id,
+                'reviewed_at' => now(),
+                'review_note' => $note,
+            ]);
+
+            return $locked->fresh(['recommendedCefrLevel', 'confirmedCefrLevel', 'recommendedCenterLevel', 'confirmedCenterLevel', 'exerciseAttempt.answers']);
+        }, 3);
+    }
+
+    public function approveRevision(Center $center, PlacementTest $test, int $revisionId, User $reviewer): PlacementTestRevision
+    {
+        abort_unless($reviewer->isActive()
+            && $reviewer->hasRoleInCenter($center, 'center_admin')
+            && $reviewer->hasRoleInCenter($center, 'assessment_reviewer'), 403, 'Active center admin assessment reviewer role required.');
+
+        return DB::transaction(function () use ($center, $test, $revisionId, $reviewer): PlacementTestRevision {
+            $lockedTest = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
+            $revision = PlacementTestRevision::query()->where('center_id', $center->id)->where('placement_test_id', $lockedTest->id)
+                ->whereKey($revisionId)->lockForUpdate()->firstOrFail();
+            abort_unless($revision->status === PlacementTestRevision::DRAFT && (int) $lockedTest->draft_revision_id === (int) $revision->id, 409, 'Only the current draft revision can be approved.');
+            $questions = $lockedTest->exercise()->with(['questions.options', 'questions.placementStimulus.mediaAsset'])->firstOrFail()->questions;
+            $this->assertPlacementQuestionConfiguration($questions);
+            $this->assertPublishableBlueprint($revision, $questions);
+            $revision->update(['approved_by_user_id' => $reviewer->id, 'approved_at' => now()]);
+
+            return $revision->fresh();
+        }, 3);
+    }
+
+    public function ownedAttempt(User $user, Center $center, PlacementTestAssignment $assignment, int $attemptId, bool $inProgressOnly = false): ExerciseAttempt
+    {
+        abort_unless($user->isActive() && $user->hasRoleInCenter($center, 'student'), 403, 'Student role required in this center.');
+        abort_unless(StudentProfile::query()->forCenter((int) $center->id)->whereKey($assignment->student_profile_id)
+            ->where('user_id', $user->id)->where('status', StudentProfile::STATUS_ACTIVE)->exists(), 404, 'Placement attempt not found.');
+        $query = ExerciseAttempt::query()->forCenter((int) $center->id)
+            ->where('placement_test_assignment_id', $assignment->id)->where('student_profile_id', $assignment->student_profile_id)
+            ->whereKey($attemptId);
+        if ($inProgressOnly) {
+            $query->where('status', ExerciseAttempt::STATUS_IN_PROGRESS);
+        }
+
+        return $query->with('answers')->firstOrFail();
+    }
+
+    /**
+     * @param  array<string, mixed>  $blueprint
+     * @return array{approved: bool, skills: array<string, array{required: bool, min_questions: int}>}
+     */
+    private function validateBlueprint(array $blueprint): array
+    {
+        if (array_key_exists('approved', $blueprint)) {
+            throw ValidationException::withMessages(['blueprint.approved' => ['Approval is recorded by an authorized reviewer, not by the client.']]);
+        }
+
+        $rawSkills = $blueprint['skills'] ?? null;
+        if (! is_array($rawSkills)) {
+            throw ValidationException::withMessages(['blueprint.skills' => ['Blueprint skills configuration must be an object.']]);
+        }
+
+        if (array_diff(array_keys($rawSkills), Question::ASSESSMENT_SKILLS) !== []
+            || array_diff(Question::ASSESSMENT_SKILLS, array_keys($rawSkills)) !== []) {
+            throw ValidationException::withMessages(['blueprint.skills' => ['Blueprint must contain exactly grammar, vocabulary, reading and listening.']]);
+        }
+        $skills = [];
+        foreach ($rawSkills as $skill => $config) {
+            if (! in_array($skill, Question::ASSESSMENT_SKILLS, true) || ! is_array($config)) {
+                throw ValidationException::withMessages(['blueprint.skills' => ["Unsupported assessment skill '{$skill}'."]]);
+            }
+            $required = $config['required'] ?? null;
+            $minQuestions = filter_var($config['min_questions'] ?? null, FILTER_VALIDATE_INT);
+            if ($required !== true) {
+                throw ValidationException::withMessages(["blueprint.skills.{$skill}.required" => ['All four assessment domains must be mandatory.']]);
+            }
+            if ($minQuestions === false || $minQuestions < 1) {
+                throw ValidationException::withMessages(["blueprint.skills.{$skill}.min_questions" => ['Each mandatory domain must specify a positive integer question count.']]);
+            }
+            $skills[$skill] = [
+                'required' => true,
+                'min_questions' => (int) $minQuestions,
+            ];
+        }
+
+        return ['skills' => $skills];
+    }
+
+    /** @param Collection<int, Question> $questions */
+    private function assertPublishableBlueprint(PlacementTestRevision $revision, Collection $questions): void
+    {
+        $blueprint = $revision->blueprint_snapshot;
+        $skills = $blueprint['skills'] ?? [];
+        if (! is_array($skills) || array_diff(Question::ASSESSMENT_SKILLS, array_keys($skills)) !== [] || array_diff(array_keys($skills), Question::ASSESSMENT_SKILLS) !== []) {
+            throw ValidationException::withMessages([
+                'blueprint' => ['Blueprint must configure exactly the four supported assessment domains.'],
+            ]);
+        }
+
+        foreach (Question::ASSESSMENT_SKILLS as $skill) {
+            $config = $skills[$skill] ?? null;
+            $minimum = is_array($config) ? filter_var($config['min_questions'] ?? null, FILTER_VALIDATE_INT) : false;
+            if (! is_array($config) || ($config['required'] ?? null) !== true || $minimum === false || $minimum < 1) {
+                throw ValidationException::withMessages(['blueprint' => ["The {$skill} domain must be required and have a positive minimum question count."]]);
+            }
+        }
+
+        $counts = [];
+        $revisionQuestions = collect($revision->questions_snapshot ?? [])->keyBy(fn (array $question): int => (int) ($question['id'] ?? 0));
+        $revisionStimuli = collect($revision->stimuli_snapshot ?? [])->keyBy(fn (array $stimulus): int => (int) ($stimulus['id'] ?? 0));
+        foreach ($questions as $question) {
+            $skill = (string) $question->assessment_skill;
+            $counts[$skill] = ($counts[$skill] ?? 0) + 1;
+            $this->assertQuestionStimulusReady(
+                $question,
+                $revision,
+                $revisionQuestions->get((int) $question->id),
+                $revisionStimuli
+            );
+        }
+
+        foreach ($skills as $skill => $config) {
+            $minimum = (int) $config['min_questions'];
+            if (($counts[$skill] ?? 0) < $minimum) {
+                throw ValidationException::withMessages([
+                    'blueprint' => ["Placement test requires at least {$minimum} {$skill} question(s) before publication."],
+                ]);
+            }
+        }
+        foreach (Question::ASSESSMENT_SKILLS as $skill) {
+            if (($counts[$skill] ?? 0) < 1) {
+                throw ValidationException::withMessages(['blueprint' => ["At least one {$skill} question is required before publication."]]);
+            }
+        }
+    }
+
+    /** @param array<string, mixed>|null $questionSnapshot
+     * @param  Collection<int, array<string, mixed>>  $revisionStimuli
+     */
+    private function assertQuestionStimulusReady(
+        Question $question,
+        PlacementTestRevision $revision,
+        ?array $questionSnapshot,
+        Collection $revisionStimuli
+    ): void {
+        $stimulusId = $question->placement_stimulus_id === null ? null : (int) $question->placement_stimulus_id;
+        $snapshotStimulusId = isset($questionSnapshot['placement_stimulus_id'])
+            ? (int) $questionSnapshot['placement_stimulus_id']
+            : null;
+        if ($questionSnapshot === null || $stimulusId !== $snapshotStimulusId) {
+            throw ValidationException::withMessages(['questions' => ['Question stimulus references must match the assessment revision snapshot.']]);
+        }
+
+        if (in_array($question->assessment_skill, ['grammar', 'vocabulary'], true)) {
+            if ($stimulusId !== null) {
+                throw ValidationException::withMessages(['questions' => ['Grammar and Vocabulary questions cannot reference Reading or Listening stimuli.']]);
+            }
+
+            return;
+        }
+
+        $expectedKind = match ($question->assessment_skill) {
+            'reading' => PlacementStimulus::READING,
+            'listening' => PlacementStimulus::LISTENING,
+            default => null,
+        };
+        if ($expectedKind === null || $stimulusId === null) {
+            throw ValidationException::withMessages(['questions' => ["Every {$question->assessment_skill} question must reference a matching stimulus."]]);
+        }
+
+        $stimulus = $question->placementStimulus;
+        $snapshot = $revisionStimuli->get($stimulusId);
+        if ($stimulus === null || $snapshot === null
+            || (int) $stimulus->center_id !== (int) $revision->center_id
+            || (int) $stimulus->exercise_id !== (int) $question->exercise_id
+            || $stimulus->kind !== $expectedKind
+            || ($snapshot['kind'] ?? null) !== $expectedKind) {
+            throw ValidationException::withMessages(['questions' => ['Every Reading and Listening question must reference a valid stimulus of its matching type in this test.']]);
+        }
+
+        if ($expectedKind === PlacementStimulus::READING) {
+            if ($stimulus->reading_content !== ($snapshot['reading_content'] ?? null)
+                || ! $this->hasValidReadingBlocks($snapshot['reading_content'] ?? null)) {
+                throw ValidationException::withMessages(['questions' => ['Every Reading question must reference a passage with non-empty valid content blocks in this revision.']]);
+            }
+
+            return;
+        }
+
+        $asset = $stimulus->mediaAsset;
+        $mediaSnapshot = $snapshot['media'] ?? null;
+        $allowedDisks = config('learning.media.allowed_disks', []);
+        if ($asset === null || ! is_array($mediaSnapshot)
+            || $asset->status !== PlacementMediaAsset::STATUS_ACTIVE
+            || (int) $asset->center_id !== (int) $revision->center_id
+            || (int) $asset->exercise_id !== (int) $question->exercise_id
+            || (int) ($mediaSnapshot['id'] ?? 0) !== (int) $asset->id
+            || ($mediaSnapshot['storage_disk'] ?? null) !== $asset->storage_disk
+            || ($mediaSnapshot['storage_key'] ?? null) !== $asset->storage_key
+            || ($mediaSnapshot['checksum_sha256'] ?? null) !== $asset->checksum_sha256
+            || ! is_array($allowedDisks)
+            || ! in_array($asset->storage_disk, ['private', 's3'], true)
+            || ! in_array($asset->storage_disk, $allowedDisks, true)
+            || ! $this->privateAudioExists($asset->storage_disk, $asset->storage_key)) {
+            throw ValidationException::withMessages(['questions' => ['Every Listening question must reference active audio on an available allowed private disk in this revision.']]);
+        }
+    }
+
+    private function hasValidReadingBlocks(mixed $content): bool
+    {
+        $blocks = is_array($content) ? ($content['blocks'] ?? null) : null;
+        if (! is_array($blocks) || $blocks === []) {
+            return false;
+        }
+
+        foreach ($blocks as $block) {
+            if (! is_array($block)) {
+                return false;
+            }
+            if (in_array($block['type'] ?? null, ['paragraph', 'heading'], true)) {
+                $text = $block['text'] ?? null;
+                if (! is_string($text) || trim($text) === '' || strip_tags($text) !== $text) {
+                    return false;
+                }
+
+                continue;
+            }
+            if (($block['type'] ?? null) !== 'list' || ! is_array($block['items'] ?? null) || $block['items'] === []) {
+                return false;
+            }
+            foreach ($block['items'] as $item) {
+                if (! is_string($item) || trim($item) === '' || strip_tags($item) !== $item) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private function privateAudioExists(string $diskName, string $storageKey): bool
+    {
+        try {
+            return Storage::disk($diskName)->exists($storageKey);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /** @param Collection<int, Question> $questions */
+    private function assertPlacementQuestionConfiguration(Collection $questions): void
+    {
+        foreach ($questions as $question) {
+            if (! in_array($question->assessment_skill, Question::ASSESSMENT_SKILLS, true)) {
+                throw ValidationException::withMessages(['questions' => ["Question {$question->id} must have a valid assessment_skill."]]);
+            }
+            if ($question->optionConfigurationErrors() !== []) {
+                throw ValidationException::withMessages(['questions' => ["Question {$question->id} is not configured correctly."]]);
+            }
+        }
+    }
+
+    /** @param array<string, mixed> $rules
+     * @return array{bands: array<int, array{min_score: float, max_score: float, level_template_id: int}>}
+     */
+    private function validateScoringRules(Center $center, int $languageId, array $rules): array
+    {
+        $bands = $rules['bands'] ?? null;
+        if (! is_array($bands) || $bands === []) {
+            throw ValidationException::withMessages(['scoring_rules.bands' => ['At least one score band is required.']]);
+        }
+        $normalized = [];
+        foreach ($bands as $index => $band) {
+            $min = filter_var($band['min_score'] ?? null, FILTER_VALIDATE_FLOAT);
+            $max = filter_var($band['max_score'] ?? null, FILTER_VALIDATE_FLOAT);
+            $levelId = filter_var($band['level_template_id'] ?? null, FILTER_VALIDATE_INT);
+            if ($min === false || $max === false || $levelId === false || $min < 0 || $max > 100 || $min > $max) {
+                throw ValidationException::withMessages(["scoring_rules.bands.{$index}" => ['Score band range is invalid.']]);
+            }
+            if (! LevelTemplate::query()->whereKey($levelId)->where('is_active', true)->exists()) {
+                throw ValidationException::withMessages(["scoring_rules.bands.{$index}.level_template_id" => ['Level must be an active global CEFR template.']]);
+            }
+            $normalized[] = ['min_score' => round((float) $min, 2), 'max_score' => round((float) $max, 2), 'level_template_id' => (int) $levelId];
+        }
+        usort($normalized, fn (array $left, array $right): int => $left['min_score'] <=> $right['min_score']);
+        for ($index = 1, $count = count($normalized); $index < $count; $index++) {
+            if ($normalized[$index]['min_score'] <= $normalized[$index - 1]['max_score']) {
+                throw ValidationException::withMessages(['scoring_rules.bands' => ['Score bands must not overlap.']]);
+            }
+        }
+
+        return ['bands' => $normalized];
+    }
+
+    /** @return array<string, array{score: float, max_score: float, percentage: float}> */
+    private function skillScores(ExerciseAttempt $attempt): array
+    {
+        $scores = [];
+        foreach ($attempt->answers as $answer) {
+            $skill = $answer->assessment_skill_snapshot;
+            if ($skill === null) {
+                continue;
+            }
+            $scores[$skill] ??= ['score_minor' => 0, 'max_minor' => 0];
+            $scores[$skill]['score_minor'] += (int) round((float) $answer->points_awarded * 100);
+            $scores[$skill]['max_minor'] += (int) round((float) $answer->points_possible * 100);
+        }
+
+        $result = [];
+        foreach ($scores as $skill => $scoresForSkill) {
+            $result[$skill] = [
+                'score' => round($scoresForSkill['score_minor'] / 100, 2),
+                'max_score' => round($scoresForSkill['max_minor'] / 100, 2),
+                'percentage' => $scoresForSkill['max_minor'] > 0 ? round($scoresForSkill['score_minor'] * 100 / $scoresForSkill['max_minor'], 2) : 0,
+            ];
+        }
+
+        return $result;
+    }
+
+    /** @param array<string, mixed> $rules */
+    private function recommendedLevelId(array $rules, float $percentage): ?int
+    {
+        foreach ($rules['bands'] ?? [] as $band) {
+            if ($percentage >= $band['min_score'] && $percentage <= $band['max_score']) {
+                return (int) $band['level_template_id'];
+            }
+        }
+
+        return null;
+    }
+
+    private function createDraftRevision(PlacementTest $test, Exercise $exercise): PlacementTestRevision
+    {
+        $questions = $exercise->questions()->with(['options', 'targetCefrLevelTemplate', 'placementStimulus'])->orderBy('sort_order')->orderBy('id')->get();
+        $referencedStimulusIds = $questions->pluck('placement_stimulus_id')->filter()->map(fn ($id): int => (int) $id)->unique()->values();
+        $stimuli = PlacementStimulus::query()->forCenter((int) $test->center_id)
+            ->where('exercise_id', $exercise->id)->whereIn('id', $referencedStimulusIds)
+            ->with('mediaAsset')->orderBy('id')->get();
+        $stimuliSnapshot = $stimuli->map(fn (PlacementStimulus $stimulus): array => [
+            'id' => (int) $stimulus->id,
+            'kind' => $stimulus->kind,
+            'title' => $stimulus->title,
+            'reading_content' => $stimulus->reading_content,
+            'transcript' => $stimulus->transcript,
+            'source_url' => $stimulus->source_url,
+            'attribution' => $stimulus->attribution,
+            'content_license' => $stimulus->content_license,
+            'media' => $stimulus->mediaAsset ? [
+                'id' => (int) $stimulus->mediaAsset->id,
+                'storage_disk' => $stimulus->mediaAsset->storage_disk,
+                'storage_key' => $stimulus->mediaAsset->storage_key,
+                'mime_type' => $stimulus->mediaAsset->mime_type,
+                'size_bytes' => (int) $stimulus->mediaAsset->size_bytes,
+                'checksum_sha256' => $stimulus->mediaAsset->checksum_sha256,
+            ] : null,
+        ])->values()->all();
+        $snapshot = $questions->map(fn (Question $question): array => [
+            'id' => (int) $question->id,
+            'question_type' => $question->question_type,
+            'assessment_skill' => $question->assessment_skill,
+            'target_cefr_level_template_id' => $question->target_cefr_level_template_id,
+            'target_cefr_code' => $question->targetCefrLevelTemplate?->code,
+            'prompt' => $question->prompt,
+            'explanation' => $question->explanation,
+            'answer_config' => $question->answer_config,
+            'points' => $question->points,
+            'sort_order' => $question->sort_order,
+            'placement_stimulus_id' => $question->placement_stimulus_id === null ? null : (int) $question->placement_stimulus_id,
+            'options' => $question->options->map(fn ($option): array => [
+                'id' => (int) $option->id, 'option_text' => $option->option_text,
+                'is_correct' => (bool) $option->is_correct, 'sort_order' => (int) $option->sort_order,
+            ])->values()->all(),
+        ])->values()->all();
+        $version = (int) $test->revisions()->max('version_number') + 1;
+        $scoringRules = $this->scoringRulesForCurrentDefinition($test);
+        if ($test->scoring_rules_snapshot !== $scoringRules) {
+            // This is the mutable current definition. Attempt and result snapshots
+            // remain untouched and continue to represent the original scoring.
+            $test->update(['scoring_rules_snapshot' => $scoringRules]);
+        }
+        $revision = $test->revisions()->create([
+            'center_id' => $test->center_id, 'version_number' => $version, 'status' => PlacementTestRevision::DRAFT,
+            'title' => $test->title, 'instructions' => $exercise->instructions, 'max_attempts' => $test->max_attempts,
+            'scoring_version' => $test->scoring_version, 'scoring_rules_snapshot' => $scoringRules,
+            'blueprint_version' => $test->blueprint_version, 'blueprint_snapshot' => $test->blueprint_snapshot ?? ['skills' => []],
+            'questions_snapshot' => $snapshot,
+            'stimuli_snapshot' => $stimuliSnapshot,
+        ]);
+        $test->update(['draft_revision_id' => $revision->id]);
+
+        return $revision;
+    }
+
+    /** Convert legacy current-definition level_id bands only when every mapping is unambiguous. */
+    private function scoringRulesForCurrentDefinition(PlacementTest $test): array
+    {
+        $rules = $test->scoring_rules_snapshot ?? [];
+        $bands = $rules['bands'] ?? null;
+        if (! is_array($bands)) {
+            throw ValidationException::withMessages(['scoring_rules' => ['Reconfigure the current scoring bands before creating a revision.']]);
+        }
+
+        $legacy = collect($bands)->contains(fn (mixed $band): bool => is_array($band) && ! array_key_exists('level_template_id', $band) && array_key_exists('level_id', $band));
+        if (! $legacy) {
+            return $this->validateScoringRules(Center::query()->findOrFail($test->center_id), (int) $test->language_id, $rules);
+        }
+
+        $mapped = [];
+        foreach ($bands as $index => $band) {
+            $centerLevelId = $band['level_id'] ?? null;
+            $centerLevel = is_numeric($centerLevelId)
+                ? Level::query()->where('center_id', $test->center_id)->whereKey((int) $centerLevelId)->first()
+                : null;
+            $templateId = $centerLevel?->level_template_id;
+            if ($templateId === null || ! LevelTemplate::query()->whereKey($templateId)->where('is_active', true)->exists()) {
+                throw ValidationException::withMessages([
+                    "scoring_rules.bands.{$index}.level_id" => ['This legacy level cannot be safely mapped. Reconfigure the scoring bands explicitly before creating a revision.'],
+                ]);
+            }
+            $mapped[] = [
+                'min_score' => $band['min_score'] ?? null,
+                'max_score' => $band['max_score'] ?? null,
+                'level_template_id' => (int) $templateId,
+            ];
+        }
+
+        return $this->validateScoringRules(Center::query()->findOrFail($test->center_id), (int) $test->language_id, ['bands' => $mapped]);
+    }
+}

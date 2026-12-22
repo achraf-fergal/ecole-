@@ -1,5 +1,5 @@
 import type { MetadataRoute } from "next";
-
+import { connection } from "next/server";
 import {
   getCourseSitemapItems,
   type Locale,
@@ -23,6 +23,8 @@ function buildCourseUrl(
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  await connection();
+
   const siteUrl = process.env.SITE_URL || "http://localhost:3000";
   const defaultLocale: Locale =
     process.env.DEFAULT_SITE_LOCALE === "fr" ? "fr" : "en";

@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   downloadLessonAsset,
@@ -12,6 +12,7 @@ import {
   type ExternalVideoAccess,
   type LearningLessonAsset,
   type LearningRouteParams,
+  type LearningAccessMode,
   type LessonAssetAccess,
   type StoredAssetAccess,
 } from "@/lib/learning";
@@ -36,6 +37,39 @@ function isExternalVideo(access: LessonAssetAccess): access is ExternalVideoAcce
 interface LessonAssetViewerProps {
   asset: LearningLessonAsset;
   params: LearningRouteParams;
+  accessMode?: LearningAccessMode;
+  autoPreviewImages?: boolean;
+  autoPreviewVideos?: boolean;
+  locale?: "en" | "fr";
+  stepId?: number;
+  onStepViewed?: (stepId: number, event: "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested", trackingToken?: string) => void;
+}
+
+const ASSET_VIEWER_FR: Record<string, string> = {
+  "Your session has expired. Sign in again.": "Votre session a expiré. Reconnectez-vous.",
+  "Unable to open this resource.": "Impossible d'ouvrir cette ressource.",
+  "Download failed.": "Le téléchargement a échoué.",
+  "Learning resource": "Ressource pédagogique",
+  "Archived — restore to preview": "Archivé — restaurez pour afficher l'aperçu",
+  "Loading...": "Chargement…",
+  "Load video": "Charger la vidéo",
+  "Video preview": "Aperçu vidéo",
+  "Preparing video player...": "Préparation du lecteur vidéo...",
+  "View image": "Afficher l'image",
+  "Open resource": "Ouvrir la ressource",
+  "Downloading...": "Téléchargement…",
+  Download: "Télécharger",
+  Retry: "Réessayer",
+  "The image could not be loaded.": "L'image n'a pas pu être chargée.",
+  "Retry image": "Réessayer de charger l'image",
+  "File name": "Nom du fichier",
+  "File type": "Type de fichier",
+  "File size": "Taille du fichier",
+  "PDF Preview": "Aperçu PDF",
+};
+
+function assetViewerText(locale: "en" | "fr", text: string): string {
+  return locale === "fr" ? ASSET_VIEWER_FR[text] ?? text : text;
 }
 
 function AssetIcon({ type }: { type: string }) {
@@ -65,39 +99,139 @@ function AssetIcon({ type }: { type: string }) {
 export default function LessonAssetViewer({
   asset,
   params,
+  accessMode = "student",
+  autoPreviewImages = true,
+  autoPreviewVideos = true,
+  locale = "en",
+  stepId,
+  onStepViewed,
 }: LessonAssetViewerProps) {
+  const t = (text: string) => assetViewerText(locale, text);
   const { centerSlug, courseSlug, lessonId } = params;
+  const videoPreviewRef = useRef<HTMLDivElement | null>(null);
+  const imageRef = useRef<HTMLImageElement | null>(null);
+  const pdfRef = useRef<HTMLIFrameElement | null>(null);
+  const viewedEventRef = useRef(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const [pdfLoaded, setPdfLoaded] = useState(false);
   const [access, setAccess] = useState<LessonAssetAccess | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [error, setError] = useState("");
   const [imageLoadFailed, setImageLoadFailed] = useState(false);
+  const [failedVideoThumbnailUrl, setFailedVideoThumbnailUrl] = useState<string | null>(null);
+  const [isVideoNearViewport, setIsVideoNearViewport] = useState(false);
 
   const isVideo = asset.asset_type === "video";
   const isImage = asset.asset_type === "image";
+  const shouldAutoPreview =
+    (isImage && autoPreviewImages) || (isVideo && autoPreviewVideos && isVideoNearViewport);
   const isPdf = asset.mime_type === "application/pdf";
   const isArchived = asset.status === "archived";
 
   useEffect(() => {
-    if (!isImage || isArchived || access || error) return;
+    if (!stepId || !onStepViewed || !imageLoaded || viewedEventRef.current) return;
+    const image = imageRef.current;
+    if (!image || typeof IntersectionObserver !== "function") return;
+    let dwellTimer: number | null = null;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.25)) {
+        if (dwellTimer === null) {
+          dwellTimer = window.setTimeout(() => {
+            viewedEventRef.current = true;
+            onStepViewed(stepId, "image_viewed");
+          }, 600);
+        }
+      } else if (dwellTimer !== null) {
+        window.clearTimeout(dwellTimer);
+        dwellTimer = null;
+      }
+    }, { threshold: [0, 0.25, 1] });
+    observer.observe(image);
+    return () => {
+      observer.disconnect();
+      if (dwellTimer !== null) window.clearTimeout(dwellTimer);
+    };
+  }, [imageLoaded, onStepViewed, stepId, access]);
+
+  useEffect(() => {
+    if (!stepId || !onStepViewed || !isPdf || !access || !pdfLoaded || viewedEventRef.current) return;
+    const frame = pdfRef.current;
+    if (!frame || typeof IntersectionObserver !== "function") return;
+    let dwellTimer: number | null = null;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) {
+        if (dwellTimer === null) {
+          dwellTimer = window.setTimeout(() => {
+            viewedEventRef.current = true;
+            onStepViewed(stepId, "pdf_opened");
+          }, 900);
+        }
+      } else if (dwellTimer !== null) {
+        window.clearTimeout(dwellTimer);
+        dwellTimer = null;
+      }
+    }, { threshold: [0, 0.5, 1] });
+    observer.observe(frame);
+    return () => {
+      observer.disconnect();
+      if (dwellTimer !== null) window.clearTimeout(dwellTimer);
+    };
+  }, [access, isPdf, onStepViewed, pdfLoaded, stepId]);
+
+  const videoThumbnailFailed = Boolean(
+    asset.video_thumbnail_url && failedVideoThumbnailUrl === asset.video_thumbnail_url
+  );
+
+  useEffect(() => {
+    if (!isVideo || !autoPreviewVideos || isArchived || access || isVideoNearViewport) return;
+
+    const element = videoPreviewRef.current;
+    if (!element) return;
+
+    const IntersectionObserverConstructor = window.IntersectionObserver;
+    if (typeof IntersectionObserverConstructor !== "function") {
+      const timer = window.setTimeout(() => setIsVideoNearViewport(true), 0);
+      return () => window.clearTimeout(timer);
+    }
+
+    const observer = new IntersectionObserverConstructor(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsVideoNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "320px 0px" }
+    );
+
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [access, accessMode, autoPreviewVideos, isArchived, isVideo, isVideoNearViewport]);
+
+  useEffect(() => {
+    if (!shouldAutoPreview || isArchived || access || error) return;
 
     let cancelled = false;
-    getLessonAssetAccess({ centerSlug, courseSlug, lessonId }, asset.id)
+    getLessonAssetAccess({ centerSlug, courseSlug, lessonId }, asset.id, accessMode)
       .then((result) => {
         if (!cancelled) {
           setImageLoadFailed(false);
+          setImageLoaded(false);
+          setPdfLoaded(false);
+          viewedEventRef.current = false;
           setAccess(result);
         }
       })
       .catch((err: unknown) => {
         if (cancelled) return;
         if (err instanceof LearningApiError && err.status === 401) {
-          setError("Your session has expired. Sign in again.");
+          setError(assetViewerText(locale, "Your session has expired. Sign in again."));
         } else {
           setError(
             err instanceof Error
               ? err.message
-              : "Unable to open this resource."
+              : assetViewerText(locale, "Unable to open this resource.")
           );
         }
       });
@@ -105,7 +239,7 @@ export default function LessonAssetViewer({
     return () => {
       cancelled = true;
     };
-  }, [access, asset.id, centerSlug, courseSlug, error, isArchived, isImage, lessonId]);
+  }, [access, accessMode, asset.id, centerSlug, courseSlug, error, isArchived, lessonId, locale, shouldAutoPreview]);
 
   async function handleOpen() {
     if (isArchived || isLoading || access) return;
@@ -116,22 +250,26 @@ export default function LessonAssetViewer({
     try {
       const result = await getLessonAssetAccess(
         params,
-        asset.id
+        asset.id,
+        accessMode
       );
 
       setImageLoadFailed(false);
+      setImageLoaded(false);
+      setPdfLoaded(false);
+      viewedEventRef.current = false;
       setAccess(result);
     } catch (err: unknown) {
       if (
         err instanceof LearningApiError &&
         err.status === 401
       ) {
-        setError("Your session has expired. Sign in again.");
+        setError(t("Your session has expired. Sign in again."));
       } else {
         setError(
           err instanceof Error
             ? err.message
-            : "Unable to open this resource."
+            : t("Unable to open this resource.")
         );
       }
     } finally {
@@ -148,7 +286,8 @@ export default function LessonAssetViewer({
     try {
       const result = await downloadLessonAsset(
         params,
-        asset.id
+        asset.id,
+        accessMode
       );
 
       const objectUrl = URL.createObjectURL(result.blob);
@@ -168,7 +307,7 @@ export default function LessonAssetViewer({
       setError(
         err instanceof Error
           ? err.message
-          : "Download failed."
+          : t("Download failed.")
       );
     } finally {
       setIsDownloading(false);
@@ -178,7 +317,7 @@ export default function LessonAssetViewer({
   const title =
     asset.title ||
     asset.original_filename ||
-    "Learning resource";
+    t("Learning resource");
 
   const fileSize = asset.size_bytes === null
     ? null
@@ -193,8 +332,80 @@ export default function LessonAssetViewer({
 
   function retryImage() {
     setImageLoadFailed(false);
+    setImageLoaded(false);
+    viewedEventRef.current = false;
     setAccess(null);
     setError("");
+  }
+
+  const compactImage = isImage && autoPreviewImages && !isArchived;
+
+  if (compactImage) {
+    const figureCaption = access && isStoredAsset(access) ? access.caption : null;
+
+    return (
+      <figure className="mx-auto w-full max-w-3xl">
+        {error ? (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+            {error}
+            <button
+              type="button"
+              className="ms-2 font-bold underline"
+              onClick={() => {
+                setError("");
+                setAccess(null);
+              }}
+            >
+              {t("Retry")}
+            </button>
+          </div>
+        ) : !access ? (
+          <div aria-busy="true" className="aspect-video w-full animate-pulse rounded-xl bg-slate-100" />
+        ) : isStoredAsset(access) && !imageLoadFailed ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            ref={imageRef}
+            src={access.url}
+            alt={access.alt_text || title}
+            loading="lazy"
+            decoding="async"
+            onLoad={() => setImageLoaded(true)}
+            onError={() => setImageLoadFailed(true)}
+            className="block h-auto w-full rounded-xl border border-slate-200"
+          />
+        ) : (
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-6 text-center">
+            <p role="alert" className="text-sm font-semibold text-slate-600">
+              {t("The image could not be loaded.")}
+            </p>
+            <button
+              type="button"
+              onClick={retryImage}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:border-[#0e8988] hover:text-[#0e8988]"
+            >
+              {t("Retry image")}
+            </button>
+          </div>
+        )}
+
+        {figureCaption && (
+          <figcaption className="mt-2 text-center text-sm text-slate-600">{figureCaption}</figcaption>
+        )}
+
+        {asset.is_downloadable && (
+          <div className="mt-2 text-center">
+            <button
+              type="button"
+              onClick={handleDownload}
+              disabled={isDownloading}
+              className="text-xs font-bold text-[#0b6f6e] underline disabled:opacity-50"
+            >
+              {isDownloading ? t("Downloading...") : t("Download")}
+            </button>
+          </div>
+        )}
+      </figure>
+    );
   }
 
   return (
@@ -220,9 +431,9 @@ export default function LessonAssetViewer({
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {isArchived ? (
             <span className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-600">
-              Archived — restore to preview
+              {t("Archived — restore to preview")}
             </span>
-          ) : !access ? (
+          ) : !access && (!isVideo || !autoPreviewVideos) ? (
             <button
               type="button"
               onClick={handleOpen}
@@ -230,12 +441,12 @@ export default function LessonAssetViewer({
               className="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#092443] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#123b64] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isLoading
-                ? "Loading..."
+                ? t("Loading...")
                 : isVideo
-                  ? "Load video"
+                  ? t("Load video")
                   : isImage
-                    ? "View image"
-                    : "Open resource"}
+                    ? t("View image")
+                    : t("Open resource")}
             </button>
           ) : null}
 
@@ -246,7 +457,7 @@ export default function LessonAssetViewer({
               disabled={isDownloading}
               className="inline-flex min-h-10 items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 transition hover:border-[#0e8988] hover:text-[#0e8988] disabled:opacity-50"
             >
-              {isDownloading ? "Downloading..." : "Download"}
+              {isDownloading ? t("Downloading...") : t("Download")}
             </button>
           )}
         </div>
@@ -266,8 +477,50 @@ export default function LessonAssetViewer({
             }}
             className="ml-2 font-bold underline"
           >
-            Retry
+            {t("Retry")}
           </button>
+        </div>
+      )}
+
+      {isVideo && !access && !isArchived && (
+        <div className="border-t border-slate-100 p-4 sm:p-5">
+          <div
+            ref={videoPreviewRef}
+            role="group"
+            aria-label={`${title} — ${t("Video preview")}${duration ? `, ${duration}` : ""}`}
+            aria-busy={autoPreviewVideos && isVideoNearViewport && !error}
+            className="relative isolate flex aspect-video items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-[#123b64] via-[#071d36] to-black text-white"
+          >
+            {asset.video_thumbnail_url && !videoThumbnailFailed && (
+              // This is a provider thumbnail URL constructed by the API from validated YouTube metadata.
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={asset.video_thumbnail_url}
+                alt=""
+                aria-hidden="true"
+                loading="lazy"
+                onError={() => setFailedVideoThumbnailUrl(asset.video_thumbnail_url ?? null)}
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-black/20" aria-hidden="true" />
+            <div className="relative flex flex-col items-center gap-3 px-5 text-center">
+              <span className="flex h-14 w-14 items-center justify-center rounded-full border border-white/50 bg-black/40 shadow-lg backdrop-blur-sm" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="currentColor" className="ml-1 h-6 w-6">
+                  <path d="M7 4.8c0-.8.9-1.3 1.6-.9l11 7.1a1.2 1.2 0 0 1 0 2L8.6 20.1c-.7.4-1.6-.1-1.6-.9V4.8Z" />
+                </svg>
+              </span>
+              <span className="rounded-full border border-white/30 bg-black/40 px-3 py-1.5 text-xs font-bold backdrop-blur-sm">
+                {t("Video preview")}{duration ? ` · ${duration}` : ""}
+              </span>
+            </div>
+            {autoPreviewVideos && isVideoNearViewport && !error && (
+              <span role="status" className="absolute right-3 top-3 inline-flex items-center gap-2 rounded-full bg-black/65 px-3 py-1.5 text-xs font-semibold text-white">
+                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/35 border-t-white" aria-hidden="true" />
+                {t("Preparing video player...")}
+              </span>
+            )}
+          </div>
         </div>
       )}
 
@@ -279,25 +532,27 @@ export default function LessonAssetViewer({
                 {imageLoadFailed ? (
                   <div className="flex flex-col items-center gap-3 p-6 text-center">
                     <p role="alert" className="text-sm font-semibold text-slate-600">
-                      The image could not be loaded.
+                      {t("The image could not be loaded.")}
                     </p>
                     <button
                       type="button"
                       onClick={retryImage}
                       className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:border-[#0e8988] hover:text-[#0e8988]"
                     >
-                      Retry image
+                      {t("Retry image")}
                     </button>
                   </div>
                 ) : (
                   // The URL is short-lived and issued by the protected asset endpoint.
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
+                    ref={imageRef}
                     src={access.url}
                     alt={access.alt_text || title}
                     className="mx-auto max-h-[560px] w-full object-contain"
                     loading="lazy"
-                    onError={() => setImageLoadFailed(true)}
+                    onLoad={() => setImageLoaded(true)}
+                    onError={() => { setImageLoaded(false); setImageLoadFailed(true); }}
                   />
                 )}
               </div>
@@ -315,19 +570,19 @@ export default function LessonAssetViewer({
                 <dl className="space-y-2 text-xs">
                   {asset.original_filename && (
                     <div>
-                      <dt className="font-bold text-slate-500">File name</dt>
+                      <dt className="font-bold text-slate-500">{t("File name")}</dt>
                       <dd className="mt-0.5 break-all text-slate-700">{asset.original_filename}</dd>
                     </div>
                   )}
                   {asset.mime_type && (
                     <div>
-                      <dt className="font-bold text-slate-500">File type</dt>
+                      <dt className="font-bold text-slate-500">{t("File type")}</dt>
                       <dd className="mt-0.5 text-slate-700">{asset.mime_type}</dd>
                     </div>
                   )}
                   {fileSize && (
                     <div>
-                      <dt className="font-bold text-slate-500">File size</dt>
+                      <dt className="font-bold text-slate-500">{t("File size")}</dt>
                       <dd className="mt-0.5 text-slate-700">{fileSize}</dd>
                     </div>
                   )}
@@ -342,13 +597,19 @@ export default function LessonAssetViewer({
               <div>
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <p className="text-xs font-bold text-slate-600">
-                    PDF Preview
+                    {t("PDF Preview")}
                   </p>
 
                   <a
                     href={access.url}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() => {
+                      if (stepId && onStepViewed && !viewedEventRef.current) {
+                        viewedEventRef.current = true;
+                        onStepViewed(stepId, "pdf_opened");
+                      }
+                    }}
                     className="text-xs font-bold text-[#0e8988] hover:underline"
                   >
                     Open in new tab
@@ -356,10 +617,12 @@ export default function LessonAssetViewer({
                 </div>
 
                 <iframe
+                  ref={pdfRef}
                   src={access.url}
                   title={title}
                   className="h-[560px] w-full rounded-xl border border-slate-200 bg-slate-50"
                   loading="lazy"
+                  onLoad={() => setPdfLoaded(true)}
                 />
               </div>
             )}
@@ -376,6 +639,12 @@ export default function LessonAssetViewer({
                   href={access.url}
                   target="_blank"
                   rel="noopener noreferrer"
+                    onClick={() => {
+                      if (stepId && onStepViewed && !viewedEventRef.current) {
+                        viewedEventRef.current = true;
+                        onStepViewed(stepId, "resource_opened");
+                      }
+                    }}
                   className="text-xs font-extrabold text-[#0e8988] hover:underline"
                 >
                   Open resource →
@@ -389,6 +658,20 @@ export default function LessonAssetViewer({
                   access={access}
                   title={title}
                   caption={asset.caption}
+                  posterUrl={asset.video_thumbnail_url}
+                  locale={locale}
+                  onWatched={(trackingToken) => {
+                    if (stepId && onStepViewed && !viewedEventRef.current) {
+                      viewedEventRef.current = true;
+                      onStepViewed(stepId, "video_watched", trackingToken);
+                    }
+                  }}
+                  onSelfAttested={() => {
+                    if (stepId && onStepViewed && !viewedEventRef.current) {
+                      viewedEventRef.current = true;
+                      onStepViewed(stepId, "video_self_attested");
+                    }
+                  }}
                 />
                 <dl className="flex flex-wrap gap-x-8 gap-y-3 rounded-xl bg-slate-50 p-4 text-xs">
                   <div>
@@ -425,6 +708,12 @@ export default function LessonAssetViewer({
                 href={access.url}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => {
+                  if (stepId && onStepViewed && !viewedEventRef.current) {
+                    viewedEventRef.current = true;
+                    onStepViewed(stepId, "resource_opened");
+                  }
+                }}
                 className="text-sm font-bold text-[#0e8988] hover:underline"
               >
                 Open external learning resource →

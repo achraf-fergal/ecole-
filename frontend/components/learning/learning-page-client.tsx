@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -17,25 +18,28 @@ import LessonAssetViewer from "./lesson-asset-viewer";
 import LessonTextBlock from "./lesson-text-block";
 import LessonMediaBlock from "./lesson-media-block";
 import LessonExerciseBlock from "./lesson-exercise-block";
+import TeacherExercisePreview from "./teacher-exercise-preview";
 import LearningPageSkeleton from "./learning-page-skeleton";
 
 import {
   getLearningLesson,
   getLearningOverview,
-  updateLessonProgress,
+  completeLearningStep,
   LearningApiError,
   type LearningLessonData,
   type LearningOverview,
   type LearningRouteParams,
-  type UpdateLessonProgressPayload,
+  type LearningAccessMode,
 } from "@/lib/learning";
 
 interface LearningPageClientProps {
+  accessMode: LearningAccessMode;
   centerSlug: string;
   courseSlug: string;
   lessonId: number;
   adminPreviewBasePath?: string;
   adminPreviewReturnHref?: string;
+  locale?: "en" | "fr";
 }
 
 type PageError =
@@ -120,71 +124,38 @@ function ErrorState({
   );
 }
 
-function calculateProgress(
-  overview: LearningOverview
-): LearningOverview {
-  const completed = overview.modules.reduce(
-    (total, module) =>
-      total +
-      module.lessons.filter(
-        (lesson) => lesson.progress.status === "completed"
-      ).length,
-    0
-  );
-
-  const inProgress = overview.modules.reduce(
-    (total, module) =>
-      total +
-      module.lessons.filter(
-        (lesson) => lesson.progress.status === "in_progress"
-      ).length,
-    0
-  );
-
-  const notStarted = Math.max(
-    0,
-    overview.progress_summary.total_lessons - completed - inProgress
-  );
-
-  const percentage =
-    overview.progress_summary.total_lessons > 0
-      ? Number(
-          (
-            (completed /
-              overview.progress_summary.total_lessons) *
-            100
-          ).toFixed(1)
-        )
-      : 0;
-
-  return {
-    ...overview,
-    progress_summary: {
-      ...overview.progress_summary,
-      completed_lessons: completed,
-      in_progress_lessons: inProgress,
-      not_started_lessons: notStarted,
-      completion_percentage: percentage,
-    },
-  };
-}
-
 export default function LearningPageClient({
+  accessMode,
   centerSlug,
   courseSlug,
   lessonId,
   adminPreviewBasePath,
   adminPreviewReturnHref,
+  locale = "en",
 }: LearningPageClientProps) {
   const router = useRouter();
 
-  const courseReturnHref =
-    adminPreviewReturnHref ??
-    `/courses/${encodeURIComponent(courseSlug)}`;
+  const courseReturnHref = adminPreviewReturnHref ?? (accessMode === "teacher"
+    ? `/teacher/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}`
+    : `/learn/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}`);
 
   const lessonHrefPrefix = adminPreviewBasePath
     ? `${adminPreviewBasePath}/lessons`
-    : `${courseReturnHref}/learn/lessons`;
+    : accessMode === "teacher"
+      ? `${courseReturnHref}/lessons`
+      : `${courseReturnHref}/lessons`;
+  const lessonHrefSuffix = adminPreviewBasePath ? "/preview" : "";
+  const previewLocaleQuery = adminPreviewBasePath ? `?locale=${locale}` : "";
+  const lessonHref = (targetLessonId: number) =>
+    `${lessonHrefPrefix}/${targetLessonId}${lessonHrefSuffix}${previewLocaleQuery}`;
+  const t = (text: string) => locale === "fr"
+    ? ({
+        "Student Preview Simulation": "Simulation de l'aperçu élève",
+        "Draft Version": "Version brouillon",
+        "Published Version": "Version publiée",
+        "Legacy Lesson": "Leçon héritée",
+      }[text] ?? text)
+    : text;
 
   const routeParams = useMemo<LearningRouteParams>(
     () => ({
@@ -195,7 +166,7 @@ export default function LearningPageClient({
     [centerSlug, courseSlug, lessonId]
   );
 
-  const currentPath = `${lessonHrefPrefix}/${lessonId}`;
+  const currentPath = lessonHref(lessonId);
 
   const [overview, setOverview] =
     useState<LearningOverview | null>(null);
@@ -212,11 +183,14 @@ export default function LearningPageClient({
   const [pageError, setPageError] =
     useState<PageError | null>(null);
 
-  const [isSavingProgress, setIsSavingProgress] =
-    useState(false);
-
   const [progressError, setProgressError] = useState("");
-  const [progressMessage, setProgressMessage] = useState("");
+  const [failedViewEvent, setFailedViewEvent] = useState<{
+    stepId: number;
+    event: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested";
+    trackingToken?: string;
+  } | null>(null);
+  const completedViewEvents = useRef(new Set<number>());
+  const pendingViewEvents = useRef(new Set<number>());
 
   const loadLearningPage = useCallback(
     async (signal?: AbortSignal) => {
@@ -230,9 +204,10 @@ export default function LearningPageClient({
             getLearningOverview(
               centerSlug,
               courseSlug,
-              signal
+              signal,
+              accessMode
             ),
-            getLearningLesson(routeParams, signal),
+            getLearningLesson(routeParams, signal, accessMode),
             apiGetMe(),
           ]);
 
@@ -278,6 +253,7 @@ export default function LearningPageClient({
     [
       centerSlug,
       courseSlug,
+      accessMode,
       routeParams,
       currentPath,
       router,
@@ -296,114 +272,46 @@ export default function LearningPageClient({
     };
   }, [loadLearningPage]);
 
-  /**
-   * Apply a server-confirmed progress update to both views.
-   */
-  const saveProgress = useCallback(
-    async (
-      payload: UpdateLessonProgressPayload
-    ): Promise<boolean> => {
-      // Administrative previews must never modify student progress.
-      if (
-        overview?.access_mode !== "student" ||
-        lessonData?.access_mode !== "student"
-      ) {
-        return false;
+  const refreshProgressData = useCallback(async () => {
+    const [overviewResult, lessonResult] = await Promise.all([
+      getLearningOverview(centerSlug, courseSlug, undefined, accessMode),
+      getLearningLesson(routeParams, undefined, accessMode),
+    ]);
+    setOverview(overviewResult);
+    setLessonData(lessonResult);
+  }, [accessMode, centerSlug, courseSlug, routeParams]);
+
+  const recordStepView = useCallback(async (
+    stepId: number,
+    event: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested",
+    trackingToken?: string
+  ) => {
+    if (overview?.access_mode !== "student" || lessonData?.access_mode !== "student") return;
+    if (completedViewEvents.current.has(stepId) || pendingViewEvents.current.has(stepId)) return;
+    pendingViewEvents.current.add(stepId);
+    setProgressError("");
+    try {
+      await completeLearningStep(routeParams, stepId, event, trackingToken);
+      completedViewEvents.current.add(stepId);
+      setFailedViewEvent(null);
+    } catch (error: unknown) {
+      setFailedViewEvent({ stepId, event, trackingToken });
+      if (error instanceof LearningApiError && error.status === 401) {
+        router.replace(`/login?redirect=${encodeURIComponent(currentPath)}`);
+      } else {
+        setProgressError(error instanceof Error ? error.message : "Unable to update learning progress.");
       }
-
-      if (isSavingProgress) return false;
-
-      setIsSavingProgress(true);
-      setProgressError("");
-      setProgressMessage("");
-
-      try {
-        const result = await updateLessonProgress(
-          routeParams,
-          payload
-        );
-
-        setLessonData((current) => {
-          if (!current) return current;
-
-          return {
-            ...current,
-            progress: {
-              ...current.progress,
-              status: result.status,
-              last_position_seconds:
-                result.last_position_seconds,
-              started_at: result.started_at,
-              completed_at: result.completed_at,
-              last_accessed_at: result.last_accessed_at,
-            },
-          };
-        });
-
-        setOverview((current) => {
-          if (!current) return current;
-
-          const updated: LearningOverview = {
-            ...current,
-            modules: current.modules.map((module) => ({
-              ...module,
-              lessons: module.lessons.map((lesson) =>
-                lesson.id === result.lesson_id
-                  ? {
-                      ...lesson,
-                      progress: {
-                        status: result.status,
-                        last_position_seconds:
-                          result.last_position_seconds,
-                        started_at: result.started_at,
-                        completed_at: result.completed_at,
-                        last_accessed_at: result.last_accessed_at,
-                      },
-                    }
-                  : lesson
-              ),
-            })),
-          };
-
-          return calculateProgress(updated);
-        });
-
-        if (payload.completed) {
-          setProgressMessage("Lesson completed successfully.");
-        }
-
-        return true;
-      } catch (error: unknown) {
-        if (
-          error instanceof LearningApiError &&
-          error.status === 401
-        ) {
-          router.replace(
-            `/login?redirect=${encodeURIComponent(currentPath)}`
-          );
-          return false;
-        }
-
-        setProgressError(
-          error instanceof Error
-            ? error.message
-            : "Unable to save lesson progress."
-        );
-
-        return false;
-      } finally {
-        setIsSavingProgress(false);
-      }
-    },
-    [
-      routeParams,
-      currentPath,
-      router,
-      isSavingProgress,
-      overview?.access_mode,
-      lessonData?.access_mode,
-    ]
-  );
+      pendingViewEvents.current.delete(stepId);
+      return;
+    }
+    try {
+      await refreshProgressData();
+    } catch (error: unknown) {
+      setProgressError(error instanceof Error ? error.message : "Unable to refresh learning progress.");
+    } finally {
+      pendingViewEvents.current.delete(stepId);
+    }
+  }, [currentPath, lessonData?.access_mode, overview?.access_mode, refreshProgressData, routeParams, router]);
 
   if (isLoading) {
     return <LearningPageSkeleton />;
@@ -436,19 +344,59 @@ export default function LearningPageClient({
   const isAdminPreview =
     overview.access_mode === "admin_preview" ||
     lessonData.access_mode === "admin_preview";
+  const isStudent = overview.access_mode === "student" && lessonData.access_mode === "student";
 
   const isLegacyAdminFallback = isAdminPreview && !lessonData.revision;
 
-  const isCompleted =
-    !isAdminPreview && progress.status === "completed";
+  const isCompleted = isStudent && (
+    lessonData.progression?.mode === "sequential"
+      ? lessonData.progression.lesson_status === "completed"
+      : progress?.status === "completed"
+  );
 
   const previousHref = navigation.previous_lesson
-    ? `${lessonHrefPrefix}/${navigation.previous_lesson.id}`
+    ? lessonHref(navigation.previous_lesson.id)
     : null;
 
-  const nextHref = navigation.next_lesson
-    ? `${lessonHrefPrefix}/${navigation.next_lesson.id}`
+  const nextLessonState = navigation.next_lesson
+    ? overview.modules.flatMap((item) => item.lessons).find((item) => item.id === navigation.next_lesson?.id)
     : null;
+  const nextHref = navigation.next_lesson && (
+    overview.course.progression_mode !== "sequential" || nextLessonState?.progression?.status !== "locked"
+  ) ? lessonHref(navigation.next_lesson.id) : null;
+
+  const currentModule = overview.modules.find((item) => item.id === module.id) ?? null;
+  const isLastLessonInModule = Boolean(
+    currentModule &&
+    currentModule.lessons.length > 0 &&
+    currentModule.lessons[currentModule.lessons.length - 1]?.id === lesson.id
+  );
+  const currentModuleAssessment = currentModule?.assessment ?? null;
+  const assessmentHref = currentModule
+    ? `${courseReturnHref}/modules/${currentModule.id}/assessment`
+    : null;
+  const finalExamHref = `${courseReturnHref}/final-exam`;
+
+  const activeIncompleteStep = isStudent
+    ? (lessonData.progression?.steps?.find((step) => step.status !== "completed" && step.status !== "locked") ?? null)
+    : null;
+  const activeStepBlock = activeIncompleteStep
+    ? (lessonData.blocks?.find((block) => block.id === activeIncompleteStep.lesson_block_id) ?? null)
+    : null;
+  const activeStepEvent: "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | null =
+    activeIncompleteStep?.step_type === "text"
+      ? "text_viewed"
+      : activeIncompleteStep?.step_type === "media" && activeStepBlock?.asset
+        ? activeStepBlock.asset.asset_type === "video"
+          ? "video_watched"
+          : activeStepBlock.asset.asset_type === "image"
+            ? "image_viewed"
+            : activeStepBlock.asset.asset_type === "external_link"
+              ? "resource_opened"
+              : activeStepBlock.asset.asset_type === "file" && activeStepBlock.asset.mime_type === "application/pdf"
+                ? "pdf_opened"
+                : null
+        : null;
 
   return (
     <div className="min-h-screen bg-[#f8fafc]">
@@ -481,8 +429,8 @@ export default function LearningPageClient({
 
           <div className="flex shrink-0 items-center gap-3">
             {isAdminPreview && (
-              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-[9px] font-extrabold uppercase tracking-wide text-indigo-700">
-                Admin Preview
+              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-extrabold tracking-wide text-indigo-700">
+                {t("Student Preview Simulation")}
               </span>
             )}
 
@@ -492,12 +440,12 @@ export default function LearningPageClient({
               </p>
 
               <p className="max-w-[180px] truncate text-xs font-bold text-[#102b4c]">
-                {currentUser?.name || "Student"}
+                {currentUser?.name || (overview.access_mode === "teacher" ? "Teacher" : "Student")}
               </p>
             </div>
 
             <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#092443] text-sm font-black text-white">
-              {(currentUser?.name || "S")
+              {(currentUser?.name || (overview.access_mode === "teacher" ? "T" : "S"))
                 .charAt(0)
                 .toUpperCase()}
             </div>
@@ -510,7 +458,12 @@ export default function LearningPageClient({
         <LearningSidebar
           overview={overview}
           lessonHrefPrefix={lessonHrefPrefix}
+          lessonHrefSuffix={lessonHrefSuffix}
+          assessmentHrefPrefix={overview.access_mode === "teacher"
+            ? `/teacher/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/modules`
+            : `/learn/centers/${encodeURIComponent(centerSlug)}/courses/${encodeURIComponent(courseSlug)}/modules`}
           courseOverviewHref={courseReturnHref}
+          finalExamHref={!isAdminPreview ? finalExamHref : undefined}
           currentLessonId={lesson.id}
           isMobileOpen={isSidebarOpen}
           onClose={() => setIsSidebarOpen(false)}
@@ -518,7 +471,7 @@ export default function LearningPageClient({
 
         {/* Main Lesson Area */}
         <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-          <div className="mx-auto max-w-5xl">
+          <div className="mx-auto max-w-5xl space-y-6">
             {/* Mobile Curriculum Toggle */}
             <button
               type="button"
@@ -552,16 +505,22 @@ export default function LearningPageClient({
 
                 {isAdminPreview ? (
                   <span
-                    className={`rounded-full px-3 py-1.5 text-[10px] font-extrabold uppercase ${
-                      lesson.status === "published"
-                        ? "bg-emerald-50 text-emerald-700"
-                        : lesson.status === "draft"
-                          ? "bg-amber-50 text-amber-700"
-                          : "bg-slate-100 text-slate-600"
+                    className={`rounded-full border px-3 py-1.5 text-xs font-extrabold ${
+                      lessonData.revision?.status === "published"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                        : lessonData.revision?.status === "draft"
+                          ? "border-amber-200 bg-amber-50 text-amber-800"
+                          : "border-slate-200 bg-slate-100 text-slate-700"
                     }`}
                   >
-                    {lesson.status}
+                    {lessonData.revision?.status === "published"
+                      ? t("Published Version")
+                      : lessonData.revision?.status === "draft"
+                        ? t("Draft Version")
+                        : t("Legacy Lesson")}
                   </span>
+                ) : overview.access_mode === "teacher" ? (
+                  <span className="rounded-full bg-slate-100 px-3 py-1.5 text-[10px] font-extrabold text-slate-600">TEACHER VIEW</span>
                 ) : (
                   <span
                     className={`rounded-full px-3 py-1.5 text-[10px] font-extrabold ${
@@ -582,8 +541,16 @@ export default function LearningPageClient({
                   </span>
                 )}
 
-                <span className="capitalize">
-                  {lesson.content_type} lesson
+                <span>
+                  {lesson.content_type === "video"
+                    ? "Video lesson"
+                    : lesson.content_type === "reading" || lesson.content_type === "text"
+                    ? "Reading lesson"
+                    : lesson.content_type === "resources" || lesson.content_type === "file" || lesson.content_type === "image"
+                    ? "Resources lesson"
+                    : lesson.content_type === "exercise" || lesson.content_type === "quiz"
+                    ? "Exercise lesson"
+                    : "Lesson"}
                 </span>
 
                 {lessonData.revision && (
@@ -592,7 +559,7 @@ export default function LearningPageClient({
                   </span>
                 )}
 
-                {!isAdminPreview && (
+                {isStudent && (
                   <span>
                     {overview.progress_summary.completion_percentage}%
                     {" "}course progress
@@ -611,35 +578,55 @@ export default function LearningPageClient({
             <section className="space-y-6">
               {lessonData.blocks && lessonData.blocks.length > 0 ? (
                 lessonData.blocks.map((block) => {
-                  switch (block.block_type) {
+                  const blockContent = (() => { switch (block.block_type) {
                     case "text":
                       return (
                         <LessonTextBlock
                           key={`block-${block.id}`}
                           block={block}
                           params={routeParams}
+                          locale={locale}
+                          steps={block.steps}
+                          onStepViewed={(stepId) => void recordStepView(stepId, "text_viewed")}
                         />
                       );
                     case "media":
-                      return (
-                        <LessonMediaBlock
-                          key={`block-${block.id}`}
-                          block={block}
-                          params={routeParams}
-                        />
-                      );
+                      {
+                        const activeMediaStep = block.steps?.find((step) => step.status !== "completed" && step.status !== "locked");
+                        return (
+                          <LessonMediaBlock
+                            key={`block-${block.id}`}
+                            block={block}
+                            params={routeParams}
+                            accessMode={overview.access_mode}
+                            stepId={isStudent ? activeMediaStep?.id : undefined}
+                            onStepViewed={(stepId, event, trackingToken) =>
+                              void recordStepView(stepId, event, trackingToken)
+                            }
+                          />
+                        );
+                      }
                     case "exercise":
+                      if (overview.access_mode === "teacher") {
+                        return <TeacherExercisePreview key={`block-${block.id}`} exercise={block.exercise} />;
+                      }
                       return (
                         <LessonExerciseBlock
                           key={`block-${block.id}`}
                           block={block}
                           isAdminPreview={isAdminPreview}
                           params={routeParams}
+                          onProgressChanged={() => void refreshProgressData()}
                         />
                       );
                     default:
                       return null;
-                  }
+                  } })();
+                  return (
+                    <div key={`block-${block.id}`} className="space-y-3">
+                      {blockContent}
+                    </div>
+                  );
                 })
               ) : isLegacyAdminFallback ? (
                 /* Legacy Fallback Content - Only for Administrative Preview when revision is null */
@@ -677,13 +664,15 @@ export default function LearningPageClient({
                             key={asset.id}
                             asset={asset}
                             params={routeParams}
+                            accessMode={overview.access_mode}
+                            locale={locale}
                           />
                         ))}
                       </div>
                     </section>
                   )}
 
-                  {lessonData.exercises.length > 0 && (
+                  {lessonData.exercises.length > 0 && overview.access_mode !== "teacher" && (
                     <section className="space-y-4">
                       {lessonData.exercises.map((exercise) => (
                         <LessonExerciseBlock
@@ -735,56 +724,35 @@ export default function LearningPageClient({
               )}
             </section>
 
-            {!isAdminPreview && (
-                <>
-                  {/* Progress Feedback */}
-                  {progressError && (
-                    <div
-                      role="alert"
-                      className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700"
-                    >
-                      {progressError}
-                    </div>
-                  )}
+            {progressError && isStudent && (
+              <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+                {progressError}
+                <button
+                  type="button"
+                  onClick={() => failedViewEvent
+                    ? void recordStepView(failedViewEvent.stepId, failedViewEvent.event, failedViewEvent.trackingToken)
+                    : void refreshProgressData()}
+                  className="shrink-0 font-bold underline"
+                >
+                  Retry lesson update
+                </button>
+              </div>
+            )}
 
-                  {progressMessage && (
-                    <div
-                      role="status"
-                      className="rounded-xl border border-[#bce5df] bg-[#e8f5f3] p-4 text-xs font-bold text-[#087b83]"
-                    >
-                      {progressMessage}
-                    </div>
-                  )}
-
-                  {/* Lesson Actions */}
-                  <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-                    <div>
-                      <p className="text-sm font-black text-[#102b4c]">
-                        Lesson completion
-                      </p>
-
-                      <p className="mt-1 text-xs text-slate-500">
-                        Mark this lesson as completed when you finish studying.
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={isCompleted || isSavingProgress}
-                      onClick={() =>
-                        void saveProgress({ completed: true })
-                      }
-                      className="min-h-12 rounded-xl bg-[#0e8988] px-6 py-3 text-xs font-extrabold text-white transition hover:bg-[#087b83] disabled:cursor-not-allowed disabled:bg-slate-300"
-                    >
-                      {isSavingProgress
-                        ? "Saving..."
-                        : isCompleted
-                          ? "Lesson completed"
-                          : "Complete lesson"}
-                    </button>
-                  </div>
-                </>
-              )}
+            {isStudent && !isCompleted && activeIncompleteStep && activeStepEvent && activeStepEvent !== "video_watched" && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                <p className="text-xs font-medium text-slate-600">
+                  Finished this step? Mark it as completed to continue.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void recordStepView(activeIncompleteStep.id, activeStepEvent)}
+                  className="rounded-xl bg-[#0e8988] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#0b7271]"
+                >
+                  Mark as completed
+                </button>
+              </div>
+            )}
 
               {/* Previous and Next Navigation */}
               <nav
@@ -825,6 +793,75 @@ export default function LearningPageClient({
                       {navigation.next_lesson?.title}
                     </span>
                   </Link>
+                ) : isStudent && isLastLessonInModule && currentModuleAssessment && assessmentHref && currentModuleAssessment.status !== "passed" ? (
+                  currentModuleAssessment.status === "available" || currentModuleAssessment.status === "in_progress" ? (
+                    <Link
+                      href={assessmentHref}
+                      className="rounded-2xl border border-[#bce5df] bg-[#f0faf8] p-4 text-right transition hover:border-[#0e8988] hover:bg-[#e5f5f2]"
+                    >
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#0e8988]">
+                        {currentModuleAssessment.status === "in_progress"
+                          ? "Resume module assessment →"
+                          : "Take module assessment →"}
+                      </span>
+
+                      <span className="mt-2 block text-sm font-extrabold text-[#102b4c]">
+                        {currentModuleAssessment.title}
+                      </span>
+                    </Link>
+                  ) : (
+                    <div className="rounded-2xl border border-dashed border-slate-200 p-4 text-right">
+                      <p className="text-xs font-bold text-slate-600">
+                        {currentModuleAssessment.status === "failed"
+                          ? "Module assessment · Attempts exhausted"
+                          : "Module assessment locked"}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {currentModuleAssessment.status === "failed"
+                          ? "Contact your teacher for assistance."
+                          : `Complete this lesson to unlock ${currentModuleAssessment.title}.`}
+                      </p>
+                    </div>
+                  )
+                ) : isStudent && overview.final_exam ? (
+                  overview.final_exam.status === "locked" ? (
+                    <div className="rounded-2xl border border-dashed border-slate-200 p-4 text-right">
+                      <p className="text-xs font-bold text-slate-600">
+                        Course final exam locked
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {overview.final_exam.reasons[0] ?? "Complete all required lessons and module assessments to unlock."}
+                      </p>
+                    </div>
+                  ) : overview.final_exam.status === "unavailable" ? (
+                    <div className="rounded-2xl border border-dashed border-slate-200 p-4 text-right">
+                      <p className="text-xs font-bold text-slate-600">
+                        Course final exam unavailable
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {overview.final_exam.reasons[0] ?? "No final exam is currently available."}
+                      </p>
+                    </div>
+                  ) : (
+                    <Link
+                      href={finalExamHref}
+                      className="rounded-2xl border border-[#bce5df] bg-[#f0faf8] p-4 text-right transition hover:border-[#0e8988] hover:bg-[#e5f5f2]"
+                    >
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#0e8988]">
+                        {overview.final_exam.status === "in_progress"
+                          ? "Resume final exam →"
+                          : overview.final_exam.status === "passed"
+                            ? "Final exam · Passed →"
+                            : overview.final_exam.status === "attempts_exhausted"
+                              ? "Final exam · Attempts exhausted →"
+                              : "Take final exam →"}
+                      </span>
+
+                      <span className="mt-2 block text-sm font-extrabold text-[#102b4c]">
+                        {overview.final_exam.title}
+                      </span>
+                    </Link>
+                  )
                 ) : (
                   <div className="rounded-2xl border border-dashed border-slate-200 p-4 text-right">
                     <p className="text-xs text-slate-400">

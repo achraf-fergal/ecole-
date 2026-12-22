@@ -3,7 +3,6 @@
 namespace App\Http\Middleware;
 
 use App\Models\Center;
-use App\Models\Cohort;
 use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\StudentProfile;
@@ -80,18 +79,12 @@ class EnsureCourseEnrollment
             ], 404);
         }
 
+        abort_unless($user->hasRoleInCenter($center, 'student'), 403, 'Student role required.');
+
         $hasActiveEnrollment = Enrollment::query()
             ->where('center_id', $center->id)
             ->where('student_profile_id', $studentProfile->id)
-            ->whereHas('cohort', function ($query) use ($center, $course) {
-                $query->where('center_id', $center->id)
-                    ->where('course_id', $course->id)
-                    ->whereIn('status', [
-                        Cohort::STATUS_OPEN,
-                        Cohort::STATUS_IN_PROGRESS,
-                        Cohort::STATUS_COMPLETED,
-                    ]);
-            })
+            ->forCourseAccess($course, $center->id)
             ->activeAt()
             ->exists();
 

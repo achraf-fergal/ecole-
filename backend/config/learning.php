@@ -44,6 +44,12 @@ return [
             25600
         ),
 
+        // Maximum private Placement audio upload size in kilobytes.
+        'max_audio_kb' => (int) env(
+            'LEARNING_MEDIA_MAX_AUDIO_KB',
+            25600
+        ),
+
         // Short expiration for private asset preview URLs.
         'temporary_url_ttl_minutes' => (int) env(
             'LEARNING_MEDIA_URL_TTL_MINUTES',
