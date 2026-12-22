@@ -148,7 +148,7 @@ class PlacementTestTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests/{$testId}/results/{$resultId}/review", [
                 'confirmed_cefr_level_template_id' => LevelTemplate::query()->where('code', 'A1')->value('id'),
-                'review_note' => 'Override after review.',
+                'review_note' => 'Reviewed after weighted score calculation.',
                 'confirmed_center_level_id' => $confirmedCenterLevel->id,
             ])->assertOk()->assertJsonPath('data.review_status', PlacementTestResult::REVIEW_CONFIRMED)
             ->assertJsonPath('data.confirmed_level.code', 'A1')
@@ -157,11 +157,11 @@ class PlacementTestTest extends TestCase
         $reviewedResult = PlacementTestResult::query()->findOrFail($resultId);
         $this->assertSame($admin->id, $reviewedResult->reviewed_by_user_id);
         $this->assertNotNull($reviewedResult->reviewed_at);
-        $this->assertSame('Override after review.', $reviewedResult->review_note);
+        $this->assertSame('Reviewed after weighted score calculation.', $reviewedResult->review_note);
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->getJson("{$base}/placement-tests/assignments/{$assignmentId}")
             ->assertOk()
-            ->assertJsonPath('latest_result.review_status', PlacementTestResult::REVIEW_OVERRIDDEN)
+            ->assertJsonPath('latest_result.review_status', PlacementTestResult::REVIEW_CONFIRMED)
             ->assertJsonPath('latest_result.confirmed_level.code', 'A1')
             ->assertJsonPath('latest_result.confirmed_center_level.id', $confirmedCenterLevel->id)
             ->assertJsonMissingPath('latest_result.recommended_level')
@@ -960,8 +960,8 @@ class PlacementTestTest extends TestCase
         $payload = $this->definitionPayload($language, $lowerLevel, $upperLevel);
         $payload['max_attempts'] = 2;
         $payload['scoring_rules']['bands'] = [
-            ['min_score' => 0, 'max_score' => 40, 'level_template_id' => LevelTemplate::query()->where('code', 'A1')->value('id')],
-            ['min_score' => 60, 'max_score' => 100, 'level_template_id' => LevelTemplate::query()->where('code', 'B1')->value('id')],
+            ['min_score' => 0, 'max_score' => 20, 'level_template_id' => LevelTemplate::query()->where('code', 'A1')->value('id')],
+            ['min_score' => 30, 'max_score' => 100, 'level_template_id' => LevelTemplate::query()->where('code', 'B1')->value('id')],
         ];
         $payload['questions'][] = [
             'prompt' => 'Choose the vocabulary answer.',
@@ -996,7 +996,7 @@ class PlacementTestTest extends TestCase
         $second = $answers[1];
         $wrongSecond = collect($second->options_snapshot)->pluck('id')->first(fn ($id) => (int) $id !== (int) $second->correct_option_id_snapshot);
 
-        // 50% score falls outside 0-40 and 60-100 bands -> manual_review_required, and remaining attempt hides per-question correctness.
+        // The 25% equal-domain score falls in the configured 21-29 gap -> manual_review_required; remaining attempt hides per-question correctness.
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts/{$attemptId}/submit", [
                 'answers' => [
