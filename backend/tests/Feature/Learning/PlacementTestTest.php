@@ -49,6 +49,64 @@ class PlacementTestTest extends TestCase
         $this->seed(LevelTemplateSeeder::class);
     }
 
+    public function test_blueprint_v2_approves_exact_skill_cefr_task_response_and_stimulus_cells(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $token = $this->tokenFor($admin);
+        $payload = $this->blueprintV2Payload($language, $lowerLevel, $upperLevel);
+
+        $created = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/admin/placement-tests", $payload)
+            ->assertCreated();
+
+        $testId = (int) $created->json('data.id');
+        $this->ensurePublicationStimulusFixtures($base, $testId, $token);
+        $revisionId = (int) $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson("{$base}/admin/placement-tests/{$testId}")
+            ->assertOk()->json('data.draft_revision.id');
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$revisionId}/approve")
+            ->assertOk();
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/publish")
+            ->assertOk()
+            ->assertJsonPath('data.status', PlacementTest::STATUS_PUBLISHED);
+    }
+
+    public function test_blueprint_v2_rejects_cefr_task_and_exact_count_mismatches(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $token = $this->tokenFor($admin);
+        $invalidCells = [
+            ['cefr_code' => 'B1'],
+            ['task_type' => 'gap_fill'],
+            ['target_count' => 2],
+        ];
+
+        foreach ($invalidCells as $override) {
+            $payload = $this->blueprintV2Payload($language, $lowerLevel, $upperLevel);
+            $payload['blueprint']['cells'][0] = array_merge($payload['blueprint']['cells'][0], $override);
+
+            $created = $this->withHeader('Authorization', "Bearer {$token}")
+                ->postJson("{$base}/admin/placement-tests", $payload)
+                ->assertCreated();
+
+            $testId = (int) $created->json('data.id');
+            $this->ensurePublicationStimulusFixtures($base, $testId, $token);
+            $revisionId = (int) $this->withHeader('Authorization', "Bearer {$token}")
+                ->getJson("{$base}/admin/placement-tests/{$testId}")
+                ->assertOk()->json('data.draft_revision.id');
+
+            $this->withHeader('Authorization', "Bearer {$token}")
+                ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$revisionId}/approve")
+                ->assertUnprocessable();
+        }
+    }
+
     public function test_blueprint_v2_allows_incomplete_draft_but_blocks_approval_until_cells_are_finalized(): void
     {
         [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
@@ -1289,7 +1347,7 @@ class PlacementTestTest extends TestCase
                 $listeningLinked = true;
             }
 
-            return array_intersect_key($question, array_flip(['id', 'prompt', 'question_type', 'assessment_skill', 'target_cefr_level_template_id', 'placement_stimulus_id', 'answer_config', 'explanation', 'points', 'sort_order', 'options']));
+            return array_intersect_key($question, array_flip(['id', 'prompt', 'question_type', 'assessment_skill', 'placement_task_type', 'target_cefr_level_template_id', 'placement_stimulus_id', 'answer_config', 'explanation', 'points', 'sort_order', 'options']));
         }, $questionPayload);
         $secondReadingQuestion = collect($questionPayload)->firstWhere('assessment_skill', 'reading');
         unset($secondReadingQuestion['id']);
@@ -1580,7 +1638,7 @@ class PlacementTestTest extends TestCase
                 $question['placement_stimulus_id'] = $stimulusId;
             }
             $question = array_intersect_key($question, array_flip([
-                'id', 'prompt', 'question_type', 'assessment_skill', 'target_cefr_level_template_id',
+                'id', 'prompt', 'question_type', 'assessment_skill', 'placement_task_type', 'target_cefr_level_template_id',
                 'placement_stimulus_id', 'answer_config', 'explanation', 'points', 'sort_order', 'options',
             ]));
         }
@@ -1668,7 +1726,7 @@ class PlacementTestTest extends TestCase
                 $question['placement_stimulus_id'] = $listeningStimulus->id;
             }
             $question = array_intersect_key($question, array_flip([
-                'id', 'prompt', 'question_type', 'assessment_skill', 'target_cefr_level_template_id',
+                'id', 'prompt', 'question_type', 'assessment_skill', 'placement_task_type', 'target_cefr_level_template_id',
                 'placement_stimulus_id', 'answer_config', 'explanation', 'points', 'sort_order', 'options',
             ]));
         }
@@ -1733,6 +1791,43 @@ class PlacementTestTest extends TestCase
         $guard = auth('api');
 
         return $guard->login($user);
+    }
+
+    private function blueprintV2Payload(Language $language, Level $lower, Level $upper): array
+    {
+        $payload = $this->definitionPayload($language, $lower, $upper);
+        $taskTypes = [
+            'grammar' => 'selected_response',
+            'vocabulary' => 'word_in_context',
+            'reading' => 'read_and_select',
+            'listening' => 'listen_and_select',
+        ];
+        $stimulusPolicies = [
+            'grammar' => 'none',
+            'vocabulary' => 'none',
+            'reading' => PlacementStimulus::READING,
+            'listening' => PlacementStimulus::LISTENING,
+        ];
+
+        foreach ($payload['questions'] as &$question) {
+            $question['placement_task_type'] = $taskTypes[$question['assessment_skill']];
+        }
+        unset($question);
+
+        $payload['blueprint']['version'] = 2;
+        $payload['blueprint']['cells'] = [];
+        foreach ($taskTypes as $skill => $taskType) {
+            $payload['blueprint']['cells'][] = [
+                'skill' => $skill,
+                'cefr_code' => 'A1',
+                'task_type' => $taskType,
+                'question_type' => 'single_choice',
+                'stimulus_policy' => $stimulusPolicies[$skill],
+                'target_count' => 1,
+            ];
+        }
+
+        return $payload;
     }
 
     private function definitionPayload(Language $language, Level $lower, Level $upper): array
