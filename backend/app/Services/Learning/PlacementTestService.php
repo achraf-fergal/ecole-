@@ -347,6 +347,7 @@ class PlacementTestService
                 ->whereKey($revisionId)->lockForUpdate()->firstOrFail();
             abort_unless($revision->status === PlacementTestRevision::DRAFT && (int) $lockedTest->draft_revision_id === (int) $revision->id, 409, 'Only the current draft revision can be approved.');
             $questions = $lockedTest->exercise()->with(['questions.options', 'questions.placementStimulus.mediaAsset'])->firstOrFail()->questions;
+            $this->assertPlacementQuestionConfiguration($questions);
             $this->assertPublishableBlueprint($revision, $questions);
             $revision->update(['approved_by_user_id' => $reviewer->id, 'approved_at' => now()]);
 
@@ -657,8 +658,10 @@ class PlacementTestService
     private function createDraftRevision(PlacementTest $test, Exercise $exercise): PlacementTestRevision
     {
         $questions = $exercise->questions()->with(['options', 'targetCefrLevelTemplate', 'placementStimulus'])->orderBy('sort_order')->orderBy('id')->get();
+        $referencedStimulusIds = $questions->pluck('placement_stimulus_id')->filter()->map(fn ($id): int => (int) $id)->unique()->values();
         $stimuli = PlacementStimulus::query()->forCenter((int) $test->center_id)
-            ->where('exercise_id', $exercise->id)->with('mediaAsset')->orderBy('id')->get();
+            ->where('exercise_id', $exercise->id)->whereIn('id', $referencedStimulusIds)
+            ->with('mediaAsset')->orderBy('id')->get();
         $stimuliSnapshot = $stimuli->map(fn (PlacementStimulus $stimulus): array => [
             'id' => (int) $stimulus->id,
             'kind' => $stimulus->kind,

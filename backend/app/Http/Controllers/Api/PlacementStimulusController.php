@@ -100,6 +100,7 @@ class PlacementStimulusController extends Controller
             && $owned->placement_test_revision_id !== null, 404, 'Listening media not found.');
         $revision = PlacementTestRevision::query()->where('center_id', $center->id)
             ->where('placement_test_id', $record->placement_test_id)->whereKey($owned->placement_test_revision_id)->firstOrFail();
+        abort_unless($this->isReferencedByListeningQuestion($revision, (int) $stimulus), 404, 'Listening media not found.');
         $snapshots = $revision->stimuli_snapshot ?? [];
         $snapshot = collect($snapshots)->first(fn ($item) => (int) ($item['id'] ?? 0) === (int) $stimulus);
         abort_unless(is_array($snapshot) && ($snapshot['kind'] ?? null) === PlacementStimulus::LISTENING
@@ -131,6 +132,7 @@ class PlacementStimulusController extends Controller
             && (int) $owned->placement_test_revision_id === (int) $record->placement_test_revision_id, 404, 'Listening media not found.');
         $revision = PlacementTestRevision::query()->where('center_id', $center->id)
             ->where('placement_test_id', $record->placement_test_id)->whereKey($owned->placement_test_revision_id)->firstOrFail();
+        abort_unless($this->isReferencedByListeningQuestion($revision, (int) $stimulus), 404, 'Listening media not found.');
         $snapshot = collect($revision->stimuli_snapshot ?? [])->first(fn ($item) => (int) ($item['id'] ?? 0) === (int) $stimulus);
         abort_unless(is_array($snapshot) && ($snapshot['kind'] ?? null) === PlacementStimulus::LISTENING && is_array($snapshot['media'] ?? null), 404, 'Listening media not found.');
         $mediaSnapshot = $snapshot['media'];
@@ -244,5 +246,12 @@ class PlacementStimulusController extends Controller
     private function test(Center $center, string $id): PlacementTest
     {
         return PlacementTest::query()->forCenter((int) $center->id)->whereKey((int) $id)->firstOrFail();
+    }
+
+    private function isReferencedByListeningQuestion(PlacementTestRevision $revision, int $stimulusId): bool
+    {
+        return collect($revision->questions_snapshot ?? [])->contains(fn (array $question): bool => ($question['assessment_skill'] ?? null) === 'listening'
+            && (int) ($question['placement_stimulus_id'] ?? 0) === $stimulusId
+        );
     }
 }

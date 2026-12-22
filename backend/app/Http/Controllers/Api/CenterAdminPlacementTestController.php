@@ -501,7 +501,12 @@ class CenterAdminPlacementTestController extends Controller
         $revision = PlacementTestRevision::query()->where('center_id', (int) $center->id)
             ->where('placement_test_id', $attempt->placement_test_id)
             ->whereKey($attempt->placement_test_revision_id)->firstOrFail();
-        $stimuli = collect($revision->stimuli_snapshot ?? [])->map(function (array $stimulus) use ($center, $attempt): array {
+        $revisionQuestions = collect($revision->questions_snapshot ?? []);
+        $referencedStimulusIds = $revisionQuestions
+            ->filter(fn (array $question): bool => in_array($question['assessment_skill'] ?? null, ['reading', 'listening'], true))
+            ->pluck('placement_stimulus_id')->filter()->map(fn ($id): int => (int) $id)->unique();
+        $stimuli = collect($revision->stimuli_snapshot ?? [])->filter(fn (array $stimulus): bool => $referencedStimulusIds->contains((int) ($stimulus['id'] ?? 0))
+        )->map(function (array $stimulus) use ($center, $attempt): array {
             $item = [
                 'id' => (int) $stimulus['id'], 'kind' => $stimulus['kind'], 'title' => $stimulus['title'],
                 'reading_content' => $stimulus['kind'] === PlacementStimulus::READING ? ($stimulus['reading_content'] ?? null) : null,
@@ -516,7 +521,7 @@ class CenterAdminPlacementTestController extends Controller
 
             return $item;
         })->values()->all();
-        $stimulusByQuestion = collect($revision->questions_snapshot ?? [])->mapWithKeys(fn (array $question): array => [
+        $stimulusByQuestion = $revisionQuestions->mapWithKeys(fn (array $question): array => [
             (int) $question['id'] => $question['placement_stimulus_id'] ?? null,
         ]);
         $payload['questions'] = array_map(function (array $question) use ($stimulusByQuestion): array {
