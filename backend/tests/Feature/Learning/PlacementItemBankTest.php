@@ -128,6 +128,17 @@ class PlacementItemBankTest extends TestCase
         $testRevision = PlacementTestRevision::query()->where('placement_test_id', $testId)->orderByDesc('version_number')->firstOrFail();
         $snapshotItem = collect($testRevision->questions_snapshot)->firstWhere('source_placement_item_bank_revision_id', $revisionId);
         $this->assertSame((int) $author->id, (int) $snapshotItem['item_author_user_id']);
+        $authorReviewPayload = [
+            'question_id' => (int) $snapshotItem['id'],
+            'stage' => 'pre_pilot',
+            'round' => 1,
+            'decision' => 'approved_for_pilot',
+            'note' => 'The original bank author must not review this imported item.',
+            'checklist' => array_fill_keys(['target_alignment', 'objective_alignment', 'linguistic_clarity', 'answer_key', 'distractors', 'fairness_accessibility', 'stimulus_rights_quality'], 'satisfied'),
+        ];
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$testRevision->id}/item-reviews", $authorReviewPayload)
+            ->assertForbidden();
         $this->withHeader('Authorization', "Bearer {$testCreatorToken}")
             ->postJson("{$base}/admin/placement-tests/{$testId}/item-bank-imports", ['revision_ids' => [$revisionId]])
             ->assertCreated()->assertJsonPath('data.imported_count', 1);

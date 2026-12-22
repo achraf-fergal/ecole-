@@ -172,11 +172,13 @@ class PlacementPilotAnalyticsService
                             return $independent->count() >= 2
                                 && $independent->every(fn (PlacementItemReview $review): bool => $review->decision === 'approved_for_pilot');
                         })->count();
-                        $retainedCount = $items->filter(function (array $item) use ($latestPostPilotDecisions): bool {
-                            $reviewerDecisions = $latestPostPilotDecisions->get($item['id']);
+                        $retainedCount = $items->filter(function (array $item) use ($latestPostPilotDecisions, $testCreatorId): bool {
+                            $itemAuthorId = (int) ($item['item_author_user_id'] ?? $testCreatorId);
+                            $reviewerDecisions = $latestPostPilotDecisions->get($item['id']) ?? collect();
+                            $independent = $reviewerDecisions->reject(fn (PlacementItemReview $review, $reviewerId): bool => (int) $reviewerId === $itemAuthorId);
 
-                            return $reviewerDecisions !== null && $reviewerDecisions->isNotEmpty()
-                                && $reviewerDecisions->every(fn (PlacementItemReview $review): bool => $review->decision === 'retain');
+                            return $independent->isNotEmpty()
+                                && $independent->every(fn (PlacementItemReview $review): bool => $review->decision === 'retain');
                         })->count();
                         $cellHasPilotData = $items->isNotEmpty() && $revisionPiloted;
                         $rows[] = [

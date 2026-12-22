@@ -290,7 +290,7 @@ class PlacementTestTest extends TestCase
         } catch (\LogicException) {
             $this->assertSame(PlacementPilotRun::OPEN, PlacementPilotRun::query()->findOrFail($runId)->status);
         }
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [
+        $this->withHeader('Authorization', 'Bearer '.$firstReviewerToken)->postJson($reviewUrl, [
             'question_id' => $questionId, 'stage' => 'pre_pilot', 'round' => 2, 'decision' => 'approved_for_pilot', 'note' => 'Too late.', 'checklist' => $checklist,
         ])->assertStatus(409);
         $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-pilots/{$runId}/assignments", ['assignment_ids' => [$assignmentId]])->assertOk()->assertJsonPath('data.linked_count', 1);
