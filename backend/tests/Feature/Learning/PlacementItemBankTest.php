@@ -8,6 +8,7 @@ use App\Models\Language;
 use App\Models\LevelTemplate;
 use App\Models\PlacementItemBankEntry;
 use App\Models\PlacementItemBankRevision;
+use App\Models\PlacementStimulus;
 use App\Models\PlacementTestRevision;
 use App\Models\Question;
 use App\Models\Role;
