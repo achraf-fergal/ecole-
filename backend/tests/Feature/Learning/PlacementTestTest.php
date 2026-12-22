@@ -153,7 +153,7 @@ class PlacementTestTest extends TestCase
             ])->assertOk()->assertJsonPath('data.review_status', PlacementTestResult::REVIEW_CONFIRMED)
             ->assertJsonPath('data.confirmed_level.code', 'A1')
             ->assertJsonPath('data.confirmed_center_level.id', $confirmedCenterLevel->id)
-            ->assertJsonPath('data.review_note', 'Override after review.');
+            ->assertJsonPath('data.review_note', 'Reviewed after weighted score calculation.');
         $reviewedResult = PlacementTestResult::query()->findOrFail($resultId);
         $this->assertSame($admin->id, $reviewedResult->reviewed_by_user_id);
         $this->assertNotNull($reviewedResult->reviewed_at);
