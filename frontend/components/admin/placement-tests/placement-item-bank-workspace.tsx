@@ -1,0 +1,549 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import DashboardLayout from "@/components/dashboard/dashboard-layout";
+import { apiGetMe, type AuthUser } from "@/lib/auth";
+import { hasCenterRole, resolveActiveCenter } from "@/components/dashboard/dashboard-navigation.mjs";
+import { apiGetCenterAdminCourses } from "@/lib/admin";
+import { getPlacementLevelTemplates, listPlacementTests, type PlacementTest } from "@/lib/placement-tests";
+import type { QuestionType } from "@/lib/learning";
+import {
+  createPlacementItemBankEntry,
+  createPlacementItemBankRevision,
+  getPlacementItemBankAudioPreview,
+  getPlacementItemBankEntry,
+  importPlacementItemBankRevisions,
+  listPlacementItemBank,
+  publishPlacementItemBankRevision,
+  retirePlacementItemBankEntry,
+  reviewPlacementItemBankRevision,
+  uploadPlacementItemBankAudio,
+  type BankSkill,
+  type BankTaskType,
+  type PlacementItemBankEntry,
+  type PlacementItemBankPayload,
+  type PlacementItemBankRevision,
+} from "@/lib/placement-item-bank";
+
+const skills: BankSkill[] = ["grammar", "vocabulary", "reading", "listening"];
+const skillLabels: Record<BankSkill, string> = { grammar: "Grammar", vocabulary: "Vocabulary", reading: "Reading", listening: "Listening" };
+const questionTypes: { value: QuestionType; label: string }[] = [
+  { value: "single_choice", label: "Single choice" },
+  { value: "true_false", label: "True / False" },
+  { value: "multiple_select", label: "Multiple select" },
+  { value: "short_answer", label: "Short answer" },
+  { value: "fill_in_the_blanks", label: "Fill in the blanks" },
+];
+const taskTypes: { value: BankTaskType; label: string }[] = [
+  { value: "selected_response", label: "Selected response" },
+  { value: "true_false", label: "True / False" },
+  { value: "gap_fill", label: "Gap fill" },
+  { value: "open_gap_fill", label: "Open gap fill" },
+  { value: "extended_reading", label: "Extended reading" },
+  { value: "short_listening", label: "Short listening" },
+  { value: "extended_listening", label: "Extended listening" },
+  { value: "short_answer", label: "Short answer" },
+  { value: "other", label: "Other" },
+];
+const checklistLabels: [string, string][] = [
+  ["content_accuracy", "Content accuracy"],
+  ["cefr_alignment", "CEFR alignment"],
+  ["task_validity", "Task validity"],
+  ["answer_key", "Answer key"],
+  ["distractors", "Distractors"],
+  ["language_quality", "Language quality"],
+  ["fairness_accessibility", "Fairness and accessibility"],
+  ["source_rights", "Source rights and licensing"],
+];
+
+type BankForm = {
+  title: string;
+  language_id: string;
+  assessment_skill: BankSkill;
+  target_cefr_level_template_id: string;
+  question_type: QuestionType;
+  task_type: BankTaskType;
+  learning_objective: string;
+  cefr_descriptor: string;
+  prompt: string;
+  explanation: string;
+  points: string;
+  options_text: string;
+  correct_indexes: string;
+  answer_config_text: string;
+  stimulus_title: string;
+  reading_passage: string;
+  listening_transcript: string;
+  source_title: string;
+  source_url: string;
+  attribution: string;
+  content_license: string;
+  accessibility_notes: string;
+};
+
+const emptyForm = (languageId = "", levelId = ""): BankForm => ({
+  title: "", language_id: languageId, assessment_skill: "grammar",
+  target_cefr_level_template_id: levelId, question_type: "single_choice",
+  task_type: "selected_response", learning_objective: "", cefr_descriptor: "",
+  prompt: "", explanation: "", points: "1",
+  options_text: "Option A\nOption B", correct_indexes: "0", answer_config_text: "",
+  stimulus_title: "", reading_passage: "", listening_transcript: "",
+  source_title: "Original item authoring", source_url: "",
+  attribution: "Created by this language center.",
+  content_license: "Original content owned by this language center.",
+  accessibility_notes: "",
+});
+
+function lines(value: string): string[] {
+  return value.split(/\r?\n/).map(item => item.trim()).filter(Boolean);
+}
+
+function toPayload(form: BankForm): PlacementItemBankPayload {
+  const options = form.question_type === "true_false"
+    ? ["True", "False"].map((option_text, sort_order) => ({ option_text, sort_order, is_correct: form.correct_indexes.split(",").map(v => Number(v.trim())).includes(sort_order) }))
+    : form.question_type === "short_answer" || form.question_type === "fill_in_the_blanks"
+      ? []
+      : lines(form.options_text).map((option_text, sort_order) => ({
+          option_text, sort_order,
+          is_correct: form.correct_indexes.split(",").map(v => Number(v.trim())).includes(sort_order),
+        }));
+  let answerConfig: Record<string, unknown> | null = null;
+  if (form.question_type === "short_answer" || form.question_type === "fill_in_the_blanks") {
+    try {
+      answerConfig = JSON.parse(form.answer_config_text) as Record<string, unknown>;
+    } catch {
+      throw new Error("Answer configuration must be valid JSON for Short answer and Fill in the blanks.");
+    }
+  }
+  let stimulus: PlacementItemBankPayload["stimulus"] = null;
+  if (form.assessment_skill === "reading") {
+    stimulus = {
+      kind: "reading_passage",
+      title: form.stimulus_title,
+      reading_content: { blocks: [{ type: "paragraph", text: form.reading_passage }] },
+      attribution: form.attribution,
+      content_license: form.content_license,
+      source_url: form.source_url || null,
+    };
+  } else if (form.assessment_skill === "listening") {
+    stimulus = {
+      kind: "listening_audio",
+      title: form.stimulus_title,
+      transcript: form.listening_transcript || null,
+      attribution: form.attribution,
+      content_license: form.content_license,
+      source_url: form.source_url || null,
+    };
+  }
+
+  return {
+    title: form.title.trim(),
+    language_id: Number(form.language_id),
+    assessment_skill: form.assessment_skill,
+    target_cefr_level_template_id: Number(form.target_cefr_level_template_id),
+    question_type: form.question_type,
+    task_type: form.task_type,
+    learning_objective: form.learning_objective.trim(),
+    cefr_descriptor: form.cefr_descriptor.trim(),
+    prompt: form.prompt.trim(),
+    explanation: form.explanation.trim() || null,
+    answer_config: answerConfig,
+    points: Number(form.points),
+    options,
+    stimulus,
+    source_title: form.source_title.trim(),
+    source_url: form.source_url.trim() || null,
+    attribution: form.attribution.trim(),
+    content_license: form.content_license.trim(),
+    accessibility_notes: form.accessibility_notes.trim() || null,
+  };
+}
+
+function formFromEntry(entry: PlacementItemBankEntry): BankForm {
+  const revision = entry.latest_revision;
+  const content = revision?.content;
+  const stimulus = content?.stimulus;
+  const options = content?.options ?? [];
+  return {
+    ...emptyForm(String(entry.language_id), String(revision?.target_cefr_level_template_id ?? "")),
+    title: entry.title,
+    assessment_skill: revision?.assessment_skill ?? "grammar",
+    question_type: revision?.question_type ?? "single_choice",
+    task_type: revision?.task_type ?? "selected_response",
+    learning_objective: revision?.learning_objective ?? "",
+    cefr_descriptor: revision?.cefr_descriptor ?? "",
+    prompt: content?.prompt ?? "",
+    explanation: content?.explanation ?? "",
+    points: String(content?.points ?? 1),
+    options_text: options.map(option => option.option_text).join("\n"),
+    correct_indexes: options.map((option, index) => option.is_correct ? String(index) : "").filter(Boolean).join(","),
+    answer_config_text: content?.answer_config ? JSON.stringify(content.answer_config, null, 2) : "",
+    stimulus_title: stimulus?.title ?? "",
+    reading_passage: stimulus?.reading_content?.blocks?.map(block => "text" in block ? block.text : block.items.join("\n")).join("\n") ?? "",
+    listening_transcript: stimulus?.transcript ?? "",
+    source_title: content?.source_title ?? "",
+    source_url: content?.source_url ?? stimulus?.source_url ?? "",
+    attribution: content?.attribution ?? stimulus?.attribution ?? "",
+    content_license: content?.content_license ?? stimulus?.content_license ?? "",
+    accessibility_notes: content?.accessibility_notes ?? "",
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "The request failed.";
+}
+
+export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug: string }) {
+  const router = useRouter();
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [items, setItems] = useState<PlacementItemBankEntry[]>([]);
+  const [selected, setSelected] = useState<PlacementItemBankEntry | null>(null);
+  const [tests, setTests] = useState<PlacementTest[]>([]);
+  const [languages, setLanguages] = useState<{ id: number; name: string; code: string }[]>([]);
+  const [levels, setLevels] = useState<{ id: number; name: string; code: string }[]>([]);
+  const [form, setForm] = useState<BankForm>(() => emptyForm());
+  const [audioFile, setAudioFile] = useState<File | null>(null);
+  const [editingEntryId, setEditingEntryId] = useState<number | null>(null);
+  const [selectedImports, setSelectedImports] = useState<number[]>([]);
+  const [targetTestId, setTargetTestId] = useState("");
+  const [filterQuery, setFilterQuery] = useState("");
+  const [filterSkill, setFilterSkill] = useState<BankSkill | "">("");
+  const [filterCefr, setFilterCefr] = useState("");
+  const [filterStatus, setFilterStatus] = useState<"active" | "retired" | "all">("active");
+  const [reviewDecision, setReviewDecision] = useState<"approve" | "needs_revision" | "reject">("approve");
+  const [reviewNote, setReviewNote] = useState("");
+  const [reviewChecklist, setReviewChecklist] = useState<Record<string, string>>(() => Object.fromEntries(checklistLabels.map(([key]) => [key, "needs_attention"])));
+  const [audioPreviewUrl, setAudioPreviewUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const center = user ? resolveActiveCenter(user, centerSlug) : null;
+  const allowed = Boolean(user && center && hasCenterRole(center, "center_admin"));
+  const canReview = Boolean(user && center && hasCenterRole(center, "assessment_reviewer"));
+
+  const loadItems = useCallback(async () => {
+    const list = await listPlacementItemBank(centerSlug, {
+      q: filterQuery, skill: filterSkill, cefr_code: filterCefr, status: filterStatus,
+    });
+    setItems(list);
+    if (selected) {
+      const refreshed = list.find(item => item.id === selected.id);
+      if (refreshed) {
+        const detail = await getPlacementItemBankEntry(centerSlug, refreshed.id);
+        setSelected(detail);
+      } else {
+        setSelected(null);
+      }
+    }
+  }, [centerSlug, filterQuery, filterSkill, filterCefr, filterStatus, selected]);
+
+  useEffect(() => {
+    apiGetMe().then(setUser).catch(error => setError(errorMessage(error)));
+  }, []);
+
+  useEffect(() => {
+    if (!user || !allowed) return;
+    let active = true;
+    setLoading(true);
+    Promise.all([
+      apiGetCenterAdminCourses(centerSlug, { perPage: 100 }),
+      getPlacementLevelTemplates(centerSlug),
+      listPlacementTests(centerSlug),
+      listPlacementItemBank(centerSlug, { status: filterStatus, q: filterQuery, skill: filterSkill, cefr_code: filterCefr }),
+    ]).then(([options, templates, testList, bankItems]) => {
+      if (!active) return;
+      setLanguages(options.language_options);
+      setLevels(templates);
+      setTests(testList);
+      setItems(bankItems);
+      setForm(current => current.language_id ? current : emptyForm(String(options.language_options[0]?.id ?? ""), String(templates[0]?.id ?? "")));
+    }).catch(error => { if (active) setError(errorMessage(error)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [user, allowed, centerSlug, filterStatus, filterQuery, filterSkill, filterCefr]);
+
+  const selectedRevision: PlacementItemBankRevision | null = selected?.latest_revision ?? null;
+  const approvals = useMemo(() => {
+    const reviews = selectedRevision?.reviews ?? [];
+    const latestByReviewer = new Map<number, typeof reviews[number]>();
+    for (const review of reviews) {
+      const current = latestByReviewer.get(review.reviewer_user_id);
+      if (!current || review.round > current.round) latestByReviewer.set(review.reviewer_user_id, review);
+    }
+    return [...latestByReviewer.values()];
+  }, [selectedRevision]);
+  const reviewerCanAct = Boolean(canReview && user && selectedRevision
+    && selectedRevision.status === "draft" && selectedRevision.created_by_user_id !== user.id);
+  const canPublish = Boolean(selected && selectedRevision?.status === "draft"
+    && approvals.filter(review => review.decision === "approve").length >= 2
+    && approvals.every(review => review.decision === "approve"));
+
+  function updateForm<K extends keyof BankForm>(key: K, value: BankForm[K]) {
+    setForm(current => ({ ...current, [key]: value }));
+  }
+
+  async function selectEntry(item: PlacementItemBankEntry) {
+    setBusy(true); setError(""); setNotice(""); setAudioPreviewUrl("");
+    try {
+      const detail = await getPlacementItemBankEntry(centerSlug, item.id);
+      setSelected(detail);
+      setEditingEntryId(null);
+    } catch (loadError) { setError(errorMessage(loadError)); }
+    finally { setBusy(false); }
+  }
+
+  function beginEdit(entry: PlacementItemBankEntry) {
+    setForm(formFromEntry(entry));
+    setEditingEntryId(entry.id);
+    setAudioFile(null);
+    setNotice("Editing creates a new revision; approved versions remain unchanged.");
+  }
+
+  function beginCreate() {
+    setSelected(null);
+    setEditingEntryId(null);
+    setAudioFile(null);
+    setForm(emptyForm(String(languages[0]?.id ?? ""), String(levels[0]?.id ?? "")));
+    setNotice("");
+    setError("");
+  }
+
+  async function saveItem(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const payload = toPayload(form);
+      const saved = editingEntryId
+        ? await createPlacementItemBankRevision(centerSlug, editingEntryId, payload)
+        : await createPlacementItemBankEntry(centerSlug, payload);
+      let entry = saved;
+      if (audioFile && saved.latest_revision && payload.assessment_skill === "listening") {
+        const uploaded = await uploadPlacementItemBankAudio(centerSlug, saved.id, saved.latest_revision.id, audioFile);
+        entry = await getPlacementItemBankEntry(centerSlug, saved.id);
+        if (uploaded.status !== "draft") throw new Error("Audio upload did not update the draft revision.");
+      } else {
+        entry = await getPlacementItemBankEntry(centerSlug, saved.id);
+      }
+      setSelected(entry);
+      setEditingEntryId(null);
+      setAudioFile(null);
+      setNotice("Draft revision saved. It is not reusable until two independent reviewers approve it.");
+      await loadItems();
+    } catch (saveError) { setError(errorMessage(saveError)); }
+    finally { setBusy(false); }
+  }
+
+  async function submitReview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || !selectedRevision || !reviewerCanAct) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await reviewPlacementItemBankRevision(centerSlug, selected.id, selectedRevision.id, {
+        decision: reviewDecision, note: reviewNote,
+        checklist: reviewChecklist,
+      });
+      const detail = await getPlacementItemBankEntry(centerSlug, selected.id);
+      setSelected(detail); setReviewNote("");
+      setNotice("Review recorded in the append-only history.");
+    } catch (reviewError) { setError(errorMessage(reviewError)); }
+    finally { setBusy(false); }
+  }
+
+  async function publishItem() {
+    if (!selected || !selectedRevision || !canPublish) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await publishPlacementItemBankRevision(centerSlug, selected.id, selectedRevision.id);
+      const detail = await getPlacementItemBankEntry(centerSlug, selected.id);
+      setSelected(detail); await loadItems();
+      setNotice("This exact item revision is approved and can now be imported into draft placement tests.");
+    } catch (publishError) { setError(errorMessage(publishError)); }
+    finally { setBusy(false); }
+  }
+
+  async function retireItem() {
+    if (!selected || !canReview) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const detail = await retirePlacementItemBankEntry(centerSlug, selected.id);
+      setSelected(detail); setFilterStatus("all"); await loadItems();
+      setNotice("The bank entry is retired. Historical versions and test provenance are retained.");
+    } catch (retireError) { setError(errorMessage(retireError)); }
+    finally { setBusy(false); }
+  }
+
+  async function playAudio() {
+    if (!selected || !selectedRevision) return;
+    setBusy(true); setError("");
+    try {
+      const preview = await getPlacementItemBankAudioPreview(centerSlug, selected.id, selectedRevision.id);
+      setAudioPreviewUrl(preview.url);
+    } catch (previewError) { setError(errorMessage(previewError)); }
+    finally { setBusy(false); }
+  }
+
+  async function importSelected() {
+    if (!targetTestId || selectedImports.length === 0) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await importPlacementItemBankRevisions(centerSlug, Number(targetTestId), selectedImports);
+      setNotice(result.imported_count + " approved item(s) imported. New test draft revision: " + result.draft_revision_id + ".");
+      setSelectedImports([]);
+      router.refresh();
+    } catch (importError) { setError(errorMessage(importError)); }
+    finally { setBusy(false); }
+  }
+
+  const toggleImport = (revisionId: number, checked: boolean) => {
+    setSelectedImports(current => checked
+      ? [...new Set([...current, revisionId])]
+      : current.filter(id => id !== revisionId));
+  };
+
+  if (!user) return <main className="p-8 text-sm text-slate-600">Loading account…</main>;
+
+  return (
+    <DashboardLayout user={user} activeCenterSlug={centerSlug}>
+      <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6 lg:p-8">
+        <header className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-500">Assessment operations</p>
+            <h1 className="mt-1 text-2xl font-black text-slate-900">Placement item bank</h1>
+            <p className="mt-2 max-w-3xl text-sm text-slate-600">Reusable, versioned language assessment items. Every approved version is reviewed independently and remains traceable when reused.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link href={"/admin/centers/" + encodeURIComponent(centerSlug) + "/placement-tests"} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700">Placement tests</Link>
+            <button type="button" onClick={beginCreate} disabled={!allowed} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">New bank item</button>
+          </div>
+        </header>
+
+        {!allowed && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">Center administrator access is required for the item bank.</div>}
+        {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</div>}
+        {notice && <div role="status" className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">{notice}</div>}
+
+        <section className="grid gap-5 xl:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.6fr)]">
+          <aside className="space-y-3">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <h2 className="font-bold text-slate-900">Search and filters</h2>
+              <label className="mt-3 block text-xs font-semibold text-slate-700">Search title, objective or CEFR descriptor<input value={filterQuery} onChange={event => setFilterQuery(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" placeholder="e.g. basic meaning"/></label>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <label className="text-xs font-semibold text-slate-700">Skill<select value={filterSkill} onChange={event => setFilterSkill(event.target.value as BankSkill | "")} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"><option value="">All skills</option>{skills.map(skill => <option key={skill} value={skill}>{skillLabels[skill]}</option>)}</select></label>
+                <label className="text-xs font-semibold text-slate-700">CEFR<select value={filterCefr} onChange={event => setFilterCefr(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"><option value="">All levels</option>{levels.map(level => <option key={level.id} value={level.code}>{level.code}</option>)}</select></label>
+              </div>
+              <label className="mt-3 block text-xs font-semibold text-slate-700">Entry status<select value={filterStatus} onChange={event => setFilterStatus(event.target.value as typeof filterStatus)} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"><option value="active">Active</option><option value="retired">Retired</option><option value="all">All</option></select></label>
+              <button type="button" onClick={() => void loadItems()} className="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Apply filters</button>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+              <div className="flex items-center justify-between px-1 pb-2"><h2 className="font-bold text-slate-900">Bank items</h2><span className="text-xs text-slate-500">{items.length} shown</span></div>
+              {loading ? <p className="p-3 text-sm text-slate-500">Loading items…</p> : items.length === 0 ? <p className="p-3 text-sm text-slate-500">No items match these filters.</p> : <div className="max-h-[660px] space-y-2 overflow-y-auto">{items.map(item => {
+                const revision = item.latest_revision;
+                const active = selected?.id === item.id;
+                return <button key={item.id} type="button" onClick={() => void selectEntry(item)} className={"w-full rounded-xl border p-3 text-left " + (active ? "border-slate-900 bg-slate-50" : "border-slate-200 hover:bg-slate-50")}>
+                  <div className="flex items-start justify-between gap-2"><span className="text-sm font-bold text-slate-900">{item.title}</span><span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-600">{revision?.status ?? "no revision"}</span></div>
+                  <p className="mt-1 text-xs text-slate-500">{skillLabels[revision?.assessment_skill ?? "grammar"]} · {revision?.target_cefr_level?.code ?? "Unmapped"} · v{revision?.version_number ?? 0}</p>
+                  <p className="mt-1 line-clamp-2 text-xs text-slate-600">{revision?.content.prompt ?? "No item content"}</p>
+                  <p className="mt-2 text-[10px] text-slate-500">{item.language?.code ?? "—"} · Used in {revision?.usage_count ?? 0} test question(s)</p>
+                </button>;
+              })}</div>}
+            </div>
+          </aside>
+
+          <div className="min-w-0 space-y-5">
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+              <div className="mb-4 flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-bold text-slate-900">{editingEntryId ? "Create next revision" : "Author a bank item"}</h2><p className="mt-1 text-xs text-slate-500">Saving creates a draft revision. It cannot be reused by a placement test until reviewed and approved.</p></div>{selected && !editingEntryId && <button type="button" onClick={() => beginEdit(selected)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">Edit as new revision</button>}</div>
+              <form onSubmit={saveItem} className="space-y-4">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <label className="text-xs font-semibold text-slate-700">Item title<input required minLength={2} maxLength={255} value={form.title} onChange={event => updateForm("title", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
+                  <label className="text-xs font-semibold text-slate-700">Language<select required value={form.language_id} disabled={Boolean(editingEntryId)} onChange={event => updateForm("language_id", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"><option value="">Select language</option>{languages.map(language => <option key={language.id} value={language.id}>{language.name} ({language.code})</option>)}</select></label>
+                  <label className="text-xs font-semibold text-slate-700">Skill<select value={form.assessment_skill} onChange={event => { const skill = event.target.value as BankSkill; updateForm("assessment_skill", skill); updateForm("task_type", skill === "reading" ? "extended_reading" : skill === "listening" ? "short_listening" : "selected_response"); }} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal">{skills.map(skill => <option key={skill} value={skill}>{skillLabels[skill]}</option>)}</select></label>
+                  <label className="text-xs font-semibold text-slate-700">Target CEFR level<select required value={form.target_cefr_level_template_id} onChange={event => updateForm("target_cefr_level_template_id", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"><option value="">Select target level</option>{levels.map(level => <option key={level.id} value={level.id}>{level.code} · {level.name}</option>)}</select></label>
+                  <label className="text-xs font-semibold text-slate-700">Question type<select value={form.question_type} onChange={event => updateForm("question_type", event.target.value as QuestionType)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal">{questionTypes.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label>
+                  <label className="text-xs font-semibold text-slate-700">Task type<select value={form.task_type} onChange={event => updateForm("task_type", event.target.value as BankTaskType)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal">{taskTypes.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label>
+                </div>
+                <label className="block text-xs font-semibold text-slate-700">Learning objective<textarea required minLength={5} value={form.learning_objective} onChange={event => updateForm("learning_objective", event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
+                <label className="block text-xs font-semibold text-slate-700">CEFR descriptor (working specification, not a validated score cut)<textarea required minLength={5} value={form.cefr_descriptor} onChange={event => updateForm("cefr_descriptor", event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
+                <label className="block text-xs font-semibold text-slate-700">Question prompt<textarea required minLength={2} value={form.prompt} onChange={event => updateForm("prompt", event.target.value)} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
+                {(form.question_type === "single_choice" || form.question_type === "multiple_select" || form.question_type === "true_false") && <>
+                  {form.question_type !== "true_false" && <label className="block text-xs font-semibold text-slate-700">Options (one per line)<textarea value={form.options_text} onChange={event => updateForm("options_text", event.target.value)} rows={4} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>}
+                  <label className="block text-xs font-semibold text-slate-700">Correct option indexes (zero-based; comma-separated for multiple select)<input value={form.correct_indexes} onChange={event => updateForm("correct_indexes", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/><span className="mt-1 block font-normal text-slate-500">Example: 0 for the first option, or 0,2 for two correct responses.</span></label>
+                </>}
+                {(form.question_type === "short_answer" || form.question_type === "fill_in_the_blanks") && <label className="block text-xs font-semibold text-slate-700">Answer configuration JSON<textarea required value={form.answer_config_text} onChange={event => updateForm("answer_config_text", event.target.value)} rows={7} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 font-mono text-xs font-normal" placeholder={form.question_type === "short_answer" ? '{"accepted_answers":["example"]}' : '{"blanks":[{"id":"blank_1","points":1,"accepted_answers":["go"]}]}'}/><span className="mt-1 block font-normal text-slate-500">Use the same answer schema as the shared Exercise grader. The server validates it before saving.</span></label>}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="text-xs font-semibold text-slate-700">Points<input required type="number" min="0.01" step="0.01" value={form.points} onChange={event => updateForm("points", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
+                  <label className="text-xs font-semibold text-slate-700">Explanation (private to students until the test policy allows it)<textarea value={form.explanation} onChange={event => updateForm("explanation", event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
+                </div>
+
+                {(form.assessment_skill === "reading" || form.assessment_skill === "listening") && <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-3">
+                  <h3 className="text-sm font-bold text-slate-900">{form.assessment_skill === "reading" ? "Reading passage" : "Listening stimulus"}</h3>
+                  <label className="block text-xs font-semibold text-slate-700">Stimulus title<input required value={form.stimulus_title} onChange={event => updateForm("stimulus_title", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"/></label>
+                  {form.assessment_skill === "reading" ? <label className="block text-xs font-semibold text-slate-700">Passage text<textarea required value={form.reading_passage} onChange={event => updateForm("reading_passage", event.target.value)} rows={6} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"/></label> : <>
+                    <label className="block text-xs font-semibold text-slate-700">Transcript (hidden from students during the attempt)<textarea value={form.listening_transcript} onChange={event => updateForm("listening_transcript", event.target.value)} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"/></label>
+                    <label className="block text-xs font-semibold text-slate-700">Audio file (MP3, M4A, OGG, WAV or WebM)<input type="file" accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/webm,.mp3,.m4a,.ogg,.oga,.wav,.webm" onChange={event => setAudioFile(event.target.files?.[0] ?? null)} className="mt-1 block w-full text-sm font-normal"/></label>
+                    {selectedRevision?.content.stimulus?.audio_asset?.available && <p className="text-xs text-emerald-700">Stored audio: {selectedRevision.content.stimulus.audio_asset.original_filename}. Upload a new file to replace it in the next draft revision.</p>}
+                  </>}
+                </div>}
+
+                <div className="rounded-xl border border-slate-200 p-3 space-y-3">
+                  <h3 className="text-sm font-bold text-slate-900">Source, rights and accessibility</h3>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <label className="text-xs font-semibold text-slate-700">Source title<input required value={form.source_title} onChange={event => updateForm("source_title", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"/></label>
+                    <label className="text-xs font-semibold text-slate-700">Source URL (HTTPS)<input type="url" value={form.source_url} onChange={event => updateForm("source_url", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"/></label>
+                  </div>
+                  <label className="block text-xs font-semibold text-slate-700">Attribution<input required value={form.attribution} onChange={event => updateForm("attribution", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"/></label>
+                  <label className="block text-xs font-semibold text-slate-700">Content license / usage rights<input required value={form.content_license} onChange={event => updateForm("content_license", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"/></label>
+                  <label className="block text-xs font-semibold text-slate-700">Accessibility notes<textarea value={form.accessibility_notes} onChange={event => updateForm("accessibility_notes", event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"/></label>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button disabled={busy || !allowed} className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{busy ? "Saving…" : editingEntryId ? "Save next revision" : "Save draft item"}</button>
+                  <button type="button" onClick={beginCreate} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700">Clear form</button>
+                </div>
+              </form>
+            </section>
+
+            {selected && selectedRevision && <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div><div className="flex items-center gap-2"><h2 className="text-lg font-bold text-slate-900">{selected.title}</h2><span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-700">{selected.status}</span></div><p className="mt-1 text-xs text-slate-500">Revision {selectedRevision.version_number} · {selectedRevision.status} · {selectedRevision.target_cefr_level?.code ?? "CEFR not mapped"} · {selectedRevision.usage_count} use(s)</p></div>
+                <div className="flex flex-wrap gap-2">
+                  {canReview && selected.status === "active" && <button type="button" onClick={() => void retireItem()} disabled={busy} className="rounded-lg border border-rose-300 px-3 py-2 text-xs font-bold text-rose-700">Retire item</button>}
+                  {reviewerCanAct && <button type="button" onClick={() => void publishItem()} disabled={!canPublish || busy} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-40">Approve reusable version</button>}
+                </div>
+              </div>
+              <div className="mt-4 grid gap-3 md:grid-cols-2">
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-[10px] font-bold uppercase text-slate-500">Learning objective</p><p className="mt-1 text-sm text-slate-800">{selectedRevision.learning_objective}</p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-[10px] font-bold uppercase text-slate-500">CEFR descriptor</p><p className="mt-1 text-sm text-slate-800">{selectedRevision.cefr_descriptor}</p></div>
+              </div>
+              <div className="mt-3 rounded-xl border border-slate-200 p-3"><p className="text-xs font-bold text-slate-500">ITEM CONTENT</p><p className="mt-2 whitespace-pre-wrap text-sm text-slate-900">{selectedRevision.content.prompt}</p><ul className="mt-2 space-y-1 text-sm text-slate-700">{selectedRevision.content.options.map((option, index) => <li key={index}>{option.is_correct ? "✓ " : "○ "}{option.option_text}</li>)}</ul></div>
+              {selectedRevision.content.stimulus && <div className="mt-3 rounded-xl border border-slate-200 p-3"><p className="text-xs font-bold text-slate-700">{selectedRevision.content.stimulus.title}</p>{selectedRevision.content.stimulus.reading_content?.blocks.map((block, i) => <p key={i} className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{"text" in block ? block.text : block.items.join(" · ")}</p>)}{selectedRevision.content.stimulus.audio_asset?.available && <div className="mt-3"><button type="button" onClick={() => void playAudio()} disabled={busy || !canReview} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">Preview listening audio</button>{audioPreviewUrl && <audio className="mt-2 w-full" controls src={audioPreviewUrl}>Audio preview is not supported in this browser.</audio>}</div>}</div>}
+              <div className="mt-4">
+                <h3 className="text-sm font-bold text-slate-900">Independent reviews ({approvals.length}/2 required)</h3>
+                {approvals.length === 0 ? <p className="mt-2 text-xs text-slate-500">No review recorded for this revision.</p> : <div className="mt-2 grid gap-2 md:grid-cols-2">{approvals.map(review => <div key={review.id} className="rounded-xl border border-slate-200 p-3 text-xs"><div className="flex justify-between gap-2 font-bold"><span>{review.reviewer_name ?? "Reviewer"} · round {review.round}</span><span>{review.decision}</span></div><p className="mt-1 text-slate-600">{review.note}</p></div>)}</div>}
+              </div>
+              {reviewerCanAct && <form onSubmit={submitReview} className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <h3 className="text-sm font-bold text-slate-900">Review this exact revision</h3>
+                <p className="mt-1 text-xs text-slate-500">You cannot review your own item. Approval requires all applicable criteria to be marked satisfied.</p>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">{checklistLabels.map(([key, label]) => <label key={key} className="text-xs font-semibold text-slate-700">{label}<select value={reviewChecklist[key] ?? "needs_attention"} onChange={event => setReviewChecklist(current => ({ ...current, [key]: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 font-normal"><option value="needs_attention">Needs attention</option><option value="satisfied">Satisfied</option><option value="not_applicable">Not applicable</option></select></label>)}</div>
+                <div className="mt-3 grid gap-2 sm:grid-cols-[180px_minmax(0,1fr)]"><label className="text-xs font-semibold text-slate-700">Decision<select value={reviewDecision} onChange={event => setReviewDecision(event.target.value as typeof reviewDecision)} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 font-normal"><option value="approve">Approve</option><option value="needs_revision">Needs revision</option><option value="reject">Reject</option></select></label><label className="text-xs font-semibold text-slate-700">Review note<textarea required minLength={5} value={reviewNote} onChange={event => setReviewNote(event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 font-normal"/></label></div>
+                <button disabled={busy || reviewNote.trim().length < 5} className="mt-3 rounded-lg border border-slate-900 px-3 py-2 text-xs font-bold text-slate-900 disabled:opacity-40">Record review</button>
+              </form>}
+              {canReview && selectedRevision.status === "draft" && <p className="mt-3 text-xs text-slate-500">The version becomes reusable only after two different reviewers (not its author) approve this exact revision. A later edit creates a new draft and resets the review gate.</p>}
+            </section>}
+
+            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+              <h2 className="text-lg font-bold text-slate-900">Import approved items into a draft placement test</h2>
+              <p className="mt-1 text-xs text-slate-500">Only current approved revisions in the same language are eligible. The import copies stimuli and pins source revision IDs.</p>
+              <div className="mt-3 grid gap-2 md:grid-cols-[minmax(0,1fr)_auto]"><label className="text-xs font-semibold text-slate-700">Target placement test<select value={targetTestId} onChange={event => setTargetTestId(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"><option value="">Select a draft test</option>{tests.filter(test => test.status === "draft").map(test => <option key={test.id} value={test.id}>{test.title} · {test.language?.code ?? "language"}</option>)}</select></label><button type="button" onClick={() => void importSelected()} disabled={busy || !targetTestId || selectedImports.length === 0} className="self-end rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-40">Import selected ({selectedImports.length})</button></div>
+              <div className="mt-3 space-y-2">{items.filter(item => item.status === "active" && item.latest_revision?.status === "approved" && item.latest_revision.id && (item.language_id === tests.find(test => test.id === Number(targetTestId))?.language_id || !targetTestId)).map(item => {
+                const revision = item.latest_revision!;
+                return <label key={revision.id} className="flex items-start gap-3 rounded-lg border border-slate-200 p-3 text-sm"><input type="checkbox" checked={selectedImports.includes(revision.id)} onChange={event => toggleImport(revision.id, event.target.checked)} className="mt-1"/><span className="min-w-0 flex-1"><span className="font-bold text-slate-900">{item.title}</span><span className="mt-0.5 block text-xs text-slate-500">{skillLabels[revision.assessment_skill]} · {revision.target_cefr_level?.code ?? "Unmapped"} · revision {revision.version_number} · {item.language?.code}</span><span className="mt-1 block text-xs text-slate-600">{revision.content.prompt}</span></span></label>;
+              })}</div>
+            </section>
+          </div>
+        </section>
+      </main>
+    </DashboardLayout>
+  );
+}

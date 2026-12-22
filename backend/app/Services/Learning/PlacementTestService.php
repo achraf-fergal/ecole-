@@ -752,6 +752,7 @@ class PlacementTestService
             'points' => $question->points,
             'sort_order' => $question->sort_order,
             'placement_stimulus_id' => $question->placement_stimulus_id === null ? null : (int) $question->placement_stimulus_id,
+            'source_placement_item_bank_revision_id' => $question->source_placement_item_bank_revision_id === null ? null : (int) $question->source_placement_item_bank_revision_id,
             'options' => $question->options->map(fn ($option): array => [
                 'id' => (int) $option->id, 'option_text' => $option->option_text,
                 'is_correct' => (bool) $option->is_correct, 'sort_order' => (int) $option->sort_order,

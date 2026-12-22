@@ -37,17 +37,59 @@ The coverage report distinguishes no completed pilot attempts from descriptive p
 - Published revisions and attempts remain immutable and pinned.
 - Student payloads do not disclose answer keys, CEFR targets, scoring bands, or provisional skill scores.
 - Staff result review remains center-scoped and requires a reason when overriding the recommendation.
-- No adaptive testing (CAT/IRT), shared cross-test item bank, automatic student certification, or AI semantic grading is introduced in this change.
+- No adaptive testing (CAT/IRT), automatic student certification, or AI semantic grading is introduced in the fixed-blueprint placement release. The shared item bank is delivered as a separate, stacked phase.
 
 ## External design references
 
 - EnglishScore Core Skills: https://www.englishscore.com/test/core-skills — four domains, adaptive pathways, separate Speaking and Writing tests, and individual skill reporting. We borrow the four-domain framing and skill profile, not the adaptive algorithm.
 - EnglishScore Core Skills validity report (February 2026): https://www.englishscore.com/wp-content/uploads/2026/02/ES-Core-Skills-Validity-report-Feb-2026.pdf — test design, constructs, and evidence documentation. This reinforces that an adaptive design cannot be copied without its item bank and validation evidence.
 - Cambridge English Placement Test question types: https://support.cambridgeenglish.org/hc/en-gb/articles/360000241043-Cambridge-English-Placement-Test-CEPT-Types-of-CEPT-Questions — reading and listening task formats, including gapped sentences, open gap-fill, extended reading, listen-and-select, and extended listening.
-- Moodle Question Bank: https://docs.moodle.org/501/en/Question_Bank — reusable item organization, versions, peer review, usage tracking, facility and discrimination statistics. The current project does not yet have a standalone cross-test item bank; the existing Exercise question model is retained.
+- Moodle Question Bank: https://docs.moodle.org/501/en/Question_Bank — reusable item organization, versions, peer review, usage tracking, facility and discrimination statistics. The shared bank in phase 2 follows the stable-entry/version distinction while retaining the existing Exercise question model as the delivery engine.
 - Concerto / Cambridge Psychometrics Centre: https://www.psychometrics.cam.ac.uk/newconcerto — open adaptive-testing and IRT platform. This is a future research reference, not a dependency for the fixed-blueprint release.
 - Council of Europe: Relating examinations to the CEFR: https://www.coe.int/en/web/common-european-framework-reference-languages/relating-examinations-to-the-cefr — transparent procedures and cumulative evidence are required; a CEFR label alone does not validate an exam.
 
 ## Validation boundary
 
 Automated tests can verify scoring arithmetic, snapshot immutability, authorization, review workflow, API contracts, and reporting calculations. They cannot establish content validity, reliability, CEFR standard setting, fairness across populations, or adequate pilot sample size. Those require representative data and qualified human review.
+
+
+## Shared placement item bank (phase 2)
+
+The item bank is a center-scoped authoring and governance layer over the existing Question and ExerciseAttempt engine. It does not introduce a second question renderer or grader.
+
+### Item identity, versioning, and provenance
+
+- \`placement_item_bank_entries\` represent the stable bank item identity: center, language, title, creator, and lifecycle status.
+- \`placement_item_bank_revisions\` preserve versioned item metadata and a content snapshot: assessment domain, target CEFR template, response type, task type, learning objective, CEFR descriptor, prompt, answer configuration, options, stimulus, source/attribution, rights, and accessibility notes.
+- \`placement_item_bank_reviews\` is an append-only, revision-specific reviewer history with reviewer identity, round, checklist, decision, note, and timestamp.
+- Each imported Question stores \`source_placement_item_bank_revision_id\`. The Placement Test revision snapshot also retains the source revision ID, so later changes to the bank cannot rewrite the provenance of an earlier test.
+- The bank keeps source licensing and attribution as author-provided records; the software does not determine whether a license claim is legally valid.
+
+### Approval and reuse lifecycle
+
+An item starts as a draft. The author cannot review their own item. Two distinct assessment reviewers must review the same exact revision, and the latest decision from each must be approval. An approval decision is blocked while any checklist criterion is marked as needing attention. Editing creates a new draft revision; approved/superseded/retired revision content is immutable. Retiring an entry prevents future reuse but keeps its history.
+
+Only the current approved revision for an active entry and matching test language can be imported. Import is limited to a draft placement test. It copies the item into the existing Exercise Question model, retains the source revision ID, clones the stimulus into the destination Exercise, and copies listening audio into destination-owned private storage. This avoids test-to-test media coupling. Imported questions remain editable as part of the draft test; the source bank revision remains unchanged.
+
+The usage count currently counts destination Question records referencing that source revision. It is not a student exposure count, last-used timestamp, or item security/leakage metric.
+
+### Comparison with external assessment systems
+
+- Moodle's question-bank design separates a stable bank entry from versioned question content and distinguishes questions from their placement/reference inside an assessment. This implementation follows that separation conceptually, but keeps its initial domain-specific schema smaller and center-scoped. It does not yet implement Moodle's full category, tag, random-question, or cross-context behavior.
+- TAO uses QTI as an interoperability format for assessment items. This phase uses the application's existing native Question schema and JSON snapshots; QTI import/export is deliberately not claimed. A QTI 2.1 exchange layer is a separate integration milestone, with mapping tests for item body, response declaration, response processing, media, and accessibility metadata.
+- Cambridge/Pearson-style assessment development treats review, field testing, item statistics, and expert decisions as connected but distinct stages. The bank's two-reviewer workflow is a content-quality gate, not psychometric certification. Facility and item-rest metrics remain descriptive pilot evidence; no automatic retention threshold, difficulty calibration, DIF analysis, IRT parameter, or adaptive selection is inferred from them.
+- Council of Europe CEFR linking guidance requires a transparent documented linking process. The bank stores a target CEFR template and an authored descriptor to make the intended construct visible; neither field independently proves alignment or establishes a validated score cut.
+
+### Deliberate scope limits
+
+- No real operational content is seeded. Demo fixtures and test cases are not a language assessment item bank.
+- The CEFR descriptor is a working author specification, not a copied official descriptor catalogue or validated level assignment.
+- No QTI import/export, Moodle interoperability, CAT/IRT, automatic test assembly, semantic search, duplicate detection, DIF/bias analysis, student exposure security, or automated content generation is included.
+- The first editor supports the shared engine's current question types. Short-answer and cloze response configurations are entered as JSON using the existing grader contract; a visual structured editor and item preview are usability improvements for a later increment.
+- Listening audio is stored privately, validated by MIME/extension/size and SHA-256 integrity before approval, and previewed through short-lived signed URLs.
+- Speaking and productive Writing remain outside this four-domain release.
+
+### Operational acceptance
+
+The automated acceptance suite covers independent-review quorum, author exclusion, immutable revision history, cross-center isolation, current approved revision imports, and source provenance. CI must also exercise both SQLite test migrations and the MySQL 8 production-acceptance migration path. These checks prove workflow and persistence contracts, not assessment validity or fairness.
+

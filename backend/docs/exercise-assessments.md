@@ -37,3 +37,8 @@ New clients must submit to `POST /api/centers/{center}/courses/{course}/learn/le
 ## Persistence and compatibility
 
 Migration `2026_11_24_100000_extend_exercise_answers_for_new_question_types` adds nullable JSON/text snapshots and a nullable submission fingerprint. Existing single-choice and true/false columns and rows remain intact. The old correct-option snapshot is nullable for question types without one correct option. Existing passing scores are not updated; the database default for new exercises is 70.
+
+
+## Placement item bank provenance
+
+Placement assessment Questions may carry a nullable \`source_placement_item_bank_revision_id\`. It identifies the exact approved bank revision from which an item was imported. The shared bank uses the existing Exercise Question renderer and grader; it does not create a parallel question type system. Test revision snapshots preserve the same source revision identifier. Editing an imported question in a draft test does not modify the source bank revision.
