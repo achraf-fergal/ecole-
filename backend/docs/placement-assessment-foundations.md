@@ -63,13 +63,13 @@ The item bank is a center-scoped authoring and governance layer over the existin
 - \`placement_item_bank_revisions\` preserve versioned item metadata and a content snapshot: assessment domain, target CEFR template, response type, task type, learning objective, CEFR descriptor, prompt, answer configuration, options, stimulus, source/attribution, rights, and accessibility notes.
 - \`placement_item_bank_reviews\` is an append-only, revision-specific reviewer history with reviewer identity, round, checklist, decision, note, and timestamp.
 - Each imported Question stores \`source_placement_item_bank_revision_id\`. The Placement Test revision snapshot also retains the source revision ID, so later changes to the bank cannot rewrite the provenance of an earlier test.
-- The bank keeps source licensing and attribution as author-provided records; the software does not determine whether a license claim is legally valid.
+- The bank keeps source licensing and attribution as author-provided records; the software does not determine whether a license claim is legally valid. The item display title is also frozen into each revision snapshot so later title changes do not rewrite the label of historical versions.
 
 ### Approval and reuse lifecycle
 
 An item starts as a draft. The author cannot review their own item. Two distinct assessment reviewers must review the same exact revision, and the latest decision from each must be approval. An approval decision is blocked while any checklist criterion is marked as needing attention. Editing creates a new draft revision; approved/superseded/retired revision content is immutable. Retiring an entry prevents future reuse but keeps its history.
 
-Only the current approved revision for an active entry and matching test language can be imported. Import is limited to a draft placement test. It copies the item into the existing Exercise Question model, retains the source revision ID, clones the stimulus into the destination Exercise, and copies listening audio into destination-owned private storage. This avoids test-to-test media coupling. Imported questions remain editable as part of the draft test; the source bank revision remains unchanged.
+The latest approved revision for an active entry remains reusable while a newer draft is being authored or reviewed. When the newer revision passes the same approval gate, it becomes the latest approved version and the former approved version is marked superseded. Only the latest approved revision and a matching test language can be imported. Import is limited to a draft placement test. It copies the item into the existing Exercise Question model, retains the source revision ID, clones the stimulus into the destination Exercise, and copies listening audio into destination-owned private storage. This avoids test-to-test media coupling. Imported questions remain editable as part of the draft test; the source bank revision remains unchanged.
 
 The usage count currently counts destination Question records referencing that source revision. It is not a student exposure count, last-used timestamp, or item security/leakage metric.
 
