@@ -45,7 +45,15 @@ class PlacementPilotAnalyticsService
 
                 return max(0.0, min(1.0, (float) $answer->points_awarded / (float) $answer->points_possible));
             }, $responses);
+            $answeredScores = [];
+            foreach ($responses as $answer) {
+                if ($answer === null || $this->unanswered($answer) || (float) $answer->points_possible <= 0) {
+                    continue;
+                }
+                $answeredScores[] = max(0.0, min(1.0, (float) $answer->points_awarded / (float) $answer->points_possible));
+            }
             $facility = count($scores) ? array_sum($scores) / count($scores) : null;
+            $answeredFacility = count($answeredScores) ? array_sum($answeredScores) / count($answeredScores) : null;
             $skill = (string) ($question['assessment_skill'] ?? 'unclassified');
             $itemRestPairs = [];
             foreach ($firstByStudent as $attempt) {
@@ -91,7 +99,9 @@ class PlacementPilotAnalyticsService
                 'identity' => ['center_id' => (int) $run->center_id, 'revision_id' => (int) $run->placement_test_revision_id, 'question_id' => (int) $questionId],
                 'prompt' => (string) ($question['prompt'] ?? ''), 'skill' => $skill, 'target_cefr_code' => $question['target_cefr_code'] ?? null,
                 'stimulus' => $stimulus === null ? null : ['id' => $stimulusId, 'title' => $stimulus],
-                'n' => count($firstByStudent), 'facility' => $facility === null ? null : ['value' => $facility, 'ci95' => $this->facilityInterval($scores, (string) ($question['question_type'] ?? '')), 'ci_reason' => $this->facilityInterval($scores, (string) ($question['question_type'] ?? '')) === null ? 'Wilson intervals are shown only for dichotomous single-choice or true/false item scores.' : null],
+                'n' => count($firstByStudent),
+                'facility' => $facility === null ? null : ['value' => $facility, 'ci95' => $this->facilityInterval($scores, (string) ($question['question_type'] ?? '')), 'ci_reason' => $this->facilityInterval($scores, (string) ($question['question_type'] ?? '')) === null ? 'Wilson intervals are shown only for dichotomous single-choice or true/false item scores.' : null],
+                'answered_facility' => $answeredFacility === null ? null : ['value' => $answeredFacility, 'ci95' => $this->facilityInterval($answeredScores, (string) ($question['question_type'] ?? '')), 'ci_reason' => $this->facilityInterval($answeredScores, (string) ($question['question_type'] ?? '')) === null ? 'Wilson intervals are shown only for dichotomous single-choice or true/false item scores.' : null],
                 'corrected_item_rest' => $correlation, 'unanswered_count' => count($responses) - $answered,
                 'omission_proportion' => count($responses) ? (count($responses) - $answered) / count($responses) : null,
                 'options' => $options, 'reviews' => $reviewRows->map(fn (PlacementItemReview $review): array => $this->reviewPayload($review))->values(),
@@ -107,7 +117,7 @@ class PlacementPilotAnalyticsService
             'pilot_run' => ['id' => (int) $run->id, 'name' => $run->name, 'status' => $run->status, 'test_id' => (int) $run->placement_test_id, 'revision_id' => (int) $run->placement_test_revision_id, 'language_id' => (int) $run->placementTest->language_id, 'language' => $run->placementTest->language?->only(['id', 'code', 'name'])],
             'population' => ['assigned_students' => $assignmentCount, 'completed_attempts' => $completedCount, 'first_attempt_students' => count($firstByStudent), 'first_attempt_mean_percentage' => $firstByStudent->filter(fn (ExerciseAttempt $attempt): bool => $attempt->percentage !== null)->avg('percentage'), 'retake_attempts' => $retakes->count(), 'retake_mean_percentage' => $retakes->filter(fn (ExerciseAttempt $attempt): bool => $attempt->percentage !== null)->avg('percentage'), 'incomplete_attempts' => $incomplete->count(), 'completion_rate' => $assignmentCount ? count($firstByStudent) / $assignmentCount : null],
             'selection_rule' => 'Primary CTT includes the earliest completed attempt per student for this pinned revision, ordered by submitted_at then attempt id. Incomplete attempts and later retakes are reported separately.',
-            'warnings' => ['CTT statistics are descriptive prompts for expert review, not automatic item decisions.', 'This multi-skill, multi-level assessment weakens one-dimensional CTT assumptions. No pooled reliability coefficient is reported.', 'Only attempts are counted; the system does not record confirmed item exposure or per-question response time.'],
+            'warnings' => ['CTT statistics are descriptive prompts for expert review, not automatic item decisions.', 'This multi-skill, multi-level assessment weakens one-dimensional CTT assumptions. No pooled reliability coefficient is reported.', 'No minimum pilot sample size is defined by this application; pilot statistics must be treated as descriptive until a qualified assessment specialist defines and evaluates sample adequacy.', 'Facility is reported both across completed first attempts (omissions score zero) and among answered responses only; omission is also reported separately.', 'Only attempts are counted; the system does not record confirmed item exposure or per-question response time.'],
             'breakdowns' => ['language' => $run->placementTest->language?->only(['id', 'code', 'name']), 'revision_id' => (int) $run->placement_test_revision_id, 'skill' => $skillBreakdown, 'target_cefr' => $cefrBreakdown, 'shared_stimulus' => $stimulusBreakdown],
             'items' => $itemRows,
         ];
@@ -129,7 +139,13 @@ class PlacementPilotAnalyticsService
                 ->map(fn (Collection $questionReviews): Collection => $questionReviews->groupBy('reviewer_user_id')
                     ->map(fn (Collection $reviewerReviews): PlacementItemReview => $reviewerReviews->sortBy([['round', 'asc'], ['id', 'asc']])->last()));
             $revisionRunIds = PlacementPilotRun::query()->forCenter($centerId)->where('placement_test_revision_id', $revision->id)->pluck('id');
-            $revisionPiloted = PlacementTestAssignment::query()->forCenter($centerId)->whereIn('placement_pilot_run_id', $revisionRunIds)->whereHas('results')->exists();
+            $pilotAssignmentIds = PlacementTestAssignment::query()->forCenter($centerId)
+                ->whereIn('placement_pilot_run_id', $revisionRunIds)->select('id');
+            $completedStudentCount = ExerciseAttempt::query()->forCenter($centerId)
+                ->whereIn('placement_test_assignment_id', $pilotAssignmentIds)
+                ->whereIn('status', [ExerciseAttempt::STATUS_SUBMITTED, ExerciseAttempt::STATUS_GRADED])
+                ->whereNotNull('submitted_at')->distinct()->count('student_profile_id');
+            $revisionPiloted = $completedStudentCount > 0;
             foreach ($skills as $skill) {
                 foreach ($codes as $code) {
                     $items = $questions->filter(fn (array $question): bool => ($question['assessment_skill'] ?? null) === $skill && strtoupper((string) ($question['target_cefr_code'] ?? '')) === strtoupper($code));
@@ -140,7 +156,10 @@ class PlacementPilotAnalyticsService
                         return $reviewerDecisions !== null && $reviewerDecisions->isNotEmpty()
                             && $reviewerDecisions->every(fn (PlacementItemReview $review): bool => $review->decision === 'retain');
                     })->count();
-                    $rows[] = ['language_id' => (int) $revision->placementTest->language_id, 'revision_id' => (int) $revision->id, 'revision_status' => $revision->status, 'cefr_code' => $code, 'skill' => $skill, 'question_count' => $items->count(), 'draft_count' => $revision->status === 'draft' ? $items->count() : 0, 'reviewed_count' => $reviewedCount, 'piloted' => $items->isNotEmpty() && $revisionPiloted, 'retained_count' => $retainedCount];
+                    $rows[] = ['language_id' => (int) $revision->placementTest->language_id, 'revision_id' => (int) $revision->id, 'revision_status' => $revision->status, 'cefr_code' => $code, 'skill' => $skill, 'question_count' => $items->count(), 'draft_count' => $revision->status === 'draft' ? $items->count() : 0, 'reviewed_count' => $reviewedCount, 'piloted' => $items->isNotEmpty() && $revisionPiloted, 'has_completed_pilot_data' => $revisionPiloted,
+                        'completed_student_count' => $completedStudentCount,
+                        'evidence_status' => $revisionPiloted ? 'descriptive_only' : 'no_completed_attempts',
+                        'retained_count' => $retainedCount];
                 }
             }
         }
@@ -162,15 +181,16 @@ class PlacementPilotAnalyticsService
     private function groupSummary(Collection $items, int $studentCount): array
     {
         $facilities = $items->pluck('facility.value')->filter(fn ($value): bool => $value !== null);
+        $answeredFacilities = $items->pluck('answered_facility.value')->filter(fn ($value): bool => $value !== null);
 
         return [
             'question_count' => $items->count(),
             'student_n_per_item' => $studentCount,
             'student_item_observations' => $items->count() * $studentCount,
             'mean_item_facility' => $facilities->isNotEmpty() ? $facilities->avg() : null,
+            'mean_answered_item_facility' => $answeredFacilities->isNotEmpty() ? $answeredFacilities->avg() : null,
         ];
     }
-
     private function selected($answer, int $optionId): bool
     {
         return (int) $answer->selected_option_id === $optionId || in_array($optionId, array_map('intval', $answer->selected_option_ids ?? []), true);

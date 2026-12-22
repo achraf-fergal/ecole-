@@ -131,8 +131,10 @@ class PlacementTestTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->getJson("{$base}/admin/placement-tests/{$testId}/results")
             ->assertOk()->assertJsonPath('data.0.total_score', 1)
+            ->assertJsonPath('data.0.overall_percentage', 25)
             ->assertJsonPath('data.0.skill_scores.grammar.percentage', 100)
-            ->assertJsonPath('data.0.recommended_level.id', LevelTemplate::query()->where('code', 'B1')->value('id'));
+            ->assertJsonPath('data.0.skill_scores.grammar.weight_percentage', 25)
+            ->assertJsonPath('data.0.recommended_level.id', LevelTemplate::query()->where('code', 'A1')->value('id'));
         $otherLanguage = Language::factory()->for($center)->create();
         $otherLanguageLevel = Level::factory()->for($center)->create();
         Course::factory()->forCenter($center)->withLanguage($otherLanguage)->withLevel($otherLanguageLevel)->create();
@@ -206,6 +208,14 @@ class PlacementTestTest extends TestCase
             if ((int) $question['id'] === $questionId) {
                 $review = $response;
             }
+        }
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("{$base}/admin/placement-pilots/{$runId}", ['status' => PlacementPilotRun::OPEN])->assertStatus(409);
+        foreach ($revision->questions_snapshot as $question) {
+            $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($secondReviewer))->postJson($reviewUrl, [
+                'question_id' => $question['id'], 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
+                'note' => 'Independent second review completed.', 'checklist' => $checklist,
+            ])->assertCreated();
         }
         $this->assertDatabaseHas('placement_item_reviews', ['id' => $review->json('data.id'), 'center_id' => $center->id, 'placement_test_revision_id' => $revision->id, 'question_id' => $questionId]);
         try {
@@ -334,6 +344,9 @@ class PlacementTestTest extends TestCase
         $revision = $test->publishedRevision()->firstOrFail();
         $base = "/api/centers/{$center->slug}";
         $adminToken = $this->tokenFor($admin);
+        $secondReviewer = $this->userWithRole($center, 'center_admin');
+        $secondReviewer->centerMemberships()->firstOrFail()->roles()->attach(Role::query()->where('key', 'assessment_reviewer')->value('id'));
+        $secondReviewerToken = $this->tokenFor($secondReviewer);
         $checklist = array_fill_keys(['target_alignment', 'objective_alignment', 'linguistic_clarity', 'answer_key', 'distractors', 'fairness_accessibility', 'stimulus_rights_quality'], 'satisfied');
         $reviewUrl = "{$base}/admin/placement-tests/{$test->id}/revisions/{$revision->id}/item-reviews";
         $questionId = (int) $revision->questions_snapshot[0]['id'];
@@ -346,6 +359,10 @@ class PlacementTestTest extends TestCase
                 'decision' => 'approved_for_pilot',
                 'note' => 'Ready for pilot.',
                 'checklist' => $checklist,
+            ])->assertCreated();
+            $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, [
+                'question_id' => $question['id'], 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
+                'note' => 'Second independent reviewer approved the item.', 'checklist' => $checklist,
             ])->assertCreated();
         }
 
@@ -504,7 +521,9 @@ class PlacementTestTest extends TestCase
         $this->assertSame(5, $report['population']['assigned_students']);
         $grammarItem = collect($report['items'])->first(fn (array $item): bool => $item['prompt'] === 'Choose the grammar answer.');
         $this->assertSame(0.375, $grammarItem['facility']['value']);
+        $this->assertSame(0.375, $grammarItem['answered_facility']['value']);
         $this->assertNull($grammarItem['facility']['ci95'], 'Partial-credit facility does not use a dichotomous Wilson interval.');
+        $this->assertNull($grammarItem['answered_facility']['ci95'], 'Partial-credit answered facility does not use a dichotomous Wilson interval.');
         $this->assertSame(4, $grammarItem['n']);
         $this->assertEqualsWithDelta(0.301511, $grammarItem['corrected_item_rest']['value'], 0.00001);
         $this->assertSame(4, $grammarItem['corrected_item_rest']['n']);
@@ -745,6 +764,11 @@ class PlacementTestTest extends TestCase
             ->postJson("{$base}/admin/placement-tests", $payload)->assertUnprocessable();
 
         $payload['scoring_rules']['bands'][1]['min_score'] = 50;
+        $payload['scoring_rules']['bands'][0]['level_template_id'] = LevelTemplate::query()->where('code', 'B1')->value('id');
+        $payload['scoring_rules']['bands'][1]['level_template_id'] = LevelTemplate::query()->where('code', 'A1')->value('id');
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
+            ->postJson("{$base}/admin/placement-tests", $payload)->assertUnprocessable();
+
         $payload['scoring_rules']['bands'][0]['level_template_id'] = 999999;
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
             ->postJson("{$base}/admin/placement-tests", $payload)->assertUnprocessable();
@@ -1085,6 +1109,24 @@ class PlacementTestTest extends TestCase
         $this->assertSame(1, ExerciseAttempt::query()->findOrFail($attemptId)->placement_blueprint_version);
         $attempt = ExerciseAttempt::query()->findOrFail($attemptId);
         $this->assertSame(1, $attempt->placement_blueprint_snapshot['skills']['grammar']['min_questions']);
+    }
+
+    public function test_questions_without_an_active_cefr_target_cannot_be_approved_or_published(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $payload = $this->definitionPayload($language, $lower, $upper);
+        $payload['questions'][0]['target_cefr_level_template_id'] = null;
+        $created = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
+            ->postJson("{$base}/admin/placement-tests", $payload)->assertCreated();
+        $testId = (int) $created->json('data.id');
+        $this->ensurePublicationStimulusFixtures($base, $testId, $this->tokenFor($admin));
+        $revisionId = (int) $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
+            ->getJson("{$base}/admin/placement-tests/{$testId}")->assertOk()->json('data.draft_revision.id');
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
+            ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$revisionId}/approve")->assertUnprocessable();
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
+            ->postJson("{$base}/admin/placement-tests/{$testId}/publish")->assertConflict();
     }
 
     public function test_reading_question_without_a_passage_blocks_review_and_publication(): void

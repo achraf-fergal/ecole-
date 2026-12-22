@@ -18,7 +18,7 @@ class PlacementTestResult extends Model
 
     protected $fillable = [
         'center_id', 'placement_test_assignment_id', 'student_profile_id', 'placement_test_id', 'exercise_attempt_id',
-        'language_id', 'total_score', 'skill_scores', 'recommended_level_id', 'confirmed_level_id', 'review_status',
+        'language_id', 'total_score', 'overall_percentage', 'skill_scores', 'recommended_level_id', 'confirmed_level_id', 'review_status',
         'reviewed_by_user_id', 'reviewed_at', 'review_note', 'scoring_rules_snapshot', 'scoring_version',
         'blueprint_version', 'blueprint_snapshot',
         'recommended_cefr_level_template_id', 'confirmed_cefr_level_template_id', 'recommended_center_level_id', 'confirmed_center_level_id',
@@ -27,7 +27,7 @@ class PlacementTestResult extends Model
     protected function casts(): array
     {
         return [
-            'total_score' => 'decimal:2', 'skill_scores' => 'array', 'scoring_rules_snapshot' => 'array',
+            'total_score' => 'decimal:2', 'overall_percentage' => 'decimal:2', 'skill_scores' => 'array', 'scoring_rules_snapshot' => 'array',
             'scoring_version' => 'integer', 'blueprint_version' => 'integer', 'blueprint_snapshot' => 'array',
             'reviewed_at' => 'datetime',
         ];

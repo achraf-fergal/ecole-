@@ -236,7 +236,7 @@ class PlacementPilotController extends Controller
             ->orderBy('round')->orderBy('id')->get()->groupBy('question_id');
         foreach ($questionIds as $questionId) {
             $reviewers = ($reviews->get($questionId) ?? collect())->groupBy('reviewer_user_id');
-            abort_unless($reviewers->isNotEmpty(), 409, 'Every revision question needs an authorized pre-pilot review approving it for pilot.');
+            abort_unless($reviewers->count() >= 2, 409, 'Every revision question needs approval from two distinct authorized assessment reviewers before a pilot can open.');
             foreach ($reviewers as $reviewerRows) {
                 $latest = $reviewerRows->last();
                 abort_unless($latest->decision === 'approved_for_pilot', 409, 'All latest reviewer decisions must approve each question for pilot.');

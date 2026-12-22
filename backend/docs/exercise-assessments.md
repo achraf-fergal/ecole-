@@ -12,6 +12,7 @@ The API accepts these question values:
 - `true_false`: exactly two options and one correct option.
 - `multiple_select`: at least three options, at least two correct options, and one incorrect option. Grading awards full points only for an exact option-ID set; order is ignored.
 - `short_answer`: no choice options. `answer_config` contains one to 20 `accepted_answers` (up to 500 characters each) and `normalization` settings. Student input is limited to 5,000 characters.
+- `fill_in_the_blanks`: one or more named blanks configured in `answer_config.blanks`. Each blank has accepted answers and normalization settings; grading can award partial credit per correctly completed blank.
 
 ## Short-answer normalization
 
