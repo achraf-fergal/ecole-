@@ -313,22 +313,27 @@ class PlacementTestTest extends TestCase
         }
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->patchJson("{$base}/admin/placement-pilots/{$runId}", ['status' => PlacementPilotRun::OPEN])->assertStatus(409);
+        $secondReviewerToken = $this->tokenFor($secondReviewer);
         foreach ($revision->questions_snapshot as $question) {
-            $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($secondReviewer))->postJson($reviewUrl, [
+            $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, [
                 'question_id' => $question['id'], 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
-                'note' => 'First independent review completed.', 'checklist' => $checklist,
+                'note' => 'Second independent reviewer approved the item.', 'checklist' => $checklist,
             ])->assertCreated();
         }
+
+        // A later non-approval from one of the two reviewers invalidates that reviewer's earlier approval.
+        $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, [
+            'question_id' => $questionId, 'stage' => 'pre_pilot', 'round' => 2, 'decision' => 'needs_revision',
+            'note' => 'The latest review supersedes the earlier approval.', 'checklist' => $checklist,
+        ])->assertCreated();
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->patchJson("{$base}/admin/placement-pilots/{$runId}", ['status' => PlacementPilotRun::OPEN])->assertStatus(409);
-        $thirdReviewer = $this->userWithRole($center, 'center_admin');
-        $thirdReviewer->centerMemberships()->firstOrFail()->roles()->attach(Role::query()->where('key', 'assessment_reviewer')->value('id'));
-        foreach ($revision->questions_snapshot as $question) {
-            $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($thirdReviewer))->postJson($reviewUrl, [
-                'question_id' => $question['id'], 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
-                'note' => 'Second independent review completed.', 'checklist' => $checklist,
-            ])->assertCreated();
-        }
+
+        // A new approval from that same reviewer restores the two-person approval quorum.
+        $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, [
+            'question_id' => $questionId, 'stage' => 'pre_pilot', 'round' => 3, 'decision' => 'approved_for_pilot',
+            'note' => 'The issue was resolved and the item is approved.', 'checklist' => $checklist,
+        ])->assertCreated();
         $this->assertDatabaseHas('placement_item_reviews', ['id' => $review->json('data.id'), 'center_id' => $center->id, 'placement_test_revision_id' => $revision->id, 'question_id' => $questionId]);
         try {
             PlacementPilotRun::query()->findOrFail($runId)->update(['status' => PlacementPilotRun::CLOSED, 'closed_at' => now()]);
@@ -390,7 +395,7 @@ class PlacementTestTest extends TestCase
         $emptyCell = collect($coverageRows['rows'])->first(fn (array $row): bool => $row['revision_id'] === (int) $revision->id && $row['skill'] === 'grammar' && $row['cefr_code'] === 'C2');
         $this->assertSame(0, $emptyCell['question_count']);
         $this->assertFalse($emptyCell['piloted']);
-        $this->assertSame(7, PlacementItemReview::query()->forCenter((int) $center->id)->where('question_id', $questionId)->count());
+        $this->assertSame(8, PlacementItemReview::query()->forCenter((int) $center->id)->where('question_id', $questionId)->count());
         $this->expectException(\LogicException::class);
         PlacementItemReview::query()->firstOrFail()->update(['note' => 'mutated']);
     }
