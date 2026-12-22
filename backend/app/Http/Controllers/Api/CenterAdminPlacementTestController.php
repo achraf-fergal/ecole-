@@ -277,7 +277,7 @@ class CenterAdminPlacementTestController extends Controller
             'blueprint.skills.*.required' => ['required', 'accepted'],
             'blueprint.skills.*.min_questions' => ['required', 'integer', 'min:1', 'max:100'],
             'blueprint.version' => ['sometimes', 'integer', Rule::in([1, 2])],
-            'blueprint.cells' => ['required_if:blueprint.version,2', 'array', 'min:1', 'max:100'],
+            'blueprint.cells' => ['sometimes', 'array', 'max:100'],
             'blueprint.cells.*' => ['required', 'array:skill,cefr_code,task_type,question_type,stimulus_policy,target_count'],
             'blueprint.cells.*.skill' => ['required', Rule::in(Question::ASSESSMENT_SKILLS)],
             'blueprint.cells.*.cefr_code' => ['required', 'string', 'max:16'],

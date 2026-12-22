@@ -49,6 +49,29 @@ class PlacementTestTest extends TestCase
         $this->seed(LevelTemplateSeeder::class);
     }
 
+    public function test_blueprint_v2_allows_incomplete_draft_but_blocks_approval_until_cells_are_finalized(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $token = $this->tokenFor($admin);
+        $payload = $this->definitionPayload($language, $lowerLevel, $upperLevel);
+        $payload['blueprint']['version'] = 2;
+        $payload['blueprint']['cells'] = [];
+
+        $created = $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/admin/placement-tests", $payload)
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'draft');
+
+        $testId = (int) $created->json('data.id');
+        $revisionId = (int) PlacementTest::query()->findOrFail($testId)->draft_revision_id;
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$revisionId}/approve")
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['blueprint.cells']);
+    }
+
     public function test_center_admin_can_assign_and_review_existing_student_without_course_enrollment(): void
     {
         [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();

@@ -421,9 +421,11 @@ class PlacementTestService
             'reading' => ['read_and_select', 'extended_reading', 'gap_fill', 'open_gap_fill', 'short_answer', 'other'],
             'listening' => ['listen_and_select', 'short_listening', 'extended_listening', 'gap_fill', 'open_gap_fill', 'short_answer', 'other'],
         ];
-        $rawCells = $blueprint['cells'] ?? null;
-        if (! is_array($rawCells) || $rawCells === [] || count($rawCells) > 100) {
-            throw ValidationException::withMessages(['blueprint.cells' => ['Blueprint v2 requires between 1 and 100 explicit distribution cells.']]);
+        // Drafts may be saved before the assessment specialist finalizes the matrix.
+        // Publication below requires at least one complete cell and exact coverage.
+        $rawCells = $blueprint['cells'] ?? [];
+        if (! is_array($rawCells) || count($rawCells) > 100) {
+            throw ValidationException::withMessages(['blueprint.cells' => ['Blueprint v2 supports at most 100 explicit distribution cells.']]);
         }
 
         $cells = [];
@@ -523,6 +525,9 @@ class PlacementTestService
         $expectedCells = [];
         $actualCells = [];
         if ($version === 2) {
+            if (! is_array($blueprint['cells'] ?? null) || ($blueprint['cells'] ?? []) === []) {
+                throw ValidationException::withMessages(['blueprint.cells' => ['Blueprint v2 needs at least one finalized distribution cell before approval or publication.']]);
+            }
             foreach ($blueprint['cells'] ?? [] as $cell) {
                 $expectedCells[$this->placementBlueprintCellKey($cell)] = (int) $cell['target_count'];
             }
