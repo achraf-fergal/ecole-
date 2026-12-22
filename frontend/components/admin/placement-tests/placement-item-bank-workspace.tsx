@@ -527,6 +527,23 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
                 <h3 className="text-sm font-bold text-slate-900">Independent reviews ({approvals.length}/2 required)</h3>
                 {approvals.length === 0 ? <p className="mt-2 text-xs text-slate-500">No review recorded for this revision.</p> : <div className="mt-2 grid gap-2 md:grid-cols-2">{approvals.map(review => <div key={review.id} className="rounded-xl border border-slate-200 p-3 text-xs"><div className="flex justify-between gap-2 font-bold"><span>{review.reviewer_name ?? "Reviewer"} · round {review.round}</span><span>{review.decision}</span></div><p className="mt-1 text-slate-600">{review.note}</p></div>)}</div>}
               </div>
+              {selected.revisions && selected.revisions.length > 0 && <div className="mt-4 rounded-xl border border-slate-200 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900">Version history</h3>
+                  <span className="text-[10px] text-slate-500">{selected.revisions.length} revision(s)</span>
+                </div>
+                <ol className="mt-3 space-y-2">
+                  {selected.revisions.map(revision => <li key={revision.id} className="rounded-lg border border-slate-200 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900">{revision.content.title || selected.title} · v{revision.version_number}</span>
+                      <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-600">{revision.status}</span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-600">{skillLabels[revision.assessment_skill]} · {revision.target_cefr_level?.code ?? "Unmapped"} · {revision.task_type} · {revision.usage_count} use(s)</p>
+                    <p className="mt-2 line-clamp-3 whitespace-pre-wrap text-xs text-slate-700">{revision.content.prompt}</p>
+                    <p className="mt-2 text-[10px] text-slate-500">{revision.reviews.length} review record(s){revision.approved_at ? " · approved " + new Date(revision.approved_at).toLocaleDateString() : ""}</p>
+                  </li>)}
+                </ol>
+              </div>}
               {reviewerCanAct && <form onSubmit={submitReview} className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
                 <h3 className="text-sm font-bold text-slate-900">Review this exact revision</h3>
                 <p className="mt-1 text-xs text-slate-500">You cannot review your own item. Approval requires all applicable criteria to be marked satisfied.</p>
