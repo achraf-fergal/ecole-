@@ -52,11 +52,15 @@ class PlacementPilotController extends Controller
         $center = $this->center($request);
         $data = $request->validate(['status' => ['required', Rule::in([PlacementPilotRun::OPEN, PlacementPilotRun::CLOSED])]]);
         $run = DB::transaction(function () use ($center, $pilotRun, $data): PlacementPilotRun {
+            $candidate = PlacementPilotRun::query()->forCenter((int) $center->id)->whereKey((int) $pilotRun)->firstOrFail();
+            $revision = PlacementTestRevision::query()->where('center_id', $center->id)
+                ->where('placement_test_id', $candidate->placement_test_id)
+                ->whereKey($candidate->placement_test_revision_id)->lockForUpdate()->firstOrFail();
             $locked = PlacementPilotRun::query()->forCenter((int) $center->id)->whereKey((int) $pilotRun)->lockForUpdate()->firstOrFail();
             abort_unless(in_array($locked->status, [PlacementPilotRun::DRAFT, PlacementPilotRun::OPEN], true), 409, 'A closed pilot run cannot be reopened or edited.');
             if ($data['status'] === PlacementPilotRun::OPEN) {
                 abort_unless($locked->status === PlacementPilotRun::DRAFT, 409, 'Pilot run is already open.');
-                $this->assertQuestionsApprovedForPilot($locked);
+                $this->assertQuestionsApprovedForPilot($locked, $revision);
                 $locked->update(['status' => PlacementPilotRun::OPEN, 'started_at' => now()]);
             } else {
                 abort_unless($locked->status === PlacementPilotRun::OPEN, 409, 'Only an open pilot run can be closed.');
@@ -114,7 +118,6 @@ class PlacementPilotController extends Controller
         $center = $this->center($request);
         $this->assertReviewer($center, $request);
         $test = $this->test($center, (int) $placementTest);
-        $revisionModel = PlacementTestRevision::query()->where('center_id', $center->id)->where('placement_test_id', $test->id)->whereKey((int) $revision)->firstOrFail();
         $data = $request->validate([
             'question_id' => ['required', 'integer', 'min:1'], 'stage' => ['required', Rule::in([PlacementItemReview::STAGE_PRE_PILOT, PlacementItemReview::STAGE_POST_PILOT])],
             'round' => ['required', 'integer', 'min:1', 'max:65535'], 'decision' => ['required', 'string'], 'note' => ['required', 'string', 'max:5000'],
@@ -126,20 +129,31 @@ class PlacementPilotController extends Controller
             'checklist.fairness_accessibility' => ['required', Rule::in(['satisfied', 'needs_attention', 'not_applicable'])],
             'checklist.stimulus_rights_quality' => ['required', Rule::in(['satisfied', 'needs_attention', 'not_applicable'])],
         ]);
-        abort_unless(collect($revisionModel->questions_snapshot ?? [])->contains(fn (array $question): bool => (int) $question['id'] === (int) $data['question_id']), 422, 'Question is not part of this immutable revision.');
-        if ($data['stage'] === PlacementItemReview::STAGE_POST_PILOT) {
-            $hasCompletedPilotAttempt = PlacementPilotRun::query()->forCenter((int) $center->id)->where('placement_test_revision_id', $revisionModel->id)
-                ->whereHas('assignments.results')->exists();
-            abort_unless($hasCompletedPilotAttempt, 409, 'Post-pilot review requires at least one completed attempt in a controlled pilot run.');
-        }
         $allowedDecisions = $data['stage'] === PlacementItemReview::STAGE_PRE_PILOT
             ? ['approved_for_pilot', 'needs_revision', 'rejected'] : ['retain', 'revise', 'retire', 'insufficient_evidence'];
         abort_unless(in_array($data['decision'], $allowedDecisions, true), 422, 'Decision is not valid for the selected review stage.');
-        $review = PlacementItemReview::query()->create([
-            'center_id' => $center->id, 'placement_test_revision_id' => $revisionModel->id, 'question_id' => $data['question_id'],
-            'reviewer_user_id' => $request->user()->id, 'stage' => $data['stage'], 'round' => $data['round'], 'checklist' => $data['checklist'],
-            'decision' => $data['decision'], 'note' => $data['note'] ?? null, 'reviewed_at' => now(),
-        ]);
+        $review = DB::transaction(function () use ($center, $test, $revision, $data, $request): PlacementItemReview {
+            $revisionModel = PlacementTestRevision::query()->where('center_id', $center->id)
+                ->where('placement_test_id', $test->id)->whereKey((int) $revision)->lockForUpdate()->firstOrFail();
+            abort_unless(collect($revisionModel->questions_snapshot ?? [])->contains(fn (array $question): bool => (int) $question['id'] === (int) $data['question_id']), 422, 'Question is not part of this immutable revision.');
+
+            if ($data['stage'] === PlacementItemReview::STAGE_PRE_PILOT) {
+                $hasStartedRun = PlacementPilotRun::query()->forCenter((int) $center->id)
+                    ->where('placement_test_revision_id', $revisionModel->id)->whereNotNull('started_at')->exists();
+                abort_unless(! $hasStartedRun, 409, 'Pre-pilot reviews are closed after a run starts for this revision.');
+            } else {
+                $hasClosedCompletedRun = PlacementPilotRun::query()->forCenter((int) $center->id)
+                    ->where('placement_test_revision_id', $revisionModel->id)->where('status', PlacementPilotRun::CLOSED)
+                    ->whereHas('assignments.results')->exists();
+                abort_unless($hasClosedCompletedRun, 409, 'Post-pilot review requires a closed run with at least one completed attempt.');
+            }
+
+            return PlacementItemReview::query()->create([
+                'center_id' => $center->id, 'placement_test_revision_id' => $revisionModel->id, 'question_id' => $data['question_id'],
+                'reviewer_user_id' => $request->user()->id, 'stage' => $data['stage'], 'round' => $data['round'], 'checklist' => $data['checklist'],
+                'decision' => $data['decision'], 'note' => $data['note'], 'reviewed_at' => now(),
+            ]);
+        });
 
         return response()->json(['data' => $this->reviewPayload($review)], 201);
     }
@@ -163,10 +177,9 @@ class PlacementPilotController extends Controller
         abort_unless($user !== null && $user->isActive() && $user->hasRoleInCenter($center, 'center_admin') && $user->hasRoleInCenter($center, 'assessment_reviewer'), 403, 'Active center admin assessment reviewer role required in this center.');
     }
 
-    private function assertQuestionsApprovedForPilot(PlacementPilotRun $run): void
+    private function assertQuestionsApprovedForPilot(PlacementPilotRun $run, PlacementTestRevision $revision): void
     {
-        $revision = $run->revision;
-        $questionIds = collect($revision?->questions_snapshot ?? [])->pluck('id')->map(fn ($id): int => (int) $id);
+        $questionIds = collect($revision->questions_snapshot ?? [])->pluck('id')->map(fn ($id): int => (int) $id);
         $reviews = PlacementItemReview::query()->forCenter((int) $run->center_id)
             ->where('placement_test_revision_id', $run->placement_test_revision_id)
             ->where('stage', PlacementItemReview::STAGE_PRE_PILOT)->whereIn('question_id', $questionIds)

@@ -29,6 +29,9 @@ class PlacementPilotAnalyticsService
         $revision = $run->revision;
         $questionSnapshots = collect($revision->questions_snapshot ?? [])->keyBy(fn (array $question): int => (int) $question['id']);
         $stimuliById = collect($revision->stimuli_snapshot ?? [])->keyBy(fn (array $stimulus): int => (int) $stimulus['id']);
+        $revisionReviews = PlacementItemReview::query()->forCenter((int) $run->center_id)
+            ->where('placement_test_revision_id', $run->placement_test_revision_id)
+            ->orderBy('round')->orderBy('id')->get();
         $itemRows = [];
         foreach ($questionSnapshots as $questionId => $question) {
             $responses = [];
@@ -67,16 +70,23 @@ class PlacementPilotAnalyticsService
             $answered = count(array_filter($responses, fn ($answer): bool => $answer !== null && ! $this->unanswered($answer)));
             $options = [];
             if (in_array($question['question_type'] ?? '', ['single_choice', 'true_false', 'multiple_select'], true)) {
-                $optionSnapshots = $responses ? ($responses[0]?->options_snapshot ?? []) : ($question['options'] ?? []);
+                $keySnapshot = collect($responses)->first(fn ($answer): bool => $answer !== null);
+                $optionSnapshots = $keySnapshot?->options_snapshot ?? ($question['options'] ?? []);
+                $correctOptionIds = $keySnapshot === null
+                    ? collect($optionSnapshots)->filter(fn (array $option): bool => (bool) ($option['is_correct'] ?? false))->pluck('id')->map(fn ($id): int => (int) $id)->all()
+                    : array_values(array_unique(array_merge(
+                        array_map('intval', $keySnapshot->correct_option_ids_snapshot ?? []),
+                        $keySnapshot->correct_option_id_snapshot === null ? [] : [(int) $keySnapshot->correct_option_id_snapshot]
+                    )));
                 foreach ($optionSnapshots as $option) {
                     $optionId = (int) ($option['id'] ?? 0);
                     $selected = count(array_filter($responses, fn ($answer): bool => $answer !== null && $this->selected($answer, $optionId)));
-                    $options[] = ['option_id' => $optionId, 'text' => (string) ($option['option_text'] ?? ''), 'selected_count' => $selected, 'n' => count($firstByStudent), 'proportion_of_completed' => count($firstByStudent) ? $selected / count($firstByStudent) : null];
+                    $options[] = ['option_id' => $optionId, 'text' => (string) ($option['option_text'] ?? ''), 'is_correct' => in_array($optionId, $correctOptionIds, true), 'selected_count' => $selected, 'n' => count($firstByStudent), 'proportion_of_completed' => count($firstByStudent) ? $selected / count($firstByStudent) : null];
                 }
             }
             $stimulusId = isset($question['placement_stimulus_id']) ? (int) $question['placement_stimulus_id'] : null;
             $stimulus = $stimulusId === null ? null : ($stimuliById->get($stimulusId)['title'] ?? null);
-            $reviewRows = PlacementItemReview::query()->forCenter((int) $run->center_id)->where('placement_test_revision_id', $run->placement_test_revision_id)->where('question_id', $questionId)->orderBy('round')->orderBy('id')->get();
+            $reviewRows = $revisionReviews->where('question_id', $questionId)->sortBy([['round', 'asc'], ['id', 'asc']])->values();
             $itemRows[] = [
                 'identity' => ['center_id' => (int) $run->center_id, 'revision_id' => (int) $run->placement_test_revision_id, 'question_id' => (int) $questionId],
                 'prompt' => (string) ($question['prompt'] ?? ''), 'skill' => $skill, 'target_cefr_code' => $question['target_cefr_code'] ?? null,
@@ -111,14 +121,26 @@ class PlacementPilotAnalyticsService
         $rows = [];
         foreach ($revisions as $revision) {
             $questions = collect($revision->questions_snapshot ?? []);
+            $revisionReviews = PlacementItemReview::query()->forCenter($centerId)
+                ->where('placement_test_revision_id', $revision->id)
+                ->orderBy('round')->orderBy('id')->get();
+            $latestPostPilotDecisions = $revisionReviews->where('stage', PlacementItemReview::STAGE_POST_PILOT)
+                ->groupBy('question_id')
+                ->map(fn (Collection $questionReviews): Collection => $questionReviews->groupBy('reviewer_user_id')
+                    ->map(fn (Collection $reviewerReviews): PlacementItemReview => $reviewerReviews->sortBy([['round', 'asc'], ['id', 'asc']])->last()));
+            $revisionRunIds = PlacementPilotRun::query()->forCenter($centerId)->where('placement_test_revision_id', $revision->id)->pluck('id');
+            $revisionPiloted = PlacementTestAssignment::query()->forCenter($centerId)->whereIn('placement_pilot_run_id', $revisionRunIds)->whereHas('results')->exists();
             foreach ($skills as $skill) {
                 foreach ($codes as $code) {
                     $items = $questions->filter(fn (array $question): bool => ($question['assessment_skill'] ?? null) === $skill && strtoupper((string) ($question['target_cefr_code'] ?? '')) === strtoupper($code));
-                    $reviews = PlacementItemReview::query()->forCenter($centerId)->where('placement_test_revision_id', $revision->id)->whereIn('question_id', $items->pluck('id'))->get();
-                    $runIds = PlacementPilotRun::query()->forCenter($centerId)->where('placement_test_revision_id', $revision->id)->pluck('id');
-                    $piloted = PlacementTestAssignment::query()->forCenter($centerId)->whereIn('placement_pilot_run_id', $runIds)->whereHas('results')->exists();
-                    $reviewedCount = $items->filter(fn ($item): bool => $reviews->where('question_id', $item['id'])->where('stage', PlacementItemReview::STAGE_PRE_PILOT)->isNotEmpty())->count();
-                    $rows[] = ['language_id' => (int) $revision->placementTest->language_id, 'revision_id' => (int) $revision->id, 'revision_status' => $revision->status, 'cefr_code' => $code, 'skill' => $skill, 'question_count' => $items->count(), 'draft_count' => $revision->status === 'draft' ? $items->count() : 0, 'reviewed_count' => $reviewedCount, 'piloted' => $piloted, 'retained_count' => $reviews->where('stage', PlacementItemReview::STAGE_POST_PILOT)->where('decision', 'retain')->pluck('question_id')->unique()->count()];
+                    $reviewedCount = $items->filter(fn ($item): bool => $revisionReviews->where('question_id', $item['id'])->where('stage', PlacementItemReview::STAGE_PRE_PILOT)->isNotEmpty())->count();
+                    $retainedCount = $items->filter(function (array $item) use ($latestPostPilotDecisions): bool {
+                        $reviewerDecisions = $latestPostPilotDecisions->get($item['id']);
+
+                        return $reviewerDecisions !== null && $reviewerDecisions->isNotEmpty()
+                            && $reviewerDecisions->every(fn (PlacementItemReview $review): bool => $review->decision === 'retain');
+                    })->count();
+                    $rows[] = ['language_id' => (int) $revision->placementTest->language_id, 'revision_id' => (int) $revision->id, 'revision_status' => $revision->status, 'cefr_code' => $code, 'skill' => $skill, 'question_count' => $items->count(), 'draft_count' => $revision->status === 'draft' ? $items->count() : 0, 'reviewed_count' => $reviewedCount, 'piloted' => $items->isNotEmpty() && $revisionPiloted, 'retained_count' => $retainedCount];
                 }
             }
         }

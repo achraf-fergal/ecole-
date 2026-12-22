@@ -28,9 +28,39 @@ class PlacementPilotRun extends Model
 
     protected static function booted(): void
     {
+        static::creating(function (PlacementPilotRun $run): void {
+            if ($run->status !== self::DRAFT || $run->started_at !== null || $run->closed_at !== null) {
+                throw new LogicException('Placement pilot runs must be created as drafts without lifecycle timestamps.');
+            }
+        });
+
         static::updating(function (PlacementPilotRun $run): void {
             if ($run->isDirty(['center_id', 'placement_test_id', 'placement_test_revision_id', 'created_by_user_id', 'name', 'purpose', 'target_population_notes'])) {
                 throw new LogicException('Placement pilot identity and metadata are immutable after creation.');
+            }
+
+            $statusChanged = $run->isDirty('status');
+            $timestampsChanged = $run->isDirty(['started_at', 'closed_at']);
+            if (! $statusChanged) {
+                if ($timestampsChanged) {
+                    throw new LogicException('Placement pilot lifecycle timestamps can change only during a valid status transition.');
+                }
+
+                return;
+            }
+
+            $validOpening = $run->getOriginal('status') === self::DRAFT
+                && $run->status === self::OPEN
+                && $run->started_at !== null
+                && $run->closed_at === null;
+            $validClosing = $run->getOriginal('status') === self::OPEN
+                && $run->status === self::CLOSED
+                && $run->getOriginal('started_at') !== null
+                && $run->started_at !== null
+                && $run->closed_at !== null;
+
+            if (! $validOpening && ! $validClosing) {
+                throw new LogicException('Placement pilot runs may transition only from draft to open to closed with required timestamps.');
             }
         });
     }

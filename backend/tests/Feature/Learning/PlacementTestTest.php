@@ -8,6 +8,7 @@ use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
+use App\Models\ExerciseAttemptAnswer;
 use App\Models\Language;
 use App\Models\Level;
 use App\Models\LevelTemplate;
@@ -195,6 +196,8 @@ class PlacementTestTest extends TestCase
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($adminOnly))->postJson($reviewUrl, [
             'question_id' => $questionId, 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot', 'checklist' => $checklist,
         ])->assertForbidden();
+        $secondReviewer = $this->userWithRole($center, 'center_admin');
+        $secondReviewer->centerMemberships()->firstOrFail()->roles()->attach(Role::query()->where('key', 'assessment_reviewer')->value('id'));
         $review = null;
         foreach ($revision->questions_snapshot as $question) {
             $response = $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [
@@ -205,17 +208,67 @@ class PlacementTestTest extends TestCase
             }
         }
         $this->assertDatabaseHas('placement_item_reviews', ['id' => $review->json('data.id'), 'center_id' => $center->id, 'placement_test_revision_id' => $revision->id, 'question_id' => $questionId]);
+        try {
+            PlacementPilotRun::query()->findOrFail($runId)->update(['status' => PlacementPilotRun::CLOSED, 'closed_at' => now()]);
+            $this->fail('A draft pilot run must not transition directly to closed.');
+        } catch (\LogicException) {
+            $this->assertSame(PlacementPilotRun::DRAFT, PlacementPilotRun::query()->findOrFail($runId)->status);
+        }
+        try {
+            PlacementPilotRun::query()->findOrFail($runId)->update(['status' => PlacementPilotRun::OPEN]);
+            $this->fail('Opening a pilot run requires started_at.');
+        } catch (\LogicException) {
+            $this->assertSame(PlacementPilotRun::DRAFT, PlacementPilotRun::query()->findOrFail($runId)->status);
+        }
         $this->withHeader('Authorization', "Bearer {$adminToken}")->patchJson("{$base}/admin/placement-pilots/{$runId}", ['status' => PlacementPilotRun::OPEN])->assertOk();
+        try {
+            PlacementPilotRun::query()->findOrFail($runId)->update(['status' => PlacementPilotRun::DRAFT]);
+            $this->fail('An open pilot run cannot transition backwards to draft.');
+        } catch (\LogicException) {
+            $this->assertSame(PlacementPilotRun::OPEN, PlacementPilotRun::query()->findOrFail($runId)->status);
+        }
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [
+            'question_id' => $questionId, 'stage' => 'pre_pilot', 'round' => 2, 'decision' => 'approved_for_pilot', 'note' => 'Too late.', 'checklist' => $checklist,
+        ])->assertStatus(409);
         $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-pilots/{$runId}/assignments", ['assignment_ids' => [$assignmentId]])->assertOk()->assertJsonPath('data.linked_count', 1);
         $this->assertSame($runId, (int) PlacementTestAssignment::query()->findOrFail($assignmentId)->placement_pilot_run_id);
         $otherTest = $this->createPublishedTest($center, $admin, $language, $lower, $upper);
         $otherAssignment = app(PlacementTestService::class)->assign($center, $otherTest, $profile, $admin, null);
         $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-pilots/{$runId}/assignments", ['assignment_ids' => [$otherAssignment->id]])->assertUnprocessable();
         $this->assertNull($otherAssignment->fresh()->placement_pilot_run_id);
-        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [
+        $postReview = [
             'question_id' => $questionId, 'stage' => 'post_pilot', 'round' => 1, 'decision' => 'retain', 'note' => 'Fixture is not piloted yet.', 'checklist' => $checklist,
-        ])->assertStatus(409);
-        $this->assertSame(1, PlacementItemReview::query()->forCenter((int) $center->id)->where('question_id', $questionId)->count());
+        ];
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertStatus(409);
+        $placements = app(PlacementTestService::class);
+        $attempt = $placements->start($student, $center, PlacementTestAssignment::query()->findOrFail($assignmentId));
+        $answers = $attempt->answers->map(fn (ExerciseAttemptAnswer $answer): array => ['question_id' => $answer->question_id, 'selected_option_id' => $answer->correct_option_id_snapshot])->all();
+        $placements->submit($student, $center, PlacementTestAssignment::query()->findOrFail($assignmentId), (int) $attempt->id, $answers);
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertStatus(409);
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->patchJson("{$base}/admin/placement-pilots/{$runId}", ['status' => PlacementPilotRun::CLOSED])->assertOk();
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertCreated();
+        $postReview['round'] = 2;
+        $postReview['decision'] = 'revise';
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertCreated();
+        $coverageRows = app(PlacementPilotAnalyticsService::class)->coverage((int) $center->id);
+        $item = $revision->questions_snapshot[0];
+        $cell = collect($coverageRows['rows'])->first(fn (array $row): bool => $row['revision_id'] === (int) $revision->id && $row['skill'] === $item['assessment_skill'] && $row['cefr_code'] === ($item['target_cefr_code'] ?? 'A1'));
+        $this->assertSame(0, $cell['retained_count'], 'A later revise decision supersedes the same reviewer’s earlier retain decision.');
+        $postReview['round'] = 1;
+        $postReview['decision'] = 'retain';
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($secondReviewer))->postJson($reviewUrl, $postReview)->assertCreated();
+        $coverageRows = app(PlacementPilotAnalyticsService::class)->coverage((int) $center->id);
+        $cell = collect($coverageRows['rows'])->first(fn (array $row): bool => $row['revision_id'] === (int) $revision->id && $row['skill'] === $item['assessment_skill'] && $row['cefr_code'] === ($item['target_cefr_code'] ?? 'A1'));
+        $this->assertSame(0, $cell['retained_count'], 'Conflicting latest reviewer decisions do not retain an item.');
+        $postReview['round'] = 3;
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertCreated();
+        $coverageRows = app(PlacementPilotAnalyticsService::class)->coverage((int) $center->id);
+        $cell = collect($coverageRows['rows'])->first(fn (array $row): bool => $row['revision_id'] === (int) $revision->id && $row['skill'] === $item['assessment_skill'] && $row['cefr_code'] === ($item['target_cefr_code'] ?? 'A1'));
+        $this->assertSame(1, $cell['retained_count'], 'The item is retained once every reviewer’s latest decision is retain.');
+        $emptyCell = collect($coverageRows['rows'])->first(fn (array $row): bool => $row['revision_id'] === (int) $revision->id && $row['skill'] === 'grammar' && $row['cefr_code'] === 'C2');
+        $this->assertSame(0, $emptyCell['question_count']);
+        $this->assertFalse($emptyCell['piloted']);
+        $this->assertSame(5, PlacementItemReview::query()->forCenter((int) $center->id)->where('question_id', $questionId)->count());
         $this->expectException(\LogicException::class);
         PlacementItemReview::query()->firstOrFail()->update(['note' => 'mutated']);
     }
@@ -226,6 +279,8 @@ class PlacementTestTest extends TestCase
         $base = "/api/centers/{$center->slug}";
         $payload = $this->definitionPayload($language, $lower, $upper);
         $payload['max_attempts'] = 3;
+        $payload['questions'][1]['question_type'] = 'multiple_select';
+        $payload['questions'][1]['options'][1]['is_correct'] = true;
         $extraGrammar = $payload['questions'][0];
         $extraGrammar['prompt'] = 'Second grammar item for corrected item-rest analysis.';
         $payload['questions'][] = $extraGrammar;
@@ -234,7 +289,8 @@ class PlacementTestTest extends TestCase
         $this->publishTest($base, (int) $test->id, $this->tokenFor($admin))->assertOk();
         $test->refresh();
         $revision = $test->publishedRevision()->firstOrFail();
-        $run = PlacementPilotRun::query()->create(['center_id' => $center->id, 'placement_test_id' => $test->id, 'placement_test_revision_id' => $revision->id, 'created_by_user_id' => $admin->id, 'name' => 'Fixture pilot', 'purpose' => 'Verify snapshot statistics.', 'status' => PlacementPilotRun::OPEN, 'started_at' => now()]);
+        $run = PlacementPilotRun::query()->create(['center_id' => $center->id, 'placement_test_id' => $test->id, 'placement_test_revision_id' => $revision->id, 'created_by_user_id' => $admin->id, 'name' => 'Fixture pilot', 'purpose' => 'Verify snapshot statistics.', 'status' => PlacementPilotRun::DRAFT]);
+        $run->update(['status' => PlacementPilotRun::OPEN, 'started_at' => now()]);
         $placements = app(PlacementTestService::class);
         $profiles = [$profile, $this->profileWithRole($center, 'student'), $this->profileWithRole($center, 'student'), $this->profileWithRole($center, 'student')];
         $firstItemScores = [1.0, 0.5, 0.0, 0.0];
@@ -258,6 +314,12 @@ class PlacementTestTest extends TestCase
         }
 
         $firstGrammarAnswer = $firstAttempt->answers->first(fn ($answer): bool => $answer->assessment_skill_snapshot === 'grammar');
+        $firstGrammarAnswer->update(['correct_option_id_snapshot' => $firstGrammarAnswer->options_snapshot[1]['id'], 'correct_option_ids_snapshot' => []]);
+        $firstVocabularyAnswer = $firstAttempt->answers->first(fn ($answer): bool => $answer->assessment_skill_snapshot === 'vocabulary');
+        $firstVocabularyAnswer->update([
+            'correct_option_id_snapshot' => null,
+            'correct_option_ids_snapshot' => [(int) $firstVocabularyAnswer->options_snapshot[1]['id']],
+        ]);
         QuestionOption::query()->whereKey($firstGrammarAnswer->options_snapshot[0]['id'])->update(['option_text' => 'Changed after attempts were recorded.']);
 
         $retake = $firstAttempt->replicate();
@@ -290,6 +352,10 @@ class PlacementTestTest extends TestCase
         $this->assertSame(4, $grammarItem['corrected_item_rest']['n']);
         $this->assertSame(2, $grammarItem['options'][0]['selected_count']);
         $this->assertSame('Correct', $grammarItem['options'][0]['text'], 'Option analysis reads the immutable answer option snapshot.');
+        $this->assertFalse($grammarItem['options'][0]['is_correct'], 'Single-choice correctness comes from the attempt answer key snapshot.');
+        $vocabularyItem = collect($report['items'])->first(fn (array $item): bool => $item['skill'] === 'vocabulary');
+        $this->assertFalse($vocabularyItem['options'][0]['is_correct']);
+        $this->assertTrue($vocabularyItem['options'][1]['is_correct'], 'Multiple-select labels use the immutable array answer key snapshot.');
         $this->assertCount(2, $report['breakdowns']['shared_stimulus']);
         $this->assertSame(0, $grammarItem['unanswered_count']);
         $this->assertArrayNotHasKey('student_id', $grammarItem);
