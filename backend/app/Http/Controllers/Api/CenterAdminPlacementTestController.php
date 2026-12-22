@@ -16,6 +16,7 @@ use App\Models\Question;
 use App\Models\StudentProfile;
 use App\Models\User;
 use App\Services\Learning\ExerciseAttemptService;
+use App\Services\Learning\PlacementItemBankService;
 use App\Services\Learning\PlacementTestService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;

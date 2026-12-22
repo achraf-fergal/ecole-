@@ -374,7 +374,11 @@ class PlacementTestService
 
     /**
      * @param  array<string, mixed>  $blueprint
-     * @return array{approved: bool, skills: array<string, array{required: bool, min_questions: int}>}
+     * @return array{
+     *     version: 1|2,
+     *     skills: array<string, array{required: bool, min_questions: int}>,
+     *     cells?: list<array{skill: string, cefr_code: string, task_type: string, question_type: string, stimulus_policy: string, target_count: int}>
+     * }
      */
     private function validateBlueprint(array $blueprint): array
     {
