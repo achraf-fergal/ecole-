@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\CenterAdminEnrollmentBillingController;
 use App\Http\Controllers\Api\CenterAdminEnrollmentController;
 use App\Http\Controllers\Api\CenterAdminLeadController;
 use App\Http\Controllers\Api\CenterAdminPlacementTestController;
+use App\Http\Controllers\Api\CenterAdminPlacementItemBankController;
 use App\Http\Controllers\Api\CenterAdminStudentController;
 use App\Http\Controllers\Api\CenterAdminTeacherController;
 use App\Http\Controllers\Api\LeadStudentInvitationController;
@@ -89,6 +90,11 @@ Route::get('/placement-media/centers/{centerSlug}/{assignment}/{attempt}/{stimul
     ->whereNumber(['assignment', 'attempt', 'stimulus'])
     ->middleware(['signed', 'throttle:120,1'])
     ->name('api.placement-media.stream');
+
+Route::get('/placement-item-bank-media/centers/{centerSlug}/{entry}/{revision}', [CenterAdminPlacementItemBankController::class, 'streamAudio'])
+    ->whereNumber(['entry', 'revision'])
+    ->middleware(['signed', 'throttle:60,1'])
+    ->name('api.placement-item-bank-media.stream');
 
 /*
 |--------------------------------------------------------------------------
@@ -257,6 +263,17 @@ Route::prefix('centers/{center}')
                     ->whereNumber('studentProfile')
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.students.enrollments.store');
+
+                Route::get('/placement-item-bank', [CenterAdminPlacementItemBankController::class, 'index'])->name('api.centers.admin.placement-item-bank.index');
+                Route::post('/placement-item-bank', [CenterAdminPlacementItemBankController::class, 'store'])->middleware('csrf.api')->name('api.centers.admin.placement-item-bank.store');
+                Route::get('/placement-item-bank/{entry}', [CenterAdminPlacementItemBankController::class, 'show'])->whereNumber('entry')->name('api.centers.admin.placement-item-bank.show');
+                Route::put('/placement-item-bank/{entry}', [CenterAdminPlacementItemBankController::class, 'update'])->whereNumber('entry')->middleware('csrf.api')->name('api.centers.admin.placement-item-bank.update');
+                Route::post('/placement-item-bank/{entry}/retire', [CenterAdminPlacementItemBankController::class, 'retire'])->whereNumber('entry')->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-item-bank.retire');
+                Route::post('/placement-item-bank/{entry}/revisions/{revision}/reviews', [CenterAdminPlacementItemBankController::class, 'review'])->whereNumber(['entry', 'revision'])->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-item-bank.reviews.store');
+                Route::post('/placement-item-bank/{entry}/revisions/{revision}/publish', [CenterAdminPlacementItemBankController::class, 'publish'])->whereNumber(['entry', 'revision'])->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-item-bank.publish');
+                Route::post('/placement-item-bank/{entry}/revisions/{revision}/audio', [CenterAdminPlacementItemBankController::class, 'uploadAudio'])->whereNumber(['entry', 'revision'])->middleware('csrf.api')->name('api.centers.admin.placement-item-bank.audio');
+                Route::get('/placement-item-bank/{entry}/revisions/{revision}/audio-preview', [CenterAdminPlacementItemBankController::class, 'audioPreview'])->whereNumber(['entry', 'revision'])->name('api.centers.admin.placement-item-bank.audio-preview');
+                Route::post('/placement-tests/{placementTest}/item-bank-imports', [CenterAdminPlacementItemBankController::class, 'import'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.item-bank-imports.store');
 
                 Route::get('/placement-tests', [CenterAdminPlacementTestController::class, 'index'])->name('api.centers.admin.placement-tests.index');
                 Route::get('/placement-tests/level-templates', [CenterAdminPlacementTestController::class, 'levelTemplates'])->name('api.centers.admin.placement-tests.level-templates');
