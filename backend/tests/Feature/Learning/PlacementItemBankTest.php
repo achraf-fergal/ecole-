@@ -122,6 +122,13 @@ class PlacementItemBankTest extends TestCase
         $this->assertCount(2, $importedQuestions);
         $this->assertNotNull($importedQuestions[0]->placement_stimulus_id);
         $this->assertSame((int) $importedQuestions[0]->placement_stimulus_id, (int) $importedQuestions[1]->placement_stimulus_id);
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/item-bank-imports", ['revision_ids' => [$revisionId]])
+            ->assertCreated()->assertJsonPath('data.imported_count', 1);
+        $reimportedQuestion = Question::query()->where('source_placement_item_bank_revision_id', $revisionId)->orderByDesc('id')->firstOrFail();
+        $this->assertSame((int) $importedQuestions[0]->placement_stimulus_id, (int) $reimportedQuestion->placement_stimulus_id,
+            'A previously imported stimulus is reused across a separate import request into the same Exercise.');
+        $this->assertSame(1, PlacementStimulus::query()->where('exercise_id', $test->json('data.exercise_id'))->where('kind', PlacementStimulus::READING)->count());
         $this->assertSame((int) $test->json('data.exercise_id'), (int) $question->exercise_id);
         $this->assertDatabaseHas('placement_item_bank_revisions', [
             'id' => $revisionId, 'center_id' => $center->id, 'status' => 'approved',

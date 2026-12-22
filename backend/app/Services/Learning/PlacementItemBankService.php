@@ -378,11 +378,21 @@ class PlacementItemBankService
                     ])->values()->all();
 
                 $stimulusIdsByFingerprint = [];
+                $existingStimuli = PlacementStimulus::query()->forCenter((int) $center->id)
+                    ->where('exercise_id', $exercise->id)->with('mediaAsset')->get();
+                foreach ($existingStimuli as $existingStimulus) {
+                    if ($existingStimulus->kind === PlacementStimulus::LISTENING
+                        && ($existingStimulus->mediaAsset === null || $existingStimulus->mediaAsset->status !== PlacementMediaAsset::STATUS_ACTIVE)) {
+                        continue;
+                    }
+                    $fingerprint = $this->runtimeStimulusFingerprint($existingStimulus);
+                    $stimulusIdsByFingerprint[$fingerprint] = (int) $existingStimulus->id;
+                }
                 foreach ($ordered as $revision) {
                     $snapshot = $revision->content_snapshot;
                     $stimulusId = null;
                     if (is_array($snapshot['stimulus'] ?? null)) {
-                        $fingerprint = hash('sha256', json_encode($snapshot['stimulus'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+                        $fingerprint = $this->bankStimulusFingerprint($snapshot['stimulus']);
                         if (isset($stimulusIdsByFingerprint[$fingerprint])) {
                             $stimulusId = $stimulusIdsByFingerprint[$fingerprint];
                         } else {
@@ -423,6 +433,47 @@ class PlacementItemBankService
             }
             throw $exception;
         }
+    }
+
+    private function bankStimulusFingerprint(array $stimulus): string
+    {
+        $audio = $stimulus['audio_asset'] ?? null;
+        $canonical = [
+            'kind' => $stimulus['kind'] ?? null,
+            'title' => $stimulus['title'] ?? null,
+            'reading_content' => $stimulus['reading_content'] ?? null,
+            'transcript' => $stimulus['transcript'] ?? null,
+            'source_url' => $stimulus['source_url'] ?? null,
+            'attribution' => $stimulus['attribution'] ?? null,
+            'content_license' => $stimulus['content_license'] ?? null,
+            'audio_asset' => is_array($audio) ? [
+                'checksum_sha256' => strtolower((string) ($audio['checksum_sha256'] ?? '')),
+                'mime_type' => strtolower((string) ($audio['mime_type'] ?? '')),
+                'size_bytes' => (int) ($audio['size_bytes'] ?? 0),
+            ] : null,
+        ];
+
+        return hash('sha256', json_encode($canonical, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    private function runtimeStimulusFingerprint(PlacementStimulus $stimulus): string
+    {
+        $asset = $stimulus->mediaAsset;
+
+        return $this->bankStimulusFingerprint([
+            'kind' => $stimulus->kind,
+            'title' => $stimulus->title,
+            'reading_content' => $stimulus->reading_content,
+            'transcript' => $stimulus->transcript,
+            'source_url' => $stimulus->source_url,
+            'attribution' => $stimulus->attribution,
+            'content_license' => $stimulus->content_license,
+            'audio_asset' => $asset === null ? null : [
+                'checksum_sha256' => $asset->checksum_sha256,
+                'mime_type' => $asset->mime_type,
+                'size_bytes' => $asset->size_bytes,
+            ],
+        ]);
     }
 
     private function cloneStimulusForExercise(
