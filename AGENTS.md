@@ -28,10 +28,16 @@ Use repository profiles in \`.github/agents/\` and skills in \`.agents/skills/\`
 - Cross-layer architecture, schema, API, integration: \`software-architect\`.
 - Laravel routes, policies, services, models, migrations: \`laravel-backend\`.
 - Next.js pages, components, routing, client/server behavior: \`nextjs-frontend\`.
-- Authentication, authorization, tenant isolation, files, media, webhooks, personal data: \`security-privacy\` (mandatory).
-- Learner journeys, course content, exercises, grading, exams, feedback, progress: \`learning-experience\` (mandatory).
+- Interface design, interaction, responsive behavior, accessibility: \`ux-ui-accessibility\`.
+- Authentication, authorization, tenant isolation, files, media, webhooks, personal data: \`security-privacy\` (mandatory for trust-boundary changes).
+- Learner journeys, course content, exercises, grading, exams, feedback, progress: \`learning-experience\` (mandatory for learner-facing changes).
+- Learner motivation, cognition, self-regulation, and ethical engagement: \`educational-psychology\` (mandatory for motivation/progress mechanics).
 - Every behavior change and release candidate: \`qa-test-automation\` (mandatory).
-- Landing pages, acquisition, SEO, onboarding conversion, retention: \`growth-marketing\`.
+- Acquisition, positioning, funnel, conversion, retention: \`growth-marketing\`.
+- Technical SEO, local search, multilingual indexation: \`seo-local-search\`.
+- Brand messaging, editorial planning, and social content: \`content-marketing\`.
+- Customer discovery, usability research, and product validation: \`customer-research\`.
+- Fees, billing, payments, reconciliation, monetary integrity: \`billing-financial-domain\` (mandatory for financial workflow changes).
 - CI, infrastructure, deployment, migrations, backups, observability: \`devops-release\`.
 - Large scope, repeated blockers, excess work in progress: \`behavioral-delivery\`.
 

@@ -12,8 +12,11 @@
 
 - [ ] Tenant ownership and server-side authorization reviewed (or N/A with reason).
 - [ ] Student/teacher personal data, uploads, media, and external inputs reviewed (or N/A with reason).
-- [ ] Learning experience, assessment feedback, and accessibility reviewed (or N/A with reason).
-- [ ] SEO, acquisition, conversion, and measurement reviewed (or N/A with reason).
+- [ ] Learning experience, educational psychology, assessment feedback, and motivation reviewed (or N/A with reason).
+- [ ] UX/UI, responsive behavior, keyboard access, and accessibility reviewed (or N/A with reason).
+- [ ] Fees, payment records, currency, coverage, reconciliation, and audit trail reviewed (or N/A with reason).
+- [ ] Customer/user assumptions validated or explicitly marked unvalidated.
+- [ ] SEO, local search, content claims, acquisition, conversion, and measurement reviewed (or N/A with reason).
 - [ ] Migrations, concurrency, rollback, and operational impact reviewed (or N/A with reason).
 
 ## Verification evidence
@@ -25,18 +28,24 @@
 | Frontend lint and type checks |  | PASS / FAIL / BLOCKED / NOT RUN |
 | Frontend tests and build |  | PASS / FAIL / BLOCKED / NOT RUN |
 | Browser acceptance / manual checks |  | PASS / FAIL / BLOCKED / NOT RUN |
+| Mobile and accessibility checks |  | PASS / FAIL / BLOCKED / NOT RUN |
+| Financial integrity checks |  | PASS / FAIL / BLOCKED / NOT RUN |
 
 ## Specialist intervention
 
 <!-- Name only profiles that actually reviewed this change; summarize findings and resolutions. -->
 - Product / domain:
+- Customer research:
 - Architecture:
 - Backend / frontend:
+- UX/UI & accessibility:
 - Security / privacy:
-- Learning experience / accessibility:
-- Growth / analytics:
+- Learning experience / educational psychology:
+- Billing / financial domain:
+- Growth / SEO / content:
 - QA:
 - DevOps / release:
+- Behavioral delivery:
 
 ## Release notes
 
