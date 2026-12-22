@@ -273,6 +273,164 @@ class PlacementTestTest extends TestCase
         PlacementItemReview::query()->firstOrFail()->update(['note' => 'mutated']);
     }
 
+    public function test_pilot_report_and_coverage_require_assessment_reviewer_role(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
+        $otherCenter = Center::factory()->create();
+        $otherReviewer = $this->userWithRole($otherCenter, 'center_admin');
+        $otherReviewer->centerMemberships()->firstOrFail()->roles()->attach(
+            Role::query()->where('key', 'assessment_reviewer')->value('id')
+        );
+        $adminOnly = $this->userWithRole($center, 'center_admin');
+
+        $test = $this->createPublishedTest($center, $admin, $language, $lower, $upper);
+        $revision = $test->publishedRevision()->firstOrFail();
+        $base = "/api/centers/{$center->slug}";
+        $reviewerToken = $this->tokenFor($admin);
+        $adminOnlyToken = $this->tokenFor($adminOnly);
+        $otherReviewerToken = $this->tokenFor($otherReviewer);
+
+        $runId = (int) $this->withHeader('Authorization', "Bearer {$adminOnlyToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/pilot-runs", [
+                'revision_id' => $revision->id,
+                'name' => 'Reviewer access run',
+                'purpose' => 'Verify report and coverage access control.',
+            ])->assertCreated()->json('data.id');
+
+        // Ordinary center_admin is forbidden from answer-key pilot report and coverage.
+        $this->withHeader('Authorization', "Bearer {$adminOnlyToken}")
+            ->getJson("{$base}/admin/placement-pilots/{$runId}")
+            ->assertForbidden();
+        $this->withHeader('Authorization', "Bearer {$adminOnlyToken}")
+            ->getJson("{$base}/admin/placement-pilot-coverage")
+            ->assertForbidden();
+
+        // Active center_admin + assessment_reviewer in the same center succeeds.
+        $this->withHeader('Authorization', "Bearer {$reviewerToken}")
+            ->getJson("{$base}/admin/placement-pilots/{$runId}")
+            ->assertOk();
+        $this->withHeader('Authorization', "Bearer {$reviewerToken}")
+            ->getJson("{$base}/admin/placement-pilot-coverage")
+            ->assertOk();
+
+        // Another center's reviewer cannot access this center's pilot report.
+        $this->withHeader('Authorization', "Bearer {$otherReviewerToken}")
+            ->getJson("/api/centers/{$otherCenter->slug}/admin/placement-pilots/{$runId}")
+            ->assertNotFound();
+        $this->withHeader('Authorization', "Bearer {$otherReviewerToken}")
+            ->getJson("{$base}/admin/placement-pilots/{$runId}")
+            ->assertForbidden();
+    }
+
+    public function test_closed_pilot_blocks_new_starts_allows_resume_and_gates_post_pilot_review_and_rounds(): void
+    {
+        [$center, $admin, $studentStarted, $profileStarted, $language, $lower, $upper] = $this->context();
+        $studentUnstarted = $this->userWithRole($center, 'student');
+        $profileUnstarted = StudentProfile::query()->where('center_id', $center->id)->where('user_id', $studentUnstarted->id)->firstOrFail();
+        $studentOutside = $this->userWithRole($center, 'student');
+        $profileOutside = StudentProfile::query()->where('center_id', $center->id)->where('user_id', $studentOutside->id)->firstOrFail();
+
+        $test = $this->createPublishedTest($center, $admin, $language, $lower, $upper);
+        $revision = $test->publishedRevision()->firstOrFail();
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $checklist = array_fill_keys(['target_alignment', 'objective_alignment', 'linguistic_clarity', 'answer_key', 'distractors', 'fairness_accessibility', 'stimulus_rights_quality'], 'satisfied');
+        $reviewUrl = "{$base}/admin/placement-tests/{$test->id}/revisions/{$revision->id}/item-reviews";
+        $questionId = (int) $revision->questions_snapshot[0]['id'];
+
+        foreach ($revision->questions_snapshot as $question) {
+            $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [
+                'question_id' => $question['id'],
+                'stage' => 'pre_pilot',
+                'round' => 1,
+                'decision' => 'approved_for_pilot',
+                'note' => 'Ready for pilot.',
+                'checklist' => $checklist,
+            ])->assertCreated();
+        }
+
+        $runA = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/pilot-runs", [
+                'revision_id' => $revision->id,
+                'name' => 'Pilot Run A',
+                'purpose' => 'Test closed-run start gate.',
+            ])->assertCreated()->json('data.id');
+        $runB = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/pilot-runs", [
+                'revision_id' => $revision->id,
+                'name' => 'Pilot Run B',
+                'purpose' => 'Verify post-pilot review waits for all open runs.',
+            ])->assertCreated()->json('data.id');
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("{$base}/admin/placement-pilots/{$runA}", ['status' => PlacementPilotRun::OPEN])->assertOk();
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("{$base}/admin/placement-pilots/{$runB}", ['status' => PlacementPilotRun::OPEN])->assertOk();
+
+        $placements = app(PlacementTestService::class);
+        $assignmentStarted = $placements->assign($center, $test, $profileStarted, $admin, null);
+        $assignmentUnstarted = $placements->assign($center, $test, $profileUnstarted, $admin, null);
+        $assignmentOutside = $placements->assign($center, $test, $profileOutside, $admin, null);
+
+        // Link assignments in reverse ID order to exercise deterministic ordering.
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-pilots/{$runA}/assignments", [
+                'assignment_ids' => [$assignmentUnstarted->id, $assignmentStarted->id],
+            ])->assertOk()->assertJsonPath('data.linked_count', 2);
+
+        // 1. Open run: linked student may start.
+        $startedAttempt = $placements->start($studentStarted, $center, $assignmentStarted->fresh());
+        $this->assertSame(ExerciseAttempt::STATUS_IN_PROGRESS, $startedAttempt->status);
+
+        // 2. Close Run A: unstarted linked assignment cannot start (409).
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("{$base}/admin/placement-pilots/{$runA}", ['status' => PlacementPilotRun::CLOSED])->assertOk();
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($studentUnstarted))
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentUnstarted->id}/attempts")
+            ->assertStatus(409);
+
+        // 3. Close Run A: existing in-progress attempt can still resume.
+        $resumed = $placements->start($studentStarted, $center, $assignmentStarted->fresh());
+        $this->assertSame($startedAttempt->id, $resumed->id);
+
+        // 4. Assignment outside any pilot run remains unaffected.
+        $outsideAttempt = $placements->start($studentOutside, $center, $assignmentOutside->fresh());
+        $this->assertSame(ExerciseAttempt::STATUS_IN_PROGRESS, $outsideAttempt->status);
+
+        // Post-pilot review blocked while Run B is still open AND while Run A has in-progress attempt.
+        $postReview = [
+            'question_id' => $questionId,
+            'stage' => 'post_pilot',
+            'round' => 1,
+            'decision' => 'retain',
+            'note' => 'Post-pilot evaluation.',
+            'checklist' => $checklist,
+        ];
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertStatus(409);
+
+        // Close Run B -> still blocked because startedAttempt in Run A is in progress.
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("{$base}/admin/placement-pilots/{$runB}", ['status' => PlacementPilotRun::CLOSED])->assertOk();
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertStatus(409);
+
+        // Submit the in-progress attempt after closure -> unstarted assignment in Run A does not block review.
+        $answers = $startedAttempt->answers->map(fn (ExerciseAttemptAnswer $answer): array => [
+            'question_id' => $answer->question_id,
+            'selected_option_id' => $answer->correct_option_id_snapshot,
+        ])->all();
+        $placements->submit($studentStarted, $center, $assignmentStarted->fresh(), (int) $startedAttempt->id, $answers);
+
+        // Now post-pilot review round 1 succeeds.
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, $postReview)->assertCreated();
+
+        // Monotonic rounds: equal or lower round returns 409; higher round succeeds.
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [...$postReview, 'round' => 1, 'decision' => 'revise'])->assertStatus(409);
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [...$postReview, 'round' => 2, 'decision' => 'revise'])->assertCreated();
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [...$postReview, 'round' => 1, 'decision' => 'retire'])->assertStatus(409);
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [...$postReview, 'round' => 2, 'decision' => 'retire'])->assertStatus(409);
+        $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson($reviewUrl, [...$postReview, 'round' => 3, 'decision' => 'retain'])->assertCreated();
+    }
+
     public function test_pilot_report_uses_attempt_and_option_snapshots_and_separates_incomplete_attempts(): void
     {
         [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();

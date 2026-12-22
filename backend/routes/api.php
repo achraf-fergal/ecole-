@@ -274,11 +274,11 @@ Route::prefix('centers/{center}')
                 Route::post('/placement-tests/{placementTest}/assignments', [CenterAdminPlacementTestController::class, 'assign'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.assignments.store');
                 Route::get('/placement-tests/{placementTest}/results', [CenterAdminPlacementTestController::class, 'results'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.results.index');
                 Route::post('/placement-tests/{placementTest}/results/{result}/review', [CenterAdminPlacementTestController::class, 'review'])->whereNumber(['placementTest', 'result'])->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-tests.results.review');
-                Route::get('/placement-pilot-coverage', [PlacementPilotController::class, 'coverage'])->name('api.centers.admin.placement-pilots.coverage');
+                Route::get('/placement-pilot-coverage', [PlacementPilotController::class, 'coverage'])->middleware('role:assessment_reviewer')->name('api.centers.admin.placement-pilots.coverage');
                 Route::get('/placement-tests/{placementTest}/pilot-runs', [PlacementPilotController::class, 'runs'])->whereNumber('placementTest')->name('api.centers.admin.placement-tests.pilots.index');
                 Route::post('/placement-tests/{placementTest}/pilot-runs', [PlacementPilotController::class, 'createRun'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.pilots.store');
                 Route::post('/placement-tests/{placementTest}/revisions/{revision}/item-reviews', [PlacementPilotController::class, 'createItemReview'])->whereNumber(['placementTest', 'revision'])->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-tests.item-reviews.store');
-                Route::get('/placement-pilots/{pilotRun}', [PlacementPilotController::class, 'report'])->whereNumber('pilotRun')->name('api.centers.admin.placement-pilots.show');
+                Route::get('/placement-pilots/{pilotRun}', [PlacementPilotController::class, 'report'])->whereNumber('pilotRun')->middleware('role:assessment_reviewer')->name('api.centers.admin.placement-pilots.show');
                 Route::patch('/placement-pilots/{pilotRun}', [PlacementPilotController::class, 'updateRun'])->whereNumber('pilotRun')->middleware('csrf.api')->name('api.centers.admin.placement-pilots.update');
                 Route::post('/placement-pilots/{pilotRun}/assignments', [PlacementPilotController::class, 'linkAssignments'])->whereNumber('pilotRun')->middleware('csrf.api')->name('api.centers.admin.placement-pilots.assignments.store');
 

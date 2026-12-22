@@ -5,18 +5,24 @@ namespace Tests\Feature\Database;
 use App\Models\Center;
 use App\Models\CenterUser;
 use App\Models\Exercise;
+use App\Models\ExerciseAttempt;
 use App\Models\Language;
 use App\Models\PlacementItemReview;
 use App\Models\PlacementPilotRun;
 use App\Models\PlacementTest;
 use App\Models\PlacementTestAssignment;
 use App\Models\PlacementTestRevision;
+use App\Models\Question;
+use App\Models\Role;
 use App\Models\StudentProfile;
 use App\Models\User;
+use App\Services\Learning\ExerciseAttemptService;
+use Database\Seeders\RoleSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class PlacementPilotMySqlAcceptanceTest extends TestCase
@@ -122,6 +128,122 @@ class PlacementPilotMySqlAcceptanceTest extends TestCase
         } catch (QueryException) {
             $this->assertDatabaseHas('placement_item_reviews', ['id' => $review->id, 'note' => 'Acceptance fixture.']);
         }
+    }
+
+    public function test_mysql_closed_pilot_blocks_new_start_and_allows_existing_in_progress_resume(): void
+    {
+        $this->seed(RoleSeeder::class);
+        $center = Center::factory()->create();
+        $admin = User::factory()->create(['email_verified_at' => now()]);
+        $adminMembership = CenterUser::query()->create(['center_id' => $center->id, 'user_id' => $admin->id, 'status' => 'active']);
+        $adminMembership->roles()->attach(Role::query()->where('key', 'center_admin')->value('id'));
+
+        $studentRoleId = Role::query()->where('key', 'student')->value('id');
+        $studentStarted = User::factory()->create(['email_verified_at' => now()]);
+        $mStarted = CenterUser::query()->create(['center_id' => $center->id, 'user_id' => $studentStarted->id, 'status' => 'active']);
+        $mStarted->roles()->attach($studentRoleId);
+        $profileStarted = StudentProfile::factory()->forMembership($mStarted)->create();
+
+        $studentUnstarted = User::factory()->create(['email_verified_at' => now()]);
+        $mUnstarted = CenterUser::query()->create(['center_id' => $center->id, 'user_id' => $studentUnstarted->id, 'status' => 'active']);
+        $mUnstarted->roles()->attach($studentRoleId);
+        $profileUnstarted = StudentProfile::factory()->forMembership($mUnstarted)->create();
+
+        $language = Language::factory()->for($center)->create();
+        $exercise = $this->placementExercise($center);
+        $question = Question::query()->create([
+            'center_id' => $center->id,
+            'exercise_id' => $exercise->id,
+            'question_type' => Question::TYPE_SINGLE_CHOICE,
+            'assessment_skill' => 'grammar',
+            'prompt' => 'MySQL pilot gate question',
+            'points' => 1,
+            'sort_order' => 0,
+        ]);
+        $optA = $question->options()->create(['center_id' => $center->id, 'option_text' => 'Yes', 'is_correct' => true, 'sort_order' => 0]);
+        $optB = $question->options()->create(['center_id' => $center->id, 'option_text' => 'No', 'is_correct' => false, 'sort_order' => 1]);
+
+        $test = $this->placementTest($center, $language, $exercise, $admin);
+        $revision = PlacementTestRevision::query()->create([
+            'center_id' => $center->id,
+            'placement_test_id' => $test->id,
+            'version_number' => 1,
+            'status' => PlacementTestRevision::PUBLISHED,
+            'title' => 'MySQL published rev',
+            'instructions' => '',
+            'max_attempts' => 1,
+            'scoring_version' => 1,
+            'scoring_rules_snapshot' => ['bands' => []],
+            'blueprint_version' => 1,
+            'blueprint_snapshot' => ['skills' => []],
+            'questions_snapshot' => [[
+                'id' => $question->id,
+                'question_type' => $question->question_type,
+                'assessment_skill' => $question->assessment_skill,
+                'prompt' => $question->prompt,
+                'points' => 1,
+                'sort_order' => 0,
+                'answer_config' => null,
+                'explanation' => null,
+                'options' => [
+                    ['id' => $optA->id, 'option_text' => 'Yes', 'is_correct' => true, 'sort_order' => 0],
+                    ['id' => $optB->id, 'option_text' => 'No', 'is_correct' => false, 'sort_order' => 1],
+                ],
+            ]],
+            'stimuli_snapshot' => [],
+            'approved_by_user_id' => $admin->id,
+            'approved_at' => now(),
+            'published_at' => now(),
+        ]);
+
+        $run = PlacementPilotRun::query()->create([
+            'center_id' => $center->id,
+            'placement_test_id' => $test->id,
+            'placement_test_revision_id' => $revision->id,
+            'created_by_user_id' => $admin->id,
+            'name' => 'MySQL lock-order run',
+            'purpose' => 'Verify closed-run start rejection and resume invariant.',
+            'status' => PlacementPilotRun::DRAFT,
+        ]);
+        $run->update(['status' => PlacementPilotRun::OPEN, 'started_at' => now()]);
+
+        $assignmentStarted = PlacementTestAssignment::query()->create([
+            'center_id' => $center->id,
+            'placement_test_id' => $test->id,
+            'placement_test_revision_id' => $revision->id,
+            'placement_pilot_run_id' => $run->id,
+            'student_profile_id' => $profileStarted->id,
+            'assigned_by_user_id' => $admin->id,
+            'assigned_at' => now(),
+        ]);
+        $assignmentUnstarted = PlacementTestAssignment::query()->create([
+            'center_id' => $center->id,
+            'placement_test_id' => $test->id,
+            'placement_test_revision_id' => $revision->id,
+            'placement_pilot_run_id' => $run->id,
+            'student_profile_id' => $profileUnstarted->id,
+            'assigned_by_user_id' => $admin->id,
+            'assigned_at' => now(),
+        ]);
+
+        $attempts = app(ExerciseAttemptService::class);
+        $startedAttempt = $attempts->startOrResumePlacementAttempt($studentStarted, $center, $assignmentStarted);
+        $this->assertSame(ExerciseAttempt::STATUS_IN_PROGRESS, $startedAttempt->status);
+
+        // Close the run and verify invariants.
+        $run->update(['status' => PlacementPilotRun::CLOSED, 'closed_at' => now()]);
+
+        $resumed = $attempts->startOrResumePlacementAttempt($studentStarted, $center, $assignmentStarted);
+        $this->assertSame($startedAttempt->id, $resumed->id);
+
+        try {
+            $attempts->startOrResumePlacementAttempt($studentUnstarted, $center, $assignmentUnstarted);
+            $this->fail('Unstarted assignment in closed pilot run must be rejected with 409.');
+        } catch (HttpException $exception) {
+            $this->assertSame(409, $exception->getStatusCode());
+        }
+
+        $this->assertSame(0, ExerciseAttempt::query()->where('placement_test_assignment_id', $assignmentUnstarted->id)->count());
     }
 
     private function placementExercise(Center $center): Exercise

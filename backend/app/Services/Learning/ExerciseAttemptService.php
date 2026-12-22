@@ -12,6 +12,7 @@ use App\Models\ExerciseAttemptAnswer;
 use App\Models\Lesson;
 use App\Models\LessonBlock;
 use App\Models\LessonRevision;
+use App\Models\PlacementPilotRun;
 use App\Models\PlacementTest;
 use App\Models\PlacementTestAssignment;
 use App\Models\PlacementTestRevision;
@@ -586,6 +587,17 @@ class ExerciseAttemptService
                 ->where('status', ExerciseAttempt::STATUS_IN_PROGRESS)->lockForUpdate()->with('answers')->first();
             if ($activeAttempt !== null) {
                 return $activeAttempt;
+            }
+
+            // Lock order matches PlacementPilotController::linkAssignments(): Assignment -> PilotRun.
+            if ($lockedAssignment->placement_pilot_run_id !== null) {
+                $pilotRun = PlacementPilotRun::query()->forCenter((int) $center->id)
+                    ->where('placement_test_id', $lockedAssignment->placement_test_id)
+                    ->where('placement_test_revision_id', $lockedAssignment->placement_test_revision_id)
+                    ->whereKey($lockedAssignment->placement_pilot_run_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+                abort_unless($pilotRun->status === PlacementPilotRun::OPEN, 409, 'This pilot run is closed and cannot accept new attempts.');
             }
 
             $revision = $lockedAssignment->revision()->where('center_id', $center->id)->first();

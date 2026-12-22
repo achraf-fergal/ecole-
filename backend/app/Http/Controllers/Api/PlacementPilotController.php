@@ -77,12 +77,32 @@ class PlacementPilotController extends Controller
     {
         $center = $this->center($request);
         $data = $request->validate(['assignment_ids' => ['required', 'array', 'min:1'], 'assignment_ids.*' => ['required', 'integer', 'distinct']]);
-        $linkedCount = DB::transaction(function () use ($center, $pilotRun, $data): int {
-            $run = PlacementPilotRun::query()->forCenter((int) $center->id)->whereKey((int) $pilotRun)->lockForUpdate()->firstOrFail();
+        $assignmentIds = array_map('intval', $data['assignment_ids']);
+        sort($assignmentIds);
+
+        $linkedCount = DB::transaction(function () use ($center, $pilotRun, $assignmentIds): int {
+            // Read immutable run identity without locking to match start path lock order: Assignments -> PilotRun.
+            $candidate = PlacementPilotRun::query()->forCenter((int) $center->id)->whereKey((int) $pilotRun)->firstOrFail();
+
+            $assignments = PlacementTestAssignment::query()
+                ->forCenter((int) $center->id)
+                ->where('placement_test_id', $candidate->placement_test_id)
+                ->where('placement_test_revision_id', $candidate->placement_test_revision_id)
+                ->whereIn('id', $assignmentIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+            abort_unless($assignments->count() === count($assignmentIds), 422, 'Every assignment must belong to this center, test and pinned revision.');
+
+            $run = PlacementPilotRun::query()->forCenter((int) $center->id)->whereKey($candidate->id)->lockForUpdate()->firstOrFail();
+            abort_unless(
+                (int) $run->placement_test_id === (int) $candidate->placement_test_id
+                    && (int) $run->placement_test_revision_id === (int) $candidate->placement_test_revision_id,
+                409,
+                'Pilot run identity changed during assignment linking.'
+            );
             abort_unless($run->status === PlacementPilotRun::OPEN, 409, 'Assignments can only be linked while the pilot run is open.');
-            $assignments = PlacementTestAssignment::query()->forCenter((int) $center->id)->where('placement_test_id', $run->placement_test_id)
-                ->where('placement_test_revision_id', $run->placement_test_revision_id)->whereIn('id', $data['assignment_ids'])->lockForUpdate()->get();
-            abort_unless($assignments->count() === count($data['assignment_ids']), 422, 'Every assignment must belong to this center, test and pinned revision.');
+
             foreach ($assignments as $assignment) {
                 abort_if($assignment->placement_pilot_run_id !== null && (int) $assignment->placement_pilot_run_id !== (int) $run->id, 409, 'An assignment cannot belong to more than one pilot run.');
                 if ($assignment->placement_pilot_run_id === null) {
@@ -101,6 +121,7 @@ class PlacementPilotController extends Controller
     public function report(Request $request, string $centerSlug, string $pilotRun, PlacementPilotAnalyticsService $analytics): JsonResponse
     {
         $center = $this->center($request);
+        $this->assertReviewer($center, $request);
         $run = PlacementPilotRun::query()->forCenter((int) $center->id)->whereKey((int) $pilotRun)->with('placementTest')->firstOrFail();
 
         return response()->json(['data' => $analytics->report($run)]);
@@ -109,6 +130,7 @@ class PlacementPilotController extends Controller
     public function coverage(Request $request, string $centerSlug, PlacementPilotAnalyticsService $analytics): JsonResponse
     {
         $center = $this->center($request);
+        $this->assertReviewer($center, $request);
 
         return response()->json(['data' => $analytics->coverage((int) $center->id)]);
     }
@@ -146,7 +168,35 @@ class PlacementPilotController extends Controller
                     ->where('placement_test_revision_id', $revisionModel->id)->where('status', PlacementPilotRun::CLOSED)
                     ->whereHas('assignments.results')->exists();
                 abort_unless($hasClosedCompletedRun, 409, 'Post-pilot review requires a closed run with at least one completed attempt.');
+
+                $hasOpenRun = PlacementPilotRun::query()->forCenter((int) $center->id)
+                    ->where('placement_test_id', $test->id)
+                    ->where('placement_test_revision_id', $revisionModel->id)
+                    ->where('status', PlacementPilotRun::OPEN)
+                    ->exists();
+                abort_if($hasOpenRun, 409, 'Post-pilot review cannot start while another pilot run for this revision is still open.');
+
+                $hasInProgressAttempt = ExerciseAttempt::query()->forCenter((int) $center->id)
+                    ->where('placement_test_revision_id', $revisionModel->id)
+                    ->where('status', ExerciseAttempt::STATUS_IN_PROGRESS)
+                    ->whereIn('placement_test_assignment_id', function ($query) use ($center, $revisionModel): void {
+                        $query->select('id')
+                            ->from('placement_test_assignments')
+                            ->where('center_id', $center->id)
+                            ->where('placement_test_revision_id', $revisionModel->id)
+                            ->whereNotNull('placement_pilot_run_id');
+                    })
+                    ->exists();
+                abort_if($hasInProgressAttempt, 409, 'Post-pilot review must wait until all in-progress pilot attempts for this revision finish.');
             }
+
+            $previousRound = PlacementItemReview::query()->forCenter((int) $center->id)
+                ->where('placement_test_revision_id', $revisionModel->id)
+                ->where('question_id', (int) $data['question_id'])
+                ->where('reviewer_user_id', (int) $request->user()->id)
+                ->where('stage', $data['stage'])
+                ->max('round');
+            abort_if($previousRound !== null && (int) $data['round'] <= (int) $previousRound, 409, 'Review round must be strictly greater than the previous round for this reviewer, question, revision and stage.');
 
             return PlacementItemReview::query()->create([
                 'center_id' => $center->id, 'placement_test_revision_id' => $revisionModel->id, 'question_id' => $data['question_id'],
