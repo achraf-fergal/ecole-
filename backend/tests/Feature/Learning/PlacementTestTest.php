@@ -104,6 +104,7 @@ class PlacementTestTest extends TestCase
             ->getJson("{$base}/placement-tests/assignments/{$assignmentId}")
             ->assertOk()->assertJsonMissingPath('test.questions.0.options.0.is_correct')
             ->assertJsonMissingPath('test.questions.0.target_cefr_level')
+            ->assertJsonMissingPath('test.questions.0.item_author_user_id')
             ->assertJsonMissingPath('test.scoring_rules')
             ->assertJsonMissingPath('test.scoring_rules_snapshot');
 
