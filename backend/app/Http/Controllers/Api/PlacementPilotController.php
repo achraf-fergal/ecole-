@@ -229,6 +229,8 @@ class PlacementPilotController extends Controller
 
     private function assertQuestionsApprovedForPilot(PlacementPilotRun $run, PlacementTestRevision $revision): void
     {
+        $authorId = (int) PlacementTest::query()->forCenter((int) $run->center_id)
+            ->whereKey($run->placement_test_id)->value('created_by_user_id');
         $questionIds = collect($revision->questions_snapshot ?? [])->pluck('id')->map(fn ($id): int => (int) $id);
         $reviews = PlacementItemReview::query()->forCenter((int) $run->center_id)
             ->where('placement_test_revision_id', $run->placement_test_revision_id)
@@ -236,14 +238,14 @@ class PlacementPilotController extends Controller
             ->orderBy('round')->orderBy('id')->get()->groupBy('question_id');
         foreach ($questionIds as $questionId) {
             $reviewers = ($reviews->get($questionId) ?? collect())->groupBy('reviewer_user_id');
-            abort_unless($reviewers->count() >= 2, 409, 'Every revision question needs approval from two distinct authorized assessment reviewers before a pilot can open.');
+            $independentReviewers = $reviewers->reject(fn (Collection $rows, $intReviewerId): bool => (int) $intReviewerId === $authorId);
+            abort_unless($independentReviewers->count() >= 2, 409, 'Every revision question needs approval from two distinct assessment reviewers other than the test creator before a pilot can open.');
             foreach ($reviewers as $reviewerRows) {
                 $latest = $reviewerRows->last();
                 abort_unless($latest->decision === 'approved_for_pilot', 409, 'All latest reviewer decisions must approve each question for pilot.');
             }
         }
     }
-
     private function runPayload(PlacementPilotRun $run): array
     {
         return ['id' => (int) $run->id, 'placement_test_id' => (int) $run->placement_test_id, 'revision_id' => (int) $run->placement_test_revision_id, 'name' => $run->name, 'purpose' => $run->purpose, 'target_population_notes' => $run->target_population_notes, 'status' => $run->status, 'assignment_count' => $run->assignments_count ?? $run->assignments()->count(), 'started_at' => $run->started_at?->toIso8601String(), 'closed_at' => $run->closed_at?->toIso8601String()];

@@ -595,7 +595,7 @@ class PlacementTestService
     }
 
     /** @param array<string, mixed> $rules
-     * @return array{bands: array<int, array{min_score: float, max_score: float, level_template_id: int}>}
+     * @return array{bands: array<int, array{min_score: float, max_score: float, level_template_id: int}>, skill_weights: array<string, float>}
      */
     private function validateScoringRules(Center $center, int $languageId, array $rules): array
     {
@@ -651,6 +651,7 @@ class PlacementTestService
             'skill_weights' => array_fill_keys(Question::ASSESSMENT_SKILLS, 25.0),
         ];
     }
+    /** @return array<string, array{score: float, max_score: float, percentage: float|null, weight_percentage: float}> */
     private function skillScores(ExerciseAttempt $attempt): array
     {
         $scores = [];
@@ -702,6 +703,7 @@ class PlacementTestService
 
         return $totalWeight > 0 ? round($weightedScore / $totalWeight, 2) : null;
     }
+
     private function recommendedLevelId(array $rules, float $percentage): ?int
     {
         foreach ($rules['bands'] ?? [] as $band) {

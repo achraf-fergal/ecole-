@@ -214,7 +214,17 @@ class PlacementTestTest extends TestCase
         foreach ($revision->questions_snapshot as $question) {
             $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($secondReviewer))->postJson($reviewUrl, [
                 'question_id' => $question['id'], 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
-                'note' => 'Independent second review completed.', 'checklist' => $checklist,
+                'note' => 'First independent review completed.', 'checklist' => $checklist,
+            ])->assertCreated();
+        }
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("{$base}/admin/placement-pilots/{$runId}", ['status' => PlacementPilotRun::OPEN])->assertStatus(409);
+        $thirdReviewer = $this->userWithRole($center, 'center_admin');
+        $thirdReviewer->centerMemberships()->firstOrFail()->roles()->attach(Role::query()->where('key', 'assessment_reviewer')->value('id'));
+        foreach ($revision->questions_snapshot as $question) {
+            $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($thirdReviewer))->postJson($reviewUrl, [
+                'question_id' => $question['id'], 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
+                'note' => 'Second independent review completed.', 'checklist' => $checklist,
             ])->assertCreated();
         }
         $this->assertDatabaseHas('placement_item_reviews', ['id' => $review->json('data.id'), 'center_id' => $center->id, 'placement_test_revision_id' => $revision->id, 'question_id' => $questionId]);
@@ -347,6 +357,9 @@ class PlacementTestTest extends TestCase
         $secondReviewer = $this->userWithRole($center, 'center_admin');
         $secondReviewer->centerMemberships()->firstOrFail()->roles()->attach(Role::query()->where('key', 'assessment_reviewer')->value('id'));
         $secondReviewerToken = $this->tokenFor($secondReviewer);
+        $thirdReviewer = $this->userWithRole($center, 'center_admin');
+        $thirdReviewer->centerMemberships()->firstOrFail()->roles()->attach(Role::query()->where('key', 'assessment_reviewer')->value('id'));
+        $thirdReviewerToken = $this->tokenFor($thirdReviewer);
         $checklist = array_fill_keys(['target_alignment', 'objective_alignment', 'linguistic_clarity', 'answer_key', 'distractors', 'fairness_accessibility', 'stimulus_rights_quality'], 'satisfied');
         $reviewUrl = "{$base}/admin/placement-tests/{$test->id}/revisions/{$revision->id}/item-reviews";
         $questionId = (int) $revision->questions_snapshot[0]['id'];
@@ -361,6 +374,10 @@ class PlacementTestTest extends TestCase
                 'checklist' => $checklist,
             ])->assertCreated();
             $this->withHeader('Authorization', 'Bearer '.$secondReviewerToken)->postJson($reviewUrl, [
+                'question_id' => $question['id'], 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
+                'note' => 'First independent reviewer approved the item.', 'checklist' => $checklist,
+            ])->assertCreated();
+            $this->withHeader('Authorization', 'Bearer '.$thirdReviewerToken)->postJson($reviewUrl, [
                 'question_id' => $question['id'], 'stage' => 'pre_pilot', 'round' => 1, 'decision' => 'approved_for_pilot',
                 'note' => 'Second independent reviewer approved the item.', 'checklist' => $checklist,
             ])->assertCreated();

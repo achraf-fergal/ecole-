@@ -156,9 +156,10 @@ class PlacementPilotAnalyticsService
                         return $reviewerDecisions !== null && $reviewerDecisions->isNotEmpty()
                             && $reviewerDecisions->every(fn (PlacementItemReview $review): bool => $review->decision === 'retain');
                     })->count();
-                    $rows[] = ['language_id' => (int) $revision->placementTest->language_id, 'revision_id' => (int) $revision->id, 'revision_status' => $revision->status, 'cefr_code' => $code, 'skill' => $skill, 'question_count' => $items->count(), 'draft_count' => $revision->status === 'draft' ? $items->count() : 0, 'reviewed_count' => $reviewedCount, 'piloted' => $items->isNotEmpty() && $revisionPiloted, 'has_completed_pilot_data' => $revisionPiloted,
-                        'completed_student_count' => $completedStudentCount,
-                        'evidence_status' => $revisionPiloted ? 'descriptive_only' : 'no_completed_attempts',
+                    $cellHasPilotData = $items->isNotEmpty() && $revisionPiloted;
+                    $rows[] = ['language_id' => (int) $revision->placementTest->language_id, 'revision_id' => (int) $revision->id, 'revision_status' => $revision->status, 'cefr_code' => $code, 'skill' => $skill, 'question_count' => $items->count(), 'draft_count' => $revision->status === 'draft' ? $items->count() : 0, 'reviewed_count' => $reviewedCount, 'piloted' => $cellHasPilotData, 'has_completed_pilot_data' => $cellHasPilotData,
+                        'completed_student_count' => $cellHasPilotData ? $completedStudentCount : 0,
+                        'evidence_status' => $cellHasPilotData ? 'descriptive_only' : 'no_completed_attempts',
                         'retained_count' => $retainedCount];
                 }
             }
