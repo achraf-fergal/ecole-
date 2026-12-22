@@ -238,7 +238,7 @@ class PlacementPilotController extends Controller
             ->orderBy('round')->orderBy('id')->get()->groupBy('question_id');
         foreach ($questionIds as $questionId) {
             $reviewers = ($reviews->get($questionId) ?? collect())->groupBy('reviewer_user_id');
-            $independentReviewers = $reviewers->reject(fn (Collection $rows, $intReviewerId): bool => (int) $intReviewerId === $authorId);
+            $independentReviewers = $reviewers->reject(fn ($rows, $reviewerId): bool => (int) $reviewerId === $authorId);
             abort_unless($independentReviewers->count() >= 2, 409, 'Every revision question needs approval from two distinct assessment reviewers other than the test creator before a pilot can open.');
             foreach ($reviewers as $reviewerRows) {
                 $latest = $reviewerRows->last();
