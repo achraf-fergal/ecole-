@@ -113,7 +113,6 @@ function nextLessonTime(entries: CohortScheduleSlot[], day: number): { start_tim
   const [hours, minutes] = latestEnd.split(":").map(Number);
   const nextStartMinutes = hours * 60 + minutes + 15;
   const startHour = Math.floor(nextStartMinutes / 60);
-  const startMinute = nextStartMinutes % 60;
 
   if (startHour >= 23) {
     return { start_time: "08:00", end_time: "09:00" };
