@@ -240,6 +240,26 @@ export default function CohortWeeklyScheduleEditor({
               {saveError}
             </p>
           )}
+          {confirmPublish && (
+            {confirmPublish && <section className="mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4" aria-live="polite">
+              <h3 className="text-sm font-extrabold text-amber-950">{text.publishTitle}</h3>
+              <p className="mt-1 text-xs leading-5 text-amber-900">{text.publishInfo}</p>
+              <div className="mt-3 flex flex-wrap justify-end gap-2">
+                <button type="button" onClick={() => setConfirmPublish(false)} className="min-h-10 rounded-lg border border-amber-300 bg-white px-3 text-xs font-bold text-amber-950">{text.keepEditing}</button>
+                <button type="button" disabled={saving} onClick={() => { setConfirmPublish(false); void onSave(); }} className="min-h-10 rounded-lg bg-amber-900 px-4 text-xs font-bold text-white disabled:opacity-50">{saving ? text.saving : text.confirmPublish}</button>
+              </div>
+            </section>}
+          )}
+          {confirmClose && (
+            {confirmClose && <section className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-4" aria-live="polite">
+              <h3 className="text-sm font-extrabold text-rose-950">{text.discardTitle}</h3>
+              <p className="mt-1 text-xs leading-5 text-rose-900">{text.discardInfo}</p>
+              <div className="mt-3 flex flex-wrap justify-end gap-2">
+                <button type="button" onClick={() => setConfirmClose(false)} className="min-h-10 rounded-lg border border-rose-200 bg-white px-3 text-xs font-bold text-rose-950">{text.stay}</button>
+                <button type="button" onClick={onClose} className="min-h-10 rounded-lg bg-rose-800 px-4 text-xs font-bold text-white">{text.discard}</button>
+              </div>
+            </section>}
+          )}
           <div className="mb-3 flex items-center justify-between gap-3">
             <h3 className="text-xs font-extrabold uppercase tracking-wide text-slate-500">{text.day}</h3>
             <span className="text-xs font-semibold tabular-nums text-slate-500">{dayEntries.length} {text.lessons}</span>
@@ -361,23 +381,9 @@ export default function CohortWeeklyScheduleEditor({
           {validationError && <p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-800">{validationError}</p>}
           {!locked && <p className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">{text.oneDate}</p>}
 
-          {confirmPublish && <section className="mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4" aria-live="polite">
-            <h3 className="text-sm font-extrabold text-amber-950">{text.publishTitle}</h3>
-            <p className="mt-1 text-xs leading-5 text-amber-900">{text.publishInfo}</p>
-            <div className="mt-3 flex flex-wrap justify-end gap-2">
-              <button type="button" onClick={() => setConfirmPublish(false)} className="min-h-10 rounded-lg border border-amber-300 bg-white px-3 text-xs font-bold text-amber-950">{text.keepEditing}</button>
-              <button type="button" disabled={saving} onClick={() => { setConfirmPublish(false); void onSave(); }} className="min-h-10 rounded-lg bg-amber-900 px-4 text-xs font-bold text-white disabled:opacity-50">{saving ? text.saving : text.confirmPublish}</button>
-            </div>
-          </section>}
 
-          {confirmClose && <section className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-4" aria-live="polite">
-            <h3 className="text-sm font-extrabold text-rose-950">{text.discardTitle}</h3>
-            <p className="mt-1 text-xs leading-5 text-rose-900">{text.discardInfo}</p>
-            <div className="mt-3 flex flex-wrap justify-end gap-2">
-              <button type="button" onClick={() => setConfirmClose(false)} className="min-h-10 rounded-lg border border-rose-200 bg-white px-3 text-xs font-bold text-rose-950">{text.stay}</button>
-              <button type="button" onClick={onClose} className="min-h-10 rounded-lg bg-rose-800 px-4 text-xs font-bold text-white">{text.discard}</button>
-            </div>
-          </section>}
+
+
         </div>
 
         <footer className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 sm:px-6">
