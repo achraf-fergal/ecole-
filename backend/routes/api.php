@@ -10,8 +10,8 @@ use App\Http\Controllers\Api\CenterAdminDashboardController;
 use App\Http\Controllers\Api\CenterAdminEnrollmentBillingController;
 use App\Http\Controllers\Api\CenterAdminEnrollmentController;
 use App\Http\Controllers\Api\CenterAdminLeadController;
-use App\Http\Controllers\Api\CenterAdminPlacementTestController;
 use App\Http\Controllers\Api\CenterAdminPlacementItemBankController;
+use App\Http\Controllers\Api\CenterAdminPlacementTestController;
 use App\Http\Controllers\Api\CenterAdminStudentController;
 use App\Http\Controllers\Api\CenterAdminTeacherController;
 use App\Http\Controllers\Api\LeadStudentInvitationController;
@@ -80,6 +80,10 @@ Route::prefix('public/centers/{center:slug}')->group(function () {
 Route::get('/my-learning', StudentMyLearningController::class)
     ->middleware(['auth.jwt', 'verified.api'])
     ->name('api.student.my-learning');
+
+Route::get('/my-timetable', [StudentMyLearningController::class, 'timetable'])
+    ->middleware(['auth.jwt', 'verified.api'])
+    ->name('api.student.my-timetable');
 
 Route::get('/public/certificates/{token}', [CourseFinalExamController::class, 'verify'])
     ->middleware('throttle:30,1')
@@ -342,6 +346,8 @@ Route::prefix('centers/{center}')
 
                 Route::get('/training-assignments', [TenantLearningAssignmentController::class, 'index'])
                     ->name('api.tenant.training-assignments.index');
+                Route::get('/timetable', [TenantLearningAssignmentController::class, 'timetable'])
+                    ->name('api.tenant.timetable.index');
                 Route::get('/courses/{course}/enrollments', [TenantLearningAssignmentController::class, 'enrollCourseStudent'])
                     ->name('api.tenant.courses.enrollments.index');
                 Route::post('/courses/{course}/enrollments', [TenantLearningAssignmentController::class, 'enrollCourseStudent'])
@@ -750,6 +756,8 @@ Route::prefix('centers/{center}')
                     ->name('api.centers.teacher.courses.index');
                 Route::get('/cohorts', [TeacherLearningController::class, 'cohorts'])
                     ->name('api.centers.teacher.cohorts');
+                Route::get('/timetable', [TeacherLearningController::class, 'timetable'])
+                    ->name('api.centers.teacher.timetable');
                 Route::get('/cohorts/{cohort}/roster', [TeacherLearningController::class, 'cohortRoster'])
                     ->whereNumber('cohort')
                     ->name('api.centers.teacher.cohorts.roster');

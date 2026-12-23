@@ -422,7 +422,7 @@ class PublicCourseDetailsController extends Controller
                         ->map(
                             static function (
                                 CohortSchedule $schedule
-                            ): array {
+                            ) use ($course): array {
                                 return [
                                     'day_of_week' => CohortSchedule::DAYS_OF_WEEK[
                                             $schedule->day_of_week
@@ -438,6 +438,7 @@ class PublicCourseDetailsController extends Controller
                                         5
                                     ),
                                     'location_label' => $schedule->location_label,
+                                    'delivery_mode' => $course->study_format === 'online' ? 'online' : $schedule->delivery_mode,
                                 ];
                             }
                         )

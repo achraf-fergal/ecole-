@@ -237,8 +237,42 @@ export interface TeacherCourse {
   assigned_cohort_count: number;
 }
 
+export interface WeeklyTimetableEvent {
+  id: string;
+  center_id: number;
+  course_id: number;
+  course_title: string;
+  cohort_id: number;
+  cohort_name: string;
+  cohort_code: string | null;
+  schedule_version_id: number;
+  schedule_slot_id: number;
+  date: string;
+  day_of_week: number;
+  start_time: string;
+  end_time: string;
+  starts_at: string;
+  ends_at: string;
+  timezone: string;
+  location: string | null;
+  delivery_mode: "in_person" | "online";
+  teachers: { id: number; name: string | null; role: string }[];
+}
+
+export interface WeeklyTimetableCenter {
+  center: { id: number; name: string; slug: string; timezone: string };
+  week_start: string;
+  week_end: string;
+  events: WeeklyTimetableEvent[];
+}
+
 export async function getMyLearning(): Promise<MyLearningCourse[]> {
   return requestLearningData<MyLearningCourse[]>('/api/my-learning', { method: 'GET' });
+}
+
+export async function getMyTimetable(weekDate: string): Promise<WeeklyTimetableCenter[]> {
+  const query = new URLSearchParams({ week_date: weekDate });
+  return requestLearningData<WeeklyTimetableCenter[]>(`/api/my-timetable?${query.toString()}`, { method: 'GET' });
 }
 
 export async function getTeacherCourses(centerSlug: string): Promise<TeacherCourse[]> {
@@ -271,6 +305,12 @@ export async function getTeacherCourseWorkspace(centerSlug: string, courseSlug: 
 export async function getTeacherCohorts(centerSlug: string): Promise<TeacherCohort[]> {
   const center = encodeRouteSegment(centerSlug, 'center slug');
   return requestLearningData<TeacherCohort[]>(`/api/centers/${center}/teacher/cohorts`, { method: 'GET' });
+}
+
+export async function getTeacherTimetable(centerSlug: string, weekDate: string): Promise<WeeklyTimetableCenter> {
+  const center = encodeRouteSegment(centerSlug, 'center slug');
+  const query = new URLSearchParams({ week_date: weekDate });
+  return requestLearningData<WeeklyTimetableCenter>(`/api/centers/${center}/teacher/timetable?${query.toString()}`, { method: 'GET' });
 }
 
 export interface ModuleAssessmentQuestion {

@@ -52,7 +52,7 @@ export interface TrainingAssignmentCohort {
   starts_at: string | null;
   ends_at: string | null;
   location_label: string | null;
-  schedules: { day_of_week: number; start_time: string; end_time: string; location_label: string | null }[];
+  schedules: { day_of_week: number; start_time: string; end_time: string; location_label: string | null; delivery_mode: "in_person" | "online" }[];
   active_enrollment_count: number;
   teacher: { id: number; name: string; email: string } | null;
 }

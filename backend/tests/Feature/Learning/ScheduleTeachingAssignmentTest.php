@@ -578,4 +578,85 @@ class ScheduleTeachingAssignmentTest extends TestCase
             Carbon::setTestNow();
         }
     }
+
+    public function test_admin_timetable_is_center_scoped_and_filters_published_group_events(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-15 10:00:00', 'UTC'));
+
+        try {
+            $center = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
+            $otherCenter = Center::factory()->create(['timezone' => 'Africa/Casablanca']);
+            $admin = $this->createCenterAdmin($center);
+            $otherAdmin = $this->createCenterAdmin($otherCenter);
+            $teacher = $this->createTeacher($center);
+            $courseOnlyTeacher = $this->createTeacher($center);
+            $course = Course::factory()->forCenter($center)->published()->create(['enrollment_mode' => 'cohort_based']);
+            $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
+                'status' => Cohort::STATUS_OPEN,
+                'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2027-03-01 00:00:00', 'UTC'),
+                'code' => 'GRP-ADMIN-CAL',
+            ]);
+
+            TeachingAssignment::query()->create([
+                'center_id' => $center->id,
+                'teacher_user_id' => $courseOnlyTeacher->id,
+                'course_id' => $course->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_COURSE,
+                'role' => TeachingAssignment::ROLE_COURSE_INSTRUCTOR,
+                'status' => TeachingAssignment::STATUS_ACTIVE,
+                'effective_from' => '2026-12-10',
+                'assigned_by_user_id' => $admin->id,
+            ]);
+            TeachingAssignment::query()->create([
+                'center_id' => $center->id,
+                'teacher_user_id' => $teacher->id,
+                'course_id' => $course->id,
+                'cohort_id' => $cohort->id,
+                'assignment_scope' => TeachingAssignment::SCOPE_COHORT,
+                'role' => TeachingAssignment::ROLE_LEAD,
+                'status' => TeachingAssignment::STATUS_ACTIVE,
+                'effective_from' => '2026-12-10',
+                'assigned_by_user_id' => $admin->id,
+            ]);
+
+            $auth = ['Authorization' => 'Bearer '.auth('api')->login($admin)];
+            $version = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'admin-calendar-version']))
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions", [
+                    'effective_from_date' => '2026-12-15',
+                    'slots' => [[
+                        'day_of_week' => CohortSchedule::MONDAY,
+                        'start_time' => '09:00',
+                        'end_time' => '10:30',
+                        'delivery_mode' => 'in_person',
+                        'location_label' => 'Room 12',
+                    ]],
+                ])->assertCreated()->json('schedule_version.id');
+            $this->withHeaders($auth)
+                ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions/{$version}/publish", [])
+                ->assertOk();
+
+            $url = "/api/centers/{$center->slug}/admin/timetable?week_date=2026-12-21";
+            $response = $this->withHeaders($auth)->getJson($url)->assertOk()
+                ->assertJsonPath('data.center.id', $center->id)
+                ->assertJsonPath('data.week_start', '2026-12-21')
+                ->assertJsonPath('data.events.0.course_id', $course->id)
+                ->assertJsonPath('data.events.0.cohort_id', $cohort->id)
+                ->assertJsonPath('data.events.0.cohort_code', 'GRP-ADMIN-CAL')
+                ->assertJsonPath('data.events.0.location', 'Room 12');
+
+            $this->assertSame([$teacher->id], collect($response->json('data.events.0.teachers'))->pluck('id')->all());
+            $this->assertNotContains($courseOnlyTeacher->id, collect($response->json('data.events.0.teachers'))->pluck('id')->all());
+
+            $this->withHeaders($auth)->getJson($url."&course_id={$course->id}&cohort_id={$cohort->id}&teacher_id={$teacher->id}")
+                ->assertOk()->assertJsonCount(1, 'data.events');
+            $this->withHeaders($auth)->getJson($url.'&teacher_id='.$courseOnlyTeacher->id)
+                ->assertOk()->assertJsonCount(0, 'data.events');
+
+            $otherAuth = ['Authorization' => 'Bearer '.auth('api')->login($otherAdmin)];
+            $this->withHeaders($otherAuth)->getJson($url)->assertForbidden();
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
 }

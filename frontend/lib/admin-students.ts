@@ -104,9 +104,22 @@ export interface CenterAdminStudentRecord {
   } | null;
   requested_courses: StudentRequestedCourse[];
   enrollments: StudentEnrollmentRecord[];
+  schedule_conflicts?: StudentScheduleConflict[];
   course_progress?: StudentCourseProgress[];
   exam_attempts?: StudentExamAttempt[];
   certificates?: StudentCertificateSummary[];
+}
+
+export interface StudentScheduleConflict {
+  date: string;
+  first_course: string;
+  first_group: string;
+  first_start_time: string;
+  first_end_time: string;
+  second_course: string;
+  second_group: string;
+  second_start_time: string;
+  second_end_time: string;
 }
 
 export interface CenterAdminCourseOption {
