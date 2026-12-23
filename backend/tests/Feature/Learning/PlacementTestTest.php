@@ -107,6 +107,19 @@ class PlacementTestTest extends TestCase
         }
     }
 
+    public function test_blueprint_v2_rejects_incompatible_task_and_response_type_pairs(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $payload = $this->blueprintV2Payload($language, $lowerLevel, $upperLevel);
+        $payload['blueprint']['cells'][0]['question_type'] = 'true_false';
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
+            ->postJson("{$base}/admin/placement-tests", $payload)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['blueprint.cells.0.question_type']);
+    }
+
     public function test_blueprint_v2_allows_incomplete_draft_but_blocks_approval_until_cells_are_finalized(): void
     {
         [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
