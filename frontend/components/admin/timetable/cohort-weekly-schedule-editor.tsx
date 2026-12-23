@@ -258,35 +258,29 @@ export default function CohortWeeklyScheduleEditor({
   const selectedCalendarDay = calendarDays.find((day) => day.value === selectedDay) ?? calendarDays[0];
 
   useEffect(() => {
-    setSelectedWeekStart(mondayInTimezone(timezone));
-  }, [timezone]);
-
-  useEffect(() => {
-    if (isCurrentWeek) {
-      setHistoryEvents([]);
-      setHistoryLoading(false);
-      setHistoryError("");
-      return;
-    }
+    if (isCurrentWeek) return;
 
     let active = true;
-    setHistoryLoading(true);
-    setHistoryError("");
-    void apiGetCohortTimetableWeek(centerSlug, cohortId, selectedWeekStart)
-      .then((week) => {
-        if (active) {
-          setHistoryEvents(week.events.filter((event) => event.cohort_id === cohortId));
-        }
-      })
-      .catch((cause: unknown) => {
-        if (active) {
-          setHistoryEvents([]);
-          setHistoryError(cause instanceof Error ? cause.message : text.historyFailed);
-        }
-      })
-      .finally(() => {
-        if (active) setHistoryLoading(false);
-      });
+    queueMicrotask(() => {
+      if (!active) return;
+      setHistoryLoading(true);
+      setHistoryError("");
+      void apiGetCohortTimetableWeek(centerSlug, cohortId, selectedWeekStart)
+        .then((week) => {
+          if (active) {
+            setHistoryEvents(week.events.filter((event) => event.cohort_id === cohortId));
+          }
+        })
+        .catch((cause: unknown) => {
+          if (active) {
+            setHistoryEvents([]);
+            setHistoryError(cause instanceof Error ? cause.message : text.historyFailed);
+          }
+        })
+        .finally(() => {
+          if (active) setHistoryLoading(false);
+        });
+    });
 
     return () => {
       active = false;
