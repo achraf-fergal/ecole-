@@ -238,19 +238,33 @@ export default function CohortWeeklyScheduleEditor({
               const count = entries.filter((entry) => entry.day_of_week === day.value).length;
               const active = selectedDay === day.value;
               const short = day.short[locale === "en" ? 0 : locale === "fr" ? 1 : 2];
+              const daySlots = entries
+                .filter((entry) => entry.day_of_week === day.value)
+                .sort((a, b) => a.start_time.localeCompare(b.start_time));
               return (
                 <button key={day.value} id={"cohort-day-tab-" + day.value} type="button" role="tab"
                   aria-selected={active} aria-controls="cohort-day-panel"
                   aria-label={day[locale] + " · " + count + " " + text.lessons}
                   onClick={() => { setSelectedDay(day.value); setValidationError(""); setConfirmPublish(false); }}
                   className={active
-                    ? "min-h-14 rounded-xl border border-[#092443] bg-[#092443] px-2 py-2 text-center text-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
-                    : "min-h-14 rounded-xl border border-slate-200 bg-white px-2 py-2 text-center text-slate-700 hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"}>
+                    ? "min-h-20 rounded-xl border border-[#092443] bg-[#092443] px-2 py-2 text-center text-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
+                    : "min-h-20 rounded-xl border border-slate-200 bg-white px-2 py-2 text-center text-slate-700 hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"}>
                   <span className="block text-xs font-extrabold sm:hidden">{short}</span>
                   <span className="hidden text-xs font-extrabold sm:block">{day[locale]}</span>
                   <span className={active
                     ? "mt-1 inline-flex min-w-5 justify-center rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-bold text-white"
                     : "mt-1 inline-flex min-w-5 justify-center rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600"}>{count}</span>
+                  <span className="mt-1 block space-y-0.5" dir="ltr">
+                    {daySlots.slice(0, 2).map((slot) => (
+                      <span key={slot.start_time + slot.end_time} className={active
+                        ? "block truncate text-[9px] font-semibold text-slate-200"
+                        : "block truncate text-[9px] font-semibold text-slate-500"}>
+                        {slot.start_time.slice(0, 5)}–{slot.end_time.slice(0, 5)}
+                      </span>
+                    ))}
+                    {daySlots.length > 2 && <span className={active ? "block text-[9px] text-slate-200" : "block text-[9px] text-slate-500"}>+{daySlots.length - 2}</span>}
+                    {daySlots.length === 0 && <span className={active ? "block text-[9px] text-slate-300" : "block text-[9px] text-slate-400"}>—</span>}
+                  </span>
                 </button>
               );
             })}
