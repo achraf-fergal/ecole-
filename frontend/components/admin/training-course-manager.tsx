@@ -166,7 +166,6 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
   }
 
   function openGroupSchedule(group: TrainingAssignmentCourse["cohorts"][number]) {
-    setEditCohortId(null);
     setError("");
     setNotice("");
     setScheduleCohortId(group.id);
