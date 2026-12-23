@@ -53,6 +53,8 @@ const labels: Record<Locale, {
     start: "From",
     end: "To",
     timezone: "Center timezone",
+    editHours: "Edit opening hours",
+    hideHours: "Hide opening hours",
     success: "Opening hours saved.",
     reload: "Reload latest version",
     invalidRange: "Each period must end after it starts.",
@@ -77,6 +79,8 @@ const labels: Record<Locale, {
     start: "De",
     end: "À",
     timezone: "Fuseau horaire du centre",
+    editHours: "Modifier les horaires",
+    hideHours: "Masquer les horaires",
     success: "Les heures d’ouverture ont été enregistrées.",
     reload: "Recharger la dernière version",
     invalidRange: "La fin de chaque plage doit être postérieure au début.",
@@ -101,6 +105,8 @@ const labels: Record<Locale, {
     start: "من",
     end: "إلى",
     timezone: "المنطقة الزمنية للمركز",
+    editHours: "تعديل ساعات العمل",
+    hideHours: "إخفاء ساعات العمل",
     success: "تم حفظ ساعات العمل.",
     reload: "إعادة تحميل آخر نسخة",
     invalidRange: "يجب أن يكون وقت نهاية كل فترة بعد وقت بدايتها.",
@@ -181,6 +187,7 @@ export default function CenterTimetableAvailabilityEditor({
   const [notice, setNotice] = useState("");
   const [conflicts, setConflicts] = useState<AvailabilityConflict[]>([]);
   const [currentRevision, setCurrentRevision] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState(false);
 
   const text = labels[locale];
 
@@ -340,8 +347,19 @@ export default function CenterTimetableAvailabilityEditor({
           <span aria-hidden="true">·</span>
           <span dir="ltr" className="tabular-nums">{locale === "ar" ? "كل الأوقات" : locale === "fr" ? "Format 24 h" : "24-hour time"}</span>
         </div>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls="center-opening-hours-settings"
+          onClick={() => setExpanded((value) => !value)}
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-[#092443] hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
+        >
+          <span aria-hidden="true">{expanded ? "−" : "+"}</span>
+          {expanded ? text.hideHours : text.editHours}
+        </button>
       </header>
 
+      {expanded && <div id="center-opening-hours-settings" className="space-y-4">
       {loading ? (
         <p role="status" className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">{text.loading}</p>
       ) : (
@@ -469,6 +487,7 @@ export default function CenterTimetableAvailabilityEditor({
           {saving ? text.saving : text.save}
         </button>
       </footer>
+      </div>}
     </section>
   );
 }
