@@ -31,8 +31,8 @@ class Center extends Model
     protected function casts(): array
     {
         return [
-        'timetable_availability' => 'array',
-        'timetable_availability_revision' => 'integer',
+            'timetable_availability' => 'array',
+            'timetable_availability_revision' => 'integer',
         ];
     }
 
