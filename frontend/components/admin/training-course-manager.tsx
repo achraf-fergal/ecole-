@@ -67,14 +67,21 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
     return () => { active = false; window.clearTimeout(timer); };
   }, [refresh]);
 
-  async function submit(action: () => Promise<{ message: string }>) {
+  async function submit(action: () => Promise<{ message: string }>): Promise<boolean> {
     setSaving(true); setError(""); setNotice("");
-    try { const result = await action(); setNotice(result.message); setSelectedMember(null); await refresh(); }
-    catch (cause) {
+    try {
+      const result = await action();
+      setNotice(result.message);
+      setSelectedMember(null);
+      await refresh();
+      return true;
+    } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save changes.");
       await refresh().catch(() => undefined);
+      return false;
+    } finally {
+      setSaving(false);
     }
-    finally { setSaving(false); }
   }
 
   if (loading) return <p className="rounded-xl bg-white p-5 text-sm text-slate-500">Loading course…</p>;
@@ -311,12 +318,20 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
       {scheduleCohortId && <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-2"><div className="space-y-3"><h3 className="text-sm font-bold">Edit class group</h3><label className="block text-xs font-bold">Name<input value={editGroupName} onChange={(event) => setEditGroupName(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Code<input value={editGroupCode} onChange={(event) => setEditGroupCode(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Capacity<input type="number" min="1" value={editGroupCapacity} onChange={(event) => setEditGroupCapacity(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Starts ({centerTimezone})<input type="datetime-local" value={editGroupStartsAt} onChange={(event) => setEditGroupStartsAt(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Ends ({centerTimezone})<input type="datetime-local" value={editGroupEndsAt} onChange={(event) => setEditGroupEndsAt(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Location<input value={editGroupLocation} onChange={(event) => setEditGroupLocation(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><button type="button" disabled={saving || !editGroupName.trim()} onClick={handleSaveGroupDetails} className="rounded-lg border px-4 py-2.5 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]">Save group details</button></div><div className="space-y-3"><h3 className="text-sm font-bold">Group teacher</h3><CenterMemberPicker centerSlug={centerSlug} role="teacher" selectedId={selectedMember?.id ?? null} onSelect={setSelectedMember} label="Assign or replace this group’s teacher" /><button type="button" disabled={saving || !selectedMember} onClick={() => selectedMember && void submit(() => apiUpdateCohort(centerSlug, scheduleCohortId, { teacher_user_id: selectedMember.id }))} className="rounded-lg bg-teal-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">Assign group teacher</button></div></div>}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]"><div className="space-y-4"><div className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Class groups</h3>{course.cohorts.length ? <ul className="mt-3 divide-y">{course.cohorts.map((group) => <li key={group.id} className="py-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><b className="text-sm">{group.name}</b><span className="ml-2 text-xs capitalize text-slate-500">{group.status.replaceAll("_", " ")}</span><p className="mt-1 text-xs text-slate-500">{group.active_enrollment_count}/{group.capacity} students · {group.teacher?.name ?? "No teacher"} · {group.location_label ?? "No location"}</p><p className="mt-1 text-xs text-slate-500">Starts: {formatCenterDateTime(group.starts_at, centerTimezone)} · Ends: {formatCenterDateTime(group.ends_at, centerTimezone)}</p><p className="mt-1 text-xs text-slate-500">{group.schedules.map((slot) => `${["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][slot.day_of_week]} ${slot.start_time.slice(0, 5)}–${slot.end_time.slice(0, 5)} ${slot.delivery_mode === "online" ? "Online" : (slot.location_label ? `· ${slot.location_label}` : "In person")}`).join(" · ") || "No weekly schedule"}</p></div><div className="flex gap-2"><button type="button" onClick={() => { setScheduleCohortId(group.id); setEditGroupName(group.name); setEditGroupCode(group.code ?? String()); setEditGroupCapacity(String(group.capacity)); setEditGroupLocation(group.location_label ?? String()); setEditGroupStartsAt(toCenterDateTimeLocal(group.starts_at, centerTimezone)); setEditGroupEndsAt(toCenterDateTimeLocal(group.ends_at, centerTimezone)); setScheduleRows(group.schedules.map((slot) => ({ ...slot, delivery_mode: course.study_format === "online" ? "online" as const : slot.delivery_mode, start_time: slot.start_time.slice(0, 5), end_time: slot.end_time.slice(0, 5) }))); }} className="rounded-md border px-2 py-1 text-[11px] font-bold">Schedule</button>{group.status === "draft" && <button type="button" onClick={() => void submit(() => apiUpdateCohort(centerSlug, group.id, { status: "open" }))} className="rounded-md bg-teal-700 px-2 py-1 text-[11px] font-bold text-white">Open group</button>}{group.status === "open" && <button type="button" onClick={() => void submit(() => apiUpdateCohort(centerSlug, group.id, { status: "in_progress" }))} className="rounded-md border px-2 py-1 text-[11px] font-bold">Start</button>}</div></div></li>)}</ul> : <p className="mt-3 text-sm text-slate-500">No class groups have been created.</p>}</div>{scheduleCohortId && (
         <CohortWeeklyScheduleEditor
+          key={scheduleCohortId}
           entries={scheduleRows}
           studyFormat={course.study_format}
           saving={saving}
           locale={locale}
+          timezone={centerTimezone}
+          cohortName={course.cohorts.find((group) => group.id === scheduleCohortId)?.name ?? ""}
+          cohortStatus={course.cohorts.find((group) => group.id === scheduleCohortId)?.status ?? "draft"}
           onChange={setScheduleRows}
-          onSave={() => void submit(() => apiSaveCohortSchedules(centerSlug, scheduleCohortId, scheduleRows))}
+          onClose={() => setScheduleCohortId(null)}
+          onSave={() => submit(() => apiSaveCohortSchedules(centerSlug, scheduleCohortId, scheduleRows)).then((saved) => {
+            if (saved) setScheduleCohortId(null);
+            return saved;
+          })}
         />
       )}</div><form className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5" onSubmit={(event) => { event.preventDefault(); void submit(() => apiCreateCourseCohort(centerSlug, courseSlug, { name: groupName, capacity: Number(capacity) })); }}><h3 className="font-bold">Create class group</h3><label className="block text-xs font-bold">Group name<input required value={groupName} onChange={(event) => setGroupName(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Capacity<input type="number" min="1" required value={capacity} onChange={(event) => setCapacity(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><button disabled={saving} className="w-full rounded-lg bg-teal-700 px-3 py-2.5 text-xs font-bold text-white">Create draft group</button><p className="text-xs text-slate-500">Open a draft group to accept enrollments. Students assigned below remain rostered by group.</p></form></div>
     </div>}
