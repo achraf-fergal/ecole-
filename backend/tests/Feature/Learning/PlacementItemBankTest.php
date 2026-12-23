@@ -164,6 +164,18 @@ class PlacementItemBankTest extends TestCase
         $this->assertNotNull($importedSnapshotQuestion);
     }
 
+    public function test_item_bank_rejects_task_and_response_type_mismatch(): void
+    {
+        [$center, $author, $language] = $this->context();
+        $payload = $this->bankPayload($language, 'grammar');
+        $payload['question_type'] = 'true_false';
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($author))
+            ->postJson("/api/centers/{$center->slug}/admin/placement-item-bank", $payload)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['question_type']);
+    }
+
     public function test_editing_a_bank_entry_creates_a_new_draft_version_and_never_rewrites_the_old_content(): void
     {
         [$center, $author, $language] = $this->context();
