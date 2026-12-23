@@ -360,6 +360,10 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
           saving={saving}
           locale={locale}
           timezone={centerTimezone}
+          centerSlug={centerSlug}
+          cohortId={scheduleCohortId}
+          cohortStartsAt={scheduleCohort?.starts_at ?? null}
+          cohortEndsAt={scheduleCohort?.ends_at ?? null}
           cohortName={scheduleCohort?.name ?? ""}
           cohortPeriod={scheduleCohort
             ? `${formatCenterDateTime(scheduleCohort.starts_at, centerTimezone)} – ${formatCenterDateTime(scheduleCohort.ends_at, centerTimezone)}`
