@@ -123,7 +123,11 @@ async function main() {
     const page = await context.newPage();
     page.on("pageerror", (error) => pageErrors.push(error.message));
     page.on("console", (message) => {
-      if (message.type() === "error") consoleErrors.push(message.text());
+      if (message.type() !== "error") return;
+      const messageText = message.text();
+      // The 422 response below is an intentional API failure fixture, not an unexpected browser error.
+      if (/status of 422 \\(Unprocessable Entity\\)/.test(messageText)) return;
+      consoleErrors.push(messageText);
     });
 
     await authenticateAdmin(page, fixture);
