@@ -112,11 +112,6 @@ const labels: Record<Locale, {
   },
 };
 
-function detectLocale(): Locale {
-  const language = typeof navigator === "undefined" ? "en" : navigator.language.toLowerCase();
-  return language.startsWith("ar") ? "ar" : language.startsWith("fr") ? "fr" : "en";
-}
-
 function emptyWeek(): WeeklyAvailability {
   return Object.fromEntries(DAY_KEYS.map((day) => [day, []])) as WeeklyAvailability;
 }
@@ -169,16 +164,13 @@ function validateWeek(days: WeeklyAvailability, text: typeof labels.en): string 
   return null;
 }
 
-function conflictDay(conflict: AvailabilityConflict, text: typeof labels.en): string {
-  return text.days[conflict.day_of_week - 1] ?? `Day ${conflict.day_of_week}`;
-}
-
 export default function CenterTimetableAvailabilityEditor({
   centerSlug,
+  locale,
 }: {
   centerSlug: string;
+  locale: Locale;
 }) {
-  const [locale, setLocale] = useState<Locale>("en");
   const [days, setDays] = useState<WeeklyAvailability>(() => emptyWeek());
   const [revision, setRevision] = useState(0);
   const [timezone, setTimezone] = useState("Africa/Casablanca");
@@ -214,12 +206,28 @@ export default function CenterTimetableAvailabilityEditor({
   }, [centerSlug]);
 
   useEffect(() => {
-    setLocale(detectLocale());
-  }, []);
+    let active = true;
 
-  useEffect(() => {
-    void reload();
-  }, [reload]);
+    getCenterTimetableAvailability(centerSlug)
+      .then((result) => {
+        if (!active) return;
+        setDays(normalizeWeek(result.days));
+        setRevision(result.revision);
+        setTimezone(result.timezone);
+        setConfigured(result.configured);
+      })
+      .catch((cause: unknown) => {
+        if (!active) return;
+        setError(cause instanceof Error ? cause.message : "Unable to load center hours.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [centerSlug]);
 
   const activePeriodCount = useMemo(
     () => DAY_KEYS.reduce((count, day) => count + (days[day]?.length ?? 0), 0),
