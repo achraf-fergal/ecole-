@@ -236,21 +236,15 @@ class CenterTimetableAvailabilityTest extends TestCase
         try {
             ['center' => $center, 'headers' => $headers] = $this->createAuthorizedCenter();
 
-            $this->publishSlot($center, $headers, 'in_person', [
+            $firstCohort = $this->publishSlot($center, $headers, 'in_person', [
                 'start_time' => '09:00',
                 'end_time' => '11:00',
             ], 'room-conflict-first');
+            $course = Course::query()->findOrFail($firstCohort->course_id);
 
-            $secondCourse = Course::factory()
-                ->forCenter($center)
-                ->published()
-                ->create([
-                    'enrollment_mode' => 'cohort_based',
-                    'study_format' => 'hybrid',
-                ]);
             $secondCohort = Cohort::factory()
                 ->forCenter($center)
-                ->forCourse($secondCourse)
+                ->forCourse($course)
                 ->create([
                     'status' => Cohort::STATUS_OPEN,
                     'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
