@@ -12,6 +12,7 @@ type Props = {
   locale: Locale;
   timezone: string;
   cohortName: string;
+  cohortPeriod: string;
   cohortStatus: string;
   saveError: string;
   onChange: (entries: Slot[]) => void;
@@ -33,7 +34,7 @@ const copy = {
   en: {
     title: "Weekly lesson plan", eyebrow: "Group timetable",
     description: "Choose a day to view and edit its lessons. This pattern repeats every week.",
-    repeat: "Repeats every week", timezone: "Center timezone", total: "Weekly lessons",
+    repeat: "Repeats every week", period: "Group period", timezone: "Center timezone", total: "Weekly lessons",
     lessons: "lessons", onDay: "Lessons on", empty: "No lessons scheduled for this day.",
     emptyHint: "Add the first lesson to build this group's weekly plan.",
     add: "Add lesson", lesson: "Lesson", start: "Start", end: "End",
@@ -57,7 +58,7 @@ const copy = {
   fr: {
     title: "Planning hebdomadaire", eyebrow: "Emploi du temps du groupe",
     description: "Choisissez un jour pour afficher et modifier ses cours. Ce planning se répète chaque semaine.",
-    repeat: "Répété chaque semaine", timezone: "Fuseau horaire du centre", total: "Cours par semaine",
+    repeat: "Répété chaque semaine", period: "Période du groupe", timezone: "Fuseau horaire du centre", total: "Cours par semaine",
     lessons: "cours", onDay: "Cours du", empty: "Aucun cours prévu ce jour.",
     emptyHint: "Ajoutez le premier cours pour construire le planning hebdomadaire du groupe.",
     add: "Ajouter un cours", lesson: "Cours", start: "Début", end: "Fin",
@@ -81,7 +82,7 @@ const copy = {
   ar: {
     title: "الجدول الأسبوعي للحصص", eyebrow: "جدول المجموعة",
     description: "اختر يوماً لعرض حصصه وتعديلها. هذا النمط يتكرر كل أسبوع.",
-    repeat: "يتكرر كل أسبوع", timezone: "المنطقة الزمنية للمركز", total: "عدد الحصص الأسبوعية",
+    repeat: "يتكرر كل أسبوع", period: "مدة المجموعة", timezone: "المنطقة الزمنية للمركز", total: "عدد الحصص الأسبوعية",
     lessons: "حصص", onDay: "حصص يوم", empty: "لا توجد حصص مبرمجة في هذا اليوم.",
     emptyHint: "أضف الحصة الأولى لبناء الجدول الأسبوعي لهذه المجموعة.",
     add: "إضافة حصة", lesson: "الحصة", start: "البداية", end: "النهاية",
@@ -146,7 +147,7 @@ function validate(entries: Slot[], invalid: string, overlap: string) {
 }
 
 export default function CohortWeeklyScheduleEditor({
-  entries, studyFormat, saving, locale, timezone, cohortName, cohortStatus, saveError,
+  entries, studyFormat, saving, locale, timezone, cohortName, cohortPeriod, cohortStatus, saveError,
   onChange, onClose, onSave,
 }: Props) {
   const text = copy[locale];
@@ -157,6 +158,7 @@ export default function CohortWeeklyScheduleEditor({
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const initialSignature = useRef(JSON.stringify(entries));
+  const dayTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const locked = cohortStatus === "completed" || cohortStatus === "cancelled";
   const willPublish = cohortStatus !== "draft" && !locked;
   const dirty = JSON.stringify(entries) !== initialSignature.current;
@@ -206,7 +208,8 @@ export default function CohortWeeklyScheduleEditor({
       onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
       <section role="dialog" aria-modal="true" aria-labelledby="cohort-weekly-schedule-title"
         className="absolute inset-y-0 end-0 flex w-full max-w-4xl flex-col overflow-hidden border-s border-slate-200 bg-white shadow-2xl"
-        onMouseDown={(event) => event.stopPropagation()}>
+        onMouseDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); close(); } }}>
         <header className="shrink-0 border-b border-slate-200 px-4 py-4 sm:px-6">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
@@ -221,6 +224,7 @@ export default function CohortWeeklyScheduleEditor({
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <span className="inline-flex min-h-8 items-center rounded-full bg-sky-50 px-3 text-xs font-bold text-sky-800">↻ {text.repeat}</span>
             <span className="inline-flex min-h-8 items-center rounded-full bg-slate-100 px-3 text-xs font-semibold text-slate-700">{text.total}: <b className="ms-1 tabular-nums">{entries.length}</b></span>
+            <span className="inline-flex min-h-8 items-center rounded-full bg-slate-100 px-3 text-xs font-semibold text-slate-700">{text.period}: <b className="ms-1" dir="ltr">{cohortPeriod}</b></span>
             <span className="inline-flex min-h-8 items-center rounded-full bg-slate-100 px-3 text-xs font-semibold text-slate-700">{text.timezone}: <b className="ms-1" dir="ltr">{timezone}</b></span>
             <span className="inline-flex min-h-8 items-center rounded-full bg-slate-100 px-3 text-xs font-bold text-slate-700">{locked ? text.readOnly : willPublish ? text.published : text.draft}</span>
           </div>
@@ -241,7 +245,7 @@ export default function CohortWeeklyScheduleEditor({
             <span className="text-xs font-semibold tabular-nums text-slate-500">{dayEntries.length} {text.lessons}</span>
           </div>
           <div role="tablist" aria-label={text.day} className="grid grid-cols-4 gap-2 sm:grid-cols-7">
-            {DAYS.map((day) => {
+            {DAYS.map((day, dayIndex) => {
               const count = entries.filter((entry) => entry.day_of_week === day.value).length;
               const active = selectedDay === day.value;
               const short = day.short[locale === "en" ? 0 : locale === "fr" ? 1 : 2];
@@ -249,10 +253,24 @@ export default function CohortWeeklyScheduleEditor({
                 .filter((entry) => entry.day_of_week === day.value)
                 .sort((a, b) => a.start_time.localeCompare(b.start_time));
               return (
-                <button key={day.value} id={"cohort-day-tab-" + day.value} type="button" role="tab"
+                <button key={day.value} ref={(node) => { dayTabRefs.current[dayIndex] = node; }}
+                  id={"cohort-day-tab-" + day.value} type="button" role="tab"
                   aria-selected={active} aria-controls="cohort-day-panel"
                   aria-label={day[locale] + " · " + count + " " + text.lessons}
                   onClick={() => { setSelectedDay(day.value); setValidationError(""); setConfirmPublish(false); }}
+                  onKeyDown={(event) => {
+                    let nextIndex = dayIndex;
+                    if (event.key === "ArrowRight") nextIndex = (dayIndex + (locale === "ar" ? -1 : 1) + DAYS.length) % DAYS.length;
+                    else if (event.key === "ArrowLeft") nextIndex = (dayIndex + (locale === "ar" ? 1 : -1) + DAYS.length) % DAYS.length;
+                    else if (event.key === "Home") nextIndex = 0;
+                    else if (event.key === "End") nextIndex = DAYS.length - 1;
+                    else return;
+                    event.preventDefault();
+                    setSelectedDay(DAYS[nextIndex].value);
+                    setValidationError("");
+                    setConfirmPublish(false);
+                    dayTabRefs.current[nextIndex]?.focus();
+                  }}
                   className={active
                     ? "min-h-20 rounded-xl border border-[#092443] bg-[#092443] px-2 py-2 text-center text-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
                     : "min-h-20 rounded-xl border border-slate-200 bg-white px-2 py-2 text-center text-slate-700 hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"}>
