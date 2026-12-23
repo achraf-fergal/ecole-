@@ -96,7 +96,8 @@ class E2EFixtureManager
 
         try {
             return DB::transaction(function () use (
-                &$createdStorageFiles
+                &$createdStorageFiles,
+                $draftCohort
             ): array {
                 $uniq = 'e2e_'.Str::lower(Str::random(10));
 
