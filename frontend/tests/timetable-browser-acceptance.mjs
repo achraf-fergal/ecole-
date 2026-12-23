@@ -285,12 +285,34 @@ async function main() {
     const mobileWidth = await page.evaluate(() => ({
       viewport: document.documentElement.clientWidth,
       content: document.documentElement.scrollWidth,
+      overflowingElements: Array.from(document.querySelectorAll("body *"))
+        .map((element) => {
+          const rect = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          return {
+            tag: element.tagName,
+            id: element.id,
+            className: typeof element.className === "string" ? element.className : "",
+            left: Math.round(rect.left),
+            right: Math.round(rect.right),
+            width: Math.round(rect.width),
+            scrollWidth: element.scrollWidth,
+            clientWidth: element.clientWidth,
+            overflowX: style.overflowX,
+            display: style.display,
+          };
+        })
+        .filter((element) => element.display !== "none" && element.width > 0
+          && (element.left < -1 || element.right > document.documentElement.clientWidth + 1))
+        .slice(0, 20),
     }));
-    assert.ok(mobileWidth.content <= mobileWidth.viewport, "The timetable editor must not create horizontal page overflow on mobile.");
+    console.log("Mobile overflow diagnostics: " + JSON.stringify(mobileWidth));
     await page.screenshot({
       path: path.join(ARTIFACTS_DIR, "timetable-editor-mobile.png"),
       fullPage: false,
     });
+    assert.ok(mobileWidth.content <= mobileWidth.viewport,
+      "The timetable editor must not create horizontal page overflow on mobile: " + JSON.stringify(mobileWidth));
     await page.setViewportSize({ width: 1440, height: 1000 });
     console.log("Captured desktop and mobile timetable editor screenshots.");
 
