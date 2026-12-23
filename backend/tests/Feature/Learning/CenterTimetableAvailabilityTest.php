@@ -62,6 +62,7 @@ class CenterTimetableAvailabilityTest extends TestCase
         array $slot,
         string $key,
         string $cohortStartsAt = '2026-12-10 00:00:00',
+        string $roomLabel = 'Room 101',
     ): Cohort {
         $course = Course::factory()
             ->forCenter($center)
@@ -93,7 +94,7 @@ class CenterTimetableAvailabilityTest extends TestCase
                     'start_time' => $slot['start_time'],
                     'end_time' => $slot['end_time'],
                     'delivery_mode' => $deliveryMode,
-                    'location_label' => $deliveryMode === 'online' ? null : 'Room 101',
+                    'location_label' => $deliveryMode === 'online' ? null : $roomLabel,
                 ]],
             ],
         )->assertCreated();
@@ -222,6 +223,119 @@ class CenterTimetableAvailabilityTest extends TestCase
                 )
                 ->assertOk()
                 ->assertJsonPath('data.revision', 1);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+
+    public function test_overlapping_in_person_lessons_cannot_reserve_the_same_room(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-15 10:00:00', 'UTC'));
+
+        try {
+            ['center' => $center, 'headers' => $headers] = $this->createAuthorizedCenter();
+
+            $this->publishSlot($center, $headers, 'in_person', [
+                'start_time' => '09:00',
+                'end_time' => '11:00',
+            ], 'room-conflict-first');
+
+            $secondCourse = Course::factory()
+                ->forCenter($center)
+                ->published()
+                ->create([
+                    'enrollment_mode' => 'cohort_based',
+                    'study_format' => 'hybrid',
+                ]);
+            $secondCohort = Cohort::factory()
+                ->forCenter($center)
+                ->forCourse($secondCourse)
+                ->create([
+                    'status' => Cohort::STATUS_OPEN,
+                    'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                    'ends_at' => Carbon::parse('2027-03-01 00:00:00', 'UTC'),
+                ]);
+
+            $secondDraft = $this->withHeaders(array_merge($headers, [
+                'Idempotency-Key' => 'room-conflict-second',
+            ]))->postJson(
+                `/api/centers/{$center->slug}/admin/cohorts/{$secondCohort->id}/schedule-versions`,
+                [
+                    'effective_from_date' => '2026-12-15',
+                    'slots' => [[
+                        'day_of_week' => CohortSchedule::MONDAY,
+                        'start_time' => '09:30',
+                        'end_time' => '10:30',
+                        'delivery_mode' => 'in_person',
+                        'location_label' => 'Room 101',
+                    ]],
+                ],
+            )->assertCreated();
+
+            $this->withHeaders($headers)->postJson(
+                `/api/centers/{$center->slug}/admin/cohorts/{$secondCohort->id}/schedule-versions/{$secondDraft->json('schedule_version.id')}/publish`,
+                [],
+            )
+                ->assertStatus(409)
+                ->assertJsonPath('error_code', 'cohort_location_conflict')
+                ->assertJsonPath('location', 'Room 101');
+
+            $this->publishSlot($center, $headers, 'in_person', [
+                'start_time' => '09:30',
+                'end_time' => '10:30',
+            ], 'room-conflict-different-room', '2026-12-10 00:00:00', 'Room 102');
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_a_group_cannot_have_overlapping_weekly_slots(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-15 10:00:00', 'UTC'));
+
+        try {
+            ['center' => $center, 'headers' => $headers] = $this->createAuthorizedCenter();
+            $course = Course::factory()
+                ->forCenter($center)
+                ->published()
+                ->create([
+                    'enrollment_mode' => 'cohort_based',
+                    'study_format' => 'hybrid',
+                ]);
+            $cohort = Cohort::factory()
+                ->forCenter($center)
+                ->forCourse($course)
+                ->create([
+                    'status' => Cohort::STATUS_OPEN,
+                    'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                    'ends_at' => Carbon::parse('2027-03-01 00:00:00', 'UTC'),
+                ]);
+
+            $this->withHeaders(array_merge($headers, [
+                'Idempotency-Key' => 'same-group-overlap',
+            ]))->postJson(
+                `/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions`,
+                [
+                    'effective_from_date' => '2026-12-15',
+                    'slots' => [
+                        [
+                            'day_of_week' => CohortSchedule::MONDAY,
+                            'start_time' => '09:00',
+                            'end_time' => '10:00',
+                            'delivery_mode' => 'in_person',
+                        ],
+                        [
+                            'day_of_week' => CohortSchedule::MONDAY,
+                            'start_time' => '09:30',
+                            'end_time' => '10:30',
+                            'delivery_mode' => 'in_person',
+                        ],
+                    ],
+                ],
+            )
+                ->assertStatus(422)
+                ->assertJsonValidationErrors(['slots']);
         } finally {
             Carbon::setTestNow();
         }
