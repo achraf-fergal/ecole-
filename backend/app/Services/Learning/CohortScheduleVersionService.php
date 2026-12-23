@@ -627,8 +627,10 @@ class CohortScheduleVersionService
                 continue;
             }
 
-            $srcFrom = $sourceAssignment->effective_from?->toDateString();
-            $srcUntil = $sourceAssignment->effective_until?->toDateString();
+            $srcFrom = $sourceAssignment->getRawOriginal('effective_from');
+            $srcUntil = $sourceAssignment->getRawOriginal('effective_until');
+            $srcFrom = is_string($srcFrom) ? $srcFrom : null;
+            $srcUntil = is_string($srcUntil) ? $srcUntil : null;
 
             $clippedFrom = $this->maxDateString($srcFrom, $destStart);
             $clippedUntil = $this->minDateString($srcUntil, $destEnd);

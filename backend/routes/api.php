@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\CenterAdminPlacementItemBankController;
 use App\Http\Controllers\Api\CenterAdminPlacementTestController;
 use App\Http\Controllers\Api\CenterAdminStudentController;
 use App\Http\Controllers\Api\CenterAdminTeacherController;
+use App\Http\Controllers\Api\CenterAdminTimetableSettingsController;
 use App\Http\Controllers\Api\LeadStudentInvitationController;
 use App\Http\Controllers\Api\Learning\AdminCurriculumController;
 use App\Http\Controllers\Api\Learning\AdminExerciseController;
@@ -267,7 +268,15 @@ Route::prefix('centers/{center}')
                     ->whereNumber('studentProfile')
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.students.enrollments.store');
-
+                Route::get(
+                    '/timetable/availability',
+                    [CenterAdminTimetableSettingsController::class, 'show']
+                )->name('api.centers.admin.timetable.availability.show');
+                Route::put(
+                    '/timetable/availability',
+                    [CenterAdminTimetableSettingsController::class, 'update']
+                )->middleware('csrf.api')
+                    ->name('api.centers.admin.timetable.availability.update');
                 Route::get('/placement-item-bank', [CenterAdminPlacementItemBankController::class, 'index'])->name('api.centers.admin.placement-item-bank.index');
                 Route::post('/placement-item-bank', [CenterAdminPlacementItemBankController::class, 'store'])->middleware('csrf.api')->name('api.centers.admin.placement-item-bank.store');
                 Route::get('/placement-item-bank/{entry}', [CenterAdminPlacementItemBankController::class, 'show'])->whereNumber('entry')->name('api.centers.admin.placement-item-bank.show');

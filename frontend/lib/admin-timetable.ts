@@ -7,13 +7,30 @@ export type AdminTimetableEvent = {
   cohort_id: number;
   cohort_name: string;
   cohort_code: string | null;
+
+  schedule_version_id: number;
+  schedule_slot_id: number;
+
   date: string;
+  day_of_week: number;
+
   start_time: string;
   end_time: string;
+  starts_at: string;
+  ends_at: string;
+
   location: string | null;
   delivery_mode: "in_person" | "online";
+
   timezone: string;
-  teachers: Array<{ id: number; name: string | null; role: string }>;
+
+  teachers: Array<{
+    id: number;
+    name: string | null;
+    role: string;
+  }>;
+
+  teacher_user_ids: number[];
 };
 
 export type AdminTimetableData = {

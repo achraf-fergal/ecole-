@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
 import {
@@ -20,6 +20,33 @@ import {
 
 type Mode = "all" | "group" | "teachers";
 type Locale = "en" | "fr" | "ar";
+
+function subscribeToLanguageChange(callback: () => void) {
+  window.addEventListener("languagechange", callback);
+  return () => window.removeEventListener("languagechange", callback);
+}
+
+function getBrowserLocale(): Locale {
+  const language = navigator.language.toLowerCase();
+  return language.startsWith("ar") ? "ar" : language.startsWith("fr") ? "fr" : "en";
+}
+
+function getServerLocale(): Locale {
+  return "en";
+}
+
+function subscribeToCalendarDate() {
+  return () => undefined;
+}
+
+function getCalendarDateSnapshot(): string {
+  const now = new Date();
+  return `${monday(now)}|${toDateString(now)}`;
+}
+
+function getServerCalendarDateSnapshot(): string {
+  return "";
+}
 
 type Copy = {
   title: string;
@@ -291,8 +318,6 @@ const GROUP_PALETTE = [
 ] as const;
 
 const PX_PER_MINUTE = 2.4;
-const MIN_DAY_LANE_WIDTH = 148;
-const TIME_COLUMN_WIDTH = 70;
 
 type PaletteColor = (typeof GROUP_PALETTE)[number];
 
@@ -730,7 +755,7 @@ function TimetableGrid({
 
                 {/* Lesson blocks */}
                 {layout.items.map(
-                  ({ event, lane, laneCount }) => {
+                  ({ event, lane }) => {
                     const start = minuteOfDay(
                       event.start_time,
                     );
@@ -821,14 +846,27 @@ function DetailRow({
 }
 
 export default function AdminWeeklyTimetable() {
+  const calendarDateSnapshot = useSyncExternalStore(
+    subscribeToCalendarDate,
+    getCalendarDateSnapshot,
+    getServerCalendarDateSnapshot,
+  );
+  const [initialWeekDate, initialSelectedDay] = calendarDateSnapshot
+    ? calendarDateSnapshot.split("|")
+    : ["", ""];
   const [user, setUser] = useState<AuthUser | null>(null);
 
   const [centerSlug, setCenterSlug] = useState("");
   const [loadingUser, setLoadingUser] = useState(true);
 
-  const [locale, setLocale] = useState<Locale>("en");
-  const [weekDate, setWeekDate] = useState("");
+  const locale = useSyncExternalStore(
+    subscribeToLanguageChange,
+    getBrowserLocale,
+    getServerLocale,
+  );
+  const [weekDateOverride, setWeekDateOverride] = useState("");
   const [selectedDay, setSelectedDay] = useState("");
+  const weekDate = weekDateOverride || initialWeekDate;
 
   const [mode, setMode] = useState<Mode>("all");
   const [courseId, setCourseId] = useState("");
@@ -851,21 +889,6 @@ export default function AdminWeeklyTimetable() {
 
   useEffect(() => {
     let alive = true;
-
-    const language = navigator.language.toLowerCase();
-
-    const detectedLocale: Locale = language.startsWith("ar")
-      ? "ar"
-      : language.startsWith("fr")
-        ? "fr"
-        : "en";
-
-    setLocale(detectedLocale);
-
-    const today = toDateString(new Date());
-
-    setWeekDate(monday(new Date()));
-    setSelectedDay(today);
 
     void apiGetMe()
       .then((currentUser) => {
@@ -914,19 +937,14 @@ export default function AdminWeeklyTimetable() {
     let active = true;
 
     if (!centerSlug || !weekDate || !canManageCenter) {
-      setData(null);
-      setLoading(false);
-      setError("");
-
       return () => {
         active = false;
       };
     }
 
-    setLoading(true);
-    setError("");
-
     const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError("");
       void getAdminTimetable(centerSlug, {
         weekDate,
 
@@ -1040,7 +1058,9 @@ export default function AdminWeeklyTimetable() {
 
   const selectedDayInWeek = days.includes(selectedDay)
     ? selectedDay
-    : days[0] ?? "";
+    : days.includes(initialSelectedDay)
+      ? initialSelectedDay
+      : days[0] ?? "";
 
   const centerOptions = user?.centers ?? [];
 
@@ -1102,7 +1122,7 @@ export default function AdminWeeklyTimetable() {
       amount,
     );
 
-    setWeekDate(nextWeek);
+    setWeekDateOverride(nextWeek);
     setSelectedDay(nextWeek);
     setSelectedEvent(null);
   };
@@ -1110,7 +1130,7 @@ export default function AdminWeeklyTimetable() {
   const goToToday = () => {
     const today = toDateString(new Date());
 
-    setWeekDate(monday(new Date()));
+    setWeekDateOverride(monday(new Date()));
     setSelectedDay(today);
     setSelectedEvent(null);
   };
