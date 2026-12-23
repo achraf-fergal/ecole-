@@ -100,6 +100,17 @@ class TenantLearningAssignmentController extends Controller
                         $timeline = $this->scheduleResolver->resolveTimeline($center, $cohort, $nowUtc);
                         $currentSlots = $timeline['current']?->schedules ?? collect();
 
+                        // Draft cohorts have no published "current" schedule yet.
+                        // Keep their draft slots visible to the admin editor after a reload.
+                        if ($currentSlots->isEmpty() && $cohort->status === Cohort::STATUS_DRAFT) {
+                            $draftVersion = $cohort->scheduleVersions()
+                                ->where('status', CohortScheduleVersion::STATUS_DRAFT)
+                                ->with('schedules')
+                                ->first();
+
+                            $currentSlots = $draftVersion?->schedules ?? collect();
+                        }
+
                         return [
                             'id' => $cohort->id,
                             'name' => $cohort->name,
