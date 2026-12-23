@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exceptions\ScheduleVersionConflictException;
 use App\Http\Controllers\Controller;
 use App\Models\Center;
 use App\Models\User;
