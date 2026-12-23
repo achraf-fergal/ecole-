@@ -272,6 +272,7 @@ export default function CohortWeeklyScheduleEditor({
                 <button key={day.value} ref={(node) => { dayTabRefs.current[dayIndex] = node; }}
                   id={"cohort-day-tab-" + day.value} type="button" role="tab"
                   aria-selected={active} aria-controls="cohort-day-panel"
+                  tabIndex={active ? 0 : -1}
                   aria-label={day[locale] + " · " + count + " " + text.lessons}
                   onClick={() => { setSelectedDay(day.value); setValidationError(""); setConfirmPublish(false); }}
                   onKeyDown={(event) => {
