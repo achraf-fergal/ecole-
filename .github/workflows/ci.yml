@@ -250,3 +250,12 @@ jobs:
           BASE_URL: http://127.0.0.1:3000
           API_URL: http://127.0.0.1:8000
         run: npm run test:timetable-browser
+
+      - name: Upload timetable UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: timetable-ui-screenshots
+          path: frontend/artifacts/timetable-editor-*.png
+          if-no-files-found: ignore
+          retention-days: 7
