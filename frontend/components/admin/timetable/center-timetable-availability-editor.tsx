@@ -24,6 +24,8 @@ const labels: Record<Locale, {
   remove: string;
   closed: string;
   empty: string;
+  unconfigured: string;
+  notConfigured: string;
   start: string;
   end: string;
   timezone: string;
@@ -46,6 +48,8 @@ const labels: Record<Locale, {
     remove: "Remove",
     closed: "Closed",
     empty: "No opening periods. This day is closed.",
+    unconfigured: "Not configured yet",
+    notConfigured: "Opening hours have not been configured yet. Existing in-person schedules are unrestricted until you save the first weekly timetable.",
     start: "From",
     end: "To",
     timezone: "Center timezone",
@@ -68,6 +72,8 @@ const labels: Record<Locale, {
     remove: "Supprimer",
     closed: "Fermé",
     empty: "Aucune plage horaire. Ce jour est fermé.",
+    unconfigured: "Non configuré",
+    notConfigured: "Les heures d’ouverture ne sont pas encore configurées. Les cours en présentiel existants restent sans restriction jusqu’au premier enregistrement.",
     start: "De",
     end: "À",
     timezone: "Fuseau horaire du centre",
@@ -90,6 +96,8 @@ const labels: Record<Locale, {
     remove: "حذف",
     closed: "مغلق",
     empty: "لا توجد فترات عمل. هذا اليوم مغلق.",
+    unconfigured: "لم يتم الإعداد بعد",
+    notConfigured: "لم يتم ضبط ساعات العمل بعد. تبقى الحصص الحضورية الحالية دون قيود إلى أن تحفظ الجدول الأسبوعي لأول مرة.",
     start: "من",
     end: "إلى",
     timezone: "المنطقة الزمنية للمركز",
@@ -314,8 +322,8 @@ export default function CenterTimetableAvailabilityEditor({
           </h2>
           <p className="mt-2 text-sm leading-6 text-slate-600">{text.description}</p>
           {!configured && !loading && (
-            <p className="mt-2 text-xs font-semibold text-amber-700">
-              {text.empty}
+            <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+              {text.notConfigured}
             </p>
           )}
         </div>
@@ -337,7 +345,7 @@ export default function CenterTimetableAvailabilityEditor({
                 <header className="mb-3 flex items-center justify-between gap-2">
                   <h3 className="text-sm font-extrabold text-[#092443]">{text.days[index]}</h3>
                   <span className="text-[10px] font-semibold text-slate-500">
-                    {periods.length === 0 ? text.closed : `${periods.length}`}
+                    {periods.length === 0 ? (configured ? text.closed : text.unconfigured) : `${periods.length}`}
                   </span>
                 </header>
 
@@ -380,7 +388,7 @@ export default function CenterTimetableAvailabilityEditor({
 
                   {periods.length === 0 && (
                     <p className="rounded-lg border border-dashed border-slate-300 bg-white p-3 text-xs leading-5 text-slate-500">
-                      {text.empty}
+                      {configured ? text.empty : text.unconfigured}
                     </p>
                   )}
                 </div>
