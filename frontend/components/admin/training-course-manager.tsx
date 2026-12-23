@@ -171,7 +171,7 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
     setScheduleCohortId(group.id);
     setScheduleRows(group.schedules.map((slot) => ({
       ...slot,
-      delivery_mode: course.study_format === "online" ? "online" as const : slot.delivery_mode,
+      delivery_mode: course?.study_format === "online" ? "online" as const : slot.delivery_mode,
       start_time: slot.start_time.slice(0, 5),
       end_time: slot.end_time.slice(0, 5),
     })));
