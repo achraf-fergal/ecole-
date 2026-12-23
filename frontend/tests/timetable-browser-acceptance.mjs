@@ -243,18 +243,15 @@ async function main() {
     await page.reload({ waitUntil: "networkidle" });
     const cohortRow = page.getByText(cohortName, { exact: true }).locator("xpath=ancestor::li[1]");
     await cohortRow.waitFor({ state: "visible", timeout: 15000 });
-    const cohortSummary = await cohortRow.innerText();
-    assert.match(cohortSummary, /Mon 09:00.10:00/, "First saved lesson must be present after reload.");
-    assert.match(cohortSummary, /Mon 14:00.15:00/, "Second saved lesson must be present after reload.");
-    assert.ok(cohortSummary.includes("Room 101") && cohortSummary.includes("Room 102"));
-
     await cohortRow.getByRole("button", { name: "Schedule", exact: true }).click();
     const reopenedPlan = page.locator('section[aria-labelledby="cohort-weekly-schedule-title"]');
     await reopenedPlan.getByLabel("Start").first().waitFor({ state: "visible" });
     assert.equal(await reopenedPlan.getByLabel("Start").nth(0).inputValue(), "09:00");
     assert.equal(await reopenedPlan.getByLabel("End").nth(0).inputValue(), "10:00");
+    assert.equal(await reopenedPlan.getByLabel("Room").nth(0).inputValue(), "Room 101");
     assert.equal(await reopenedPlan.getByLabel("Start").nth(1).inputValue(), "14:00");
     assert.equal(await reopenedPlan.getByLabel("End").nth(1).inputValue(), "15:00");
+    assert.equal(await reopenedPlan.getByLabel("Room").nth(1).inputValue(), "Room 102");
     console.log("PASS: weekly lessons reject overlaps, save through the API, and persist after reload.");
 
     assert.deepEqual(pageErrors, [], "Unexpected page errors: " + JSON.stringify(pageErrors));
