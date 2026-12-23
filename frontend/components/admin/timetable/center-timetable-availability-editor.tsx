@@ -29,6 +29,8 @@ const labels: Record<Locale, {
   start: string;
   end: string;
   timezone: string;
+  editHours: string;
+  hideHours: string;
   success: string;
   reload: string;
   invalidRange: string;
