@@ -204,6 +204,13 @@ async function main() {
     assert.equal(await weeklyPlan.getByRole("tab").count(), 7, "The weekly editor must expose all seven days.");
     await page.getByRole("heading", { name: "Edit class group details", exact: true }).waitFor({ state: "detached" });
     const mondayTab = weeklyPlan.getByRole("tab", { name: /Monday/ });
+    await mondayTab.focus();
+    await mondayTab.press("ArrowRight");
+    assert.equal(await weeklyPlan.getByRole("tab", { name: /Tuesday/ }).getAttribute("aria-selected"), "true",
+      "ArrowRight should move keyboard selection to the next weekday.");
+    await weeklyPlan.getByRole("tab", { name: /Tuesday/ }).press("ArrowLeft");
+    assert.equal(await mondayTab.getAttribute("aria-selected"), "true",
+      "ArrowLeft should move keyboard selection back to Monday.");
     await mondayTab.click();
     const mondayLessons = weeklyPlan.getByRole("tabpanel");
     let schedulePutCount = 0;
