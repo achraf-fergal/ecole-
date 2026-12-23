@@ -260,7 +260,7 @@ class CenterTimetableAvailabilityTest extends TestCase
             $secondDraft = $this->withHeaders(array_merge($headers, [
                 'Idempotency-Key' => 'room-conflict-second',
             ]))->postJson(
-                `/api/centers/{$center->slug}/admin/cohorts/{$secondCohort->id}/schedule-versions`,
+                "/api/centers/{$center->slug}/admin/cohorts/{$secondCohort->id}/schedule-versions",
                 [
                     'effective_from_date' => '2026-12-15',
                     'slots' => [[
@@ -274,7 +274,7 @@ class CenterTimetableAvailabilityTest extends TestCase
             )->assertCreated();
 
             $this->withHeaders($headers)->postJson(
-                `/api/centers/{$center->slug}/admin/cohorts/{$secondCohort->id}/schedule-versions/{$secondDraft->json('schedule_version.id')}/publish`,
+                "/api/centers/{$center->slug}/admin/cohorts/{$secondCohort->id}/schedule-versions/{$secondDraft->json('schedule_version.id')}/publish",
                 [],
             )
                 ->assertStatus(409)
@@ -315,7 +315,7 @@ class CenterTimetableAvailabilityTest extends TestCase
             $this->withHeaders(array_merge($headers, [
                 'Idempotency-Key' => 'same-group-overlap',
             ]))->postJson(
-                `/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions`,
+                "/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions",
                 [
                     'effective_from_date' => '2026-12-15',
                     'slots' => [
