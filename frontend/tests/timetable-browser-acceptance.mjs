@@ -205,6 +205,9 @@ async function main() {
     await weeklyPlan.getByRole("heading", { name: "Weekly lesson plan", exact: true })
       .waitFor({ state: "visible", timeout: 10000 });
 
+    const weeklyCalendar = weeklyPlan.getByRole("region", { name: "Weekly calendar", exact: true });
+    await weeklyCalendar.waitFor({ state: "visible", timeout: 5000 });
+
     assert.equal(await weeklyPlan.getByRole("tab").count(), 7, "The weekly editor must expose all seven days.");
     await page.getByRole("heading", { name: "Edit class group details", exact: true }).waitFor({ state: "detached" });
     const mondayTab = weeklyPlan.getByRole("tab", { name: /Monday/ });
