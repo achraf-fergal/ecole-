@@ -34,7 +34,8 @@ function setupFixture() {
   });
   const fixture = parseFixtureOutput(stdout, "E2E fixture setup");
   assert.ok(fixture.centerId && fixture.centerSlug && fixture.courseSlug && fixture.cohortId);
-  console.log("Created isolated center fixture " + fixture.centerSlug + ".");
+  assert.equal(fixture.cohortStatus, "draft", "Timetable editor acceptance uses a draft cohort to preserve published-version immutability.");
+  console.log("Created isolated center fixture " + fixture.centerSlug + " with a draft cohort.");
   return fixture;
 }
 
