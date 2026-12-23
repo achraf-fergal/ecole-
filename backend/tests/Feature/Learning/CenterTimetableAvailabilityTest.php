@@ -275,10 +275,35 @@ class CenterTimetableAvailabilityTest extends TestCase
                 ->assertJsonPath('error_code', 'cohort_location_conflict')
                 ->assertJsonPath('location', 'Room 101');
 
-            $this->publishSlot($center, $headers, 'in_person', [
-                'start_time' => '09:30',
-                'end_time' => '10:30',
-            ], 'room-conflict-different-room', '2026-12-10 00:00:00', 'Room 102');
+            $thirdCohort = Cohort::factory()
+                ->forCenter($center)
+                ->forCourse($course)
+                ->create([
+                    'status' => Cohort::STATUS_OPEN,
+                    'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
+                    'ends_at' => Carbon::parse('2027-03-01 00:00:00', 'UTC'),
+                ]);
+
+            $thirdDraft = $this->withHeaders(array_merge($headers, [
+                'Idempotency-Key' => 'room-conflict-different-room',
+            ]))->postJson(
+                "/api/centers/{$center->slug}/admin/cohorts/{$thirdCohort->id}/schedule-versions",
+                [
+                    'effective_from_date' => '2026-12-15',
+                    'slots' => [[
+                        'day_of_week' => CohortSchedule::MONDAY,
+                        'start_time' => '09:30',
+                        'end_time' => '10:30',
+                        'delivery_mode' => 'in_person',
+                        'location_label' => 'Room 102',
+                    ]],
+                ],
+            )->assertCreated();
+
+            $this->withHeaders($headers)->postJson(
+                "/api/centers/{$center->slug}/admin/cohorts/{$thirdCohort->id}/schedule-versions/{$thirdDraft->json('schedule_version.id')}/publish",
+                [],
+            )->assertOk();
         } finally {
             Carbon::setTestNow();
         }
