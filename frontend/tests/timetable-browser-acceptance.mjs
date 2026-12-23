@@ -208,6 +208,16 @@ async function main() {
     const weeklyCalendar = weeklyPlan.getByRole("region", { name: "Weekly calendar", exact: true });
     await weeklyCalendar.waitFor({ state: "visible", timeout: 5000 });
 
+    const currentWeekRange = await weeklyCalendar.getByTestId("cohort-week-range").innerText();
+    await weeklyCalendar.getByRole("button", { name: "Previous week", exact: true }).click();
+    await weeklyCalendar.getByText("No published timetable exists for this group in the selected week.", { exact: true })
+      .waitFor({ state: "visible", timeout: 10000 });
+    const previousWeekRange = await weeklyCalendar.getByTestId("cohort-week-range").innerText();
+    assert.notEqual(previousWeekRange, currentWeekRange, "Previous week navigation must change the displayed date range.");
+    await weeklyCalendar.getByRole("button", { name: "This week", exact: true }).click();
+    assert.equal(await weeklyCalendar.getByTestId("cohort-week-range").innerText(), currentWeekRange,
+      "This week should return the calendar to the center's current week.");
+
     assert.equal(await weeklyPlan.getByRole("tab").count(), 7, "The weekly editor must expose all seven days.");
     await page.getByRole("heading", { name: "Edit class group details", exact: true }).waitFor({ state: "detached" });
     const mondayTab = weeklyPlan.getByRole("tab", { name: /Monday/ });
@@ -250,6 +260,14 @@ async function main() {
 
     await starts.nth(1).fill("14:00");
     await ends.nth(1).fill("15:00");
+
+    const liveCalendarEvents = weeklyCalendar.getByTestId("cohort-calendar-event");
+    await liveCalendarEvents.filter({ hasText: "09:00–10:00" }).first().waitFor({ state: "visible" });
+    await liveCalendarEvents.filter({ hasText: "14:00–15:00" }).first().waitFor({ state: "visible" });
+    await starts.nth(0).fill("09:15");
+    await liveCalendarEvents.filter({ hasText: "09:15–10:00" }).first().waitFor({ state: "visible" });
+    await starts.nth(0).fill("09:00");
+
     const mondayPreview = await mondayTab.innerText();
     assert.match(mondayPreview, /09:00–10:00/, "The weekly overview should preview the first Monday lesson.");
     assert.match(mondayPreview, /14:00–15:00/, "The weekly overview should preview the second Monday lesson.");
