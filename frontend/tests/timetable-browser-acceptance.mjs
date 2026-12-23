@@ -296,6 +296,30 @@ async function main() {
     assert.equal(await reopenedPlan.getByLabel("Room").nth(1).inputValue(), "Room 102");
 
     await reopenedPlan.getByLabel("Start").first().fill("09:15");
+    await page.route("**" + schedulesPath, async (route) => {
+      if (route.request().method() === "PUT") {
+        await route.fulfill({
+          status: 422,
+          contentType: "application/json",
+          body: JSON.stringify({ message: "The updated schedule conflicts with another group." }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    const failedSavePromise = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === schedulesPath
+        && response.request().method() === "PUT",
+    { timeout: 15000 });
+    await reopenedPlan.getByRole("button", { name: "Save draft schedule", exact: true }).click();
+    const failedSave = await failedSavePromise;
+    assert.equal(failedSave.status(), 422);
+    await reopenedPlan.getByRole("alert")
+      .filter({ hasText: "The updated schedule conflicts with another group." })
+      .waitFor({ state: "visible" });
+    await page.unroute("**" + schedulesPath);
+    await reopenedPlan.getByLabel("Start").first().fill("09:00");
+    await reopenedPlan.getByLabel("Start").first().fill("09:15");
     await reopenedPlan.getByRole("button", { name: "Close editor", exact: true }).click();
     await reopenedPlan.getByRole("heading", { name: "Close without saving?", exact: true }).waitFor({ state: "visible" });
     await reopenedPlan.getByRole("button", { name: "Stay here", exact: true }).click();
