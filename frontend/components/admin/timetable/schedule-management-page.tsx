@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
 import { hasCenterRole, resolveActiveCenter, resolveInitialAdminCenterSlug } from "@/components/dashboard/dashboard-navigation.mjs";
 import TrainingCourseManager from "@/components/admin/training-course-manager";
+import CenterTimetableAvailabilityEditor from "@/components/admin/timetable/center-timetable-availability-editor";
 import { apiGetMe, type AuthUser } from "@/lib/auth";
 import { apiGetTrainingAssignments, type TrainingAssignmentCourse } from "@/lib/admin";
 
@@ -147,11 +148,15 @@ export default function ScheduleManagementPage() {
         <p className="text-xs text-slate-500">{text.groupsOnly}</p>
       </section>
 
+      {centerSlug && canManageCenter && (
+        <CenterTimetableAvailabilityEditor key={centerSlug} centerSlug={centerSlug} locale={locale} />
+      )}
+
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{error}</p>}
       {!centerSlug || !canManageCenter ? <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">{text.chooseCenter}</p>
         : loadingCourses ? <p role="status" className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">{text.loading}</p>
           : courses.length === 0 ? <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">{text.noCourses}</p>
-            : selectedCourse ? <div key={`${centerSlug}:${selectedCourse.slug}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:p-4"><TrainingCourseManager key={`${centerSlug}:${selectedCourse.slug}`} centerSlug={centerSlug} courseSlug={selectedCourse.slug} initialTab="groups" scheduleOnly /></div>
+            : selectedCourse ? <div key={`${centerSlug}:${selectedCourse.slug}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:p-4"><TrainingCourseManager key={`${centerSlug}:${selectedCourse.slug}`} centerSlug={centerSlug} courseSlug={selectedCourse.slug} initialTab="groups" scheduleOnly locale={locale} /></div>
               : <p className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">{text.chooseCourse}</p>}
     </main>
   </DashboardLayout>;

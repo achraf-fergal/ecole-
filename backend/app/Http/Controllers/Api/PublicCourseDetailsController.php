@@ -397,7 +397,7 @@ class PublicCourseDetailsController extends Controller
             ]);
 
         return $groups->map(
-            static function (Cohort $cohort) use ($resolver, $center, $nowUtc): ?array {
+            static function (Cohort $cohort) use ($resolver, $center, $nowUtc, $course): ?array {
                 $resolvedSlots = $resolver->resolvePublicSlots($center, $cohort, $nowUtc)
                     ->filter(static fn (CohortSchedule $schedule): bool => $schedule->day_of_week >= 1
                         && $schedule->day_of_week <= 7

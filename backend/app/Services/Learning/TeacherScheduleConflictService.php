@@ -950,8 +950,14 @@ class TeacherScheduleConflictService
      */
     private function assignmentUtcInterval(TeachingAssignment $assignment, string $timezone): array
     {
-        $effectiveFrom = $assignment->getRawOriginal('effective_from');
-        $effectiveUntil = $assignment->getRawOriginal('effective_until');
+        // Proposed assignments are checked before they are persisted. Eloquent's
+        // getRawOriginal() is empty for those new models, so fall back to their
+        // raw attributes instead of treating an explicit start/end as unbounded.
+        $attributes = $assignment->getAttributes();
+        $effectiveFrom = $assignment->getRawOriginal('effective_from')
+            ?? ($attributes['effective_from'] ?? null);
+        $effectiveUntil = $assignment->getRawOriginal('effective_until')
+            ?? ($attributes['effective_until'] ?? null);
         $effectiveFrom = is_string($effectiveFrom) ? $effectiveFrom : null;
         $effectiveUntil = is_string($effectiveUntil) ? $effectiveUntil : null;
 
