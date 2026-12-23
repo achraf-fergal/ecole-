@@ -1,7 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
-import type { TrainingAssignmentCourse } from "@/lib/admin";
+import { useEffect, useRef, useState } from "react";
+import {
+  apiGetCohortTimetableWeek,
+  type CohortTimetableEvent,
+  type TrainingAssignmentCourse,
+} from "@/lib/admin";
 
 type Slot = TrainingAssignmentCourse["cohorts"][number]["schedules"][number];
 type Locale = "en" | "fr" | "ar";
@@ -11,6 +15,10 @@ type Props = {
   saving: boolean;
   locale: Locale;
   timezone: string;
+  centerSlug: string;
+  cohortId: number;
+  cohortStartsAt: string | null;
+  cohortEndsAt: string | null;
   cohortName: string;
   cohortPeriod: string;
   cohortStatus: string;
@@ -34,6 +42,13 @@ const copy = {
   en: {
     title: "Weekly lesson plan", eyebrow: "Group timetable",
     description: "Choose a day to view and edit its lessons. This pattern repeats every week.",
+    calendar: "Weekly calendar", previousWeek: "Previous week", thisWeek: "This week",
+    livePreview: "Live preview", previewInfo: "This view updates immediately from the times you are editing. It is a preview, not a saved session record.",
+    historyInfo: "Published sessions for this group in the selected week.",
+    noPublishedHistory: "No published timetable exists for this group in the selected week.",
+    noWeekEvents: "No sessions are scheduled for this group in the selected week.",
+    loadingWeek: "Loading this week's published timetable…", historyFailed: "Could not load the published timetable for this week.",
+    time: "Time",
     repeat: "Repeats every week", period: "Group period", timezone: "Center timezone", total: "Weekly lessons",
     day: "Day", lessons: "lessons", onDay: "Lessons on", empty: "No lessons scheduled for this day.",
     emptyHint: "Add the first lesson to build this group's weekly plan.",
@@ -58,6 +73,13 @@ const copy = {
   fr: {
     title: "Planning hebdomadaire", eyebrow: "Emploi du temps du groupe",
     description: "Choisissez un jour pour afficher et modifier ses cours. Ce planning se répète chaque semaine.",
+    calendar: "Calendrier hebdomadaire", previousWeek: "Semaine précédente", thisWeek: "Cette semaine",
+    livePreview: "Aperçu en direct", previewInfo: "Cette vue se met à jour immédiatement selon les horaires modifiés. Il s’agit d’un aperçu, pas d’une séance enregistrée.",
+    historyInfo: "Séances publiées de ce groupe pendant la semaine sélectionnée.",
+    noPublishedHistory: "Aucun planning publié pour ce groupe pendant cette semaine.",
+    noWeekEvents: "Aucune séance prévue pour ce groupe pendant cette semaine.",
+    loadingWeek: "Chargement du planning publié de cette semaine…", historyFailed: "Impossible de charger le planning publié de cette semaine.",
+    time: "Heure",
     repeat: "Répété chaque semaine", period: "Période du groupe", timezone: "Fuseau horaire du centre", total: "Cours par semaine",
     day: "Jour", lessons: "cours", onDay: "Cours du", empty: "Aucun cours prévu ce jour.",
     emptyHint: "Ajoutez le premier cours pour construire le planning hebdomadaire du groupe.",
@@ -82,6 +104,13 @@ const copy = {
   ar: {
     title: "الجدول الأسبوعي للحصص", eyebrow: "جدول المجموعة",
     description: "اختر يوماً لعرض حصصه وتعديلها. هذا النمط يتكرر كل أسبوع.",
+    calendar: "التقويم الأسبوعي", previousWeek: "الأسبوع السابق", thisWeek: "هذا الأسبوع",
+    livePreview: "معاينة مباشرة", previewInfo: "يتحدث هذا العرض فورياً حسب الأوقات التي تعدّلها. هذه معاينة وليست سجلاً لحصة محفوظة.",
+    historyInfo: "الحصص المنشورة لهذه المجموعة خلال الأسبوع المختار.",
+    noPublishedHistory: "لا يوجد جدول منشور لهذه المجموعة خلال هذا الأسبوع.",
+    noWeekEvents: "لا توجد حصص مبرمجة لهذه المجموعة خلال هذا الأسبوع.",
+    loadingWeek: "جار تحميل الجدول المنشور لهذا الأسبوع…", historyFailed: "تعذر تحميل الجدول المنشور لهذا الأسبوع.",
+    time: "الوقت",
     repeat: "يتكرر كل أسبوع", period: "مدة المجموعة", timezone: "المنطقة الزمنية للمركز", total: "عدد الحصص الأسبوعية",
     day: "اليوم", lessons: "حصص", onDay: "حصص يوم", empty: "لا توجد حصص مبرمجة في هذا اليوم.",
     emptyHint: "أضف الحصة الأولى لبناء الجدول الأسبوعي لهذه المجموعة.",
@@ -146,9 +175,62 @@ function validate(entries: Slot[], invalid: string, overlap: string) {
   return null;
 }
 
+type CalendarItem = {
+  id: string;
+  date: string;
+  start_time: string;
+  end_time: string;
+  location: string | null;
+  delivery_mode: "in_person" | "online";
+  label: string;
+};
+
+function dateInTimezone(value: Date, timezone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(value);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return values.year + "-" + values.month + "-" + values.day;
+}
+
+function addCalendarDays(value: string, amount: number): string {
+  const date = new Date(value + "T12:00:00.000Z");
+  date.setUTCDate(date.getUTCDate() + amount);
+  return date.toISOString().slice(0, 10);
+}
+
+function mondayForDate(value: string): string {
+  const date = new Date(value + "T12:00:00.000Z");
+  const offset = (date.getUTCDay() + 6) % 7;
+  date.setUTCDate(date.getUTCDate() - offset);
+  return date.toISOString().slice(0, 10);
+}
+
+function mondayInTimezone(timezone: string): string {
+  return mondayForDate(dateInTimezone(new Date(), timezone));
+}
+
+function formatCalendarDate(value: string, locale: Locale): string {
+  const localeTag = locale === "ar" ? "ar-MA" : locale === "fr" ? "fr-FR" : "en-GB";
+  return new Intl.DateTimeFormat(localeTag, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(value + "T12:00:00.000Z"));
+}
+
+function minutesForTime(value: string): number {
+  const [hours, minutes] = value.slice(0, 5).split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
 export default function CohortWeeklyScheduleEditor({
-  entries, studyFormat, saving, locale, timezone, cohortName, cohortPeriod, cohortStatus, saveError,
-  onChange, onClose, onSave,
+  entries, studyFormat, saving, locale, timezone, centerSlug, cohortId, cohortStartsAt, cohortEndsAt,
+  cohortName, cohortPeriod, cohortStatus, saveError, onChange, onClose, onSave,
 }: Props) {
   const text = copy[locale];
   const [selectedDay, setSelectedDay] = useState(
@@ -157,12 +239,99 @@ export default function CohortWeeklyScheduleEditor({
   const [validationError, setValidationError] = useState("");
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [selectedWeekStart, setSelectedWeekStart] = useState(() => mondayInTimezone(timezone));
+  const [historyEvents, setHistoryEvents] = useState<CohortTimetableEvent[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
   const [initialSignature] = useState(() => JSON.stringify(entries));
   const dayTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const locked = cohortStatus === "completed" || cohortStatus === "cancelled";
   const willPublish = cohortStatus !== "draft" && !locked;
   const dirty = JSON.stringify(entries) !== initialSignature;
   const currentDay = DAYS.find((day) => day.value === selectedDay) ?? DAYS[0];
+  const currentWeekStart = mondayInTimezone(timezone);
+  const isCurrentWeek = selectedWeekStart === currentWeekStart;
+  const calendarDays = DAYS.map((day, index) => ({
+    ...day,
+    date: addCalendarDays(selectedWeekStart, index),
+  }));
+  const selectedCalendarDay = calendarDays.find((day) => day.value === selectedDay) ?? calendarDays[0];
+
+  useEffect(() => {
+    setSelectedWeekStart(mondayInTimezone(timezone));
+  }, [timezone]);
+
+  useEffect(() => {
+    if (isCurrentWeek) {
+      setHistoryEvents([]);
+      setHistoryLoading(false);
+      setHistoryError("");
+      return;
+    }
+
+    let active = true;
+    setHistoryLoading(true);
+    setHistoryError("");
+    void apiGetCohortTimetableWeek(centerSlug, cohortId, selectedWeekStart)
+      .then((week) => {
+        if (active) {
+          setHistoryEvents(week.events.filter((event) => event.cohort_id === cohortId));
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setHistoryEvents([]);
+          setHistoryError(cause instanceof Error ? cause.message : text.historyFailed);
+        }
+      })
+      .finally(() => {
+        if (active) setHistoryLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [centerSlug, cohortId, isCurrentWeek, selectedWeekStart, text.historyFailed]);
+
+  const groupStartDate = cohortStartsAt ? dateInTimezone(new Date(cohortStartsAt), timezone) : null;
+  const groupEndDate = cohortEndsAt ? dateInTimezone(new Date(cohortEndsAt), timezone) : null;
+  const previewEvents: CalendarItem[] = isCurrentWeek
+    ? calendarDays.flatMap((day) => entries
+      .map((entry, index) => ({ entry, index }))
+      .filter(({ entry }) => entry.day_of_week === day.value
+        && (!groupStartDate || day.date >= groupStartDate)
+        && (!groupEndDate || day.date <= groupEndDate))
+      .map(({ entry, index }) => ({
+        id: "preview-" + day.value + "-" + index,
+        date: day.date,
+        start_time: entry.start_time,
+        end_time: entry.end_time,
+        location: entry.delivery_mode === "in_person" ? entry.location_label : null,
+        delivery_mode: entry.delivery_mode,
+        label: cohortName,
+      })))
+    : [];
+  const calendarEvents: CalendarItem[] = isCurrentWeek
+    ? previewEvents
+    : historyEvents.map((event) => ({
+      id: event.id,
+      date: event.date,
+      start_time: event.start_time,
+      end_time: event.end_time,
+      location: event.location,
+      delivery_mode: event.delivery_mode,
+      label: event.cohort_name,
+    }));
+  const earliestMinute = calendarEvents.length
+    ? Math.min(...calendarEvents.map((event) => minutesForTime(event.start_time)))
+    : 9 * 60;
+  const latestMinute = calendarEvents.length
+    ? Math.max(...calendarEvents.map((event) => minutesForTime(event.end_time)))
+    : 17 * 60;
+  const calendarStartHour = Math.max(0, Math.floor(earliestMinute / 60) - 1);
+  const calendarEndHour = Math.min(24, Math.max(calendarStartHour + 2, Math.ceil(latestMinute / 60) + 1));
+  const pixelsPerHour = 56;
+  const calendarHeight = (calendarEndHour - calendarStartHour) * pixelsPerHour;
   const dayEntries = entries.map((entry, index) => ({ entry, index }))
     .filter(({ entry }) => entry.day_of_week === selectedDay)
     .sort((a, b) => a.entry.start_time.localeCompare(b.entry.start_time));
@@ -311,6 +480,134 @@ export default function CohortWeeklyScheduleEditor({
               );
             })}
           </div>
+
+          <section role="region" aria-label={text.calendar} className="mt-5 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
+            <header className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-[#092443]">{text.calendar}</h3>
+                <p data-testid="cohort-week-range" className="mt-1 text-xs font-semibold text-slate-600" dir="auto">
+                  {formatCalendarDate(selectedWeekStart, locale)} – {formatCalendarDate(addCalendarDays(selectedWeekStart, 6), locale)}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {!isCurrentWeek && <button type="button"
+                  onClick={() => setSelectedWeekStart(currentWeekStart)}
+                  className="min-h-9 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-700 hover:bg-slate-50">
+                  {text.thisWeek}
+                </button>}
+                <button type="button"
+                  onClick={() => setSelectedWeekStart(addCalendarDays(selectedWeekStart, -7))}
+                  aria-label={text.previousWeek}
+                  className="min-h-9 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-700 hover:bg-slate-50">
+                  <span aria-hidden="true">‹</span> {text.previousWeek}
+                </button>
+              </div>
+            </header>
+
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] leading-5">
+              <span className={isCurrentWeek
+                ? "rounded-full bg-sky-50 px-2.5 py-1 font-bold text-sky-800"
+                : "rounded-full bg-slate-100 px-2.5 py-1 font-bold text-slate-700"}>
+                {isCurrentWeek ? text.livePreview : text.historyInfo}
+              </span>
+              <span className="text-slate-500">
+                {isCurrentWeek ? text.previewInfo : historyLoading ? text.loadingWeek : historyError ? text.historyFailed : ""}
+              </span>
+            </div>
+
+            {historyError && !isCurrentWeek && (
+              <p role="alert" className="mb-3 rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
+                {historyError}
+              </p>
+            )}
+
+            {!isCurrentWeek && !historyLoading && !historyError && calendarEvents.length === 0 && (
+              <p role="status" className="mb-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+                {cohortStatus === "draft" ? text.noPublishedHistory : text.noWeekEvents}
+              </p>
+            )}
+
+            <div className="hidden overflow-x-auto sm:block">
+              <div className="grid min-w-[720px] grid-cols-[56px_repeat(7,minmax(0,1fr))] rounded-xl border border-slate-200"
+                dir="ltr">
+                <div className="border-b border-e border-slate-200 bg-slate-50 p-2 text-center text-[10px] font-bold text-slate-500">{text.time}</div>
+                {calendarDays.map((day) => (
+                  <div key={day.value} className="border-b border-e border-slate-200 bg-slate-50 px-1 py-2 text-center last:border-e-0">
+                    <span className="block text-[11px] font-extrabold text-slate-700">{day.short[locale === "en" ? 0 : locale === "fr" ? 1 : 2]}</span>
+                    <span className="mt-0.5 block text-[10px] text-slate-500">{formatCalendarDate(day.date, locale)}</span>
+                  </div>
+                ))}
+                <div className="relative border-e border-slate-200 bg-slate-50" style={{ height: calendarHeight }}>
+                  {Array.from({ length: calendarEndHour - calendarStartHour + 1 }, (_, index) => (
+                    <span key={index} className="absolute end-1 -translate-y-1/2 text-[9px] tabular-nums text-slate-500"
+                      style={{ top: index * pixelsPerHour }}>{String(calendarStartHour + index).padStart(2, "0")}:00</span>
+                  ))}
+                </div>
+                {calendarDays.map((day) => (
+                  <div key={day.value} className="relative border-e border-slate-200 last:border-e-0"
+                    style={{
+                      height: calendarHeight,
+                      backgroundImage: "repeating-linear-gradient(to bottom, #e2e8f0 0px, #e2e8f0 1px, transparent 1px, transparent " + pixelsPerHour + "px)",
+                    }}>
+                    {calendarEvents.filter((event) => event.date === day.date).map((event) => {
+                      const start = minutesForTime(event.start_time);
+                      const end = minutesForTime(event.end_time);
+                      const top = Math.max(0, ((start - calendarStartHour * 60) / 60) * pixelsPerHour);
+                      const height = Math.max(32, ((end - start) / 60) * pixelsPerHour - 3);
+                      const detail = event.location || (event.delivery_mode === "online" ? text.online : text.inPerson);
+                      return (
+                        <article key={event.id} data-testid="cohort-calendar-event"
+                          aria-label={day[locale] + " " + event.start_time.slice(0, 5) + "–" + event.end_time.slice(0, 5) + " " + detail}
+                          title={event.label + " · " + detail}
+                          className="absolute inset-x-1 z-10 overflow-hidden rounded-md border border-sky-200 bg-sky-50 p-1.5 text-start text-[10px] leading-4 text-sky-950 shadow-sm"
+                          style={{ top, height }}>
+                          <b className="block whitespace-nowrap tabular-nums">{event.start_time.slice(0, 5)}–{event.end_time.slice(0, 5)}</b>
+                          <span className="block truncate">{detail}</span>
+                        </article>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-[48px_minmax(0,1fr)] overflow-hidden rounded-xl border border-slate-200 sm:hidden" dir="ltr">
+              <div className="border-e border-slate-200 bg-slate-50 p-2 text-center text-[10px] font-bold text-slate-500">{text.time}</div>
+              <div className="bg-slate-50 px-2 py-2 text-center">
+                <span className="block text-xs font-extrabold text-slate-800">{selectedCalendarDay[locale]}</span>
+                <span className="block text-[10px] text-slate-500">{formatCalendarDate(selectedCalendarDay.date, locale)}</span>
+              </div>
+              <div className="relative border-e border-slate-200 bg-slate-50" style={{ height: calendarHeight }}>
+                {Array.from({ length: calendarEndHour - calendarStartHour + 1 }, (_, index) => (
+                  <span key={index} className="absolute end-1 -translate-y-1/2 text-[9px] tabular-nums text-slate-500"
+                    style={{ top: index * pixelsPerHour }}>{String(calendarStartHour + index).padStart(2, "0")}:00</span>
+                ))}
+              </div>
+              <div className="relative"
+                style={{
+                  height: calendarHeight,
+                  backgroundImage: "repeating-linear-gradient(to bottom, #e2e8f0 0px, #e2e8f0 1px, transparent 1px, transparent " + pixelsPerHour + "px)",
+                }}>
+                {calendarEvents.filter((event) => event.date === selectedCalendarDay.date).map((event) => {
+                  const start = minutesForTime(event.start_time);
+                  const end = minutesForTime(event.end_time);
+                  const top = Math.max(0, ((start - calendarStartHour * 60) / 60) * pixelsPerHour);
+                  const height = Math.max(34, ((end - start) / 60) * pixelsPerHour - 3);
+                  const detail = event.location || (event.delivery_mode === "online" ? text.online : text.inPerson);
+                  return (
+                    <article key={event.id} data-testid="cohort-calendar-event"
+                      aria-label={selectedCalendarDay[locale] + " " + event.start_time.slice(0, 5) + "–" + event.end_time.slice(0, 5) + " " + detail}
+                      title={event.label + " · " + detail}
+                      className="absolute inset-x-1 z-10 overflow-hidden rounded-md border border-sky-200 bg-sky-50 p-2 text-start text-[11px] leading-4 text-sky-950 shadow-sm"
+                      style={{ top, height }}>
+                      <b className="block whitespace-nowrap tabular-nums">{event.start_time.slice(0, 5)}–{event.end_time.slice(0, 5)}</b>
+                      <span className="block truncate">{detail}</span>
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
 
           <section id="cohort-day-panel" role="tabpanel" aria-labelledby={"cohort-day-tab-" + selectedDay} className="mt-5">
             <header className="mb-3 flex flex-wrap items-center justify-between gap-3">
