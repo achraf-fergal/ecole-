@@ -180,6 +180,7 @@ export default function CohortWeeklyScheduleEditor({
       delivery_mode: studyFormat === "online" ? "online" : "in_person",
     }]);
     setValidationError("");
+    setConfirmPublish(false);
   }
 
   function save() {
@@ -297,7 +298,7 @@ export default function CohortWeeklyScheduleEditor({
                         <span className="text-xs font-extrabold uppercase tracking-wide text-slate-500">{text.lesson} {itemIndex + 1}</span>
                         <span className="rounded-full bg-sky-50 px-2 py-1 text-xs font-bold tabular-nums text-sky-800" dir="ltr">{entry.start_time.slice(0, 5)} – {entry.end_time.slice(0, 5)}</span>
                       </div>
-                      <button type="button" disabled={locked} onClick={() => { onChange(entries.filter((_, i) => i !== index)); setValidationError(""); }}
+                      <button type="button" disabled={locked} onClick={() => { onChange(entries.filter((_, i) => i !== index)); setValidationError(""); setConfirmPublish(false); }}
                         className="min-h-9 rounded-lg px-3 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-40">{text.remove}</button>
                     </header>
                     <div className="grid gap-3 sm:grid-cols-2">
