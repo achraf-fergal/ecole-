@@ -216,15 +216,22 @@ class CenterTimetableAvailabilityService
                 ? $cohortStartsAt
                 : $nowUtc;
 
-            $timeline = $this->scheduleResolver->resolveTimeline(
+            $current = $this->scheduleResolver->resolveCurrent(
+                $center,
+                $cohort,
+                $evaluationInstant,
+            );
+            $upcoming = $this->scheduleResolver->resolveUpcoming(
                 $center,
                 $cohort,
                 $evaluationInstant,
             );
 
-            $versions = collect([$timeline['current']])
+            // Avoid loading drafts and historical versions: only active/future
+            // published schedules can constrain new physical opening hours.
+            $versions = collect([$current])
                 ->filter()
-                ->merge($timeline['upcoming'])
+                ->merge($upcoming)
                 ->unique('id')
                 ->values();
 
