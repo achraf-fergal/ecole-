@@ -13,6 +13,7 @@ type Props = {
   timezone: string;
   cohortName: string;
   cohortStatus: string;
+  saveError: string;
   onChange: (entries: Slot[]) => void;
   onClose: () => void;
   onSave: () => void | Promise<boolean>;
@@ -145,7 +146,7 @@ function validate(entries: Slot[], invalid: string, overlap: string) {
 }
 
 export default function CohortWeeklyScheduleEditor({
-  entries, studyFormat, saving, locale, timezone, cohortName, cohortStatus,
+  entries, studyFormat, saving, locale, timezone, cohortName, cohortStatus, saveError,
   onChange, onClose, onSave,
 }: Props) {
   const text = copy[locale];
@@ -230,6 +231,11 @@ export default function CohortWeeklyScheduleEditor({
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+          {saveError && (
+            <p role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold leading-5 text-rose-800">
+              {saveError}
+            </p>
+          )}
           <div className="mb-3 flex items-center justify-between gap-3">
             <h3 className="text-xs font-extrabold uppercase tracking-wide text-slate-500">{text.day}</h3>
             <span className="text-xs font-semibold tabular-nums text-slate-500">{dayEntries.length} {text.lessons}</span>
