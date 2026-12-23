@@ -156,7 +156,7 @@ export default function ScheduleManagementPage() {
       {!centerSlug || !canManageCenter ? <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">{text.chooseCenter}</p>
         : loadingCourses ? <p role="status" className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">{text.loading}</p>
           : courses.length === 0 ? <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">{text.noCourses}</p>
-            : selectedCourse ? <div key={`${centerSlug}:${selectedCourse.slug}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:p-4"><TrainingCourseManager key={`${centerSlug}:${selectedCourse.slug}`} centerSlug={centerSlug} courseSlug={selectedCourse.slug} initialTab="groups" scheduleOnly /></div>
+            : selectedCourse ? <div key={`${centerSlug}:${selectedCourse.slug}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:p-4"><TrainingCourseManager key={`${centerSlug}:${selectedCourse.slug}`} centerSlug={centerSlug} courseSlug={selectedCourse.slug} initialTab="groups" scheduleOnly locale={locale} /></div>
               : <p className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">{text.chooseCourse}</p>}
     </main>
   </DashboardLayout>;
