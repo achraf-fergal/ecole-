@@ -44,6 +44,7 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
   const [editGroupStartsAt, setEditGroupStartsAt] = useState("");
   const [editGroupEndsAt, setEditGroupEndsAt] = useState("");
   const [scheduleCohortId, setScheduleCohortId] = useState<number | null>(null);
+  const [editCohortId, setEditCohortId] = useState<number | null>(null);
   const [scheduleRows, setScheduleRows] = useState<TrainingAssignmentCourse["cohorts"][number]["schedules"]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -117,8 +118,8 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
     tabRefs.current[nextKey]?.focus();
   }
 
-  function handleSaveGroupDetails() {
-    if (!scheduleCohortId) return;
+  async function handleSaveGroupDetails() {
+    if (!editCohortId) return;
     const trimmedStart = editGroupStartsAt.trim();
     const trimmedEnd = editGroupEndsAt.trim();
     const parsedStart = trimmedStart ? fromCenterDateTimeLocal(trimmedStart, centerTimezone) : null;
@@ -129,8 +130,8 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
       return;
     }
 
-    void submit(() =>
-      apiUpdateCohort(centerSlug, scheduleCohortId, {
+    const saved = await submit(() =>
+      apiUpdateCohort(centerSlug, editCohortId, {
         name: editGroupName,
         code: editGroupCode || null,
         capacity: Number(editGroupCapacity),
@@ -139,6 +140,35 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
         location_label: editGroupLocation || null,
       })
     );
+    if (saved) setEditCohortId(null);
+  }
+
+  async function handleAssignGroupTeacher() {
+    if (!editCohortId || !selectedMember) return;
+    const saved = await submit(() =>
+      apiUpdateCohort(centerSlug, editCohortId, { teacher_user_id: selectedMember.id })
+    );
+    if (saved) setEditCohortId(null);
+  }
+
+  function openGroupDetails(group: TrainingAssignmentCourse["cohorts"][number]) {
+    setEditCohortId(group.id);
+    setEditGroupName(group.name);
+    setEditGroupCode(group.code ?? "");
+    setEditGroupCapacity(String(group.capacity));
+    setEditGroupLocation(group.location_label ?? "");
+    setEditGroupStartsAt(toCenterDateTimeLocal(group.starts_at, centerTimezone));
+    setEditGroupEndsAt(toCenterDateTimeLocal(group.ends_at, centerTimezone));
+  }
+
+  function openGroupSchedule(group: TrainingAssignmentCourse["cohorts"][number]) {
+    setScheduleCohortId(group.id);
+    setScheduleRows(group.schedules.map((slot) => ({
+      ...slot,
+      delivery_mode: course.study_format === "online" ? "online" as const : slot.delivery_mode,
+      start_time: slot.start_time.slice(0, 5),
+      end_time: slot.end_time.slice(0, 5),
+    })));
   }
 
   return <section className="space-y-4">
@@ -315,8 +345,8 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
     {tab === "instructors" && <div role="tabpanel" id="panel-instructors" aria-labelledby="tab-instructors" className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]"><div className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Course instructors</h3><p className="mt-2 text-xs text-slate-600">Course-level access does not place an instructor on the timetable. Assign a teacher to a class group to schedule their meetings.</p>{teachers.length ? <ul className="mt-3 divide-y">{teachers.map((teacher) => <li key={teacher.id} className="flex items-center justify-between gap-2 py-3 text-sm"><div><b>{teacher.name}</b><span className="ml-2 text-slate-500">{teacher.email}</span></div><button type="button" onClick={() => void submit(() => apiRemoveCourseTeacher(centerSlug, courseSlug, teacher.id))} className="text-xs font-semibold text-red-700">Remove</button></li>)}</ul> : <p className="mt-3 text-sm text-slate-500">No course instructor assigned.</p>}</div><div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Assign instructor</h3><CenterMemberPicker centerSlug={centerSlug} role="teacher" selectedId={selectedMember?.id ?? null} onSelect={setSelectedMember} label="Active teacher" /><button disabled={saving || !selectedMember} onClick={() => selectedMember && void submit(() => apiAssignCourseTeacher(centerSlug, courseSlug, selectedMember.id))} className="w-full rounded-lg bg-teal-700 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-50">Assign teacher</button></div></div>}
     {tab === "groups" && <div role="tabpanel" id="panel-groups" aria-labelledby={scheduleOnly ? undefined : "tab-groups"} className="space-y-5">
       {scheduleOnly && <p className="rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm leading-6 text-sky-950">Set lesson times on a class group, then assign its teacher. The teacher timetable is derived from these group or lesson assignments.</p>}
-      {scheduleCohortId && <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-2"><div className="space-y-3"><h3 className="text-sm font-bold">Edit class group</h3><label className="block text-xs font-bold">Name<input value={editGroupName} onChange={(event) => setEditGroupName(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Code<input value={editGroupCode} onChange={(event) => setEditGroupCode(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Capacity<input type="number" min="1" value={editGroupCapacity} onChange={(event) => setEditGroupCapacity(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Starts ({centerTimezone})<input type="datetime-local" value={editGroupStartsAt} onChange={(event) => setEditGroupStartsAt(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Ends ({centerTimezone})<input type="datetime-local" value={editGroupEndsAt} onChange={(event) => setEditGroupEndsAt(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Location<input value={editGroupLocation} onChange={(event) => setEditGroupLocation(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><button type="button" disabled={saving || !editGroupName.trim()} onClick={handleSaveGroupDetails} className="rounded-lg border px-4 py-2.5 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]">Save group details</button></div><div className="space-y-3"><h3 className="text-sm font-bold">Group teacher</h3><CenterMemberPicker centerSlug={centerSlug} role="teacher" selectedId={selectedMember?.id ?? null} onSelect={setSelectedMember} label="Assign or replace this group’s teacher" /><button type="button" disabled={saving || !selectedMember} onClick={() => selectedMember && void submit(() => apiUpdateCohort(centerSlug, scheduleCohortId, { teacher_user_id: selectedMember.id }))} className="rounded-lg bg-teal-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">Assign group teacher</button></div></div>}
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]"><div className="space-y-4"><div className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Class groups</h3>{course.cohorts.length ? <ul className="mt-3 divide-y">{course.cohorts.map((group) => <li key={group.id} className="py-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><b className="text-sm">{group.name}</b><span className="ml-2 text-xs capitalize text-slate-500">{group.status.replaceAll("_", " ")}</span><p className="mt-1 text-xs text-slate-500">{group.active_enrollment_count}/{group.capacity} students · {group.teacher?.name ?? "No teacher"} · {group.location_label ?? "No location"}</p><p className="mt-1 text-xs text-slate-500">Starts: {formatCenterDateTime(group.starts_at, centerTimezone)} · Ends: {formatCenterDateTime(group.ends_at, centerTimezone)}</p><p className="mt-1 text-xs text-slate-500">{group.schedules.map((slot) => `${["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][slot.day_of_week]} ${slot.start_time.slice(0, 5)}–${slot.end_time.slice(0, 5)} ${slot.delivery_mode === "online" ? "Online" : (slot.location_label ? `· ${slot.location_label}` : "In person")}`).join(" · ") || "No weekly schedule"}</p></div><div className="flex gap-2"><button type="button" onClick={() => { setScheduleCohortId(group.id); setEditGroupName(group.name); setEditGroupCode(group.code ?? String()); setEditGroupCapacity(String(group.capacity)); setEditGroupLocation(group.location_label ?? String()); setEditGroupStartsAt(toCenterDateTimeLocal(group.starts_at, centerTimezone)); setEditGroupEndsAt(toCenterDateTimeLocal(group.ends_at, centerTimezone)); setScheduleRows(group.schedules.map((slot) => ({ ...slot, delivery_mode: course.study_format === "online" ? "online" as const : slot.delivery_mode, start_time: slot.start_time.slice(0, 5), end_time: slot.end_time.slice(0, 5) }))); }} className="rounded-md border px-2 py-1 text-[11px] font-bold">Schedule</button>{group.status === "draft" && <button type="button" onClick={() => void submit(() => apiUpdateCohort(centerSlug, group.id, { status: "open" }))} className="rounded-md bg-teal-700 px-2 py-1 text-[11px] font-bold text-white">Open group</button>}{group.status === "open" && <button type="button" onClick={() => void submit(() => apiUpdateCohort(centerSlug, group.id, { status: "in_progress" }))} className="rounded-md border px-2 py-1 text-[11px] font-bold">Start</button>}</div></div></li>)}</ul> : <p className="mt-3 text-sm text-slate-500">No class groups have been created.</p>}</div>{scheduleCohortId && (
+      {editCohortId && <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-2" aria-labelledby="edit-cohort-details-title"><div className="space-y-3"><header className="flex items-center justify-between gap-3"><h3 id="edit-cohort-details-title" className="text-sm font-bold">Edit class group details</h3><button type="button" onClick={() => setEditCohortId(null)} className="rounded-md px-2 py-1 text-xs font-bold text-slate-500 hover:bg-slate-100">Close</button></header><label className="block text-xs font-bold">Name<input value={editGroupName} onChange={(event) => setEditGroupName(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Code<input value={editGroupCode} onChange={(event) => setEditGroupCode(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Capacity<input type="number" min="1" value={editGroupCapacity} onChange={(event) => setEditGroupCapacity(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Starts ({centerTimezone})<input type="datetime-local" value={editGroupStartsAt} onChange={(event) => setEditGroupStartsAt(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Ends ({centerTimezone})<input type="datetime-local" value={editGroupEndsAt} onChange={(event) => setEditGroupEndsAt(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><label className="block text-xs font-bold">Location<input value={editGroupLocation} onChange={(event) => setEditGroupLocation(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border px-3 font-normal" /></label><button type="button" disabled={saving || !editGroupName.trim()} onClick={handleSaveGroupDetails} className="rounded-lg border px-4 py-2.5 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]">Save group details</button></div><div className="space-y-3"><h3 className="text-sm font-bold">Group teacher</h3><CenterMemberPicker centerSlug={centerSlug} role="teacher" selectedId={selectedMember?.id ?? null} onSelect={setSelectedMember} label="Assign or replace this group’s teacher" /><button type="button" disabled={saving || !selectedMember} onClick={handleAssignGroupTeacher} className="rounded-lg bg-teal-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">Assign group teacher</button></div></div>}
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]"><div className="space-y-4"><div className="rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-bold">Class groups</h3>{course.cohorts.length ? <ul className="mt-3 divide-y">{course.cohorts.map((group) => <li key={group.id} className="py-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><b className="text-sm">{group.name}</b><span className="ml-2 text-xs capitalize text-slate-500">{group.status.replaceAll("_", " ")}</span><p className="mt-1 text-xs text-slate-500">{group.active_enrollment_count}/{group.capacity} students · {group.teacher?.name ?? "No teacher"} · {group.location_label ?? "No location"}</p><p className="mt-1 text-xs text-slate-500">Starts: {formatCenterDateTime(group.starts_at, centerTimezone)} · Ends: {formatCenterDateTime(group.ends_at, centerTimezone)}</p><p className="mt-1 text-xs text-slate-500">{group.schedules.map((slot) => `${["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][slot.day_of_week]} ${slot.start_time.slice(0, 5)}–${slot.end_time.slice(0, 5)} ${slot.delivery_mode === "online" ? "Online" : (slot.location_label ? `· ${slot.location_label}` : "In person")}`).join(" · ") || "No weekly schedule"}</p></div><div className="flex gap-2"><button type="button" onClick={() => openGroupSchedule(group)} className="rounded-md border border-slate-300 px-2 py-1.5 text-[11px] font-bold text-[#092443] hover:bg-slate-50">Edit schedule</button><button type="button" onClick={() => openGroupDetails(group)} className="rounded-md border border-slate-200 px-2 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50">Edit details</button>{group.status === "draft" && <button type="button" onClick={() => void submit(() => apiUpdateCohort(centerSlug, group.id, { status: "open" }))} className="rounded-md bg-teal-700 px-2 py-1 text-[11px] font-bold text-white">Open group</button>}{group.status === "open" && <button type="button" onClick={() => void submit(() => apiUpdateCohort(centerSlug, group.id, { status: "in_progress" }))} className="rounded-md border px-2 py-1 text-[11px] font-bold">Start</button>}</div></div></li>)}</ul> : <p className="mt-3 text-sm text-slate-500">No class groups have been created.</p>}</div>{scheduleCohortId && (
         <CohortWeeklyScheduleEditor
           key={scheduleCohortId}
           entries={scheduleRows}
