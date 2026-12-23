@@ -1,5 +1,6 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,7 @@ const REPO_ROOT = path.resolve(__dirname, "../..");
 const FIXTURE_PHP = path.join(REPO_ROOT, "backend/tests/fixtures/E2EFixtureManager.php");
 const BASE_URL = process.env.BASE_URL || "http://127.0.0.1:3000";
 const API_URL = process.env.API_URL || "http://127.0.0.1:8000";
+const ARTIFACTS_DIR = path.join(__dirname, "../artifacts");
 
 function parseFixtureOutput(stdout, operation) {
   const lines = stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -192,12 +194,13 @@ async function main() {
 
     const cohortName = "Cohort " + fixture.uniq;
     await page.getByText(cohortName, { exact: true }).waitFor({ state: "visible", timeout: 15000 });
-    await page.getByRole("button", { name: "Schedule", exact: true }).click();
+    await page.getByRole("button", { name: "Edit schedule", exact: true }).click();
     const weeklyPlan = page.locator('section[aria-labelledby="cohort-weekly-schedule-title"]');
     await weeklyPlan.getByRole("heading", { name: "Weekly lesson plan", exact: true })
       .waitFor({ state: "visible", timeout: 10000 });
 
     assert.equal(await weeklyPlan.getByRole("tab").count(), 7, "The weekly editor must expose all seven days.");
+    await page.getByRole("heading", { name: "Edit class group details", exact: true }).waitFor({ state: "detached" });
     const mondayTab = weeklyPlan.getByRole("tab", { name: /Monday/ });
     await mondayTab.click();
     const mondayLessons = weeklyPlan.getByRole("tabpanel");
@@ -234,6 +237,25 @@ async function main() {
     const mondayPreview = await mondayTab.innerText();
     assert.match(mondayPreview, /09:00–10:00/, "The weekly overview should preview the first Monday lesson.");
     assert.match(mondayPreview, /14:00–15:00/, "The weekly overview should preview the second Monday lesson.");
+
+    mkdirSync(ARTIFACTS_DIR, { recursive: true });
+    await page.screenshot({
+      path: path.join(ARTIFACTS_DIR, "timetable-editor-desktop.png"),
+      fullPage: false,
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileWidth = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      content: document.documentElement.scrollWidth,
+    }));
+    assert.ok(mobileWidth.content <= mobileWidth.viewport, "The timetable editor must not create horizontal page overflow on mobile.");
+    await page.screenshot({
+      path: path.join(ARTIFACTS_DIR, "timetable-editor-mobile.png"),
+      fullPage: false,
+    });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    console.log("Captured desktop and mobile timetable editor screenshots.");
+
     const schedulesPath = "/api/centers/" + encodeURIComponent(fixture.centerSlug)
       + "/admin/cohorts/" + fixture.cohortId + "/schedules";
     const scheduleSavePromise = page.waitForResponse((response) =>
@@ -253,7 +275,7 @@ async function main() {
     assert.match(cohortSummary, /Mon 14:00.15:00/, "Second draft slot must be present after reload.");
     assert.ok(cohortSummary.includes("Room 101") && cohortSummary.includes("Room 102"));
 
-    await cohortRow.getByRole("button", { name: "Schedule", exact: true }).click();
+    await cohortRow.getByRole("button", { name: "Edit schedule", exact: true }).click();
     const reopenedPlan = page.locator('section[aria-labelledby="cohort-weekly-schedule-title"]');
     await reopenedPlan.getByRole("tab", { name: /Monday/ }).click();
     await reopenedPlan.getByLabel("Start").first().waitFor({ state: "visible" });
