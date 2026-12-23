@@ -271,7 +271,7 @@ export default function CohortWeeklyScheduleEditor({
                 <div aria-hidden="true" className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-white text-xl text-slate-500 shadow-sm">+</div>
                 <p className="mt-3 text-sm font-bold text-slate-800">{text.empty}</p>
                 <p className="mx-auto mt-1 max-w-sm text-xs leading-5 text-slate-500">{text.emptyHint}</p>
-                {!locked && <button type="button" onClick={add} className="mt-4 min-h-10 rounded-lg border border-slate-300 bg-white px-4 text-xs font-bold text-[#092443] hover:bg-slate-100">+ {text.add}</button>}
+
               </div>
             ) : (
               <div className="space-y-3">
