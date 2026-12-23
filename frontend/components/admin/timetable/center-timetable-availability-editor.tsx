@@ -361,7 +361,7 @@ export default function CenterTimetableAvailabilityEditor({
         </button>
       </header>
 
-      {expanded && <div id="center-opening-hours-settings" className="space-y-4">
+      <div id="center-opening-hours-settings" hidden={!expanded} className="space-y-4">
       {loading ? (
         <p role="status" className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">{text.loading}</p>
       ) : (
@@ -489,7 +489,7 @@ export default function CenterTimetableAvailabilityEditor({
           {saving ? text.saving : text.save}
         </button>
       </footer>
-      </div>}
+      </div>
     </section>
   );
 }
