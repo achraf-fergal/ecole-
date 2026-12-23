@@ -126,7 +126,7 @@ async function main() {
       if (message.type() !== "error") return;
       const messageText = message.text();
       // The 422 response below is an intentional API failure fixture, not an unexpected browser error.
-      if (/status of 422 \\(Unprocessable Entity\\)/.test(messageText)) return;
+      if (messageText.includes("status of 422 (Unprocessable Entity)")) return;
       consoleErrors.push(messageText);
     });
 
