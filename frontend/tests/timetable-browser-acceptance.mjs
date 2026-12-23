@@ -139,6 +139,7 @@ async function main() {
     const availabilityPanel = page.locator('section[aria-labelledby="center-opening-hours-title"]');
     await availabilityPanel.getByRole("heading", { name: "Center opening hours", exact: true })
       .waitFor({ state: "visible", timeout: 15000 });
+    await availabilityPanel.getByRole("button", { name: "Edit opening hours", exact: true }).click();
 
     const mondayHours = availabilityPanel.getByRole("heading", { name: "Monday", exact: true })
       .locator("xpath=ancestor::section[1]");
@@ -185,6 +186,7 @@ async function main() {
 
     await page.reload({ waitUntil: "networkidle" });
     const reloadedHours = page.locator('section[aria-labelledby="center-opening-hours-title"]');
+    await reloadedHours.getByRole("button", { name: "Edit opening hours", exact: true }).click();
     await reloadedHours.getByLabel("Monday From 1").waitFor({ state: "visible" });
     assert.equal(await reloadedHours.getByLabel("Monday From 1").inputValue(), "09:00");
     assert.equal(await reloadedHours.getByLabel("Monday To 1").inputValue(), "12:00");
