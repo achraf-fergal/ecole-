@@ -27,7 +27,7 @@ function parseFixtureOutput(stdout, operation) {
 }
 
 function setupFixture() {
-  const stdout = execFileSync("php", [FIXTURE_PHP, "setup"], {
+  const stdout = execFileSync("php", [FIXTURE_PHP, "setup-draft"], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     timeout: 30000,
