@@ -197,8 +197,9 @@ async function main() {
     await weeklyPlan.getByRole("heading", { name: "Weekly lesson plan", exact: true })
       .waitFor({ state: "visible", timeout: 10000 });
 
-    const mondayLessons = weeklyPlan.getByRole("heading", { name: "Monday", exact: true })
-      .locator("xpath=ancestor::section[1]");
+    const mondayTab = weeklyPlan.getByRole("tab", { name: /Monday/ });
+    await mondayTab.click();
+    const mondayLessons = weeklyPlan.getByRole("tabpanel");
     let schedulePutCount = 0;
     page.on("request", (request) => {
       const url = new URL(request.url());
@@ -208,8 +209,8 @@ async function main() {
       }
     });
 
-    await mondayLessons.getByRole("button", { name: /Add lesson/ }).click();
-    await mondayLessons.getByRole("button", { name: /Add lesson/ }).click();
+    await weeklyPlan.getByRole("button", { name: /Add lesson/ }).click();
+    await weeklyPlan.getByRole("button", { name: /Add lesson/ }).click();
     const starts = mondayLessons.getByLabel("Start");
     const ends = mondayLessons.getByLabel("End");
     const rooms = mondayLessons.getByLabel("Room");
@@ -221,7 +222,7 @@ async function main() {
     await starts.nth(1).fill("09:30");
     await ends.nth(1).fill("10:30");
     await rooms.nth(1).fill("Room 102");
-    await weeklyPlan.getByRole("button", { name: "Save weekly schedule", exact: true }).click();
+    await weeklyPlan.getByRole("button", { name: "Save draft schedule", exact: true }).click();
     await weeklyPlan.getByRole("alert")
       .filter({ hasText: "Lessons in the same group cannot overlap." })
       .waitFor({ state: "visible" });
@@ -235,7 +236,7 @@ async function main() {
       new URL(response.url()).pathname === schedulesPath
         && response.request().method() === "PUT",
     { timeout: 15000 });
-    await weeklyPlan.getByRole("button", { name: "Save weekly schedule", exact: true }).click();
+    await weeklyPlan.getByRole("button", { name: "Save draft schedule", exact: true }).click();
     const scheduleSave = await scheduleSavePromise;
     const scheduleBody = await scheduleSave.text();
     assert.equal(scheduleSave.status(), 200, "Saving weekly lessons failed: " + scheduleBody);
@@ -250,6 +251,7 @@ async function main() {
 
     await cohortRow.getByRole("button", { name: "Schedule", exact: true }).click();
     const reopenedPlan = page.locator('section[aria-labelledby="cohort-weekly-schedule-title"]');
+    await reopenedPlan.getByRole("tab", { name: /Monday/ }).click();
     await reopenedPlan.getByLabel("Start").first().waitFor({ state: "visible" });
     assert.equal(await reopenedPlan.getByLabel("Start").nth(0).inputValue(), "09:00");
     assert.equal(await reopenedPlan.getByLabel("End").nth(0).inputValue(), "10:00");
