@@ -90,6 +90,9 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
 
   const cohortAvailability = getCohortAvailabilityState(course.cohorts);
   const selectedCohort = course.cohorts.find((group) => String(group.id) === cohortId) ?? null;
+  const scheduleCohort = scheduleCohortId
+    ? course.cohorts.find((group) => group.id === scheduleCohortId) ?? null
+    : null;
   const selectedMemberActiveEnrollment = selectedMember
     ? students.find((row) => row.student.id === selectedMember.id && row.status === "active")
     : null;
@@ -358,8 +361,11 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
           saving={saving}
           locale={locale}
           timezone={centerTimezone}
-          cohortName={course.cohorts.find((group) => group.id === scheduleCohortId)?.name ?? ""}
-          cohortStatus={course.cohorts.find((group) => group.id === scheduleCohortId)?.status ?? "draft"}
+          cohortName={scheduleCohort?.name ?? ""}
+          cohortPeriod={scheduleCohort
+            ? `${formatCenterDateTime(scheduleCohort.starts_at, centerTimezone)} – ${formatCenterDateTime(scheduleCohort.ends_at, centerTimezone)}`
+            : ""}
+          cohortStatus={scheduleCohort?.status ?? "draft"}
           saveError={error}
           onChange={(entries) => { setScheduleRows(entries); setError(""); }}
           onClose={() => setScheduleCohortId(null)}
