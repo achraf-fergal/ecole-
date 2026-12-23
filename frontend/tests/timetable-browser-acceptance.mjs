@@ -248,6 +248,10 @@ async function main() {
     assert.match(mondayPreview, /14:00–15:00/, "The weekly overview should preview the second Monday lesson.");
 
     mkdirSync(ARTIFACTS_DIR, { recursive: true });
+    await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });
+    await weeklyPlan.locator("div.min-h-0.flex-1.overflow-y-auto").evaluate((element) => {
+      element.scrollTop = 0;
+    });
     await page.screenshot({
       path: path.join(ARTIFACTS_DIR, "timetable-editor-desktop.png"),
       fullPage: false,
@@ -327,13 +331,13 @@ async function main() {
     await page.unroute("**" + schedulesPath);
     await reopenedPlan.getByLabel("Start").first().fill("09:00");
     await reopenedPlan.getByLabel("Start").first().fill("09:15");
-    await reopenedPlan.getByRole("button", { name: "Close editor", exact: true }).click();
+    await reopenedPlan.getByText("Close editor", { exact: true }).click();
     await reopenedPlan.getByRole("heading", { name: "Close without saving?", exact: true }).waitFor({ state: "visible" });
     await reopenedPlan.getByRole("button", { name: "Stay here", exact: true }).click();
     assert.equal(await reopenedPlan.getByLabel("Start").first().inputValue(), "09:15",
       "Choosing to stay must preserve the unsaved input.");
     await reopenedPlan.getByLabel("Start").first().fill("09:00");
-    await reopenedPlan.getByRole("button", { name: "Close editor", exact: true }).click();
+    await reopenedPlan.getByText("Close editor", { exact: true }).click();
     await reopenedPlan.waitFor({ state: "detached" });
 
     console.log("PASS: weekly lessons reject overlaps, save through the API, persist after reload, and warn before discarding edits.");
