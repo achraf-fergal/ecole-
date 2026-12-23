@@ -157,11 +157,11 @@ export default function CohortWeeklyScheduleEditor({
   const [validationError, setValidationError] = useState("");
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
-  const initialSignature = useRef(JSON.stringify(entries));
+  const [initialSignature] = useState(() => JSON.stringify(entries));
   const dayTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const locked = cohortStatus === "completed" || cohortStatus === "cancelled";
   const willPublish = cohortStatus !== "draft" && !locked;
-  const dirty = JSON.stringify(entries) !== initialSignature.current;
+  const dirty = JSON.stringify(entries) !== initialSignature;
   const currentDay = DAYS.find((day) => day.value === selectedDay) ?? DAYS[0];
   const dayEntries = entries.map((entry, index) => ({ entry, index }))
     .filter(({ entry }) => entry.day_of_week === selectedDay)
