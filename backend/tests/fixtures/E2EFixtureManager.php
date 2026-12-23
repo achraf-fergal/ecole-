@@ -614,7 +614,7 @@ class E2EFixtureManager
                 ->exists();
 
             if ($hasRetainedScheduleVersions) {
-                throw new \\RuntimeException(
+                throw new \RuntimeException(
                     'E2E cleanup refused to delete a published or retained cohort schedule version.'
                 );
             }
