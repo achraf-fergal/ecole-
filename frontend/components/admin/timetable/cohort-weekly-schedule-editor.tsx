@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { TrainingAssignmentCourse } from "@/lib/admin";
 
 type CohortScheduleSlot =
@@ -161,11 +162,13 @@ export default function CohortWeeklyScheduleEditor({
   onSave,
 }: Props) {
   const text = copy[locale];
+  const [validationError, setValidationError] = useState("");
 
   function update(index: number, patch: Partial<CohortScheduleSlot>) {
     onChange(entries.map((entry, entryIndex) =>
       entryIndex === index ? { ...entry, ...patch } : entry
     ));
+    setValidationError("");
   }
 
   function add(day: number) {
@@ -183,6 +186,7 @@ export default function CohortWeeklyScheduleEditor({
   }
 
   function remove(index: number) {
+    setValidationError("");
     onChange(entries.filter((_, entryIndex) => entryIndex !== index));
   }
 
@@ -190,10 +194,11 @@ export default function CohortWeeklyScheduleEditor({
     for (const day of DAYS) {
       const error = validateDay(entries, day.value, text.invalid, text.overlap);
       if (error) {
-        window.alert(error);
+        setValidationError(error);
         return;
       }
     }
+    setValidationError("");
     onSave();
   }
 
@@ -224,7 +229,7 @@ export default function CohortWeeklyScheduleEditor({
 
               <div className="space-y-2">
                 {dayEntries.map(({ entry, index }) => (
-                  <article key={entry.id ?? `${day.value}-${index}`} className="rounded-lg border border-slate-200 bg-white p-2">
+                  <article key={`${day.value}-${index}`} className="rounded-lg border border-slate-200 bg-white p-2">
                     <label className="grid gap-1 text-[10px] font-bold text-slate-600">
                       <span>{text.start}</span>
                       <input
@@ -303,6 +308,10 @@ export default function CohortWeeklyScheduleEditor({
           );
         })}
       </div>
+
+      {validationError && (
+        <p role="alert" className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-800">{validationError}</p>
+      )}
 
       <footer className="mt-4 flex justify-end border-t border-slate-100 pt-4">
         <button
