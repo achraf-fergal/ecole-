@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
 import { hasCenterRole, resolveActiveCenter, resolveInitialAdminCenterSlug } from "@/components/dashboard/dashboard-navigation.mjs";
 import TrainingCourseManager from "@/components/admin/training-course-manager";
+import CenterTimetableAvailabilityEditor from "@/components/admin/timetable/center-timetable-availability-editor";
 import { apiGetMe, type AuthUser } from "@/lib/auth";
 import { apiGetTrainingAssignments, type TrainingAssignmentCourse } from "@/lib/admin";
 
@@ -146,6 +147,10 @@ export default function ScheduleManagementPage() {
         <label className="grid min-w-64 flex-1 gap-1 text-xs font-bold text-slate-700"><span>{text.course}</span><select value={courseSlug} onChange={(event) => selectCourse(event.target.value)} disabled={!canManageCenter || loadingCourses} className="min-h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-50"><option value="">{loadingCourses ? text.loading : text.chooseCourse}</option>{courses.map((course) => <option key={course.id} value={course.slug}>{course.title} · {course.study_format === "hybrid" ? "Hybrid" : "In person"}</option>)}</select></label>
         <p className="text-xs text-slate-500">{text.groupsOnly}</p>
       </section>
+
+      {centerSlug && canManageCenter && (
+        <CenterTimetableAvailabilityEditor key={centerSlug} centerSlug={centerSlug} />
+      )}
 
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{error}</p>}
       {!centerSlug || !canManageCenter ? <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">{text.chooseCenter}</p>
