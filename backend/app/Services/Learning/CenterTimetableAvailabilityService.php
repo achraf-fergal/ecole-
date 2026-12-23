@@ -9,6 +9,10 @@ use Illuminate\Validation\ValidationException;
 
 class CenterTimetableAvailabilityService
 {
+    public function __construct(
+        private EffectiveCohortScheduleResolver $scheduleResolver,
+    ) {}
+
     public function normalize(array $payload): array
     {
         $version = (int) ($payload['version'] ?? 1);
@@ -169,6 +173,86 @@ class CenterTimetableAvailabilityService
                 );
             }
         }
+    }
+
+    /**
+     * Return every active or future published in-person slot that would fall
+     * outside the proposed center opening windows.
+     *
+     * The resolver is evaluated at the later of "now" and the cohort start.
+     * This includes cohorts that have not started yet but already have a
+     * published schedule version.
+     *
+     * @param array<string, mixed> $availability
+     * @return array<int, array<string, mixed>>
+     */
+    public function findPublishedSlotConflicts(
+        Center $center,
+        array $availability,
+    ): array {
+        $nowUtc = Carbon::now('UTC');
+        $cohorts = Cohort::query()
+            ->where('center_id', $center->id)
+            ->whereNotIn('status', [
+                Cohort::STATUS_COMPLETED,
+                Cohort::STATUS_CANCELLED,
+            ])
+            ->orderBy('id')
+            ->get();
+
+        $conflicts = [];
+
+        foreach ($cohorts as $cohort) {
+            $cohortStartsAt = $cohort->starts_at?->copy()->setTimezone('UTC');
+            $cohortEndsAt = $cohort->ends_at?->copy()->setTimezone('UTC');
+
+            if ($cohortEndsAt !== null && $cohortEndsAt->lte($nowUtc)) {
+                continue;
+            }
+
+            $evaluationInstant = $cohortStartsAt !== null && $cohortStartsAt->gt($nowUtc)
+                ? $cohortStartsAt
+                : $nowUtc;
+
+            $timeline = $this->scheduleResolver->resolveTimeline(
+                $center,
+                $cohort,
+                $evaluationInstant,
+            );
+
+            $versions = collect([$timeline['current']])
+                ->filter()
+                ->merge($timeline['upcoming'])
+                ->unique('id')
+                ->values();
+
+            foreach ($versions as $version) {
+                foreach ($version->schedules as $slot) {
+                    // Center opening hours reserve physical premises only.
+                    if ($slot->delivery_mode === 'online') {
+                        continue;
+                    }
+
+                    if ($this->slotFits($slot, $availability)) {
+                        continue;
+                    }
+
+                    $conflicts[] = [
+                        'cohort_id' => (int) $cohort->id,
+                        'cohort_name' => (string) $cohort->name,
+                        'schedule_version_id' => (int) $version->id,
+                        'schedule_version_number' => (int) $version->version_number,
+                        'schedule_slot_id' => (int) $slot->id,
+                        'day_of_week' => (int) $slot->day_of_week,
+                        'start_time' => substr((string) $slot->start_time, 0, 5),
+                        'end_time' => substr((string) $slot->end_time, 0, 5),
+                        'reason' => 'outside_new_availability',
+                    ];
+                }
+            }
+        }
+
+        return $conflicts;
     }
 
     private function normalizeTime(mixed $value, string $field): string
