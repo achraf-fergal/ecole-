@@ -162,6 +162,8 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
   }
 
   function openGroupSchedule(group: TrainingAssignmentCourse["cohorts"][number]) {
+    setError("");
+    setNotice("");
     setScheduleCohortId(group.id);
     setScheduleRows(group.schedules.map((slot) => ({
       ...slot,
@@ -356,7 +358,8 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
           timezone={centerTimezone}
           cohortName={course.cohorts.find((group) => group.id === scheduleCohortId)?.name ?? ""}
           cohortStatus={course.cohorts.find((group) => group.id === scheduleCohortId)?.status ?? "draft"}
-          onChange={setScheduleRows}
+          saveError={error}
+          onChange={(entries) => { setScheduleRows(entries); setError(""); }}
           onClose={() => setScheduleCohortId(null)}
           onSave={() => submit(() => apiSaveCohortSchedules(centerSlug, scheduleCohortId, scheduleRows)).then((saved) => {
             if (saved) setScheduleCohortId(null);
