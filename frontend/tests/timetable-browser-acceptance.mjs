@@ -270,6 +270,13 @@ async function main() {
     await page.reload({ waitUntil: "networkidle" });
     const cohortRow = page.getByText(cohortName, { exact: true }).locator("xpath=ancestor::li[1]");
     await cohortRow.waitFor({ state: "visible", timeout: 15000 });
+
+    await cohortRow.getByRole("button", { name: "Edit details", exact: true }).click();
+    await page.getByRole("heading", { name: "Edit class group details", exact: true }).waitFor({ state: "visible" });
+    assert.equal(await page.locator('section[aria-labelledby="cohort-weekly-schedule-title"]').count(), 0,
+      "Editing group metadata must not also open the timetable drawer.");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+
     const cohortSummary = await cohortRow.innerText();
     assert.match(cohortSummary, /Mon 09:00.10:00/, "Draft schedule summary must be present after reload.");
     assert.match(cohortSummary, /Mon 14:00.15:00/, "Second draft slot must be present after reload.");
@@ -285,7 +292,18 @@ async function main() {
     assert.equal(await reopenedPlan.getByLabel("Start").nth(1).inputValue(), "14:00");
     assert.equal(await reopenedPlan.getByLabel("End").nth(1).inputValue(), "15:00");
     assert.equal(await reopenedPlan.getByLabel("Room").nth(1).inputValue(), "Room 102");
-    console.log("PASS: weekly lessons reject overlaps, save through the API, and persist after reload.");
+
+    await reopenedPlan.getByLabel("Start").first().fill("09:15");
+    await reopenedPlan.getByRole("button", { name: "Close editor", exact: true }).click();
+    await reopenedPlan.getByRole("heading", { name: "Close without saving?", exact: true }).waitFor({ state: "visible" });
+    await reopenedPlan.getByRole("button", { name: "Stay here", exact: true }).click();
+    assert.equal(await reopenedPlan.getByLabel("Start").first().inputValue(), "09:15",
+      "Choosing to stay must preserve the unsaved input.");
+    await reopenedPlan.getByLabel("Start").first().fill("09:00");
+    await reopenedPlan.getByRole("button", { name: "Close editor", exact: true }).click();
+    await reopenedPlan.waitFor({ state: "detached" });
+
+    console.log("PASS: weekly lessons reject overlaps, save through the API, persist after reload, and warn before discarding edits.");
 
     assert.deepEqual(pageErrors, [], "Unexpected page errors: " + JSON.stringify(pageErrors));
     assert.deepEqual(consoleErrors, [], "Unexpected console errors: " + JSON.stringify(consoleErrors));
