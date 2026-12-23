@@ -225,6 +225,10 @@ jobs:
             frontend/browser-acceptance.log
             frontend/playwright-login-desktop.png
             frontend/playwright-login-mobile.png
+            frontend/playwright-placement-item-bank-desktop.png
+            frontend/playwright-placement-item-bank-mobile.png
+            frontend/playwright-placement-test-directory-desktop.png
+            frontend/playwright-placement-test-directory-mobile.png
             frontend/e2e-server.log
             backend/storage/logs/e2e-server.log
             backend/storage/logs/laravel.log
