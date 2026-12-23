@@ -243,6 +243,11 @@ async function main() {
     await page.reload({ waitUntil: "networkidle" });
     const cohortRow = page.getByText(cohortName, { exact: true }).locator("xpath=ancestor::li[1]");
     await cohortRow.waitFor({ state: "visible", timeout: 15000 });
+    const cohortSummary = await cohortRow.innerText();
+    assert.match(cohortSummary, /Mon 09:00.10:00/, "Draft schedule summary must be present after reload.");
+    assert.match(cohortSummary, /Mon 14:00.15:00/, "Second draft slot must be present after reload.");
+    assert.ok(cohortSummary.includes("Room 101") && cohortSummary.includes("Room 102"));
+
     await cohortRow.getByRole("button", { name: "Schedule", exact: true }).click();
     const reopenedPlan = page.locator('section[aria-labelledby="cohort-weekly-schedule-title"]');
     await reopenedPlan.getByLabel("Start").first().waitFor({ state: "visible" });
