@@ -197,6 +197,7 @@ async function main() {
     await weeklyPlan.getByRole("heading", { name: "Weekly lesson plan", exact: true })
       .waitFor({ state: "visible", timeout: 10000 });
 
+    assert.equal(await weeklyPlan.getByRole("tab").count(), 7, "The weekly editor must expose all seven days.");
     const mondayTab = weeklyPlan.getByRole("tab", { name: /Monday/ });
     await mondayTab.click();
     const mondayLessons = weeklyPlan.getByRole("tabpanel");
@@ -230,6 +231,9 @@ async function main() {
 
     await starts.nth(1).fill("14:00");
     await ends.nth(1).fill("15:00");
+    const mondayPreview = await mondayTab.innerText();
+    assert.match(mondayPreview, /09:00–10:00/, "The weekly overview should preview the first Monday lesson.");
+    assert.match(mondayPreview, /14:00–15:00/, "The weekly overview should preview the second Monday lesson.");
     const schedulesPath = "/api/centers/" + encodeURIComponent(fixture.centerSlug)
       + "/admin/cohorts/" + fixture.cohortId + "/schedules";
     const scheduleSavePromise = page.waitForResponse((response) =>
