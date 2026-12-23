@@ -149,7 +149,7 @@ export default function ScheduleManagementPage() {
       </section>
 
       {centerSlug && canManageCenter && (
-        <CenterTimetableAvailabilityEditor key={centerSlug} centerSlug={centerSlug} />
+        <CenterTimetableAvailabilityEditor key={centerSlug} centerSlug={centerSlug} locale={locale} />
       )}
 
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{error}</p>}
