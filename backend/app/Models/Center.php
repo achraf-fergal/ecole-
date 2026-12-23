@@ -27,12 +27,14 @@ class Center extends Model
     {
         return $this->hasMany(CenterUser::class);
     }
+
     protected function casts(): array
-{
-    return [
+    {
+        return [
         'timetable_availability' => 'array',
-    ];
-}
+        'timetable_availability_revision' => 'integer',
+        ];
+    }
 
     /**
      * Student profiles belonging to this center.
