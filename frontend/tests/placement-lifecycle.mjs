@@ -606,7 +606,7 @@ async function main() {
             clientWidth: element.clientWidth,
             overflowX: style.overflowX,
             scrollContainer: scrollContainer ? (scrollContainer.getAttribute("class") || scrollContainer.tagName.toLowerCase()) : null,
-            text: (element.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 100),
+            text: (element.textContent || "").trim().replace(/\s+/g, " ").slice(0, 100),
           };
         })
         .filter(element => element.right > viewport + 1 || element.left < -1)
