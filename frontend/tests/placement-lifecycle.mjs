@@ -711,6 +711,9 @@ async function main() {
 
     await student.reload({ waitUntil: "networkidle" });
     await student.getByRole("heading", { name: "Confirmed placement", level: 2 }).waitFor();
+    await student.getByText("Review completed", { exact: true }).waitFor();
+    await student.getByText("Your center has reviewed your result and confirmed this placement level.", { exact: true }).waitFor();
+    assert.equal(await student.getByText("Submitted for review", { exact: true }).count(), 0, "The confirmed result no longer displays the pending-review status.");
     await student.getByText("(A1)", { exact: false }).waitFor();
     await student.screenshot({ path: "playwright-placement-lifecycle-student-result.png", fullPage: true });
 
