@@ -128,7 +128,7 @@ async function main() {
       language_id: fixture.languageId,
       title: "E2E Four-Skill Placement Lifecycle",
       instructions: "Answer each question. This is a controlled test fixture.",
-      max_attempts: 1,
+      max_attempts: 2,
       scoring_rules: { bands: [
         { min_score: 0, max_score: 49.99, level_template_id: a1.id },
         { min_score: 50, max_score: 100, level_template_id: b1.id },
@@ -265,11 +265,20 @@ async function main() {
     await student.getByText("Your answers are recorded.", { exact: false }).waitFor();
     assert.equal(await student.getByText(/100%/).count(), 0, "Student does not see internal score bands or provisional score.");
 
+    await student.getByRole("button", { name: "Start next attempt" }).click();
+    for (let index = 0; index < 4; index += 1) {
+      await student.locator('input[type="radio"][data-option-id]').first().check();
+      if (index < 3) await student.getByRole("button", { name: "Next" }).click();
+    }
+    await student.getByRole("button", { name: "Review submission" }).click();
+    await student.getByRole("dialog").getByRole("button", { name: "Submit for review" }).click();
+    await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
+
     const results = await api(reviewer, `${center}/admin/placement-tests/${testId}/results`);
     assert.equal(results.status, 200, "Reviewer can inspect submitted placement results.");
     const result = (results.body.data ?? results.body)[0];
     assert.ok(result?.id, "Submitted result is available to the reviewer.");
-    assert.equal(Number(result.overall_percentage), 100, "Four correct responses produce the expected 100% overall score.");
+    assert.equal((results.body.data ?? results.body).length, 2, "Both completed attempts create separate auditable results.");\n    assert.equal(Number(result.overall_percentage), 100, "Four correct responses produce the expected 100% overall score.");
     assert.equal(result.review_status, "pending", "Result awaits human confirmation before student sees a confirmed level.");
 
     const closePilot = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}`, "PATCH", { status: "closed" });
@@ -286,9 +295,9 @@ async function main() {
     const pilotReport = await api(reviewer, `${center}/admin/placement-pilots/${pilotRunId}`);
     assert.equal(pilotReport.status, 200, "Reviewer can inspect the completed controlled pilot report.");
     const report = pilotReport.body.data ?? pilotReport.body;
-    assert.equal(report.population.completed_attempts, 1, "Pilot report counts the completed student attempt.");
+    assert.equal(report.population.completed_attempts, 2, "Pilot report counts both completed attempts.");\n    assert.equal(report.population.first_attempt_students, 1, "Pilot distinguishes the first attempt per candidate.");\n    assert.equal(report.population.retake_attempts, 1, "Pilot reports the retake separately from first attempts.");
     assert.equal(report.items.length, 4, "Pilot report analyzes all four skill items.");
-    assert.ok(report.items.every(item => item.candidate_exposure.attempt_exposure_count === 1), "Each item records one candidate exposure, independently of bank usage.");
+    assert.ok(report.items.every(item => item.candidate_exposure.attempt_exposure_count === 2), "Each item records two attempt exposures, independently of bank usage.");
     assert.ok(report.items.every(item => item.usage.bank_import_count === 0), "Synthetic direct-authored items do not report bank imports as candidate exposure.");
     assert.ok(report.items.every(item => item.reviews.some(review => review.stage === "post_pilot" && review.decision === "retain")), "Pilot report includes post-pilot review decisions.");
 
