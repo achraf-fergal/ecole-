@@ -224,7 +224,7 @@ class PlacementItemBankTest extends TestCase
     public function test_english_content_pack_is_dry_run_by_default_and_commit_is_idempotent(): void
     {
         [$center, $author] = $this->context();
-        $packPath = database_path('content/placement/english-core-skills-a1-a2-pilot-draft-v0.1.json');
+        $packPath = database_path('content/placement/english-core-skills-a1-a2-pilot-draft-v0.2.json');
         $pack = json_decode((string) file_get_contents($packPath), true, flags: JSON_THROW_ON_ERROR);
 
         $dryRunExit = Artisan::call('placement:import-content-pack', [
@@ -258,6 +258,16 @@ class PlacementItemBankTest extends TestCase
         $this->assertSame(0, $revisions->filter(fn ($revision) => $revision->assessment_skill === 'listening'
             && is_array($revision->content_snapshot['stimulus']['audio_asset'] ?? null))->count(),
             'The pack cannot manufacture a verified audio asset.');
+
+        $a1Listening = $revisions->first(fn ($revision) => $revision->assessment_skill === 'listening'
+            && $revision->targetCefrLevel?->code === 'A1');
+        $this->assertStringContainsString('Listening to audio media and recordings', $a1Listening->cefr_descriptor);
+        $a2Reading = $revisions->first(fn ($revision) => $revision->assessment_skill === 'reading'
+            && $revision->targetCefrLevel?->code === 'A2');
+        $this->assertStringContainsString('Overall reading comprehension', $a2Reading->cefr_descriptor);
+        $a2ReadingSnapshot = $revisions->first(fn ($revision) => $revision->assessment_skill === 'reading'
+            && $revision->targetCefrLevel?->code === 'A2');
+        $this->assertSame('read_and_select', $a2ReadingSnapshot->task_type);
 
         $repeatExit = Artisan::call('placement:import-content-pack', [
             '--center' => $center->slug,
