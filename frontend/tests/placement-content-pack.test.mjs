@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const PACK_PATH = path.join(ROOT, "backend/database/content/placement/english-core-skills-a1-a2-pilot-draft-v0.1.json");
+const PACK_PATH = path.join(ROOT, "backend/database/content/placement/english-core-skills-a1-a2-pilot-draft-v0.2.json");
 const pack = JSON.parse(readFileSync(PACK_PATH, "utf8"));
 
 const expectedSkills = ["grammar", "vocabulary", "reading", "listening"];
@@ -18,6 +18,8 @@ const allowedTasksBySkill = {
 };
 
 test("draft English A1-A2 pack has a balanced four-skill blueprint", () => {
+  assert.equal(pack.version, "0.2.0");
+  assert.equal(pack.pack_id, "english-core-skills-a1-a2-pilot-draft-v0.2");
   assert.equal(pack.status, "draft_for_expert_review");
   assert.equal(pack.language.code, "en");
   assert.deepEqual(pack.blueprint.skills, expectedSkills);
@@ -55,7 +57,13 @@ test("every item has a unique identity, compatible task, one answer key, and rev
     assert.ok(allowedTasksBySkill[item.assessment_skill].has(payload.task_type), `${item.item_code} has an incompatible task type`);
     assert.ok(payload.learning_objective.length >= 10);
     assert.match(payload.cefr_descriptor, /CEFR Companion Volume \(2020\)/);
-    assert.match(payload.cefr_descriptor, /provisional/i);
+    assert.match(payload.cefr_descriptor, /p\. \d+/i);
+    assert.match(payload.cefr_descriptor, new RegExp(item.cefr_reference.scale));
+    assert.equal(item.cefr_reference.level, item.target_cefr_code);
+    assert.equal(typeof item.cefr_reference.page, "number");
+    assert.match(item.cefr_reference.source_url, /#page=/);
+    assert.ok(item.distractor_rationale.length >= 40);
+    assert.match(payload.cefr_descriptor, /working alignment hypothesis/i);
     assert.equal(payload.points, 1);
     assert.equal(payload.options.length, 4);
     assert.equal(payload.options.filter(option => option.is_correct).length, 1);
@@ -76,6 +84,35 @@ test("every item has a unique identity, compatible task, one answer key, and rev
     assert.equal("target_cefr_level_template_id" in payload, false);
   }
 });
+
+test("CEFR references use the correct scales for the item construct and delivery mode", () => {
+  const expectedScales = {
+    "EN-G-A1-001": ["Grammatical accuracy", 132],
+    "EN-G-A2-001": ["Grammatical accuracy", 132],
+    "EN-V-A1-001": ["Vocabulary range", 131],
+    "EN-V-A2-001": ["Vocabulary range", 131],
+    "EN-R-A1-001": ["Reading correspondence", 55],
+    "EN-R-A2-001": ["Overall reading comprehension", 54],
+    "EN-L-A1-001": ["Listening to audio media and recordings", 59],
+    "EN-L-A2-001": ["Listening to announcements and instructions", 58],
+  };
+  for (const [code, [scale, page]] of Object.entries(expectedScales)) {
+    const item = pack.items.find(candidate => candidate.item_code === code);
+    assert.ok(item, `Missing reference item ${code}`);
+    assert.equal(item.cefr_reference.scale, scale);
+    assert.equal(item.cefr_reference.page, page);
+  }
+
+  const shortNoticeItems = pack.items.filter(item => item.assessment_skill === "reading" && item.target_cefr_code === "A2");
+  assert.equal(shortNoticeItems.length, 2);
+  assert.ok(shortNoticeItems.every(item => item.task_type === "read_and_select"),
+    "A short course notice must not be classified as extended reading.");
+
+  const a1Listening = pack.items.filter(item => item.assessment_skill === "listening" && item.target_cefr_code === "A1");
+  assert.ok(a1Listening.every(item => item.cefr_reference.scale === "Listening to audio media and recordings"),
+    "A prerecorded voice message is not a live interlocutor interaction.");
+});
+
 
 test("Reading items use two shared, structured, original passages", () => {
   const readingItems = pack.items.filter(item => item.assessment_skill === "reading");
