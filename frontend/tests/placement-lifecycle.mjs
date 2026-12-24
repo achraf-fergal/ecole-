@@ -515,7 +515,7 @@ async function main() {
     await submitForReviewButton.focus();
     await student.keyboard.press("Enter");
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
-    await student.getByText("Your answers are recorded.", { exact: false }).waitFor();
+    await student.getByRole("paragraph").filter({ hasText: "Your answers are recorded." }).waitFor();
     assert.equal(await student.getByText(/100%/).count(), 0, "Student does not see internal score bands or provisional score.");
 
     await student.getByRole("button", { name: "Start next attempt" }).click();
