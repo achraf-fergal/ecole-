@@ -312,7 +312,9 @@ async function main() {
     const pilotReport = await api(reviewer, `${center}/admin/placement-pilots/${pilotRunId}`);
     assert.equal(pilotReport.status, 200, "Reviewer can inspect the completed controlled pilot report.");
     const report = pilotReport.body.data ?? pilotReport.body;
-    assert.equal(report.population.completed_attempts, 2, "Pilot report counts both completed attempts.");\n    assert.equal(report.population.first_attempt_students, 1, "Pilot distinguishes the first attempt per candidate.");\n    assert.equal(report.population.retake_attempts, 1, "Pilot reports the retake separately from first attempts.");
+    assert.equal(report.population.completed_attempts, 2, "Pilot report counts both completed attempts.");
+    assert.equal(report.population.first_attempt_students, 1, "Pilot distinguishes the first attempt per candidate.");
+    assert.equal(report.population.retake_attempts, 1, "Pilot reports the retake separately from first attempts.");
     assert.equal(report.items.length, 4, "Pilot report analyzes all four skill items.");
     assert.ok(report.items.every(item => item.candidate_exposure.attempt_exposure_count === 2), "Each item records two attempt exposures, independently of bank usage.");
     assert.ok(report.items.every(item => item.usage.bank_import_count === 0), "Synthetic direct-authored items do not report bank imports as candidate exposure.");
