@@ -202,14 +202,22 @@ async function main() {
       await questionAuthoring.getByLabel(`Question ${questionNumber} option 2`).fill("Distractor");
     }
 
-    // Classify each authored question and attach CEFR targets and shared stimuli.
+    // Questions are regrouped by skill after each classification. Locate each
+    // card by its stable Q-number rather than an index in the changing DOM.
     for (let index = 0; index < skills.length; index += 1) {
-      await admin.getByLabel("Classify as").nth(index).selectOption(skills[index]);
-      await admin.getByLabel(`Question ${index + 1} task type`).selectOption(taskTypes[index]);
-      await admin.getByLabel("Target CEFR reference").nth(index).selectOption(String(a1.id));
+      const questionNumber = index + 1;
+      const questionCard = questionAuthoring.locator("li").filter({ hasText: `Q${questionNumber}:` });
+      await questionCard.getByLabel("Classify as").selectOption(skills[index]);
+      const taskTypeSelect = questionCard.getByLabel(`Question ${questionNumber} task type`);
+      await taskTypeSelect.locator(`option[value="${taskTypes[index]}"]`).waitFor({ state: "attached" });
+      await taskTypeSelect.selectOption(taskTypes[index]);
+      await questionCard.getByLabel("Target CEFR reference").selectOption(String(a1.id));
+      if (skills[index] === "reading") {
+        await questionCard.getByLabel("Shared stimulus").selectOption({ label: "E2E Reading Passage" });
+      } else if (skills[index] === "listening") {
+        await questionCard.getByLabel("Shared stimulus").selectOption({ label: "E2E Listening Audio" });
+      }
     }
-    await admin.getByLabel("Shared stimulus").nth(0).selectOption({ label: "E2E Reading Passage" });
-    await admin.getByLabel("Shared stimulus").nth(1).selectOption({ label: "E2E Listening Audio" });
 
     // Define exact Blueprint v2 distribution cells in the admin workspace.
     const blueprint = admin.locator('section[aria-labelledby="blueprint-heading"]');
@@ -237,6 +245,25 @@ async function main() {
     assert.deepEqual(refreshedTest.blueprint.cells.map(cell => cell.skill), skills, "Blueprint cells persist the same four-skill distribution.");
     const revisionId = Number(refreshedTest.draft_revision.id);
     assert.ok(revisionId > 0, "Latest draft revision is available for approval.");
+
+    // Capture the actual builder at desktop and mobile widths before review.
+    await admin.setViewportSize({ width: 1440, height: 1000 });
+    const builderDesktopLayout = await admin.evaluate(() => ({
+      viewportWidth: document.documentElement.clientWidth,
+      documentWidth: document.documentElement.scrollWidth,
+    }));
+    assert.ok(builderDesktopLayout.viewportWidth >= 1200, "Builder desktop evidence uses a desktop viewport.");
+    assert.ok(builderDesktopLayout.documentWidth <= builderDesktopLayout.viewportWidth + 1, "Builder has no desktop horizontal overflow.");
+    await admin.screenshot({ path: "playwright-placement-lifecycle-admin-builder-desktop.png", fullPage: true });
+    await admin.setViewportSize({ width: 390, height: 844 });
+    const builderMobileLayout = await admin.evaluate(() => ({
+      viewportWidth: document.documentElement.clientWidth,
+      documentWidth: document.documentElement.scrollWidth,
+    }));
+    assert.equal(builderMobileLayout.viewportWidth, 390, "Builder mobile evidence uses a 390px viewport.");
+    assert.ok(builderMobileLayout.documentWidth <= builderMobileLayout.viewportWidth + 1, "Builder has no mobile horizontal overflow.");
+    await admin.screenshot({ path: "playwright-placement-lifecycle-admin-builder-mobile.png", fullPage: true });
+    await admin.setViewportSize({ width: 1440, height: 1000 });
 
     await admin.goto(directoryUrl, { waitUntil: "networkidle" });
     await admin.getByRole("heading", { name: "Placement tests", level: 1 }).waitFor();
