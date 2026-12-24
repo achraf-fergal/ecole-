@@ -175,7 +175,17 @@ async function main() {
       points: Number(question.points), sort_order: question.sort_order,
       options: question.options.map(option => ({ id: option.id, option_text: option.option_text, is_correct: option.is_correct, sort_order: option.sort_order })),
     }));
-    const update = await api(admin, `${center}/admin/placement-tests/${testId}`, "PUT", { questions: revisedQuestions });
+    const update = await api(admin, `${center}/admin/placement-tests/${testId}`, "PUT", {
+      questions: revisedQuestions,
+      blueprint: {
+        version: 2,
+        skills: Object.fromEntries(skills.map(skill => [skill, { required: true, min_questions: 1 }])),
+        cells: skills.map((skill, index) => ({
+          skill, cefr_code: "A1", task_type: taskTypes[index],
+          question_type: "single_choice", stimulus_policy: policies[index], target_count: 1,
+        })),
+      },
+    });
     assert.equal(update.status, 200, `Questions linked to shared stimuli: ${JSON.stringify(update.body)}`);
     const refreshed = await api(admin, `${center}/admin/placement-tests/${testId}`);
     const revisionId = Number((refreshed.body.data ?? refreshed.body).draft_revision.id);
