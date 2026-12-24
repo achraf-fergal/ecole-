@@ -108,7 +108,7 @@ class PlacementTestTest extends TestCase
         try {
             $revision->update(['created_by_user_id' => $admin->id]);
             $this->fail('A revision author must not be mutable after creation.');
-        } catch (\\LogicException $exception) {
+        } catch (\LogicException $exception) {
             $this->assertSame('Placement revision authorship is immutable.', $exception->getMessage());
         }
 
