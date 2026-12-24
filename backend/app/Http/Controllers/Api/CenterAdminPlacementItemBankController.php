@@ -9,6 +9,7 @@ use App\Models\PlacementItemBankRevision;
 use App\Models\PlacementTest;
 use App\Models\Question;
 use App\Models\User;
+use App\Services\Learning\PlacementAssessmentTaxonomy;
 use App\Services\Learning\PlacementItemBankService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -29,10 +30,23 @@ class CenterAdminPlacementItemBankController extends Controller
             'task_type' => ['sometimes', 'nullable', Rule::in(PlacementItemBankService::taskTypes())],
             'cefr_code' => ['sometimes', 'nullable', 'string', 'max:16'],
             'status' => ['sometimes', Rule::in(['active', 'retired', 'all'])],
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
-        $entries = $bank->list($center, $filters)->map(fn (PlacementItemBankEntry $entry): array => $this->entryPayload($entry));
+        $entries = $bank->list($center, $filters);
+        $items = $entries->getCollection()->map(fn (PlacementItemBankEntry $entry): array => $this->entryPayload($entry))->values();
 
-        return response()->json(['data' => $entries]);
+        return response()->json(['data' => [
+            'items' => $items,
+            'meta' => [
+                'current_page' => $entries->currentPage(),
+                'last_page' => $entries->lastPage(),
+                'per_page' => $entries->perPage(),
+                'total' => $entries->total(),
+                'from' => $entries->firstItem(),
+                'to' => $entries->lastItem(),
+            ],
+        ]]);
     }
 
     public function store(Request $request, string $centerSlug, PlacementItemBankService $bank): JsonResponse
@@ -182,7 +196,7 @@ class CenterAdminPlacementItemBankController extends Controller
 
     private function validatedItem(Request $request): array
     {
-        return $request->validate([
+        $data = $request->validate([
             'title' => ['required', 'string', 'min:2', 'max:255'],
             'language_id' => ['required', 'integer', 'min:1'],
             'assessment_skill' => ['required', Rule::in(Question::ASSESSMENT_SKILLS)],
@@ -214,6 +228,9 @@ class CenterAdminPlacementItemBankController extends Controller
             'content_license' => ['required', 'string', 'max:255'],
             'accessibility_notes' => ['sometimes', 'nullable', 'string', 'max:5000'],
         ]);
+        PlacementAssessmentTaxonomy::assertCompatible($data['task_type'], $data['question_type']);
+
+        return $data;
     }
 
     private function center(Request $request): Center
