@@ -757,7 +757,8 @@ async function main() {
     await student.getByText("Review completed", { exact: true }).waitFor();
     await student.getByText("Your center has reviewed your result and confirmed this placement level.", { exact: true }).waitFor();
     assert.equal(await student.getByText("Submitted for review", { exact: true }).count(), 0, "The confirmed result no longer displays the pending-review status.");
-    await student.getByText("(A1)", { exact: false }).waitFor();
+    await student.getByText("A1", { exact: true }).waitFor();
+    assert.equal(await student.getByText("A1", { exact: true }).count(), 1, "The confirmed level name and code are not duplicated.");
     await student.getByRole("heading", { name: "Performance in this attempt", level: 3 }).waitFor();
     await student.getByText("Overall performance", { exact: true }).waitFor();
     for (const skillLabel of ["Grammar", "Vocabulary", "Reading", "Listening"]) {
