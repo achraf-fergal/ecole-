@@ -722,6 +722,15 @@ class E2EFixtureManager
             DB::table('placement_item_reviews')->where('center_id', $centerId)->delete();
         }
 
+        // The test owns draft/published revision pointers. Clear both pointers
+        // before deleting revisions, then remove the test after its revisions.
+        if (Schema::hasTable('placement_tests')) {
+            DB::table('placement_tests')->where('center_id', $centerId)->update([
+                'draft_revision_id' => null,
+                'published_revision_id' => null,
+            ]);
+        }
+
         if (Schema::hasTable('placement_test_revisions')) {
             DB::table('placement_test_revisions')->where('center_id', $centerId)->delete();
         }
