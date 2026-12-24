@@ -574,7 +574,7 @@ async function main() {
     await reviewer.getByLabel("Pilot run").selectOption(String(pilotRunId));
     await reviewer.getByRole("heading", { name: /Aggregate pilot report/ }).waitFor();
     await reviewer.getByRole("heading", { name: "Revision-specific item statistics", level: 3 }).waitFor();
-    await reviewer.getByText(/Candidate exposure/).waitFor();
+    await reviewer.getByRole("columnheader", { name: "Candidate exposure", exact: true }).waitFor();
     await reviewer.setViewportSize({ width: 1440, height: 1000 });
     await reviewer.screenshot({ path: "playwright-placement-lifecycle-pilot-report-desktop.png", fullPage: true });
     const pilotDesktop = await reviewer.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
