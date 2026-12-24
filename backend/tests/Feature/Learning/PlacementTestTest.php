@@ -105,6 +105,12 @@ class PlacementTestTest extends TestCase
         $revisionId = (int) PlacementTest::query()->findOrFail($testId)->draft_revision_id;
         $revision = PlacementTestRevision::query()->findOrFail($revisionId);
         $this->assertSame((int) $editor->id, (int) $revision->created_by_user_id, 'The immutable revision records the actual editor, not just the original test creator.');
+        try {
+            $revision->update(['created_by_user_id' => $admin->id]);
+            $this->fail('A revision author must not be mutable after creation.');
+        } catch (\\LogicException $exception) {
+            $this->assertSame('Placement revision authorship is immutable.', $exception->getMessage());
+        }
 
         $this->withHeader('Authorization', "Bearer {$editorToken}")
             ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$revisionId}/approve")
@@ -1371,7 +1377,7 @@ class PlacementTestTest extends TestCase
             $test = PlacementTest::query()->with('exercise.questions')->findOrFail($testId);
             $test->exercise->questions()->where('assessment_skill', $skill)->firstOrFail()
                 ->update(['placement_stimulus_id' => $stimulus['id']]);
-            app(PlacementTestService::class)->contentChanged($center, $test);
+            app(PlacementTestService::class)->contentChanged($center, $test, $admin);
 
             $this->assertReviewerApprovalAndPublicationAreRejected($base, $testId, $token);
         }
@@ -1579,7 +1585,7 @@ class PlacementTestTest extends TestCase
         $this->get($signedUrl)->assertNotFound();
 
         $test = PlacementTest::query()->findOrFail($testId);
-        app(PlacementTestService::class)->contentChanged($center, $test);
+        app(PlacementTestService::class)->contentChanged($center, $test, $admin);
         $this->publishTest($base, $testId, $adminToken)->assertOk();
         $newRevision = PlacementTest::query()->findOrFail($testId)->publishedRevision;
         $this->assertNotContains((int) $unused['id'], collect($newRevision->stimuli_snapshot)->pluck('id')->map(fn ($id): int => (int) $id)->all());

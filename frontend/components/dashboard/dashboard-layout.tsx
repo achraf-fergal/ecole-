@@ -550,7 +550,7 @@ export default function DashboardLayout({
         )}
 
         {/* Content body */}
-        <main className="flex-1 p-5 sm:p-8 lg:p-10">{children}</main>
+        <main className="min-w-0 w-full max-w-full flex-1 p-5 sm:p-8 lg:p-10">{children}</main>
       </div>
     </div>
   );

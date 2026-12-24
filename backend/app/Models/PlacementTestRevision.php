@@ -35,6 +35,9 @@ class PlacementTestRevision extends Model
     protected static function booted(): void
     {
         static::updating(function (PlacementTestRevision $revision): void {
+            if ($revision->isDirty('created_by_user_id')) {
+                throw new LogicException('Placement revision authorship is immutable.');
+            }
             if (in_array($revision->getOriginal('status'), [self::PUBLISHED, self::SUPERSEDED], true)
                 && $revision->isDirty(['title', 'instructions', 'max_attempts', 'scoring_version', 'scoring_rules_snapshot', 'blueprint_version', 'blueprint_snapshot', 'questions_snapshot', 'stimuli_snapshot'])) {
                 throw new LogicException('Published Placement revision content is immutable.');

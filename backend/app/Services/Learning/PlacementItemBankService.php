@@ -430,7 +430,7 @@ class PlacementItemBankService
                 $this->exerciseAuthoring->syncQuestionsAndOptions($exercise, $payload);
                 $newQuestions = $exercise->questions()->whereNotIn('id', $beforeIds)->orderBy('id')->get(['id']);
                 abort_unless($newQuestions->count() === count($ordered), 500, 'Imported item questions could not be reconciled.');
-                $draft = $this->placements->contentChanged($center, $lockedTest->fresh());
+                $draft = $this->placements->contentChanged($center, $lockedTest->fresh(), $actor);
 
                 return [
                     'imported_count' => $newQuestions->count(),
