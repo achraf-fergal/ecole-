@@ -529,7 +529,7 @@ class E2EFixtureManager
                     $expectedPrefix = $placementStorageRoot.'/';
                     if ($asset->storage_disk !== 'private'
                         || ! str_starts_with($asset->storage_key, $expectedPrefix)) {
-                        throw new \\RuntimeException(
+                        throw new \RuntimeException(
                             'Unsafe Placement media reference found in E2E fixture. Cleanup was rejected.'
                         );
                     }
