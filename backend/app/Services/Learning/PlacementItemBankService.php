@@ -110,7 +110,12 @@ class PlacementItemBankService
             $query->whereHas('latestRevision', fn ($revision) => $revision->whereHas('targetCefrLevel', fn ($level) => $level->where('code', $filters['cefr_code'])));
         }
 
-        return $query->paginate(\n            max(1, min(100, (int) ($filters['per_page'] ?? 25))),\n            ['*'],\n            'page',\n            max(1, (int) ($filters['page'] ?? 1)),\n        );
+        return $query->paginate(
+            max(1, min(100, (int) ($filters['per_page'] ?? 25))),
+            ['*'],
+            'page',
+            max(1, (int) ($filters['page'] ?? 1)),
+        );
     }
 
     public function find(Center $center, int $entryId): PlacementItemBankEntry
