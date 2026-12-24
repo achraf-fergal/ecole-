@@ -137,28 +137,29 @@ async function main() {
     assert.equal(bankResponse.status(), 200, "Placement Item Bank workspace loads.");
     await admin.getByRole("heading", { name: "Placement item bank", level: 1 }).waitFor();
     await admin.getByRole("button", { name: "New bank item", exact: true }).click();
+    const authorForm = admin.locator("form");
 
-    await admin.getByLabel("Item title").fill(title);
-    await admin.locator("form").getByLabel("Language").selectOption(String(fixture.languageId));
-    await admin.locator("form").getByLabel("Skill").selectOption("grammar");
-    await admin.getByLabel("Target CEFR level").selectOption(String(a1.id));
-    await admin.locator("form").getByLabel("Task type").selectOption("selected_response");
-    await admin.locator("form").getByLabel("Question type").selectOption("single_choice");
-    await admin.getByLabel("Learning objective").fill("Select a basic possessive determiner before a familiar singular noun.");
-    await admin.locator("form").getByLabel(/CEFR descriptor/).fill(
+    await authorForm.getByLabel("Item title").fill(title);
+    await authorForm.getByLabel("Language").selectOption(String(fixture.languageId));
+    await authorForm.getByLabel("Skill").selectOption("grammar");
+    await authorForm.getByLabel("Target CEFR level").selectOption(String(a1.id));
+    await authorForm.getByLabel("Task type").selectOption("selected_response");
+    await authorForm.getByLabel("Question type").selectOption("single_choice");
+    await authorForm.getByLabel("Learning objective").fill("Select a basic possessive determiner before a familiar singular noun.");
+    await authorForm.getByLabel(/CEFR descriptor/).fill(
       "CEFR Companion Volume (2020), Grammatical accuracy / General linguistic range, A1: a very basic repertoire of simple sentence patterns in familiar concrete situations. Working hypothesis only; independent expert confirmation is required.",
     );
-    await admin.getByLabel("Question prompt").fill('Choose the correct word: "I am Ben. This is ___ school bag."');
-    await admin.getByLabel("Options (one per line)").fill("my\nmine\nme\nI");
-    await admin.getByLabel(/Correct option indexes/).fill("0");
-    await admin.getByLabel("Points").fill("1");
-    await admin.getByLabel(/Explanation/).fill(
+    await authorForm.getByLabel("Question prompt").fill('Choose the correct word: "I am Ben. This is ___ school bag."');
+    await authorForm.getByLabel("Options (one per line)").fill("my\nmine\nme\nI");
+    await authorForm.getByLabel(/Correct option indexes/).fill("0");
+    await authorForm.getByLabel("Points").fill("1");
+    await authorForm.getByLabel(/Explanation/).fill(
       '"My" is the possessive determiner used before a noun. "Mine" is used without a following noun.',
     );
-    await admin.getByLabel("Source title").fill("Original E2E item-bank authoring");
-    await admin.getByLabel("Attribution").fill("Original synthetic content created only for the isolated automated test.");
-    await admin.getByLabel("Content license / usage rights").fill("Internal E2E-only content; not for external distribution.");
-    await admin.getByLabel("Accessibility notes").fill("Keyboard-operable single choice; no colour-only, visual-only or audio-only cue.");
+    await authorForm.getByLabel("Source title").fill("Original E2E item-bank authoring");
+    await authorForm.getByLabel("Attribution").fill("Original synthetic content created only for the isolated automated test.");
+    await authorForm.getByLabel("Content license / usage rights").fill("Internal E2E-only content; not for external distribution.");
+    await authorForm.getByLabel("Accessibility notes").fill("Keyboard-operable single choice; no colour-only, visual-only or audio-only cue.");
 
     const createResponsePromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname === `${center}/admin/placement-item-bank`
