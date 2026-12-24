@@ -578,7 +578,7 @@ class E2EFixtureManager
         if ($remainingFiles !== [] || $remainingPlacementFiles !== []) {
             throw new \RuntimeException(
                 'E2E Storage cleanup incomplete. Remaining files: '
-                .implode(', ', $remainingFiles)
+                .implode(', ', array_merge($remainingFiles, $remainingPlacementFiles))
             );
         }
 
