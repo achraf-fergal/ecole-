@@ -803,9 +803,9 @@ class LearningProgressionTest extends TestCase
         ]);
     }
 
-    public function test_pr03_supported_video_completion_requires_elapsed_server_issued_tracking_session(): void
+    public function test_supported_video_completion_rejects_elapsed_token_age_without_playback_heartbeats(): void
     {
-        [$center, $course, , $lesson, , $token] = $this->context('free');
+        [$center, $course, $student, $lesson, , $token] = $this->context('free');
         $asset = LessonAsset::factory()->forLesson($lesson)->create([
             'asset_type' => LessonAsset::TYPE_VIDEO,
             'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
@@ -843,13 +843,7 @@ class LearningProgressionTest extends TestCase
         $this->assertIsString($trackingToken);
         $this->assertNotEmpty($trackingToken);
 
-        $this->withHeaders($headers)
-            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete", [
-                'event' => 'video_watched',
-                'tracking_token' => $trackingToken,
-            ])
-            ->assertUnprocessable();
-
+        // Time passing after token issuance is not evidence that the video played.
         $this->travel(60)->seconds();
 
         $this->withHeaders($headers)
@@ -857,7 +851,13 @@ class LearningProgressionTest extends TestCase
                 'event' => 'video_watched',
                 'tracking_token' => $trackingToken,
             ])
-            ->assertOk();
+            ->assertUnprocessable();
+
+        $this->assertDatabaseMissing('lesson_step_progresses', [
+            'center_id' => $center->id,
+            'student_profile_id' => $student->id,
+            'lesson_revision_step_id' => $step->id,
+        ]);
     }
 
     private function completeLessonSteps(Center $center, StudentProfile $student, array $lessons): void
