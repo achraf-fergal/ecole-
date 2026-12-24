@@ -371,7 +371,14 @@ async function main() {
     await admin.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
     const publishButton = admin.getByRole("button", { name: "Publish test", exact: true });
     await admin.getByText("Approved by authorized reviewer", { exact: false }).waitFor();
-    assert.equal(await publishButton.isEnabled(), true, "Admin can publish only after reviewer approval is loaded.");
+    await admin.waitForFunction(() => {
+      const button = Array.from(document.querySelectorAll("button")).find(candidate => candidate.textContent?.trim() === "Publish test");
+      return Boolean(button && !button.disabled);
+    }, null, { timeout: 15000 }).catch(() => undefined);
+    const publicationReadiness = await admin.locator("aside").filter({ hasText: "Publication readiness" }).innerText();
+    console.log("Admin publication readiness after reloading the approved draft:", publicationReadiness);
+    assert.equal(await publishButton.isEnabled(), true, `Admin can publish after reference data and reviewer approval load. Current readiness:\n${publicationReadiness}`);
+    await admin.screenshot({ path: "playwright-placement-lifecycle-admin-approved-desktop.png", fullPage: true });
     await assertTextContrast(publishButton, "Admin publish action");
     const publishPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/publish`) && response.request().method() === "POST",
