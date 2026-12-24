@@ -81,7 +81,8 @@ class ImportPlacementContentPackCommand extends Command
             return self::FAILURE;
         }
 
-        if (str_contains(strtolower((string) ($pack['intended_use'] ?? '')), 'operational placement')
+        $intendedUse = strtolower((string) ($pack['intended_use'] ?? ''));
+        if (! str_contains($intendedUse, 'do not use for operational placement')
             || ! str_contains((string) ($pack['assessment_claim'] ?? ''), 'No score bands')) {
             $this->error('The pack must remain a review-only content draft and must not contain operational cut scores.');
 
@@ -203,6 +204,29 @@ class ImportPlacementContentPackCommand extends Command
                 $this->error("Blueprint level '{$level}' has no items.");
 
                 return self::FAILURE;
+            }
+        }
+
+        $itemsPerSkill = (int) ($pack['blueprint']['items_per_skill'] ?? 0);
+        $itemsPerLevelPerSkill = (int) ($pack['blueprint']['items_per_level_per_skill'] ?? 0);
+        if ($itemsPerSkill > 0 && $itemsPerLevelPerSkill > 0) {
+            foreach ($expectedSkills as $skill) {
+                if ($countsBySkill[$skill] !== $itemsPerSkill) {
+                    $this->error("Blueprint expects {$itemsPerSkill} {$skill} items; found {$countsBySkill[$skill]}.");
+
+                    return self::FAILURE;
+                }
+                foreach ($expectedLevels as $level) {
+                    $cellCount = count(array_filter($items, fn ($item): bool =>
+                        ($item['assessment_skill'] ?? null) === $skill
+                        && ($item['target_cefr_code'] ?? null) === $level
+                    ));
+                    if ($cellCount !== $itemsPerLevelPerSkill) {
+                        $this->error("Blueprint expects {$itemsPerLevelPerSkill} {$skill}/{$level} items; found {$cellCount}.");
+
+                        return self::FAILURE;
+                    }
+                }
             }
         }
 
