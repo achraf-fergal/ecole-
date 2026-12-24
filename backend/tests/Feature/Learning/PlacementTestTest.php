@@ -275,6 +275,15 @@ class PlacementTestTest extends TestCase
         $this->assertSame(1, ExerciseAttempt::query()->findOrFail($attemptId)->placement_scoring_version);
 
         $resultId = (int) $submitted->json('data.id');
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->getJson("{$base}/placement-tests/assignments/{$assignmentId}")
+            ->assertOk()
+            ->assertJsonPath('latest_result.review_status', PlacementTestResult::REVIEW_PENDING)
+            ->assertJsonPath('latest_result.confirmed_level', null)
+            ->assertJsonPath('latest_result.performance_summary', null)
+            ->assertJsonMissingPath('latest_result.skill_scores')
+            ->assertJsonMissingPath('latest_result.total_score');
+
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->getJson("{$base}/admin/placement-tests/{$testId}/results")
             ->assertOk()->assertJsonPath('data.0.total_score', 1)
@@ -313,7 +322,19 @@ class PlacementTestTest extends TestCase
             ->assertJsonPath('latest_result.confirmed_level.code', 'A1')
             ->assertJsonPath('latest_result.confirmed_center_level.id', $confirmedCenterLevel->id)
             ->assertJsonMissingPath('latest_result.recommended_level')
-            ->assertJsonMissingPath('latest_result.skill_scores');
+            ->assertJsonMissingPath('latest_result.skill_scores')
+            ->assertJsonPath('latest_result.performance_summary.overall_percentage', 25)
+            ->assertJsonPath('latest_result.performance_summary.skills.grammar.points_earned', 1)
+            ->assertJsonPath('latest_result.performance_summary.skills.grammar.points_available', 1)
+            ->assertJsonPath('latest_result.performance_summary.skills.grammar.percentage', 100)
+            ->assertJsonPath('latest_result.performance_summary.skills.vocabulary.points_earned', 0)
+            ->assertJsonPath('latest_result.performance_summary.skills.vocabulary.points_available', 1)
+            ->assertJsonPath('latest_result.performance_summary.skills.vocabulary.percentage', 0)
+            ->assertJsonPath('latest_result.performance_summary.skills.reading.percentage', 0)
+            ->assertJsonPath('latest_result.performance_summary.skills.listening.percentage', 0)
+            ->assertJsonMissingPath('latest_result.performance_summary.skills.grammar.weight_percentage')
+            ->assertJsonMissingPath('latest_result.review_note')
+            ->assertJsonMissingPath('latest_result.scoring_rules_snapshot');
         $this->assertSame(0, Enrollment::query()->where('center_id', $center->id)->where('student_profile_id', $profile->id)->count());
 
         $this->withHeader('Authorization', "Bearer {$studentToken}")

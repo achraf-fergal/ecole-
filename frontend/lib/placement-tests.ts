@@ -11,6 +11,18 @@ export interface PlacementAttemptStimulus { id: number; kind: PlacementStimulus[
 export interface PlacementTest { id: number; title: string; status: "draft" | "published"; language_id: number; language: { id: number; code: string; name: string } | null; exercise_id: number; max_attempts: number; blueprint_version?: number; blueprint_approved?: boolean; draft_revision?: { id: number; version_number: number; status: string; approved_at: string | null; approved_by_user_id: number | null } | null; published_revision?: { id: number; version_number: number } | null; blueprint?: PlacementBlueprintSnapshot | null; instructions?: string | null; questions?: PlacementQuestion[]; scoring_rules?: { bands: { min_score: number; max_score: number; level_template_id: number }[] } }
 export interface PlacementAssignment { id: number; placement_test_id: number; student_profile_id: number; revision_id?: number | null; pilot_run_id?: number | null; student_name?: string | null; assigned_at: string; results_count?: number; placement_test?: { id: number; title: string; status: string; language: PlacementTest["language"] }; }
 export interface PlacementSkillScore { score: number; max_score: number; percentage: number | null; weight_percentage?: number }
+export interface PlacementStudentSkillPerformance { points_earned: number; points_available: number; percentage: number | null }
+export interface PlacementStudentPerformanceSummary {
+  overall_percentage: number | null;
+  skills: Record<PlacementSkill, PlacementStudentSkillPerformance | null>;
+}
+export interface PlacementStudentResultSummary {
+  review_status: string;
+  submitted_at: string | null;
+  confirmed_level: PlacementResult["confirmed_level"] | null;
+  confirmed_center_level: PlacementResult["confirmed_center_level"] | null;
+  performance_summary: PlacementStudentPerformanceSummary | null;
+}
 export interface PlacementBlueprintSnapshot { version?: 1 | 2; skills: Record<string, { required: boolean; min_questions: number }>; cells?: PlacementBlueprintCell[] }
 export interface PlacementResult { id: number; student_profile_id: number; student_name: string; total_score: number; overall_percentage: number | null; skill_score_spread_percentage_points?: number | null; skill_scores: Record<string, PlacementSkillScore>; blueprint_snapshot?: PlacementBlueprintSnapshot; recommended_level: { id: number; code: string; name: string } | null; confirmed_level: { id: number; code: string; name: string } | null; recommended_center_level?: { id: number; code: string; name: string } | null; confirmed_center_level?: { id: number; code: string; name: string } | null; review_status: string; manual_review_required: boolean; reviewed_at: string | null; review_note: string | null; exercise_attempt?: ExerciseAttemptData; }
 export interface PlacementPilotRun { id: number; placement_test_id: number; revision_id: number; name: string; purpose: string; target_population_notes: string | null; status: "draft" | "open" | "closed"; assignment_count: number; started_at: string | null; closed_at: string | null }

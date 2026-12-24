@@ -505,18 +505,58 @@ class CenterAdminPlacementTestController extends Controller
     /** @return array<string, mixed> */
     private function studentResultSummary(PlacementTestResult $result): array
     {
+        $confirmedLevel = $result->reviewed_at !== null
+            ? ($result->confirmedCefrLevel?->only(['id', 'code', 'name'])
+                ?? $result->confirmedLevel?->template?->only(['id', 'code', 'name']))
+            : null;
+        $performanceSummary = null;
+
+        // Candidate-facing performance is withheld until an authorised centre
+        // reviewer has confirmed a placement level. Never expose staff scoring
+        // weights, score bands, recommendations, answer keys or review notes.
+        if ($confirmedLevel !== null) {
+            $skillScores = is_array($result->skill_scores) ? $result->skill_scores : [];
+            $skills = [];
+
+            foreach (Question::ASSESSMENT_SKILLS as $skill) {
+                $score = $skillScores[$skill] ?? null;
+                $maxScore = is_array($score) && is_numeric($score['max_score'] ?? null)
+                    ? (float) $score['max_score']
+                    : 0.0;
+
+                if (! is_array($score) || $maxScore <= 0) {
+                    $skills[$skill] = null;
+
+                    continue;
+                }
+
+                $skills[$skill] = [
+                    'points_earned' => round((float) ($score['score'] ?? 0), 2),
+                    'points_available' => round($maxScore, 2),
+                    'percentage' => is_numeric($score['percentage'] ?? null)
+                        ? round((float) $score['percentage'], 2)
+                        : null,
+                ];
+            }
+
+            $performanceSummary = [
+                'overall_percentage' => $result->overall_percentage !== null
+                    ? (float) $result->overall_percentage
+                    : null,
+                'skills' => $skills,
+            ];
+        }
+
         return [
             'id' => $result->id,
             'exercise_attempt_id' => $result->exercise_attempt_id,
             'submitted_at' => $result->exerciseAttempt?->submitted_at?->toIso8601String(),
             'review_status' => $result->review_status,
-            'confirmed_level' => $result->reviewed_at !== null
-                ? ($result->confirmedCefrLevel?->only(['id', 'code', 'name'])
-                    ?? $result->confirmedLevel?->template?->only(['id', 'code', 'name']))
-                : null,
+            'confirmed_level' => $confirmedLevel,
             'confirmed_center_level' => $result->reviewed_at !== null
                 ? $result->confirmedCenterLevel?->only(['id', 'code', 'name'])
                 : null,
+            'performance_summary' => $performanceSummary,
         ];
     }
 

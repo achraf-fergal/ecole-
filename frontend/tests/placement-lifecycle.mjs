@@ -758,6 +758,12 @@ async function main() {
     await student.getByText("Your center has reviewed your result and confirmed this placement level.", { exact: true }).waitFor();
     assert.equal(await student.getByText("Submitted for review", { exact: true }).count(), 0, "The confirmed result no longer displays the pending-review status.");
     await student.getByText("(A1)", { exact: false }).waitFor();
+    await student.getByRole("heading", { name: "Performance in this attempt", level: 3 }).waitFor();
+    await student.getByText("Overall performance", { exact: true }).waitFor();
+    for (const skillLabel of ["Grammar", "Vocabulary", "Reading", "Listening"]) {
+      await student.getByText(skillLabel, { exact: true }).waitFor();
+    }
+    await student.getByText(/not separately calibrated CEFR levels/i).waitFor();
     await student.screenshot({ path: "playwright-placement-lifecycle-student-result.png", fullPage: true });
 
     await student.setViewportSize({ width: 390, height: 844 });

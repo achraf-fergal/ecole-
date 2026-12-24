@@ -11,17 +11,15 @@ import {
   submitPlacementAttempt,
   getPlacementAudioAccess,
   type PlacementTest,
+  type PlacementSkill,
+  type PlacementStudentResultSummary,
 } from "@/lib/placement-tests";
 import type { ExerciseAttemptData, SaveAttemptAnswerPayload } from "@/lib/learning";
 
 type PlacementAssignmentInfo = {
   data: { id: number; results_count?: number; placement_test?: { title: string } };
   test: PlacementTest;
-  latest_result: {
-    review_status: string;
-    submitted_at: string | null;
-    confirmed_level: { name: string; code: string } | null;
-  } | null;
+  latest_result: PlacementStudentResultSummary | null;
 };
 
 type Locale = "en" | "fr" | "ar";
@@ -34,6 +32,9 @@ const copy = {
     start: "Start or resume attempt", nextAttempt: "Start next attempt", submitted: "Submitted for review", reviewed: "Review completed",
     submittedHelp: "Your answers are recorded. Your center will review and confirm your placement result.", confirmedHelp: "Your center has reviewed your result and confirmed this placement level.",
     confirmed: "Confirmed placement", pending: "Your result is awaiting review.",
+    performanceTitle: "Performance in this attempt", overallPerformance: "Overall performance", skillPerformance: "Performance by skill",
+    points: "points", notAvailable: "Not available",
+    performanceDisclaimer: "These figures describe your performance in this attempt only. They are not separately calibrated CEFR levels for each skill or an official certificate. This assessment covers Grammar, Vocabulary, Reading and Listening only.",
     remaining: "Attempts remaining", remainingAfter: "Remaining after this attempt", saved: "All answers saved", saving: "Saving your answers…", saveFailed: "Some answers could not be saved",
     question: "Question", of: "of", previous: "Previous", next: "Next", reviewSubmit: "Review submission", reviewTitle: "Review before submitting",
     answered: "answered", unanswered: "unanswered", return: "Return to questions", submit: "Submit for review",
@@ -49,6 +50,9 @@ const copy = {
     start: "Commencer ou reprendre", nextAttempt: "Commencer une nouvelle tentative", submitted: "Envoyé pour révision", reviewed: "Révision terminée",
     submittedHelp: "Vos réponses sont enregistrées. Votre centre examinera et confirmera votre résultat de placement.", confirmedHelp: "Votre centre a examiné votre résultat et confirmé ce niveau de placement.",
     confirmed: "Placement confirmé", pending: "Votre résultat est en attente de révision.",
+    performanceTitle: "Performance pendant cette tentative", overallPerformance: "Performance globale", skillPerformance: "Performance par compétence",
+    points: "points", notAvailable: "Non disponible",
+    performanceDisclaimer: "Ces chiffres décrivent uniquement votre performance pendant cette tentative. Ils ne constituent pas des niveaux CECRL étalonnés séparément pour chaque compétence ni un certificat officiel. Cette évaluation couvre la grammaire, le vocabulaire, la lecture et l’écoute.",
     remaining: "Tentatives restantes", remainingAfter: "Tentatives restantes après celle-ci", saved: "Toutes les réponses sont enregistrées", saving: "Enregistrement des réponses…", saveFailed: "Certaines réponses n’ont pas été enregistrées",
     question: "Question", of: "sur", previous: "Précédent", next: "Suivant", reviewSubmit: "Vérifier l’envoi", reviewTitle: "Vérifiez vos réponses avant l’envoi",
     answered: "répondues", unanswered: "sans réponse", return: "Revenir aux questions", submit: "Envoyer pour révision",
@@ -64,6 +68,9 @@ const copy = {
     start: "ابدأ المحاولة أو تابعها", nextAttempt: "ابدأ محاولة جديدة", submitted: "تم الإرسال للمراجعة", reviewed: "اكتملت المراجعة",
     submittedHelp: "تم حفظ إجاباتك. سيراجع المركز نتيجة تحديد المستوى ويؤكدها.", confirmedHelp: "راجع المركز نتيجتك وأكد مستوى تحديد المستوى هذا.",
     confirmed: "المستوى المؤكد", pending: "نتيجتك بانتظار المراجعة.",
+    performanceTitle: "الأداء في هذه المحاولة", overallPerformance: "الأداء الإجمالي", skillPerformance: "الأداء حسب المهارة",
+    points: "نقطة", notAvailable: "غير متاح",
+    performanceDisclaimer: "تعكس هذه الأرقام أداءك في هذه المحاولة فقط. وهي لا تمثل مستويات CEFR معايرة لكل مهارة على حدة، ولا تشكل شهادة رسمية. يغطي هذا التقييم القواعد والمفردات والقراءة والاستماع فقط.",
     remaining: "المحاولات المتبقية", remainingAfter: "المحاولات المتبقية بعد هذه المحاولة", saved: "تم حفظ جميع الإجابات", saving: "جارٍ حفظ الإجابات…", saveFailed: "تعذر حفظ بعض الإجابات",
     question: "السؤال", of: "من", previous: "السابق", next: "التالي", reviewSubmit: "مراجعة الإرسال", reviewTitle: "راجع إجاباتك قبل الإرسال",
     answered: "تمت الإجابة", unanswered: "بلا إجابة", return: "العودة إلى الأسئلة", submit: "إرسال للمراجعة",
@@ -74,6 +81,17 @@ const copy = {
     shortHelp: "اكتب إجابة قصيرة.", blankHelp: "املأ كل حقل فارغ.", blankIncomplete: "توجد حقول فارغة. أكملها للإجابة عن هذا السؤال.", option: "الخيار", blank: "الفراغ",
   },
 } satisfies Record<Locale, Record<string, string>>;
+
+const placementSkills: PlacementSkill[] = ["grammar", "vocabulary", "reading", "listening"];
+const skillLabels: Record<Locale, Record<PlacementSkill, string>> = {
+  en: { grammar: "Grammar", vocabulary: "Vocabulary", reading: "Reading", listening: "Listening" },
+  fr: { grammar: "Grammaire", vocabulary: "Vocabulaire", reading: "Lecture", listening: "Compréhension orale" },
+  ar: { grammar: "القواعد", vocabulary: "المفردات", reading: "القراءة", listening: "الاستماع" },
+};
+
+function formatPoints(value: number, locale: Locale): string {
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
+}
 
 function toAnswerPayload(values: Record<number, QuestionResponseValue>): SaveAttemptAnswerPayload[] {
   return Object.entries(values).map(([id, value]) => ({
@@ -211,6 +229,8 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
           review_status: response.data.review_status,
           submitted_at: response.data.submitted_at ?? new Date().toISOString(),
           confirmed_level: null,
+          confirmed_center_level: null,
+          performance_summary: null,
         },
       } : previous);
       setNotice(t.submittedHelp);
@@ -261,6 +281,26 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     {isFinished ? <section className="rounded-2xl border border-teal-200 bg-white p-6 shadow-sm sm:p-8">
       <div className="flex items-start gap-4"><span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-teal-100 text-xl text-teal-800">✓</span><div><p className="text-xs font-bold uppercase tracking-widest text-teal-800">{info.latest_result?.confirmed_level ? t.reviewed : t.submitted}</p><h2 className="mt-1 text-2xl font-black text-[#102b4c]">{info.latest_result?.confirmed_level ? t.confirmed : t.pending}</h2><p className="mt-2 text-sm leading-6 text-slate-600">{info.latest_result?.confirmed_level ? t.confirmedHelp : t.submittedHelp}</p></div></div>
       {info.latest_result?.confirmed_level && <div className="mt-5 rounded-xl border border-teal-200 bg-teal-50 p-5"><p className="text-xs font-bold uppercase tracking-wide text-teal-800">{t.confirmed}</p><p className="mt-1 text-xl font-black text-[#102b4c]">{info.latest_result.confirmed_level.name} <span className="text-base font-bold">({info.latest_result.confirmed_level.code})</span></p></div>}
+      {info.latest_result?.performance_summary && <section aria-labelledby="placement-performance-heading" className="mt-5 rounded-xl border border-slate-200 bg-white p-5">
+        <h3 id="placement-performance-heading" className="text-base font-black text-[#102b4c]">{t.performanceTitle}</h3>
+        {info.latest_result.performance_summary.overall_percentage !== null && <div className="mt-3 rounded-lg bg-slate-50 p-3">
+          <p className="text-xs font-semibold text-slate-600">{t.overallPerformance}</p>
+          <p className="mt-1 text-2xl font-black text-[#102b4c]">{info.latest_result.performance_summary.overall_percentage.toFixed(1)}%</p>
+        </div>}
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          {placementSkills.map(skill => {
+            const performance = info.latest_result?.performance_summary?.skills[skill] ?? null;
+            return <div key={skill} className="rounded-lg border border-slate-200 p-3">
+              <p className="text-sm font-bold text-[#102b4c]">{skillLabels[locale][skill]}</p>
+              {performance ? <>
+                <p className="mt-1 text-sm text-slate-700">{formatPoints(performance.points_earned, locale)} / {formatPoints(performance.points_available, locale)} {t.points}</p>
+                <p className="mt-1 text-lg font-black text-teal-800">{performance.percentage === null ? t.notAvailable : `${performance.percentage.toFixed(1)}%`}</p>
+              </> : <p className="mt-2 text-sm text-slate-500">{t.notAvailable}</p>}
+            </div>;
+          })}
+        </div>
+        <p className="mt-3 text-xs leading-5 text-slate-600">{t.performanceDisclaimer}</p>
+      </section>}
       <p className="mt-5 border-t pt-4 text-sm font-semibold text-slate-700">{t.remaining}: {remaining}</p>
       {remaining > 0 && <button disabled={busy} onClick={() => void start()} className="mt-4 min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.nextAttempt}</button>}
       {remaining === 0 && <p className="mt-3 text-sm text-slate-500">{t.noAttempts}</p>}
