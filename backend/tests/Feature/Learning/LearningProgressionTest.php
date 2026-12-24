@@ -998,6 +998,81 @@ class LearningProgressionTest extends TestCase
         ]);
     }
 
+    public function test_video_playback_session_cannot_be_reused_by_another_student(): void
+    {
+        [$center, $course, $student, $lesson, , $ownerToken] = $this->context('free');
+        $asset = LessonAsset::factory()->forLesson($lesson)->create([
+            'asset_type' => LessonAsset::TYPE_VIDEO,
+            'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+            'provider_asset_id' => 'dQw4w9WgXcQ',
+            'external_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'duration_seconds' => 120,
+            'status' => LessonAsset::STATUS_ACTIVE,
+        ]);
+        $block = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_MEDIA,
+            'sort_order' => 1,
+            'lesson_asset_id' => $asset->id,
+        ]);
+        $step = LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_block_id' => $block->id,
+            'step_type' => 'media',
+            'node_index' => null,
+            'sort_order' => 3,
+            'is_required' => true,
+        ]);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+        $access = $this->withHeader('Authorization', "Bearer {$ownerToken}")
+            ->getJson("{$base}/lessons/{$lesson->id}/assets/{$asset->id}/access?step_id={$step->id}")
+            ->assertOk();
+        $trackingToken = $access->json('data.tracking_token');
+
+        $otherUser = User::factory()->create(['email_verified_at' => now()]);
+        $membership = CenterUser::query()->create([
+            'center_id' => $center->id,
+            'user_id' => $otherUser->id,
+            'status' => 'active',
+        ]);
+        $membership->roles()->attach(Role::query()->where('key', 'student')->firstOrFail()->id);
+        $otherStudent = StudentProfile::factory()->forMembership($membership)->create();
+        $cohort = Cohort::factory()->forCourse($course)->inProgress()->create([
+            'starts_at' => now()->subDay(),
+            'ends_at' => now()->addMonth(),
+        ]);
+        Enrollment::factory()->forStudentProfile($otherStudent)->forCohort($cohort)->create([
+            'start_at' => now()->subDay(),
+            'end_at' => now()->addMonth(),
+        ]);
+        $otherToken = auth('api')->login($otherUser);
+
+        $heartbeatUrl = "{$base}/lessons/{$lesson->id}/steps/{$step->id}/video-heartbeats";
+        $this->withHeader('Authorization', "Bearer {$otherToken}")
+            ->postJson($heartbeatUrl, [
+                'tracking_token' => $trackingToken,
+                'current_time_seconds' => 5,
+                'is_playing' => true,
+            ])
+            ->assertNotFound();
+
+        $this->assertDatabaseHas('video_playback_sessions', [
+            'id' => $trackingToken,
+            'student_profile_id' => $student->id,
+            'accumulated_watched_seconds' => 0,
+        ]);
+        $this->assertDatabaseMissing('lesson_step_progresses', [
+            'center_id' => $center->id,
+            'student_profile_id' => $otherStudent->id,
+            'lesson_revision_step_id' => $step->id,
+        ]);
+    }
+
     public function test_expired_video_playback_sessions_are_retained_for_seven_days_then_pruned(): void
     {
         [$center, $course, $student, $lesson] = $this->context('free');
