@@ -304,7 +304,7 @@ export default function LessonVideoPlayer({
           </span>
         </div>
       )}
-      {access.provider === "youtube" && <p className="mt-3 text-xs leading-5 text-slate-500">Playback progress is tracked using YouTube’s IFrame API and server-received heartbeats. This reduces simple completion bypasses but does not prove human attention. Some videos cannot be embedded because of the owner’s settings or YouTube restrictions.{openUrl && <> <a href={openUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Open on YouTube</a>.</>}</p>}
+      {access.provider === "youtube" && <p className="mt-3 text-xs leading-5 text-slate-500">{onHeartbeat && access.tracking_token ? "Playback progress is tracked using YouTube’s IFrame API and server-received heartbeats. This reduces simple completion bypasses but does not prove human attention." : "This video is available as a resource and is not connected to a required lesson-progress step."} Some videos cannot be embedded because of the owner’s settings or YouTube restrictions.{openUrl && <> <a href={openUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Open on YouTube</a>.</>}</p>}
       {access.provider === "google_drive" && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs leading-5 text-slate-500">
           <span>Google Drive playback does not expose automatic watched progress.</span>
