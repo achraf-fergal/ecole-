@@ -492,12 +492,14 @@ class E2EFixtureManager
 
         if ($center) {
             self::assertFixtureCenter($center);
+            self::dropPlacementFixtureDeleteTriggers();
 
-            DB::transaction(function () use (
-                $centerId,
-                $storageRoot,
-                $placementStorageRoot
-            ): void {
+            try {
+                DB::transaction(function () use (
+                    $centerId,
+                    $storageRoot,
+                    $placementStorageRoot
+                ): void {
                 $lockedCenter = Center::query()
                     ->whereKey($centerId)
                     ->lockForUpdate()
@@ -561,8 +563,11 @@ class E2EFixtureManager
 
                 // Database cleanup only.
                 // Physical files are intentionally preserved until commit.
-                self::deleteFixtureRecords($lockedCenter);
-            });
+                    self::deleteFixtureRecords($lockedCenter);
+                });
+            } finally {
+                self::restorePlacementFixtureDeleteTriggers();
+            }
         }
 
         // This step also handles retries when the database center
