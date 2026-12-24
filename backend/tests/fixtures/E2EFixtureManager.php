@@ -380,7 +380,8 @@ class E2EFixtureManager
                     'uniq' => $uniq,
 
                     'centerId' => $center->id,
-                    'centerSlug' => $center->slug,\n                    'languageId' => $course->language_id,
+                    'centerSlug' => $center->slug,
+                    'languageId' => $course->language_id,
 
                     'courseId' => $course->id,
                     'courseSlug' => $course->slug,
