@@ -522,6 +522,7 @@ class E2EFixtureManager
 
         $storageRoot = 'e2e_fixtures/centers/'.$centerId;
         $placementStorageRoot = 'placement/'.$centerId;
+        $placementBankStorageRoot = 'placement-bank/'.$centerId;
 
         $center = Center::query()
             ->whereKey($centerId)
@@ -535,7 +536,8 @@ class E2EFixtureManager
                 DB::transaction(function () use (
                     $centerId,
                     $storageRoot,
-                    $placementStorageRoot
+                    $placementStorageRoot,
+                    $placementBankStorageRoot
                 ): void {
                 $lockedCenter = Center::query()
                     ->whereKey($centerId)
@@ -571,6 +573,53 @@ class E2EFixtureManager
                         throw new \RuntimeException(
                             'Unsafe Placement media reference found in E2E fixture. Cleanup was rejected.'
                         );
+                    }
+                }
+
+                // The Item Bank stores private Listening audio paths in immutable
+                // revision snapshots. Validate every referenced key before deleting
+                // the center-owned placement-bank directory.
+                if (Schema::hasTable('placement_item_bank_revisions')) {
+                    $bankRevisions = DB::table('placement_item_bank_revisions')
+                        ->where('center_id', $centerId)
+                        ->get(['content_snapshot']);
+
+                    foreach ($bankRevisions as $revision) {
+                        $snapshot = is_array($revision->content_snapshot)
+                            ? $revision->content_snapshot
+                            : json_decode((string) $revision->content_snapshot, true);
+
+                        if (! is_array($snapshot)) {
+                            throw new \RuntimeException(
+                                'Invalid Placement Item Bank content snapshot found in E2E fixture. Cleanup was rejected.'
+                            );
+                        }
+
+                        $audioAsset = $snapshot['stimulus']['audio_asset'] ?? null;
+                        if ($audioAsset === null) {
+                            continue;
+                        }
+                        if (! is_array($audioAsset)) {
+                            throw new \RuntimeException(
+                                'Invalid Placement Item Bank audio reference found in E2E fixture. Cleanup was rejected.'
+                            );
+                        }
+
+                        $diskName = $audioAsset['storage_disk'] ?? null;
+                        $storageKey = $audioAsset['storage_key'] ?? null;
+                        $expectedPrefix = $placementBankStorageRoot.'/';
+                        $segments = is_string($storageKey) ? explode('/', $storageKey) : [];
+
+                        if ($diskName !== 'private'
+                            || ! is_string($storageKey)
+                            || ! str_starts_with($storageKey, $expectedPrefix)
+                            || str_contains($storageKey, '\\')
+                            || in_array('..', $segments, true)
+                            || in_array('.', $segments, true)) {
+                            throw new \RuntimeException(
+                                'Unsafe Placement Item Bank audio reference found in E2E fixture. Cleanup was rejected.'
+                            );
+                        }
                     }
                 }
 
@@ -613,14 +662,16 @@ class E2EFixtureManager
 
         $disk->deleteDirectory($storageRoot);
         $disk->deleteDirectory($placementStorageRoot);
+        $disk->deleteDirectory($placementBankStorageRoot);
 
         $remainingFiles = $disk->allFiles($storageRoot);
         $remainingPlacementFiles = $disk->allFiles($placementStorageRoot);
+        $remainingPlacementBankFiles = $disk->allFiles($placementBankStorageRoot);
 
-        if ($remainingFiles !== [] || $remainingPlacementFiles !== []) {
+        if ($remainingFiles !== [] || $remainingPlacementFiles !== [] || $remainingPlacementBankFiles !== []) {
             throw new \RuntimeException(
                 'E2E Storage cleanup incomplete. Remaining files: '
-                .implode(', ', array_merge($remainingFiles, $remainingPlacementFiles))
+                .implode(', ', array_merge($remainingFiles, $remainingPlacementFiles, $remainingPlacementBankFiles))
             );
         }
 
@@ -699,29 +750,56 @@ class E2EFixtureManager
 
     private static function dropPlacementFixtureDeleteTriggers(): void
     {
-        if (! Schema::hasTable('placement_test_revisions')) {
-            return;
+        if (Schema::hasTable('placement_test_revisions')) {
+            DB::unprepared('DROP TRIGGER IF EXISTS placement_revision_delete');
         }
-
-        DB::unprepared('DROP TRIGGER IF EXISTS placement_revision_delete');
-        DB::unprepared('DROP TRIGGER IF EXISTS placement_item_reviews_immutable_delete');
+        if (Schema::hasTable('placement_item_reviews')) {
+            DB::unprepared('DROP TRIGGER IF EXISTS placement_item_reviews_immutable_delete');
+        }
+        if (Schema::hasTable('placement_item_bank_reviews')) {
+            DB::unprepared('DROP TRIGGER IF EXISTS placement_item_bank_reviews_immutable_delete');
+        }
+        if (Schema::hasTable('placement_item_bank_revisions')) {
+            DB::unprepared('DROP TRIGGER IF EXISTS placement_item_bank_revisions_immutable_delete');
+        }
     }
 
     private static function restorePlacementFixtureDeleteTriggers(): void
     {
-        if (! Schema::hasTable('placement_test_revisions')) {
-            return;
-        }
-
         if (DB::getDriverName() === 'sqlite') {
-            DB::statement("CREATE TRIGGER IF NOT EXISTS placement_revision_delete BEFORE DELETE ON placement_test_revisions WHEN OLD.status IN ('published', 'superseded') BEGIN SELECT RAISE(ABORT, 'Published placement revisions are immutable'); END");
-            DB::statement("CREATE TRIGGER IF NOT EXISTS placement_item_reviews_immutable_delete BEFORE DELETE ON placement_item_reviews BEGIN SELECT RAISE(ABORT, 'Placement item reviews are append-only.'); END");
+            if (Schema::hasTable('placement_test_revisions')) {
+                DB::statement("CREATE TRIGGER IF NOT EXISTS placement_revision_delete BEFORE DELETE ON placement_test_revisions WHEN OLD.status IN ('published', 'superseded') BEGIN SELECT RAISE(ABORT, 'Published placement revisions are immutable'); END");
+            }
+            if (Schema::hasTable('placement_item_reviews')) {
+                DB::statement("CREATE TRIGGER IF NOT EXISTS placement_item_reviews_immutable_delete BEFORE DELETE ON placement_item_reviews BEGIN SELECT RAISE(ABORT, 'Placement item reviews are append-only.'); END");
+            }
+            if (Schema::hasTable('placement_item_bank_reviews')) {
+                DB::statement("CREATE TRIGGER IF NOT EXISTS placement_item_bank_reviews_immutable_delete BEFORE DELETE ON placement_item_bank_reviews BEGIN SELECT RAISE(ABORT, 'Placement item bank reviews are append-only.'); END");
+            }
+            if (Schema::hasTable('placement_item_bank_revisions')) {
+                DB::statement("CREATE TRIGGER IF NOT EXISTS placement_item_bank_revisions_immutable_delete BEFORE DELETE ON placement_item_bank_revisions WHEN OLD.status IN ('approved', 'superseded', 'retired') BEGIN SELECT RAISE(ABORT, 'Approved placement item bank revisions are immutable.'); END");
+            }
 
             return;
         }
 
-        DB::unprepared("CREATE TRIGGER placement_revision_delete BEFORE DELETE ON placement_test_revisions FOR EACH ROW BEGIN IF OLD.status IN ('published', 'superseded') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published placement revisions are immutable'; END IF; END");
-        DB::unprepared("CREATE TRIGGER placement_item_reviews_immutable_delete BEFORE DELETE ON placement_item_reviews FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Placement item reviews are append-only.'");
+        if (Schema::hasTable('placement_test_revisions')) {
+            DB::unprepared("CREATE TRIGGER placement_revision_delete BEFORE DELETE ON placement_test_revisions FOR EACH ROW BEGIN IF OLD.status IN ('published', 'superseded') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published placement revisions are immutable'; END IF; END");
+        }
+        if (Schema::hasTable('placement_item_reviews')) {
+            DB::unprepared("CREATE TRIGGER placement_item_reviews_immutable_delete BEFORE DELETE ON placement_item_reviews FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Placement item reviews are append-only.'");
+        }
+        if (Schema::hasTable('placement_item_bank_reviews')) {
+            DB::unprepared("CREATE TRIGGER placement_item_bank_reviews_immutable_delete BEFORE DELETE ON placement_item_bank_reviews FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Placement item bank reviews are append-only.'");
+        }
+        if (Schema::hasTable('placement_item_bank_revisions')) {
+            DB::unprepared("CREATE TRIGGER placement_item_bank_revisions_immutable_delete BEFORE DELETE ON placement_item_bank_revisions FOR EACH ROW
+                BEGIN
+                    IF OLD.status IN ('approved', 'superseded', 'retired') THEN
+                        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Approved placement item bank revisions are immutable';
+                    END IF;
+                END");
+        }
     }
 
     /**
@@ -880,7 +958,21 @@ class E2EFixtureManager
                 ->delete();
         }
 
-        // 7. Lessons and course structure.
+        // 7. Placement Item Bank records. Questions with source revision
+        // references were deleted above, so the restrictive provenance FK is clear.
+        // Only these immutable DELETE triggers are temporarily disabled for this
+        // isolated fixture transaction; they are restored in the caller's finally.
+        if (Schema::hasTable('placement_item_bank_reviews')) {
+            DB::table('placement_item_bank_reviews')->where('center_id', $centerId)->delete();
+        }
+        if (Schema::hasTable('placement_item_bank_revisions')) {
+            DB::table('placement_item_bank_revisions')->where('center_id', $centerId)->delete();
+        }
+        if (Schema::hasTable('placement_item_bank_entries')) {
+            DB::table('placement_item_bank_entries')->where('center_id', $centerId)->delete();
+        }
+
+        // 8. Lessons and course structure.
         DB::table('lessons')
             ->where('center_id', $centerId)
             ->delete();

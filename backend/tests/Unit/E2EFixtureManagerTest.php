@@ -344,6 +344,125 @@ class E2EFixtureManagerTest extends TestCase
     }
 
     /**
+     * Item Bank rows add restrictive foreign keys to languages, memberships and
+     * Questions, while Listening audio paths live inside a private center root.
+     * Teardown must remove those records safely and restore immutable-delete guards.
+     */
+    public function test_teardown_removes_item_bank_records_questions_and_private_audio(): void
+    {
+        $privateDisk = Storage::fake('private');
+        LevelTemplate::query()->firstOrCreate(
+            ['code' => 'A1'],
+            ['name' => 'A1', 'sort_order' => 1, 'is_active' => true]
+        );
+        $fixture = E2EFixtureManager::setup();
+        $centerId = (int) $fixture['centerId'];
+        $now = now();
+        $levelTemplateId = (int) LevelTemplate::query()->where('code', 'A1')->value('id');
+
+        $this->assertGreaterThan(0, $levelTemplateId, 'The global A1 CEFR template exists.');
+
+        $entryId = (int) DB::table('placement_item_bank_entries')->insertGetId([
+            'center_id' => $centerId,
+            'language_id' => (int) $fixture['languageId'],
+            'created_by_user_id' => (int) $fixture['adminUserId'],
+            'title' => 'Fixture Listening item',
+            'status' => 'active',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $audioContents = 'synthetic private audio used only by the teardown test';
+        $audioKey = "placement-bank/{$centerId}/{$entryId}/fixture-listening.wav";
+        $privateDisk->put($audioKey, $audioContents);
+
+        $revisionId = (int) DB::table('placement_item_bank_revisions')->insertGetId([
+            'center_id' => $centerId,
+            'entry_id' => $entryId,
+            'version_number' => 1,
+            'status' => 'approved',
+            'assessment_skill' => 'listening',
+            'target_cefr_level_template_id' => $levelTemplateId,
+            'question_type' => 'single_choice',
+            'task_type' => 'listen_and_select',
+            'learning_objective' => 'Identify one clearly stated detail in a short announcement.',
+            'cefr_descriptor' => 'Working A1 descriptor for an isolated fixture; not a live assessment claim.',
+            'content_snapshot' => json_encode([
+                'prompt' => 'What time does the lesson start?',
+                'options' => [
+                    ['option_text' => 'Nine o’clock', 'is_correct' => true, 'sort_order' => 0],
+                    ['option_text' => 'Ten o’clock', 'is_correct' => false, 'sort_order' => 1],
+                ],
+                'stimulus' => [
+                    'kind' => 'listening_audio',
+                    'title' => 'Fixture audio',
+                    'transcript' => 'The lesson starts at nine o’clock.',
+                    'audio_asset' => [
+                        'storage_disk' => 'private',
+                        'storage_key' => $audioKey,
+                        'original_filename' => 'fixture-listening.wav',
+                        'mime_type' => 'audio/wav',
+                        'size_bytes' => strlen($audioContents),
+                        'checksum_sha256' => hash('sha256', $audioContents),
+                        'uploaded_by_user_id' => (int) $fixture['adminUserId'],
+                    ],
+                ],
+                'source_title' => 'E2E fixture only',
+                'attribution' => 'Synthetic test material.',
+                'content_license' => 'Internal automated test only.',
+            ], JSON_THROW_ON_ERROR),
+            'created_by_user_id' => (int) $fixture['adminUserId'],
+            'approved_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        DB::table('placement_item_bank_reviews')->insert([
+            'center_id' => $centerId,
+            'placement_item_bank_revision_id' => $revisionId,
+            'reviewer_user_id' => (int) $fixture['reviewerUserId'],
+            'round' => 1,
+            'checklist' => json_encode(array_fill_keys([
+                'content_accuracy', 'cefr_alignment', 'task_validity', 'answer_key',
+                'distractors', 'language_quality', 'fairness_accessibility', 'source_rights',
+            ], 'satisfied'), JSON_THROW_ON_ERROR),
+            'decision' => 'approve',
+            'note' => 'Synthetic reviewer record used only to verify fixture cleanup.',
+            'reviewed_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        DB::table('questions')
+            ->where('id', (int) $fixture['questionId'])
+            ->update(['source_placement_item_bank_revision_id' => $revisionId]);
+
+        $this->assertDatabaseHas('placement_item_bank_entries', ['id' => $entryId, 'center_id' => $centerId]);
+        $this->assertDatabaseHas('placement_item_bank_revisions', ['id' => $revisionId, 'status' => 'approved']);
+        $this->assertDatabaseHas('placement_item_bank_reviews', [
+            'placement_item_bank_revision_id' => $revisionId,
+            'reviewer_user_id' => (int) $fixture['reviewerUserId'],
+        ]);
+        $this->assertSame(
+            $revisionId,
+            (int) DB::table('questions')->where('id', (int) $fixture['questionId'])->value('source_placement_item_bank_revision_id')
+        );
+        $privateDisk->assertExists($audioKey);
+
+        E2EFixtureManager::teardown($centerId);
+
+        $this->assertDatabaseMissing('centers', ['id' => $centerId]);
+        $this->assertDatabaseMissing('questions', ['id' => (int) $fixture['questionId']]);
+        $this->assertDatabaseMissing('placement_item_bank_reviews', ['placement_item_bank_revision_id' => $revisionId]);
+        $this->assertDatabaseMissing('placement_item_bank_revisions', ['id' => $revisionId]);
+        $this->assertDatabaseMissing('placement_item_bank_entries', ['id' => $entryId]);
+        $privateDisk->assertMissing($audioKey);
+
+        $this->assertPlacementFixtureTriggerExists('placement_item_bank_reviews_immutable_delete');
+        $this->assertPlacementFixtureTriggerExists('placement_item_bank_revisions_immutable_delete');
+    }
+
+    /**
      * Test 5: Teardown transaction failure preserves storage files (files are deleted only after commit).
      */
     public function test_teardown_transaction_failure_preserves_storage_files(): void
@@ -544,5 +663,22 @@ class E2EFixtureManagerTest extends TestCase
             'center_id' => $unrelatedCenter->id,
             'user_id' => $unrelatedUser->id,
         ]);
+    }
+
+    private function assertPlacementFixtureTriggerExists(string $triggerName): void
+    {
+        if (DB::getDriverName() === 'sqlite') {
+            $exists = DB::table('sqlite_master')
+                ->where('type', 'trigger')
+                ->where('name', $triggerName)
+                ->exists();
+        } else {
+            $exists = DB::selectOne(
+                'SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME = ?',
+                [$triggerName]
+            ) !== null;
+        }
+
+        $this->assertTrue($exists, "Expected teardown to restore database trigger {$triggerName}.");
     }
 }
