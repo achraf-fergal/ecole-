@@ -236,7 +236,8 @@ jobs:
             frontend/playwright-placement-lifecycle-student-active-mobile.png
             frontend/playwright-placement-lifecycle-student-result.png
             frontend/playwright-placement-lifecycle-student-mobile.png
-            frontend/playwright-placement-lifecycle-pilot-report.png
+            frontend/playwright-placement-lifecycle-pilot-report-desktop.png
+            frontend/playwright-placement-lifecycle-pilot-report-mobile.png
             frontend/playwright-login-desktop.png
             frontend/playwright-login-mobile.png
             frontend/playwright-placement-item-bank-desktop.png
