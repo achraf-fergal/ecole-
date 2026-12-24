@@ -26,6 +26,7 @@ use App\Models\Question;
 use App\Models\QuestionOption;
 use App\Models\Role;
 use App\Models\StudentProfile;
+use App\Models\VideoPlaybackSession;
 use App\Models\User;
 use App\Services\Learning\LearningProgressionService;
 use Database\Seeders\RoleSeeder;
@@ -994,6 +995,64 @@ class LearningProgressionTest extends TestCase
             'student_profile_id' => $student->id,
             'lesson_revision_step_id' => $step->id,
         ]);
+    }
+
+    public function test_expired_video_playback_sessions_are_retained_for_seven_days_then_pruned(): void
+    {
+        [$center, $course, $student, $lesson] = $this->context('free');
+        $asset = LessonAsset::factory()->forLesson($lesson)->create([
+            'asset_type' => LessonAsset::TYPE_VIDEO,
+            'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+            'provider_asset_id' => 'dQw4w9WgXcQ',
+            'external_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'duration_seconds' => 120,
+            'status' => LessonAsset::STATUS_ACTIVE,
+        ]);
+        $block = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_MEDIA,
+            'sort_order' => 1,
+            'lesson_asset_id' => $asset->id,
+        ]);
+        $step = LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_block_id' => $block->id,
+            'step_type' => 'media',
+            'node_index' => null,
+            'sort_order' => 3,
+            'is_required' => true,
+        ]);
+
+        $makeSession = fn (string $id, $expiresAt) => VideoPlaybackSession::query()->create([
+            'id' => $id,
+            'center_id' => $center->id,
+            'student_profile_id' => $student->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_revision_step_id' => $step->id,
+            'lesson_asset_id' => $asset->id,
+            'provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+            'duration_seconds' => 120,
+            'required_watch_seconds' => 60,
+            'accumulated_watched_seconds' => 0,
+            'last_position_seconds' => 0,
+            'watched_ranges' => [],
+            'last_playback_state' => false,
+            'last_heartbeat_at' => now(),
+            'expires_at' => $expiresAt,
+        ]);
+
+        $expiredBeyondRetention = $makeSession((string) Str::uuid(), now()->subDays(8));
+        $expiredWithinRetention = $makeSession((string) Str::uuid(), now()->subDay());
+        $prunableIds = (new VideoPlaybackSession())->prunable()->pluck('id')->all();
+
+        $this->assertContains($expiredBeyondRetention->id, $prunableIds);
+        $this->assertNotContains($expiredWithinRetention->id, $prunableIds);
     }
 
     private function completeLessonSteps(Center $center, StudentProfile $student, array $lessons): void
