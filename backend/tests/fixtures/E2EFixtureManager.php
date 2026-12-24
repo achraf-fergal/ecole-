@@ -676,8 +676,15 @@ class E2EFixtureManager
             return;
         }
 
-        DB::unprepared("CREATE TRIGGER IF NOT EXISTS placement_revision_delete BEFORE DELETE ON placement_test_revisions FOR EACH ROW BEGIN IF OLD.status IN ('published', 'superseded') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published placement revisions are immutable'; END IF; END");
-        DB::unprepared("CREATE TRIGGER IF NOT EXISTS placement_item_reviews_immutable_delete BEFORE DELETE ON placement_item_reviews FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Placement item reviews are append-only.'");
+        if (DB::getDriverName() === 'sqlite') {
+            DB::statement("CREATE TRIGGER IF NOT EXISTS placement_revision_delete BEFORE DELETE ON placement_test_revisions WHEN OLD.status IN ('published', 'superseded') BEGIN SELECT RAISE(ABORT, 'Published placement revisions are immutable'); END");
+            DB::statement("CREATE TRIGGER IF NOT EXISTS placement_item_reviews_immutable_delete BEFORE DELETE ON placement_item_reviews BEGIN SELECT RAISE(ABORT, 'Placement item reviews are append-only.'); END");
+
+            return;
+        }
+
+        DB::unprepared("CREATE TRIGGER placement_revision_delete BEFORE DELETE ON placement_test_revisions FOR EACH ROW BEGIN IF OLD.status IN ('published', 'superseded') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published placement revisions are immutable'; END IF; END");
+        DB::unprepared("CREATE TRIGGER placement_item_reviews_immutable_delete BEFORE DELETE ON placement_item_reviews FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Placement item reviews are append-only.'");
     }
 
     /**
