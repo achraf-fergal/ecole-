@@ -100,15 +100,15 @@ function isTrustedEmbedUrl(access: VideoAccess): boolean {
   }
   if (url.protocol !== "https:" || url.username || url.password) return false;
   if (access.provider === "cloudflare_stream") {
-    return /^customer-[a-z0-9-]+\\.cloudflarestream\\.com$/i.test(url.hostname)
-      && /^\\/[A-Za-z0-9_.-]+\\/iframe$/.test(url.pathname);
+    return /^customer-[a-z0-9-]+\.cloudflarestream\.com$/i.test(url.hostname)
+      && /^\/[A-Za-z0-9_.-]+\/iframe$/.test(url.pathname);
   }
   if (access.provider === "youtube") {
-    return url.hostname === "www.youtube-nocookie.com" && /^\\/embed\\/[A-Za-z0-9_-]{11}$/.test(url.pathname);
+    return url.hostname === "www.youtube-nocookie.com" && /^\/embed\/[A-Za-z0-9_-]{11}$/.test(url.pathname);
   }
   return access.provider === "google_drive"
     && url.hostname === "drive.google.com"
-    && /^\\/file\\/d\\/[A-Za-z0-9_-]{10,200}\\/preview$/.test(url.pathname);
+    && /^\/file\/d\/[A-Za-z0-9_-]{10,200}\/preview$/.test(url.pathname);
 }
 
 export default function LessonVideoPlayer({
