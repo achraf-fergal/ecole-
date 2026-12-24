@@ -803,7 +803,7 @@ class LearningProgressionTest extends TestCase
         ]);
     }
 
-    public function test_supported_video_completion_rejects_elapsed_token_age_without_playback_heartbeats(): void
+    public function test_supported_video_completion_requires_server_heartbeats_and_consumes_session_idempotently(): void
     {
         [$center, $course, $student, $lesson, , $token] = $this->context('free');
         $asset = LessonAsset::factory()->forLesson($lesson)->create([
@@ -835,28 +835,90 @@ class LearningProgressionTest extends TestCase
         ]);
         $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
         $headers = ['Authorization' => "Bearer {$token}"];
-
         $access = $this->withHeaders($headers)
-            ->getJson("{$base}/lessons/{$lesson->id}/assets/{$asset->id}/access")
+            ->getJson("{$base}/lessons/{$lesson->id}/assets/{$asset->id}/access?step_id={$step->id}")
             ->assertOk();
         $trackingToken = $access->json('data.tracking_token');
         $this->assertIsString($trackingToken);
         $this->assertNotEmpty($trackingToken);
+        $this->assertDatabaseHas('video_playback_sessions', [
+            'id' => $trackingToken,
+            'center_id' => $center->id,
+            'student_profile_id' => $student->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_step_id' => $step->id,
+            'lesson_asset_id' => $asset->id,
+        ]);
 
-        // Time passing after token issuance is not evidence that the video played.
+        $completionUrl = "{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete";
+        $heartbeatUrl = "{$base}/lessons/{$lesson->id}/steps/{$step->id}/video-heartbeats";
+
+        // Elapsed wall-clock time alone must not complete the video step.
         $this->travel(60)->seconds();
-
         $this->withHeaders($headers)
-            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete", [
+            ->postJson($completionUrl, [
                 'event' => 'video_watched',
                 'tracking_token' => $trackingToken,
             ])
             ->assertUnprocessable();
-
         $this->assertDatabaseMissing('lesson_step_progresses', [
             'center_id' => $center->id,
             'student_profile_id' => $student->id,
             'lesson_revision_step_id' => $step->id,
+        ]);
+
+        // The first heartbeat after the long gap resets the server baseline.
+        $this->withHeaders($headers)
+            ->postJson($heartbeatUrl, [
+                'tracking_token' => $trackingToken,
+                'current_time_seconds' => 5,
+                'is_playing' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.eligible', false);
+
+        // Plausible forward progress at five-second intervals earns server-side watch time.
+        for ($position = 10; $position <= 65; $position += 5) {
+            $this->travel(5)->seconds();
+            $heartbeat = $this->withHeaders($headers)->postJson($heartbeatUrl, [
+                'tracking_token' => $trackingToken,
+                'current_time_seconds' => $position,
+                'is_playing' => true,
+            ]);
+            $heartbeat->assertOk();
+            if ($position < 65) {
+                $heartbeat->assertJsonPath('data.eligible', false);
+            } else {
+                $heartbeat->assertJsonPath('data.eligible', true);
+                $this->assertEqualsWithDelta(60.0, (float) $heartbeat->json('data.accumulated_watched_seconds'), 0.01);
+            }
+        }
+
+        $this->withHeaders($headers)
+            ->postJson($completionUrl, [
+                'event' => 'video_watched',
+                'tracking_token' => $trackingToken,
+            ])
+            ->assertOk();
+
+        // A retry after a lost response is idempotent for the same completed step.
+        $this->withHeaders($headers)
+            ->postJson($completionUrl, [
+                'event' => 'video_watched',
+                'tracking_token' => $trackingToken,
+            ])
+            ->assertOk();
+
+        $this->assertDatabaseHas('lesson_step_progresses', [
+            'center_id' => $center->id,
+            'student_profile_id' => $student->id,
+            'lesson_revision_step_id' => $step->id,
+            'status' => LessonStepProgress::STATUS_COMPLETED,
+            'completion_source' => 'video_watched',
+        ]);
+        $this->assertDatabaseHas('video_playback_sessions', [
+            'id' => $trackingToken,
+            'completed_at' => now()->toDateTimeString(),
         ]);
     }
 
