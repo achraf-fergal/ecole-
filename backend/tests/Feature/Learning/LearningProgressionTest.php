@@ -922,6 +922,80 @@ class LearningProgressionTest extends TestCase
         ]);
     }
 
+    public function test_video_playback_heartbeat_deduplicates_replayed_content_ranges(): void
+    {
+        [$center, $course, $student, $lesson, , $token] = $this->context('free');
+        $asset = LessonAsset::factory()->forLesson($lesson)->create([
+            'asset_type' => LessonAsset::TYPE_VIDEO,
+            'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+            'provider_asset_id' => 'dQw4w9WgXcQ',
+            'external_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'duration_seconds' => 120,
+            'status' => LessonAsset::STATUS_ACTIVE,
+        ]);
+        $block = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_MEDIA,
+            'sort_order' => 1,
+            'lesson_asset_id' => $asset->id,
+        ]);
+        $step = LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_block_id' => $block->id,
+            'step_type' => 'media',
+            'node_index' => null,
+            'sort_order' => 3,
+            'is_required' => true,
+        ]);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+        $headers = ['Authorization' => "Bearer {$token}"];
+        $access = $this->withHeaders($headers)
+            ->getJson("{$base}/lessons/{$lesson->id}/assets/{$asset->id}/access?step_id={$step->id}")
+            ->assertOk();
+        $trackingToken = $access->json('data.tracking_token');
+
+        $heartbeatUrl = "{$base}/lessons/{$lesson->id}/steps/{$step->id}/video-heartbeats";
+        $sendHeartbeat = function (float $position, bool $playing) use ($headers, $heartbeatUrl, $trackingToken) {
+            return $this->withHeaders($headers)->postJson($heartbeatUrl, [
+                'tracking_token' => $trackingToken,
+                'current_time_seconds' => $position,
+                'is_playing' => $playing,
+            ])->assertOk();
+        };
+
+        $sendHeartbeat(0, true);
+        $this->travel(5)->seconds();
+        $sendHeartbeat(5, true)->assertJsonPath('data.accumulated_watched_seconds', 5);
+        $this->travel(5)->seconds();
+        $sendHeartbeat(10, true)->assertJsonPath('data.accumulated_watched_seconds', 10);
+
+        // A backward seek and a replay of the same five-second range add no new coverage.
+        $sendHeartbeat(5, false)->assertJsonPath('data.accumulated_watched_seconds', 10);
+        $sendHeartbeat(5, true)->assertJsonPath('data.accumulated_watched_seconds', 10);
+        $this->travel(5)->seconds();
+        $replayed = $sendHeartbeat(10, true);
+        $replayed->assertJsonPath('data.accumulated_watched_seconds', 10);
+        $replayed->assertJsonPath('data.eligible', false);
+
+        $this->withHeaders($headers)
+            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete", [
+                'event' => 'video_watched',
+                'tracking_token' => $trackingToken,
+            ])
+            ->assertUnprocessable();
+
+        $this->assertDatabaseMissing('lesson_step_progresses', [
+            'center_id' => $center->id,
+            'student_profile_id' => $student->id,
+            'lesson_revision_step_id' => $step->id,
+        ]);
+    }
+
     private function completeLessonSteps(Center $center, StudentProfile $student, array $lessons): void
     {
         foreach ($lessons as $lesson) {
