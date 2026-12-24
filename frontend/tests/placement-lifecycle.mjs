@@ -349,6 +349,11 @@ async function main() {
     assert.equal(reviewerTest.body.data?.draft_revision?.approved_at, null, "The draft remains unapproved until the independent reviewer acts.");
     assert.equal(reviewerTest.body.data?.scoring_rules?.bands?.length, 2, `Reviewer API returns both score bands from the current draft revision: ${JSON.stringify(reviewerTest.body.data?.scoring_rules)}`);
 
+    const authorApprovalAttempt = await api(admin, `${center}/admin/placement-tests/${testId}/revisions/${revisionId}/approve`, "POST", {});
+    assert.equal(authorApprovalAttempt.status, 403, "A center admin without the independent reviewer role cannot approve the draft.");
+    const prematurePublishAttempt = await api(admin, `${center}/admin/placement-tests/${testId}/publish`, "POST", {});
+    assert.equal(prematurePublishAttempt.status, 409, "A draft cannot be published before its exact revision is approved.");
+
     await reviewer.goto(directoryUrl, { waitUntil: "networkidle" });
     await reviewer.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
     const reviewerBandSection = reviewer.locator('section[aria-labelledby="score-band-heading"]');
@@ -566,6 +571,9 @@ async function main() {
     assert.equal(report.items.length, 4, "Pilot report analyzes all four skill items.");
     assert.ok(report.items.every(item => item.candidate_exposure.attempt_exposure_count === 2), "Each item records two attempt exposures, independently of bank usage.");
     assert.ok(report.items.every(item => item.usage.bank_import_count === 0), "Synthetic direct-authored items do not report bank imports as candidate exposure.");
+    assert.ok(report.items.every(item => item.n === 1), "Response statistics use one first completed attempt per candidate, not both attempts.");
+    assert.ok(report.items.every(item => Number(item.facility?.value) === 1), "First-attempt item facility reflects the four correct responses.");
+    assert.ok(report.items.every(item => item.unanswered_count === 0 && Number(item.omission_proportion) === 0), "Response and omission metrics are explicit and separate from exposure.");
     assert.ok(report.items.every(item => item.reviews.some(review => review.stage === "post_pilot" && review.decision === "retain")), "Pilot report includes post-pilot review decisions.");
 
     await reviewer.goto(directoryUrl, { waitUntil: "networkidle" });
@@ -580,13 +588,41 @@ async function main() {
     const pilotDesktop = await reviewer.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
     assert.equal(pilotDesktop, false, "Pilot workspace has no desktop horizontal overflow.");
     await reviewer.setViewportSize({ width: 390, height: 844 });
-    const pilotMobile = await reviewer.evaluate(() => ({
-      viewport: document.documentElement.clientWidth,
-      document: document.documentElement.scrollWidth,
-      overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
-    }));
-    assert.equal(pilotMobile.overflow, false, "Pilot workspace has no mobile horizontal overflow.");
+    const pilotMobile = await reviewer.evaluate(() => {
+      const viewport = document.documentElement.clientWidth;
+      const candidates = Array.from(document.body.querySelectorAll("*"))
+        .map(element => {
+          const rect = element.getBoundingClientRect();
+          const style = window.getComputedStyle(element);
+          const scrollContainer = element.closest(".overflow-x-auto, .overflow-auto, .overflow-scroll");
+          return {
+            tag: element.tagName.toLowerCase(),
+            id: element.id || null,
+            className: typeof element.className === "string" ? element.className : element.getAttribute("class"),
+            left: Math.round(rect.left),
+            right: Math.round(rect.right),
+            width: Math.round(rect.width),
+            scrollWidth: element.scrollWidth,
+            clientWidth: element.clientWidth,
+            overflowX: style.overflowX,
+            scrollContainer: scrollContainer ? (scrollContainer.getAttribute("class") || scrollContainer.tagName.toLowerCase()) : null,
+            text: (element.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 100),
+          };
+        })
+        .filter(element => element.right > viewport + 1 || element.left < -1)
+        .sort((left, right) => right.right - left.right)
+        .slice(0, 25);
+      return {
+        viewport,
+        document: document.documentElement.scrollWidth,
+        body: document.body.scrollWidth,
+        overflow: document.documentElement.scrollWidth > viewport + 1,
+        candidates,
+      };
+    });
+    console.log("Pilot workspace mobile layout diagnostics:", JSON.stringify(pilotMobile));
     await reviewer.screenshot({ path: "playwright-placement-lifecycle-pilot-report-mobile.png", fullPage: true });
+    assert.equal(pilotMobile.overflow, false, `Pilot workspace has no mobile horizontal overflow. Diagnostics: ${JSON.stringify(pilotMobile)}`);
 
     for (const record of (results.body.data ?? results.body)) {
       const review = await api(reviewer, `${center}/admin/placement-tests/${testId}/results/${record.id}/review`, "POST", {
