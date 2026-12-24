@@ -131,59 +131,81 @@ async function main() {
     const skills = ["grammar", "vocabulary", "reading", "listening"];
     const taskTypes = ["selected_response", "word_in_context", "read_and_select", "listen_and_select"];
     const policies = ["none", "none", "reading_passage", "listening_audio"];
-    const reading = await api(admin, `${center}/admin/placement-tests/${testId}/stimuli`, "POST", {
-      kind: "reading_passage", title: "E2E Reading Passage",
-      reading_content: { blocks: [{ type: "paragraph", text: "Mina visits the library every Saturday to borrow books." }] },
-      attribution: "Synthetic E2E content", content_license: "Created for isolated automated testing",
-    });
-    assert.equal(reading.status, 201, `Reading stimulus created: ${JSON.stringify(reading.body)}`);
-    const listening = await api(admin, `${center}/admin/placement-tests/${testId}/stimuli`, "POST", {
-      kind: "listening_audio", title: "E2E Listening Audio",
-      transcript: "The library opens at nine in the morning.",
-      attribution: "Synthetic E2E audio", content_license: "Created for isolated automated testing",
-    });
-    assert.equal(listening.status, 201, `Listening stimulus created: ${JSON.stringify(listening.body)}`);
-    const listeningId = Number((listening.body.data ?? listening.body).id);
-    const audio = await uploadWav(admin, `${center}/admin/placement-tests/${testId}/stimuli/${listeningId}/audio`, wavFixture().toString("base64"));
-    assert.equal(audio.status, 201, `Listening audio uploaded: ${JSON.stringify(audio.body)}`);
 
-    const detail = await api(admin, `${center}/admin/placement-tests/${testId}`);
-    assert.equal(detail.status, 200, "Admin can reload the newly created draft.");
-    const revisedQuestions = skills.map((skill, index) => ({
-      prompt: [
-        "Choose the correct form of the verb.",
-        "Choose the word closest in meaning to happy.",
-        "Read the passage and choose the correct detail.",
-        "Listen to the short recording and choose the correct detail.",
-      ][index],
-      question_type: "single_choice",
-      assessment_skill: skill,
-      placement_task_type: taskTypes[index],
-      target_cefr_level_template_id: a1.id,
-      placement_stimulus_id: index === 2 ? Number((reading.body.data ?? reading.body).id) : index === 3 ? listeningId : null,
-      answer_config: null,
-      explanation: null,
-      points: 1,
-      sort_order: index,
-      options: [
-        { option_text: "Correct answer", is_correct: true, sort_order: 0 },
-        { option_text: "Distractor", is_correct: false, sort_order: 1 },
-      ],
-    }));
-    const update = await api(admin, `${center}/admin/placement-tests/${testId}`, "PUT", {
-      questions: revisedQuestions,
-      blueprint: {
-        version: 2,
-        skills: Object.fromEntries(skills.map(skill => [skill, { required: true, min_questions: 1 }])),
-        cells: skills.map((skill, index) => ({
-          skill, cefr_code: "A1", task_type: taskTypes[index],
-          question_type: "single_choice", stimulus_policy: policies[index], target_count: 1,
-        })),
-      },
+    // Author shared reading/listening materials through the actual admin UI.
+    const stimulusWorkspace = admin.locator('section[aria-labelledby="placement-stimuli-title"]');
+    await stimulusWorkspace.getByRole("button", { name: "Add Reading passage", exact: true }).click();
+    await stimulusWorkspace.getByLabel("Title").fill("E2E Reading Passage");
+    await stimulusWorkspace.getByLabel("Passage text").fill("Mina visits the library every Saturday to borrow books.");
+    await stimulusWorkspace.getByLabel("Attribution").fill("Synthetic E2E content");
+    await stimulusWorkspace.getByLabel("Content license").fill("Created for isolated automated testing");
+    await stimulusWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true }).click();
+    await stimulusWorkspace.getByText("E2E Reading Passage", { exact: true }).waitFor();
+
+    await stimulusWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).click();
+    await stimulusWorkspace.getByLabel("Title").fill("E2E Listening Audio");
+    await stimulusWorkspace.getByLabel("Private transcript for authorized staff").fill("The library opens at nine in the morning.");
+    await stimulusWorkspace.locator('input[type="file"]').setInputFiles({
+      name: "placement-e2e.wav",
+      mimeType: "audio/wav",
+      buffer: wavFixture(),
     });
-    assert.equal(update.status, 200, `Questions linked to shared stimuli: ${JSON.stringify(update.body)}`);
+    await stimulusWorkspace.getByLabel("Attribution").fill("Synthetic E2E audio");
+    await stimulusWorkspace.getByLabel("Content license").fill("Created for isolated automated testing");
+    await stimulusWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true }).click();
+    await stimulusWorkspace.getByText("E2E Listening Audio", { exact: true }).waitFor();
+
+    // Author all four questions in the shared question editor, not by writing
+    // question payloads directly to the API.
+    const questionAuthoring = admin.locator('section[aria-label="Assessment question authoring"]');
+    const prompts = [
+      "Choose the correct form of the verb.",
+      "Choose the word closest in meaning to happy.",
+      "Read the passage and choose the correct detail.",
+      "Listen to the short recording and choose the correct detail.",
+    ];
+    for (let index = 0; index < prompts.length; index += 1) {
+      await questionAuthoring.getByRole("button", { name: "+ Add question", exact: true }).click();
+      const questionNumber = index + 1;
+      await questionAuthoring.getByLabel("Prompt").fill(prompts[index]);
+      await questionAuthoring.getByLabel(`Question ${questionNumber} option 1`).fill("Correct answer");
+      await questionAuthoring.getByLabel(`Question ${questionNumber} option 2`).fill("Distractor");
+    }
+
+    // Classify each authored question and attach CEFR targets and shared stimuli.
+    for (let index = 0; index < skills.length; index += 1) {
+      await admin.getByLabel("Classify as").nth(index).selectOption(skills[index]);
+      await admin.getByLabel(`Question ${index + 1} task type`).selectOption(taskTypes[index]);
+      await admin.getByLabel("Target CEFR reference").nth(index).selectOption(String(a1.id));
+    }
+    await admin.getByLabel("Shared stimulus").nth(0).selectOption({ label: "E2E Reading Passage" });
+    await admin.getByLabel("Shared stimulus").nth(1).selectOption({ label: "E2E Listening Audio" });
+
+    // Define exact Blueprint v2 distribution cells in the admin workspace.
+    const blueprint = admin.locator('section[aria-labelledby="blueprint-heading"]');
+    for (let index = 0; index < skills.length; index += 1) {
+      await blueprint.getByRole("button", { name: "Add distribution cell", exact: true }).click();
+      await blueprint.getByLabel("Skill").nth(index).selectOption(skills[index]);
+      await blueprint.getByLabel("CEFR").nth(index).selectOption("A1");
+      await blueprint.getByLabel("Task type").nth(index).selectOption(taskTypes[index]);
+      await blueprint.getByLabel("Response type").nth(index).selectOption("single_choice");
+      await blueprint.getByLabel("Exact count").nth(index).fill("1");
+    }
+
+    const saveRevisionPromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/admin/placement-tests/${testId}`) && response.request().method() === "PUT",
+    { timeout: 15000 });
+    await admin.getByRole("button", { name: "Save draft", exact: true }).click();
+    const saveRevisionResponse = await saveRevisionPromise;
+    assert.equal(saveRevisionResponse.status(), 200, `Admin UI saves the four-skill Blueprint and authored questions: ${await saveRevisionResponse.text()}`);
+
     const refreshed = await api(admin, `${center}/admin/placement-tests/${testId}`);
-    const revisionId = Number((refreshed.body.data ?? refreshed.body).draft_revision.id);
+    assert.equal(refreshed.status, 200, "Admin can reload the completed draft from the server.");
+    const refreshedTest = refreshed.body.data ?? refreshed.body;
+    assert.equal(refreshedTest.questions.length, 4, "Four authored questions are persisted.");
+    assert.deepEqual(refreshedTest.questions.map(question => question.assessment_skill), skills, "All four required skills are persisted in the intended order.");
+    assert.deepEqual(refreshedTest.blueprint.cells.map(cell => cell.skill), skills, "Blueprint cells persist the same four-skill distribution.");
+    const revisionId = Number(refreshedTest.draft_revision.id);
     assert.ok(revisionId > 0, "Latest draft revision is available for approval.");
 
     await admin.goto(directoryUrl, { waitUntil: "networkidle" });
