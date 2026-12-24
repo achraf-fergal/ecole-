@@ -675,6 +675,11 @@ class PlacementTestTest extends TestCase
         $this->assertTrue($vocabularyItem['options'][1]['is_correct'], 'Multiple-select labels use the immutable array answer key snapshot.');
         $this->assertCount(2, $report['breakdowns']['shared_stimulus']);
         $this->assertSame(0, $grammarItem['unanswered_count']);
+        $this->assertSame(6, $grammarItem['candidate_exposure']['attempt_exposure_count']);
+        $this->assertSame(5, $grammarItem['candidate_exposure']['distinct_candidate_count']);
+        $this->assertSame(1, $grammarItem['candidate_exposure']['incomplete_attempt_exposure_count']);
+        $this->assertSame(0, $grammarItem['usage']['bank_import_count']);
+        $this->assertNull($grammarItem['usage']['source_bank_revision_id']);
         $this->assertArrayNotHasKey('student_id', $grammarItem);
 
         ExerciseAttempt::query()->whereIn('placement_test_assignment_id', $run->assignments()->select('id'))->with('answers')->get()->each(function (ExerciseAttempt $itemAttempt): void {
