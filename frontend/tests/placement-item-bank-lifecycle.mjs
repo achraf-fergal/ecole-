@@ -66,7 +66,7 @@ async function api(page, url, method = "GET", body = undefined) {
 }
 
 async function reviewExactRevision(page, title, reviewerName) {
-  const itemButton = page.getByRole("button", { name: new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) });
+  const itemButton = page.getByRole("button").filter({ hasText: title });
   await itemButton.waitFor({ state: "visible" });
   await itemButton.click();
   await page.getByRole("heading", { name: "Review this exact revision" }).waitFor({ state: "visible" });
@@ -260,7 +260,7 @@ async function main() {
     assert.equal(importData.imported_count, 1);
     assert.equal(importData.question_ids.length, 1);
     assert.ok(importData.draft_revision_id > 0);
-    await admin.getByText(new RegExp(`1 approved item\\(s\\) imported\\. New test draft revision: ${importData.draft_revision_id}\\.`)).waitFor();
+    await admin.getByText(`1 approved item(s) imported. New test draft revision: ${importData.draft_revision_id}.`, { exact: true }).waitFor();
 
     const reloadedTest = await api(admin, `${center}/admin/placement-tests/${draftTestId}`);
     assert.equal(reloadedTest.status, 200, "Imported draft test can be reloaded.");
@@ -272,7 +272,7 @@ async function main() {
     "The imported question is present in the draft test.");
 
     await admin.goto(itemBankUrl, { waitUntil: "networkidle" });
-    await admin.getByRole("button", { name: new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).click();
+    await admin.getByRole("button").filter({ hasText: title }).click();
     await admin.setViewportSize({ width: 1440, height: 1000 });
     await admin.screenshot({ path: "playwright-placement-item-bank-desktop.png", fullPage: true });
     await admin.setViewportSize({ width: 390, height: 844 });
@@ -281,7 +281,7 @@ async function main() {
 
     await reviewer.setViewportSize({ width: 390, height: 844 });
     await reviewer.goto(itemBankUrl, { waitUntil: "networkidle" });
-    await reviewer.getByRole("button", { name: new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).click();
+    await reviewer.getByRole("button").filter({ hasText: title }).click();
     await assertNoHorizontalOverflow(reviewer, "Placement Item Bank review workspace");
     await reviewer.screenshot({ path: "playwright-placement-item-bank-review-mobile.png", fullPage: true });
 
