@@ -1,9 +1,8 @@
 <?php
 
-namespace App\\Services\\Learning;
+namespace App\Services\Learning;
 
-use Illuminate\\Support\\Facades\\Validator;
-use Illuminate\\Validation\\ValidationException;
+use Illuminate\Validation\ValidationException;
 
 final class PlacementAssessmentTaxonomy
 {
