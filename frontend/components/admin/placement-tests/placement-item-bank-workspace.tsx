@@ -203,6 +203,8 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
   const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [items, setItems] = useState<PlacementItemBankEntry[]>([]);
+  const [bankPage, setBankPage] = useState(1);
+  const [bankMeta, setBankMeta] = useState<{ current_page: number; last_page: number; per_page: number; total: number; from: number | null; to: number | null }>({ current_page: 1, last_page: 1, per_page: 25, total: 0, from: null, to: null });
   const [selected, setSelected] = useState<PlacementItemBankEntry | null>(null);
   const [tests, setTests] = useState<PlacementTest[]>([]);
   const [languages, setLanguages] = useState<{ id: number; name: string; code: string }[]>([]);
@@ -234,9 +236,10 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
 
   const loadItems = useCallback(async () => {
     const list = await listPlacementItemBank(centerSlug, {
-      q: filterQuery, language_id: filterLanguage ? Number(filterLanguage) : undefined, skill: filterSkill, cefr_code: filterCefr, question_type: filterQuestionType, task_type: filterTaskType, status: filterStatus,
+      q: filterQuery, language_id: filterLanguage ? Number(filterLanguage) : undefined, skill: filterSkill, cefr_code: filterCefr, question_type: filterQuestionType, task_type: filterTaskType, status: filterStatus, page: bankPage, per_page: 25,
     });
-    setItems(list);
+    setItems(list.items);
+    setBankMeta(list.meta);
     if (selected) {
       const refreshed = list.find(item => item.id === selected.id);
       if (refreshed) {
@@ -246,7 +249,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
         setSelected(null);
       }
     }
-  }, [centerSlug, filterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType, filterStatus, selected]);
+  }, [centerSlug, filterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType, filterStatus, selected, bankPage]);
 
   useEffect(() => {
     apiGetMe().then(setUser).catch(error => setError(errorMessage(error)));
@@ -259,18 +262,19 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
       apiGetCenterAdminCourses(centerSlug, { perPage: 100 }),
       getPlacementLevelTemplates(centerSlug),
       listPlacementTests(centerSlug),
-      listPlacementItemBank(centerSlug, { status: filterStatus, q: filterQuery, language_id: filterLanguage ? Number(filterLanguage) : undefined, skill: filterSkill, cefr_code: filterCefr, question_type: filterQuestionType, task_type: filterTaskType }),
+      listPlacementItemBank(centerSlug, { status: filterStatus, q: filterQuery, language_id: filterLanguage ? Number(filterLanguage) : undefined, skill: filterSkill, cefr_code: filterCefr, question_type: filterQuestionType, task_type: filterTaskType, page: bankPage, per_page: 25 }),
     ]).then(([options, templates, testList, bankItems]) => {
       if (!active) return;
       setLanguages(options.language_options);
       setLevels(templates);
       setTests(testList);
-      setItems(bankItems);
+      setItems(bankItems.items);
+      setBankMeta(bankItems.meta);
       setForm(current => current.language_id ? current : emptyForm(String(options.language_options[0]?.id ?? ""), String(templates[0]?.id ?? "")));
     }).catch(error => { if (active) setError(errorMessage(error)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [user, allowed, centerSlug, filterStatus, filterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType]);
+  }, [user, allowed, centerSlug, filterStatus, filterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType, bankPage]);
 
   const selectedRevision: PlacementItemBankRevision | null = selected?.latest_revision ?? null;
   const approvals = useMemo(() => {
@@ -447,7 +451,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
               <button type="button" onClick={() => void loadItems()} className="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Apply filters</button>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
-              <div className="flex items-center justify-between px-1 pb-2"><h2 className="font-bold text-slate-900">Bank items</h2><span className="text-xs text-slate-500">{items.length} shown</span></div>
+              <div className="flex items-center justify-between px-1 pb-2"><h2 className="font-bold text-slate-900">Bank items</h2><span className="text-xs text-slate-500">{bankMeta.total} total · {items.length} on this page</span></div>
               {loading ? <p className="p-3 text-sm text-slate-500">Loading items…</p> : items.length === 0 ? <p className="p-3 text-sm text-slate-500">No items match these filters.</p> : <div className="max-h-[660px] space-y-2 overflow-y-auto">{items.map(item => {
                 const revision = item.latest_revision;
                 const active = selected?.id === item.id;
@@ -458,6 +462,13 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
                   <p className="mt-2 text-[10px] text-slate-500">{item.language?.code ?? "—"} · Used in {revision?.usage_count ?? 0} test question(s)</p>
                 </button>;
               })}</div>}
+              <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                <p className="text-xs text-slate-500">Page {bankMeta.current_page} of {bankMeta.last_page}</p>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setBankPage(value => Math.max(1, value - 1))} disabled={bankMeta.current_page <= 1 || loading || busy} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold disabled:opacity-40">Previous</button>
+                  <button type="button" onClick={() => setBankPage(value => Math.min(bankMeta.last_page, value + 1))} disabled={bankMeta.current_page >= bankMeta.last_page || loading || busy} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold disabled:opacity-40">Next</button>
+                </div>
+              </div>
             </div>
           </aside>
 
