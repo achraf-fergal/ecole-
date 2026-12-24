@@ -87,6 +87,7 @@ async function uploadWav(page, url, wavBase64) {
 async function main() {
   let fixture;
   let browser;
+  let primaryError = null;
   try {
     fixture = fixtureCommand("setup");
     browser = await chromium.launch({ headless: true });
@@ -392,9 +393,19 @@ async function main() {
     await reviewerContext.close();
     await adminContext.close();
     console.log("PASS: placement lifecycle browser workflow (admin create → independent approval → publish → assign → student start/save/resume/submit → reviewer result confirmation).");
+  } catch (error) {
+    primaryError = error;
+    throw error;
   } finally {
     if (browser) await browser.close();
-    if (fixture?.centerId) fixtureCommand("teardown", fixture.centerId);
+    if (fixture?.centerId) {
+      try {
+        fixtureCommand("teardown", fixture.centerId);
+      } catch (cleanupError) {
+        console.error("Fixture teardown failed after the lifecycle run.", cleanupError);
+        if (!primaryError) throw cleanupError;
+      }
+    }
   }
 }
 
