@@ -199,10 +199,13 @@ async function main() {
 
     await reviewer.goto(directoryUrl, { waitUntil: "networkidle" });
     await reviewer.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
+    const approveButton = reviewer.getByRole("button", { name: "Approve this draft revision", exact: true });
+    const readinessText = await reviewer.locator("aside").innerText();
+    assert.equal(await approveButton.isEnabled(), true, `Approval must be enabled only after all readiness checks pass. Current readiness:\n${readinessText}`);
     const approvePromise = reviewer.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/revisions/${revisionId}/approve`) && response.request().method() === "POST",
     { timeout: 15000 });
-    await reviewer.getByRole("button", { name: "Approve this draft revision", exact: true }).click();
+    await approveButton.click();
     const approveResponse = await approvePromise;
     assert.equal(approveResponse.status(), 200, `Independent reviewer approves revision through the admin UI: ${await approveResponse.text()}`);
 
