@@ -2,10 +2,14 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Prunable;
 
 class VideoPlaybackSession extends Model
 {
+    use Prunable;
+
     protected $table = 'video_playback_sessions';
 
     public $incrementing = false;
@@ -30,6 +34,16 @@ class VideoPlaybackSession extends Model
         'expires_at',
         'completed_at',
     ];
+
+    /**
+     * Retain completed and expired sessions for seven days for troubleshooting,
+     * then remove them to keep the telemetry table bounded.
+     */
+    public function prunable(): Builder
+    {
+        return static::query()
+            ->where('expires_at', '<', now()->subDays(7));
+    }
 
     protected function casts(): array
     {
