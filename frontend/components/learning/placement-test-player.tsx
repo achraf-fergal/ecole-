@@ -31,9 +31,9 @@ const copy = {
   en: {
     back: "Back to My Learning", intro: "This assessment helps your center understand your current skills. It has no pass or fail result.",
     instructions: "Read each task carefully and choose or enter your answer. You can leave and resume later.",
-    start: "Start or resume attempt", nextAttempt: "Start next attempt", submitted: "Submitted for review",
-    submittedHelp: "Your answers are recorded. A center administrator will review your placement result.",
-    confirmed: "Confirmed placement", pending: "Your result is awaiting review. Your center will confirm a placement level after review.",
+    start: "Start or resume attempt", nextAttempt: "Start next attempt", submitted: "Submitted for review", reviewed: "Review completed",
+    submittedHelp: "Your answers are recorded. Your center will review and confirm your placement result.", confirmedHelp: "Your center has reviewed your result and confirmed this placement level.",
+    confirmed: "Confirmed placement", pending: "Your result is awaiting review.",
     remaining: "Attempts remaining", remainingAfter: "Remaining after this attempt", saved: "All answers saved", saving: "Saving your answers…", saveFailed: "Some answers could not be saved",
     question: "Question", of: "of", previous: "Previous", next: "Next", reviewSubmit: "Review submission", reviewTitle: "Review before submitting",
     answered: "answered", unanswered: "unanswered", return: "Return to questions", submit: "Submit for review",
@@ -46,9 +46,9 @@ const copy = {
   fr: {
     back: "Retour à Mon apprentissage", intro: "Cette évaluation aide votre centre à comprendre vos compétences actuelles. Elle ne comporte ni réussite ni échec.",
     instructions: "Lisez chaque consigne attentivement, puis choisissez ou saisissez votre réponse. Vous pourrez reprendre plus tard.",
-    start: "Commencer ou reprendre", nextAttempt: "Commencer une nouvelle tentative", submitted: "Envoyé pour révision",
-    submittedHelp: "Vos réponses sont enregistrées. Un administrateur du centre examinera votre résultat de placement.",
-    confirmed: "Placement confirmé", pending: "Votre résultat attend une révision. Le centre confirmera votre niveau après examen.",
+    start: "Commencer ou reprendre", nextAttempt: "Commencer une nouvelle tentative", submitted: "Envoyé pour révision", reviewed: "Révision terminée",
+    submittedHelp: "Vos réponses sont enregistrées. Votre centre examinera et confirmera votre résultat de placement.", confirmedHelp: "Votre centre a examiné votre résultat et confirmé ce niveau de placement.",
+    confirmed: "Placement confirmé", pending: "Votre résultat est en attente de révision.",
     remaining: "Tentatives restantes", remainingAfter: "Tentatives restantes après celle-ci", saved: "Toutes les réponses sont enregistrées", saving: "Enregistrement des réponses…", saveFailed: "Certaines réponses n’ont pas été enregistrées",
     question: "Question", of: "sur", previous: "Précédent", next: "Suivant", reviewSubmit: "Vérifier l’envoi", reviewTitle: "Vérifiez vos réponses avant l’envoi",
     answered: "répondues", unanswered: "sans réponse", return: "Revenir aux questions", submit: "Envoyer pour révision",
@@ -61,9 +61,9 @@ const copy = {
   ar: {
     back: "العودة إلى مساحة التعلم", intro: "يساعد هذا التقييم المركز على فهم مهاراتك الحالية. لا توجد نتيجة نجاح أو رسوب.",
     instructions: "اقرأ كل مهمة بعناية ثم اختر إجابتك أو اكتبها. يمكنك المغادرة ومتابعة الاختبار لاحقًا.",
-    start: "ابدأ المحاولة أو تابعها", nextAttempt: "ابدأ محاولة جديدة", submitted: "تم الإرسال للمراجعة",
-    submittedHelp: "تم حفظ إجاباتك. سيراجع مسؤول المركز نتيجة تحديد المستوى.",
-    confirmed: "المستوى المؤكد", pending: "نتيجتك بانتظار المراجعة. سيؤكد المركز المستوى بعد مراجعة النتيجة.",
+    start: "ابدأ المحاولة أو تابعها", nextAttempt: "ابدأ محاولة جديدة", submitted: "تم الإرسال للمراجعة", reviewed: "اكتملت المراجعة",
+    submittedHelp: "تم حفظ إجاباتك. سيراجع المركز نتيجة تحديد المستوى ويؤكدها.", confirmedHelp: "راجع المركز نتيجتك وأكد مستوى تحديد المستوى هذا.",
+    confirmed: "المستوى المؤكد", pending: "نتيجتك بانتظار المراجعة.",
     remaining: "المحاولات المتبقية", remainingAfter: "المحاولات المتبقية بعد هذه المحاولة", saved: "تم حفظ جميع الإجابات", saving: "جارٍ حفظ الإجابات…", saveFailed: "تعذر حفظ بعض الإجابات",
     question: "السؤال", of: "من", previous: "السابق", next: "التالي", reviewSubmit: "مراجعة الإرسال", reviewTitle: "راجع إجاباتك قبل الإرسال",
     answered: "تمت الإجابة", unanswered: "بلا إجابة", return: "العودة إلى الأسئلة", submit: "إرسال للمراجعة",
@@ -259,7 +259,7 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     {notice && <p role="status" className="mb-4 rounded-xl border border-teal-200 bg-teal-50 p-4 text-sm text-teal-900">{notice}</p>}
 
     {isFinished ? <section className="rounded-2xl border border-teal-200 bg-white p-6 shadow-sm sm:p-8">
-      <div className="flex items-start gap-4"><span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-teal-100 text-xl text-teal-800">✓</span><div><p className="text-xs font-bold uppercase tracking-widest text-teal-800">{t.submitted}</p><h2 className="mt-1 text-2xl font-black text-[#102b4c]">{info.latest_result?.confirmed_level ? t.confirmed : t.pending}</h2><p className="mt-2 text-sm leading-6 text-slate-600">{info.latest_result?.confirmed_level ? t.submittedHelp : t.pending}</p></div></div>
+      <div className="flex items-start gap-4"><span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-teal-100 text-xl text-teal-800">✓</span><div><p className="text-xs font-bold uppercase tracking-widest text-teal-800">{info.latest_result?.confirmed_level ? t.reviewed : t.submitted}</p><h2 className="mt-1 text-2xl font-black text-[#102b4c]">{info.latest_result?.confirmed_level ? t.confirmed : t.pending}</h2><p className="mt-2 text-sm leading-6 text-slate-600">{info.latest_result?.confirmed_level ? t.confirmedHelp : t.submittedHelp}</p></div></div>
       {info.latest_result?.confirmed_level && <div className="mt-5 rounded-xl border border-teal-200 bg-teal-50 p-5"><p className="text-xs font-bold uppercase tracking-wide text-teal-800">{t.confirmed}</p><p className="mt-1 text-xl font-black text-[#102b4c]">{info.latest_result.confirmed_level.name} <span className="text-base font-bold">({info.latest_result.confirmed_level.code})</span></p></div>}
       <p className="mt-5 border-t pt-4 text-sm font-semibold text-slate-700">{t.remaining}: {remaining}</p>
       {remaining > 0 && <button disabled={busy} onClick={() => void start()} className="mt-4 min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.nextAttempt}</button>}
