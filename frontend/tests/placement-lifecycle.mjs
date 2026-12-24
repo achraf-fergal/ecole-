@@ -332,6 +332,17 @@ async function main() {
     assert.ok(report.items.every(item => item.usage.bank_import_count === 0), "Synthetic direct-authored items do not report bank imports as candidate exposure.");
     assert.ok(report.items.every(item => item.reviews.some(review => review.stage === "post_pilot" && review.decision === "retain")), "Pilot report includes post-pilot review decisions.");
 
+    await reviewer.goto(directoryUrl, { waitUntil: "networkidle" });
+    await reviewer.getByRole("heading", { name: "Pilot workspace", level: 2 }).waitFor();
+    await reviewer.getByLabel("Published placement test").selectOption(String(testId));
+    await reviewer.getByLabel("Pilot run").selectOption(String(pilotRunId));
+    await reviewer.getByRole("heading", { name: /Aggregate pilot report/ }).waitFor();
+    await reviewer.getByRole("heading", { name: "Revision-specific item statistics", level: 3 }).waitFor();
+    await reviewer.getByText(/Candidate exposure/).waitFor();
+    await reviewer.screenshot({ path: "playwright-placement-lifecycle-pilot-report.png", fullPage: true });
+    const pilotMobile = await reviewer.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+    assert.equal(pilotMobile, false, "Pilot workspace has no desktop horizontal overflow.");
+
     for (const record of (results.body.data ?? results.body)) {
       const review = await api(reviewer, `${center}/admin/placement-tests/${testId}/results/${record.id}/review`, "POST", {
         confirmed_cefr_level_template_id: a1.id,
