@@ -966,6 +966,33 @@ export async function completeLearningStep(
   });
 }
 
+export interface VideoPlaybackHeartbeatResult {
+  accumulated_watched_seconds: number;
+  required_watch_seconds: number;
+  eligible: boolean;
+}
+
+export async function recordVideoPlaybackHeartbeat(
+  params: LearningRouteParams,
+  stepId: number,
+  trackingToken: string,
+  currentTimeSeconds: number,
+  isPlaying: boolean
+): Promise<VideoPlaybackHeartbeatResult> {
+  if (!Number.isSafeInteger(stepId) || stepId <= 0) throw new Error("Invalid learning step ID.");
+  if (!trackingToken.trim()) throw new Error("A video playback session is required.");
+  if (!Number.isFinite(currentTimeSeconds) || currentTimeSeconds < 0) throw new Error("Invalid video playback position.");
+
+  return requestLearningData<VideoPlaybackHeartbeatResult>(`${buildLessonPath(params)}/steps/${stepId}/video-heartbeats`, {
+    method: "POST",
+    body: JSON.stringify({
+      tracking_token: trackingToken,
+      current_time_seconds: currentTimeSeconds,
+      is_playing: isPlaying,
+    }),
+  });
+}
+
 /*
 |--------------------------------------------------------------------------
 | Lesson Asset Access API
@@ -978,14 +1005,19 @@ export async function completeLearningStep(
 export async function getLessonAssetAccess(
   params: LearningRouteParams,
   assetId: number,
-  accessMode: LearningAccessMode = "student"
+  accessMode: LearningAccessMode = "student",
+  stepId?: number
 ): Promise<LessonAssetAccess> {
   if (!Number.isSafeInteger(assetId) || assetId <= 0) {
     throw new Error("Invalid asset ID.");
   }
+  if (stepId !== undefined && (!Number.isSafeInteger(stepId) || stepId <= 0)) {
+    throw new Error("Invalid learning step ID.");
+  }
 
+  const stepQuery = stepId === undefined ? "" : `?step_id=${encodeURIComponent(String(stepId))}`;
   const endpoint =
-    `${buildLessonPath(params, accessMode)}/assets/${assetId}/access`;
+    `${buildLessonPath(params, accessMode)}/assets/${assetId}/access${stepQuery}`;
 
   return requestLearningData<LessonAssetAccess>(
     endpoint,
