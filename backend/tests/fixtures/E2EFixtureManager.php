@@ -814,18 +814,18 @@ class E2EFixtureManager
             }
 
             // Questions reference stimuli, and stimuli reference media assets.
-            // Delete in child-to-parent order before deleting the Exercise.
+            // The center is already proven to be an isolated fixture, so remove
+            // every center-owned stimulus before its media rows, even if an
+            // exercise reference is stale or absent from the current exercise query.
             if (Schema::hasTable('placement_stimuli')) {
                 DB::table('placement_stimuli')
                     ->where('center_id', $centerId)
-                    ->whereIn('exercise_id', $exerciseIds)
                     ->delete();
             }
 
             if (Schema::hasTable('placement_media_assets')) {
                 DB::table('placement_media_assets')
                     ->where('center_id', $centerId)
-                    ->whereIn('exercise_id', $exerciseIds)
                     ->delete();
             }
 
