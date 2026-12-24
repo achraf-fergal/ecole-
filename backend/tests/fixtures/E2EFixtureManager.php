@@ -414,7 +414,14 @@ class E2EFixtureManager
                     'adminEmail' => $admin->email,
                     'adminPassword' => $adminPassword,
 
-                    'studentProfileId' => $studentProfile->id,\n                    'reviewerUserId' => $reviewer->id,\n                    'reviewerEmail' => $reviewer->email,\n                    'reviewerPassword' => $reviewerPassword,\n                    'secondReviewerEmail' => $secondReviewer->email,\n                    'secondReviewerPassword' => $secondReviewerPassword,\n\n                    'studentUserId' => $student->id,
+                    'studentProfileId' => $studentProfile->id,
+                    'reviewerUserId' => $reviewer->id,
+                    'reviewerEmail' => $reviewer->email,
+                    'reviewerPassword' => $reviewerPassword,
+                    'secondReviewerEmail' => $secondReviewer->email,
+                    'secondReviewerPassword' => $secondReviewerPassword,
+
+                    'studentUserId' => $student->id,
                     'studentEmail' => $student->email,
                     'studentPassword' => $studentPassword,
                 ];
