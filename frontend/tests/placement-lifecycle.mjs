@@ -188,6 +188,7 @@ async function main() {
     // Author all four questions in the shared question editor, not by writing
     // question payloads directly to the API.
     const questionAuthoring = admin.locator('section[aria-label="Assessment question authoring"]');
+    const questionsBySkill = admin.locator('section[aria-labelledby="questions-by-skill-heading"]');
     const prompts = [
       "Choose the correct form of the verb.",
       "Choose the word closest in meaning to happy.",
@@ -206,7 +207,7 @@ async function main() {
     // card by its stable Q-number rather than an index in the changing DOM.
     for (let index = 0; index < skills.length; index += 1) {
       const questionNumber = index + 1;
-      const questionCard = questionAuthoring.locator("li").filter({ hasText: `Q${questionNumber}:` });
+      const questionCard = questionsBySkill.locator("li").filter({ hasText: `Q${questionNumber}:` });
       await questionCard.getByLabel("Classify as").selectOption(skills[index]);
       const taskTypeSelect = questionCard.getByLabel(`Question ${questionNumber} task type`);
       await taskTypeSelect.locator(`option[value="${taskTypes[index]}"]`).waitFor({ state: "attached" });
