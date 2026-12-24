@@ -28,6 +28,21 @@ class PlacementPilotAnalyticsService
         $assignmentCount = PlacementTestAssignment::query()->forCenter((int) $run->center_id)->where('placement_pilot_run_id', $run->id)->count();
         $revision = $run->revision;
         $questionSnapshots = collect($revision->questions_snapshot ?? [])->keyBy(fn (array $question): int => (int) $question['id']);
+        // Candidate exposure is measured from immutable attempt-answer rows created
+        // when the candidate's attempt is initialized. This is distinct from bank
+        // usage (question imports) and does not claim a per-question view event.
+        $exposureRows = $attempts->flatMap(fn (ExerciseAttempt $attempt) => $attempt->answers->map(fn ($answer) => [
+            'question_id' => (int) $answer->question_id,
+            'attempt_id' => (int) $attempt->id,
+            'student_profile_id' => (int) $attempt->student_profile_id,
+        ]))->groupBy('question_id');
+        $sourceRevisionIds = collect($revision->questions_snapshot ?? [])
+            ->pluck('source_placement_item_bank_revision_id')->filter()->map(fn ($id): int => (int) $id)->unique();
+        $usageBySourceRevision = $sourceRevisionIds->isEmpty() ? collect() : Question::query()
+            ->whereIn('source_placement_item_bank_revision_id', $sourceRevisionIds)
+            ->selectRaw('source_placement_item_bank_revision_id, COUNT(*) as usage_count')
+            ->groupBy('source_placement_item_bank_revision_id')
+            ->pluck('usage_count', 'source_placement_item_bank_revision_id');
         $stimuliById = collect($revision->stimuli_snapshot ?? [])->keyBy(fn (array $stimulus): int => (int) $stimulus['id']);
         $revisionReviews = PlacementItemReview::query()->forCenter((int) $run->center_id)
             ->where('placement_test_revision_id', $run->placement_test_revision_id)
@@ -101,6 +116,16 @@ class PlacementPilotAnalyticsService
                 'task_type' => $question['placement_task_type'] ?? null,
                 'target_cefr_code' => $question['target_cefr_code'] ?? null,
                 'stimulus' => $stimulus === null ? null : ['id' => $stimulusId, 'title' => $stimulus],
+                'usage' => [
+                    'bank_import_count' => isset($question['source_placement_item_bank_revision_id'])
+                        ? (int) ($usageBySourceRevision->get((int) $question['source_placement_item_bank_revision_id']) ?? 0) : 0,
+                    'source_bank_revision_id' => $question['source_placement_item_bank_revision_id'] ?? null,
+                ],
+                'candidate_exposure' => [
+                    'attempt_exposure_count' => $exposureRows->get((int) $questionId, collect())->count(),
+                    'distinct_candidate_count' => $exposureRows->get((int) $questionId, collect())->pluck('student_profile_id')->unique()->count(),
+                    'incomplete_attempt_exposure_count' => $exposureRows->get((int) $questionId, collect())->filter(fn (array $row): bool => $incomplete->contains(fn (ExerciseAttempt $attempt): bool => (int) $attempt->id === $row['attempt_id']))->count(),
+                ],
                 'n' => count($firstByStudent),
                 'facility' => $facility === null ? null : ['value' => $facility, 'ci95' => $this->facilityInterval($scores, (string) ($question['question_type'] ?? '')), 'ci_reason' => $this->facilityInterval($scores, (string) ($question['question_type'] ?? '')) === null ? 'Wilson intervals are shown only for dichotomous single-choice or true/false item scores.' : null],
                 'answered_facility' => $answeredFacility === null ? null : ['value' => $answeredFacility, 'ci95' => $this->facilityInterval($answeredScores, (string) ($question['question_type'] ?? '')), 'ci_reason' => $this->facilityInterval($answeredScores, (string) ($question['question_type'] ?? '')) === null ? 'Wilson intervals are shown only for dichotomous single-choice or true/false item scores.' : null],
@@ -120,7 +145,7 @@ class PlacementPilotAnalyticsService
             'pilot_run' => ['id' => (int) $run->id, 'name' => $run->name, 'status' => $run->status, 'test_id' => (int) $run->placement_test_id, 'revision_id' => (int) $run->placement_test_revision_id, 'language_id' => (int) $run->placementTest->language_id, 'language' => $run->placementTest->language?->only(['id', 'code', 'name'])],
             'population' => ['assigned_students' => $assignmentCount, 'completed_attempts' => $completedCount, 'first_attempt_students' => count($firstByStudent), 'first_attempt_mean_percentage' => $firstByStudent->filter(fn (ExerciseAttempt $attempt): bool => $attempt->percentage !== null)->avg('percentage'), 'retake_attempts' => $retakes->count(), 'retake_mean_percentage' => $retakes->filter(fn (ExerciseAttempt $attempt): bool => $attempt->percentage !== null)->avg('percentage'), 'incomplete_attempts' => $incomplete->count(), 'completion_rate' => $assignmentCount ? count($firstByStudent) / $assignmentCount : null],
             'selection_rule' => 'Primary CTT includes the earliest completed attempt per student for this pinned revision, ordered by submitted_at then attempt id. Incomplete attempts and later retakes are reported separately.',
-            'warnings' => ['CTT statistics are descriptive prompts for expert review, not automatic item decisions.', 'This multi-skill, multi-level assessment weakens one-dimensional CTT assumptions. No pooled reliability coefficient is reported.', 'No minimum pilot sample size is defined by this application; pilot statistics must be treated as descriptive until a qualified assessment specialist defines and evaluates sample adequacy.', 'Facility is reported both across completed first attempts (omissions score zero) and among answered responses only; omission is also reported separately.', 'Only attempts are counted; the system does not record confirmed item exposure or per-question response time.'],
+            'warnings' => ['CTT statistics are descriptive prompts for expert review, not automatic item decisions.', 'This multi-skill, multi-level assessment weakens one-dimensional CTT assumptions. No pooled reliability coefficient is reported.', 'No minimum pilot sample size is defined by this application; pilot statistics must be treated as descriptive until a qualified assessment specialist defines and evaluates sample adequacy.', 'Facility is reported both across completed first attempts (omissions score zero) and among answered responses only; omission is also reported separately.', 'Candidate exposure counts item answer snapshots delivered when an attempt is initialized; it is distinct from bank import usage. Per-question viewport visibility, dwell time and response time are not captured.'],
             'breakdowns' => ['language' => $run->placementTest->language?->only(['id', 'code', 'name']), 'revision_id' => (int) $run->placement_test_revision_id, 'skill' => $skillBreakdown, 'target_cefr' => $cefrBreakdown, 'task_type' => $taskTypeBreakdown, 'shared_stimulus' => $stimulusBreakdown],
             'items' => $itemRows,
         ];
