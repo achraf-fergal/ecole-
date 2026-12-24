@@ -242,7 +242,7 @@ export default function LessonAssetViewer({
     return () => {
       cancelled = true;
     };
-  }, [access, accessMode, asset.id, centerSlug, courseSlug, error, isArchived, lessonId, locale, shouldAutoPreview]);
+  }, [access, accessMode, asset.id, centerSlug, courseSlug, error, isArchived, lessonId, locale, shouldAutoPreview, stepId]);
 
   async function handleOpen() {
     if (isArchived || isLoading || access) return;
