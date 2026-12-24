@@ -353,9 +353,18 @@ async function main() {
     await reviewer.getByRole("heading", { name: /Aggregate pilot report/ }).waitFor();
     await reviewer.getByRole("heading", { name: "Revision-specific item statistics", level: 3 }).waitFor();
     await reviewer.getByText(/Candidate exposure/).waitFor();
-    await reviewer.screenshot({ path: "playwright-placement-lifecycle-pilot-report.png", fullPage: true });
-    const pilotMobile = await reviewer.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
-    assert.equal(pilotMobile, false, "Pilot workspace has no desktop horizontal overflow.");
+    await reviewer.setViewportSize({ width: 1440, height: 1000 });
+    await reviewer.screenshot({ path: "playwright-placement-lifecycle-pilot-report-desktop.png", fullPage: true });
+    const pilotDesktop = await reviewer.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+    assert.equal(pilotDesktop, false, "Pilot workspace has no desktop horizontal overflow.");
+    await reviewer.setViewportSize({ width: 390, height: 844 });
+    const pilotMobile = await reviewer.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+      overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    }));
+    assert.equal(pilotMobile.overflow, false, "Pilot workspace has no mobile horizontal overflow.");
+    await reviewer.screenshot({ path: "playwright-placement-lifecycle-pilot-report-mobile.png", fullPage: true });
 
     for (const record of (results.body.data ?? results.body)) {
       const review = await api(reviewer, `${center}/admin/placement-tests/${testId}/results/${record.id}/review`, "POST", {
