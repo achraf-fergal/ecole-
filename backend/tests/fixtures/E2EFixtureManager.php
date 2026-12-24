@@ -573,8 +573,9 @@ class E2EFixtureManager
         $disk->deleteDirectory($placementStorageRoot);
 
         $remainingFiles = $disk->allFiles($storageRoot);
+        $remainingPlacementFiles = $disk->allFiles($placementStorageRoot);
 
-        if ($remainingFiles !== []) {
+        if ($remainingFiles !== [] || $remainingPlacementFiles !== []) {
             throw new \RuntimeException(
                 'E2E Storage cleanup incomplete. Remaining files: '
                 .implode(', ', $remainingFiles)
@@ -600,6 +601,7 @@ class E2EFixtureManager
 
         if (
             $remainingAssets !== 0 ||
+            $remainingPlacementAssets !== 0 ||
             $remainingLessons !== 0 ||
             $remainingCenters !== 0
         ) {
