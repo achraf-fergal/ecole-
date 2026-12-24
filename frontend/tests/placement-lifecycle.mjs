@@ -102,6 +102,29 @@ async function main() {
     const b1 = templates.find(item => item.code === "B1");
     assert.ok(a1?.id && b1?.id, "A1 and B1 CEFR templates are available.");
 
+    const directoryUrl = `${BASE_URL}/admin/centers/${encodeURIComponent(fixture.centerSlug)}/placement-tests`;
+    const directoryResponse = await admin.goto(directoryUrl, { waitUntil: "networkidle" });
+    assert.equal(directoryResponse.status(), 200, "Admin placement test directory loads.");
+    await admin.getByRole("button", { name: "Create test", exact: true }).click();
+    await admin.getByLabel("Title").fill("E2E Four-Skill Placement Lifecycle");
+    await admin.getByLabel("Language").selectOption(String(fixture.languageId));
+    await admin.getByLabel("Minimum %").nth(0).fill("0");
+    await admin.getByLabel("Maximum %").nth(0).fill("49.99");
+    await admin.getByLabel("Recommended level").nth(0).selectOption(String(a1.id));
+    await admin.getByRole("button", { name: "Add score band", exact: true }).click();
+    await admin.getByLabel("Minimum %").nth(1).fill("50");
+    await admin.getByLabel("Maximum %").nth(1).fill("100");
+    await admin.getByLabel("Recommended level").nth(1).selectOption(String(b1.id));
+    const createPromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith("/admin/placement-tests") && response.request().method() === "POST",
+    { timeout: 15000 });
+    await admin.getByRole("button", { name: "Save draft", exact: true }).click();
+    const createResponse = await createPromise;
+    assert.equal(createResponse.status(), 201, `Admin UI creates a draft: ${await createResponse.text()}`);
+    const createBody = await createResponse.json();
+    const testId = Number((createBody.data ?? createBody).id);
+    assert.ok(testId > 0, "Admin UI created a persistent placement test.");
+
     const skills = ["grammar", "vocabulary", "reading", "listening"];
     const taskTypes = ["selected_response", "word_in_context", "read_and_select", "listen_and_select"];
     const policies = ["none", "none", "reading_passage", "listening_audio"];
@@ -124,28 +147,7 @@ async function main() {
         { option_text: "Distractor", is_correct: false, sort_order: 1 },
       ],
     }));
-    const create = await api(admin, `${center}/admin/placement-tests`, "POST", {
-      language_id: fixture.languageId,
-      title: "E2E Four-Skill Placement Lifecycle",
-      instructions: "Answer each question. This is a controlled test fixture.",
-      max_attempts: 2,
-      scoring_rules: { bands: [
-        { min_score: 0, max_score: 49.99, level_template_id: a1.id },
-        { min_score: 50, max_score: 100, level_template_id: b1.id },
-      ] },
-      blueprint: {
-        version: 2,
-        skills: Object.fromEntries(skills.map(skill => [skill, { required: true, min_questions: 1 }])),
-        cells: skills.map((skill, index) => ({
-          skill, cefr_code: "A1", task_type: taskTypes[index],
-          question_type: "single_choice", stimulus_policy: policies[index], target_count: 1,
-        })),
-      },
-      questions,
-    });
-    assert.equal(create.status, 201, `Admin creates a placement test: ${JSON.stringify(create.body)}`);
-    const testId = Number((create.body.data ?? create.body).id);
-    assert.ok(testId > 0, "Created placement test has a persistent ID.");
+
 
     const reading = await api(admin, `${center}/admin/placement-tests/${testId}/stimuli`, "POST", {
       kind: "reading_passage", title: "E2E Reading Passage",
@@ -191,9 +193,7 @@ async function main() {
     const revisionId = Number((refreshed.body.data ?? refreshed.body).draft_revision.id);
     assert.ok(revisionId > 0, "Latest draft revision is available for approval.");
 
-    const directoryUrl = `${BASE_URL}/admin/centers/${encodeURIComponent(fixture.centerSlug)}/placement-tests`;
-    const directoryResponse = await admin.goto(directoryUrl, { waitUntil: "networkidle" });
-    assert.equal(directoryResponse.status(), 200, "Admin placement test directory loads.");
+    await admin.goto(directoryUrl, { waitUntil: "networkidle" });
     await admin.getByRole("heading", { name: "Placement tests", level: 1 }).waitFor();
     await admin.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).waitFor();
     await admin.screenshot({ path: "playwright-placement-lifecycle-admin-desktop.png", fullPage: true });
@@ -205,12 +205,25 @@ async function main() {
     const secondReviewer = await secondReviewerContext.newPage();
     await login(secondReviewer, fixture.secondReviewerEmail, fixture.secondReviewerPassword);
 
-    const approve = await api(reviewer, `${center}/admin/placement-tests/${testId}/revisions/${revisionId}/approve`, "POST", {});
-    assert.equal(approve.status, 200, `Independent assessment reviewer approves exact revision: ${JSON.stringify(approve.body)}`);
+    await reviewer.goto(directoryUrl, { waitUntil: "networkidle" });
+    await reviewer.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
+    const approvePromise = reviewer.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/revisions/${revisionId}/approve`) && response.request().method() === "POST",
+    { timeout: 15000 });
+    await reviewer.getByRole("button", { name: "Approve this draft revision", exact: true }).click();
+    const approveResponse = await approvePromise;
+    assert.equal(approveResponse.status(), 200, `Independent reviewer approves revision through the admin UI: ${await approveResponse.text()}`);
 
-    const publish = await api(admin, `${center}/admin/placement-tests/${testId}/publish`, "POST", {});
-    assert.equal(publish.status, 200, `Center admin publishes approved test: ${JSON.stringify(publish.body)}`);
-    assert.equal((publish.body.data ?? publish.body).status, "published", "Published test is persisted as published.");
+    await admin.goto(directoryUrl, { waitUntil: "networkidle" });
+    await admin.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
+    const publishPromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/publish`) && response.request().method() === "POST",
+    { timeout: 15000 });
+    await admin.getByRole("button", { name: "Publish test", exact: true }).click();
+    const publishResponse = await publishPromise;
+    assert.equal(publishResponse.status(), 200, `Center admin publishes approved test through the admin UI: ${await publishResponse.text()}`);
+    const publishBody = await publishResponse.json();
+    assert.equal((publishBody.data ?? publishBody).status, "published", "Published test is persisted as published.");
 
     const pilotCreated = await api(admin, `${center}/admin/placement-tests/${testId}/pilot-runs`, "POST", {
       revision_id: revisionId, name: "E2E controlled four-skill pilot",
@@ -237,9 +250,17 @@ async function main() {
     const openPilot = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}`, "PATCH", { status: "open" });
     assert.equal(openPilot.status, 200, `Pilot opens after two independent approvals per item: ${JSON.stringify(openPilot.body)}`);
 
-    const assignment = await api(admin, `${center}/admin/placement-tests/${testId}/assignments`, "POST", { student_profile_id: fixture.studentProfileId });
-    assert.equal(assignment.status, 201, `Admin assigns test to isolated student: ${JSON.stringify(assignment.body)}`);
-    const assignmentId = Number((assignment.body.data ?? assignment.body).id);
+    const studentAdminUrl = `${BASE_URL}/admin/centers/${encodeURIComponent(fixture.centerSlug)}/students/${fixture.studentProfileId}/placement-tests`;
+    const studentAdminResponse = await admin.goto(studentAdminUrl, { waitUntil: "networkidle" });
+    assert.equal(studentAdminResponse.status(), 200, "Admin student placement assignment page loads.");
+    const assignPromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments`) && response.request().method() === "POST",
+    { timeout: 15000 });
+    await admin.getByRole("button", { name: "Assign E2E Four-Skill Placement Lifecycle", exact: true }).click();
+    const assignResponse = await assignPromise;
+    assert.equal(assignResponse.status(), 201, `Admin assigns the test through the student workspace: ${await assignResponse.text()}`);
+    const assignBody = await assignResponse.json();
+    const assignmentId = Number((assignBody.data ?? assignBody).id);
     assert.ok(assignmentId > 0, "Assignment is persisted.");
     const linkAssignment = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}/assignments`, "POST", { assignment_ids: [assignmentId] });
     assert.equal(linkAssignment.status, 200, `Assignment is linked to the pinned pilot revision: ${JSON.stringify(linkAssignment.body)}`);
