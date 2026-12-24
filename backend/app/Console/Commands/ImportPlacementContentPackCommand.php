@@ -24,7 +24,7 @@ class ImportPlacementContentPackCommand extends Command
 
     protected $description = 'Preflight or import an original Placement content pack into a center Item Bank as Draft revisions';
 
-    private const PACK_PATH = 'content/placement/english-core-skills-a1-a2-pilot-draft-v0.1.json';
+    private const PACK_PATH = 'content/placement/english-core-skills-a1-a2-pilot-draft-v0.2.json';
 
     public function handle(PlacementItemBankService $bank): int
     {
