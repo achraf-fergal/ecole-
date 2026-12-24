@@ -100,6 +100,14 @@ class E2EFixtureManager
             ): array {
                 $uniq = 'e2e_'.Str::lower(Str::random(10));
 
+                // Migrations do not seed global CEFR templates in the isolated browser database.
+                foreach (['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as $sortOrder => $code) {
+                    LevelTemplate::query()->firstOrCreate(
+                        ['code' => $code],
+                        ['name' => $code, 'sort_order' => $sortOrder + 1, 'is_active' => true]
+                    );
+                }
+
                 // 1. Create Center
                 $center = Center::create([
                     'name' => self::FIXTURE_NAME_PREFIX.$uniq,
