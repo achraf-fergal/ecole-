@@ -218,6 +218,55 @@ class PlacementItemBankTest extends TestCase
             ->assertNotFound();
     }
 
+    public function test_item_bank_api_returns_real_pagination_metadata_and_stable_pages(): void
+    {
+        [$center, $author, $language] = $this->context();
+        for ($index = 1; $index <= 30; $index++) {
+            $entry = PlacementItemBankEntry::query()->create([
+                'center_id' => $center->id,
+                'language_id' => $language->id,
+                'created_by_user_id' => $author->id,
+                'title' => 'Pagination item '.$index,
+                'status' => PlacementItemBankEntry::STATUS_ACTIVE,
+            ]);
+            $entry->revisions()->create([
+                'center_id' => $center->id,
+                'version_number' => 1,
+                'status' => PlacementItemBankRevision::STATUS_DRAFT,
+                'assessment_skill' => 'grammar',
+                'target_cefr_level_template_id' => LevelTemplate::query()->where('code', 'A1')->value('id'),
+                'question_type' => 'single_choice',
+                'task_type' => 'selected_response',
+                'learning_objective' => 'Recognize a basic grammatical structure.',
+                'cefr_descriptor' => 'Can use familiar basic grammatical patterns.',
+                'content_snapshot' => [
+                    'prompt' => 'Choose the correct form.',
+                    'options' => [
+                        ['option_text' => 'Correct', 'is_correct' => true, 'sort_order' => 0],
+                        ['option_text' => 'Incorrect', 'is_correct' => false, 'sort_order' => 1],
+                    ],
+                ],
+                'created_by_user_id' => $author->id,
+            ]);
+        }
+
+        $response = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($author))
+            ->getJson("/api/centers/{$center->slug}/admin/placement-item-bank?page=2&per_page=10")
+            ->assertOk()
+            ->assertJsonPath('data.meta.current_page', 2)
+            ->assertJsonPath('data.meta.last_page', 3)
+            ->assertJsonPath('data.meta.per_page', 10)
+            ->assertJsonPath('data.meta.total', 30);
+
+        $this->assertCount(10, $response->json('data.items'));
+        $this->assertNotSame(
+            array_column($this->withHeader('Authorization', 'Bearer '.$this->tokenFor($author))
+                ->getJson("/api/centers/{$center->slug}/admin/placement-item-bank?page=1&per_page=10")
+                ->json('data.items'), 'id'),
+            array_column($response->json('data.items'), 'id')
+        );
+    }
+
     private function context(): array
     {
         $center = Center::factory()->create();
