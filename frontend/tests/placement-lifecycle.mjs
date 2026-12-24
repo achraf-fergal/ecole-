@@ -216,7 +216,6 @@ async function main() {
 
     await student.getByRole("button", { name: "Start or resume attempt" }).click();
     await student.locator('input[type="radio"][data-option-id]').first().check();
-    const attemptId = await student.evaluate(() => Number(document.querySelector("[data-placement-attempt-id]")?.getAttribute("data-placement-attempt-id") ?? 0));
     await student.getByRole("button", { name: "Next" }).click();
     await student.reload({ waitUntil: "networkidle" });
     await student.getByRole("button", { name: "Start or resume attempt" }).click();
@@ -239,7 +238,7 @@ async function main() {
     const result = (results.body.data ?? results.body)[0];
     assert.ok(result?.id, "Submitted result is available to the reviewer.");
     assert.equal(Number(result.overall_percentage), 100, "Four correct responses produce the expected 100% overall score.");
-    assert.equal(result.review_status, "pending_review", "Result awaits human confirmation before student sees a confirmed level.");
+    assert.equal(result.review_status, "pending", "Result awaits human confirmation before student sees a confirmed level.");
 
     const review = await api(reviewer, `${center}/admin/placement-tests/${testId}/results/${result.id}/review`, "POST", {
       confirmed_cefr_level_template_id: a1.id,
