@@ -16,6 +16,7 @@ use App\Models\User;
 use Database\Seeders\LevelTemplateSeeder;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use PHPOpenSourceSaver\JWTAuth\JWTGuard;
@@ -218,6 +219,73 @@ class PlacementItemBankTest extends TestCase
         $this->assertSame(0, PlacementItemBankRevision::query()->forCenter((int) $center->id)->where('status', 'approved')->count());
         $this->assertSame(8, PlacementItemBankRevision::query()->forCenter((int) $center->id)->whereHas('targetCefrLevel', fn ($query) => $query->where('code', 'A1'))->count());
         $this->assertSame(8, PlacementItemBankRevision::query()->forCenter((int) $center->id)->whereHas('targetCefrLevel', fn ($query) => $query->where('code', 'A2'))->count());
+    }
+
+    public function test_english_content_pack_is_dry_run_by_default_and_commit_is_idempotent(): void
+    {
+        [$center, $author] = $this->context();
+        $packPath = database_path('content/placement/english-core-skills-a1-a2-pilot-draft-v0.1.json');
+        $pack = json_decode((string) file_get_contents($packPath), true, flags: JSON_THROW_ON_ERROR);
+
+        $dryRunExit = Artisan::call('placement:import-content-pack', [
+            '--center' => $center->slug,
+            '--actor' => $author->email,
+        ]);
+        $this->assertSame(0, $dryRunExit, Artisan::output());
+        $this->assertStringContainsString('DRY RUN', Artisan::output());
+        $this->assertStringContainsString('16 draft items would be created', Artisan::output());
+        $this->assertSame(0, PlacementItemBankEntry::query()->forCenter((int) $center->id)->count(),
+            'The default command mode must not modify the bank.');
+
+        $commitExit = Artisan::call('placement:import-content-pack', [
+            '--center' => $center->slug,
+            '--actor' => $author->email,
+            '--commit' => true,
+        ]);
+        $this->assertSame(0, $commitExit, Artisan::output());
+        $this->assertStringContainsString('16 draft items imported', Artisan::output());
+        $this->assertSame(16, PlacementItemBankEntry::query()->forCenter((int) $center->id)->count());
+        $this->assertSame(16, PlacementItemBankRevision::query()->forCenter((int) $center->id)->where('status', 'draft')->count());
+        $this->assertSame(0, PlacementItemBankRevision::query()->forCenter((int) $center->id)->where('status', 'approved')->count());
+
+        $revisions = PlacementItemBankRevision::query()->forCenter((int) $center->id)->with('targetCefrLevel')->get();
+        $this->assertSame(16, $revisions->count());
+        $this->assertSame(16, $revisions->pluck('content_snapshot.source_title')->unique()->count(),
+            'Each imported item records its pack and item code as stable provenance.');
+        $this->assertSame(8, $revisions->where('targetCefrLevel.code', 'A1')->count());
+        $this->assertSame(8, $revisions->where('targetCefrLevel.code', 'A2')->count());
+        $this->assertSame(4, $revisions->where('assessment_skill', 'grammar')->count());
+        $this->assertSame(4, $revisions->where('assessment_skill', 'vocabulary')->count());
+        $this->assertSame(4, $revisions->where('assessment_skill', 'reading')->count());
+        $this->assertSame(4, $revisions->where('assessment_skill', 'listening')->count());
+        $this->assertSame(4, $revisions->filter(fn ($revision) => $revision->assessment_skill === 'listening'
+            && is_array($revision->content_snapshot['stimulus']['audio_asset'] ?? null))->count(), 0,
+            'The pack cannot manufacture a verified audio asset.');
+
+        $repeatExit = Artisan::call('placement:import-content-pack', [
+            '--center' => $center->slug,
+            '--actor' => $author->email,
+            '--commit' => true,
+        ]);
+        $this->assertSame(0, $repeatExit, Artisan::output());
+        $this->assertStringContainsString('already imported', Artisan::output());
+        $this->assertSame(16, PlacementItemBankEntry::query()->forCenter((int) $center->id)->count(),
+            'Re-running a complete pack import must not create duplicates.');
+    }
+
+    public function test_content_pack_import_requires_an_active_center_admin_actor(): void
+    {
+        [$center] = $this->context();
+        $student = $this->userWithRoles($center, ['student']);
+
+        $exitCode = Artisan::call('placement:import-content-pack', [
+            '--center' => $center->slug,
+            '--actor' => $student->email,
+        ]);
+
+        $this->assertSame(1, $exitCode, 'Non-admin actors must not even receive a writable import path.');
+        $this->assertStringContainsString('active center administrator', strtolower(Artisan::output()));
+        $this->assertSame(0, PlacementItemBankEntry::query()->forCenter((int) $center->id)->count());
     }
 
     public function test_item_bank_rejects_task_and_response_type_mismatch(): void
