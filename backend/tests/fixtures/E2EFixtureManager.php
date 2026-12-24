@@ -512,6 +512,28 @@ class E2EFixtureManager
                         'storage_key',
                     ]);
 
+                // Placement listening assets use a separate, center-scoped
+                // storage root and a restrictive FK to exercises. Validate
+                // those references before deleting their rows.
+                $placementAssets = Schema::hasTable('placement_media_assets')
+                    ? DB::table('placement_media_assets')->where('center_id', $centerId)
+                        ->get(['storage_disk', 'storage_key'])
+                    : collect();
+
+                foreach ($placementAssets as $asset) {
+                    if (empty($asset->storage_disk) || empty($asset->storage_key)) {
+                        continue;
+                    }
+
+                    $expectedPrefix = $placementStorageRoot.'/';
+                    if ($asset->storage_disk !== 'private'
+                        || ! str_starts_with($asset->storage_key, $expectedPrefix)) {
+                        throw new RuntimeException(
+                            'Unsafe Placement media reference found in E2E fixture. Cleanup was rejected.'
+                        );
+                    }
+                }
+
                 foreach ($assets as $asset) {
                     if (
                         empty($asset->storage_disk) ||
@@ -546,7 +568,7 @@ class E2EFixtureManager
         // was removed by an earlier teardown, but file deletion failed.
         $disk = Storage::disk('private');
 
-        $disk->deleteDirectory($storageRoot);
+        $disk->deleteDirectory($storageRoot);\n        $disk->deleteDirectory($placementStorageRoot);
 
         $remainingFiles = $disk->allFiles($storageRoot);
 
@@ -561,6 +583,10 @@ class E2EFixtureManager
         $remainingAssets = DB::table('lesson_assets')
             ->where('center_id', $centerId)
             ->count();
+
+        $remainingPlacementAssets = Schema::hasTable('placement_media_assets')
+            ? DB::table('placement_media_assets')->where('center_id', $centerId)->count()
+            : 0;
 
         $remainingLessons = DB::table('lessons')
             ->where('center_id', $centerId)
@@ -725,6 +751,15 @@ class E2EFixtureManager
         DB::table('lesson_assets')
             ->where('center_id', $centerId)
             ->delete();
+
+        // Placement media rows reference exercises with RESTRICT semantics.
+        // Remove only the rows belonging to this validated E2E center before
+        // deleting the exercise; physical files are removed after commit.
+        if (Schema::hasTable('placement_media_assets')) {
+            DB::table('placement_media_assets')
+                ->where('center_id', $centerId)
+                ->delete();
+        }
 
         // 6. Exercises, questions and options.
         $exerciseIds = DB::table('exercises')
