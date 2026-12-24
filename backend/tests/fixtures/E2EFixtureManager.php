@@ -13,6 +13,7 @@ use App\Models\Enrollment;
 use App\Models\Exercise;
 use App\Models\Lesson;
 use App\Models\LessonAsset;
+use App\Models\LevelTemplate;
 use App\Models\Question;
 use App\Models\QuestionOption;
 use App\Models\Role;
