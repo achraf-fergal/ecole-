@@ -162,6 +162,23 @@ class E2EFixtureManager
                 $reviewerRoles = Role::query()->whereIn('key', ['center_admin', 'assessment_reviewer'])->pluck('id');
                 $reviewerMembership->roles()->sync($reviewerRoles);
 
+                $secondReviewerPassword = 'Password123!@#';
+                $secondReviewer = User::create([
+                    'name' => 'E2E Second Assessment Reviewer',
+                    'email' => 'reviewer2_'.$uniq.'@example.test',
+                    'password' => $secondReviewerPassword,
+                    'status' => User::STATUS_ACTIVE,
+                    'token_version' => 1,
+                ]);
+                $secondReviewer->email_verified_at = now();
+                $secondReviewer->save();
+                $secondReviewerMembership = CenterUser::create([
+                    'center_id' => $center->id,
+                    'user_id' => $secondReviewer->id,
+                    'status' => 'active',
+                ]);
+                $secondReviewerMembership->roles()->sync($reviewerRoles);
+
                 // 3. Create Student
                 $studentPassword = 'Password123!@#';
 
@@ -396,7 +413,7 @@ class E2EFixtureManager
                     'adminEmail' => $admin->email,
                     'adminPassword' => $adminPassword,
 
-                    'studentProfileId' => $studentProfile->id,\n                    'reviewerUserId' => $reviewer->id,\n                    'reviewerEmail' => $reviewer->email,\n                    'reviewerPassword' => $reviewerPassword,\n\n                    'studentUserId' => $student->id,
+                    'studentProfileId' => $studentProfile->id,\n                    'reviewerUserId' => $reviewer->id,\n                    'reviewerEmail' => $reviewer->email,\n                    'reviewerPassword' => $reviewerPassword,\n                    'secondReviewerEmail' => $secondReviewer->email,\n                    'secondReviewerPassword' => $secondReviewerPassword,\n\n                    'studentUserId' => $student->id,
                     'studentEmail' => $student->email,
                     'studentPassword' => $studentPassword,
                 ];
@@ -765,6 +782,7 @@ class E2EFixtureManager
             $exactEmails = [
                 "admin_{$fixtureToken}@example.test",
                 "reviewer_{$fixtureToken}@example.test",
+                "reviewer2_{$fixtureToken}@example.test",
                 "student_{$fixtureToken}@example.test",
             ];
 
