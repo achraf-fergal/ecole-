@@ -654,9 +654,6 @@ class LearningProgressionService
         return true;
     }
 
- the minimum tracked duration.'
-        );
-    }
 
     /**
      * Merge newly observed forward playback into unique content-position ranges.
