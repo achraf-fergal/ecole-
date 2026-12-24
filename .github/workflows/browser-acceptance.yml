@@ -220,6 +220,12 @@ jobs:
           set -o pipefail
           node tests/placement-lifecycle.mjs 2>&1 | tee placement-lifecycle.log
 
+      - name: Run Placement Item Bank lifecycle in Chromium
+        working-directory: frontend
+        run: |
+          set -o pipefail
+          node tests/placement-item-bank-lifecycle.mjs 2>&1 | tee placement-item-bank-lifecycle.log
+
       - name: Upload browser and server evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -230,6 +236,10 @@ jobs:
           path: |
             frontend/browser-acceptance.log
             frontend/placement-lifecycle.log
+            frontend/placement-item-bank-lifecycle.log
+            frontend/playwright-placement-item-bank-desktop.png
+            frontend/playwright-placement-item-bank-mobile.png
+            frontend/playwright-placement-item-bank-review-mobile.png
             frontend/playwright-placement-lifecycle-admin-desktop.png
             frontend/playwright-placement-lifecycle-student-intro.png
             frontend/playwright-placement-lifecycle-student-last-question.png
