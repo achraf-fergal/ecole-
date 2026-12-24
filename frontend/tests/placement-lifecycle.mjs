@@ -191,6 +191,10 @@ async function main() {
     const reviewerContext = await browser.newContext();
     const reviewer = await reviewerContext.newPage();
     await login(reviewer, fixture.reviewerEmail, fixture.reviewerPassword);
+    const secondReviewerContext = await browser.newContext();
+    const secondReviewer = await secondReviewerContext.newPage();
+    await login(secondReviewer, fixture.secondReviewerEmail, fixture.secondReviewerPassword);
+
     const approve = await api(reviewer, `${center}/admin/placement-tests/${testId}/revisions/${revisionId}/approve`, "POST", {});
     assert.equal(approve.status, 200, `Independent assessment reviewer approves exact revision: ${JSON.stringify(approve.body)}`);
 
@@ -198,10 +202,38 @@ async function main() {
     assert.equal(publish.status, 200, `Center admin publishes approved test: ${JSON.stringify(publish.body)}`);
     assert.equal((publish.body.data ?? publish.body).status, "published", "Published test is persisted as published.");
 
+    const pilotCreated = await api(admin, `${center}/admin/placement-tests/${testId}/pilot-runs`, "POST", {
+      revision_id: revisionId, name: "E2E controlled four-skill pilot",
+      purpose: "Verify attempt exposure, scoring and item analysis on isolated synthetic candidates.",
+      target_population_notes: "Synthetic test-only cohort; not representative of a real CEFR population.",
+    });
+    assert.equal(pilotCreated.status, 201, `Controlled pilot run created: ${JSON.stringify(pilotCreated.body)}`);
+    const pilotRunId = Number((pilotCreated.body.data ?? pilotCreated.body).id);
+    const itemIds = (refreshed.body.data ?? refreshed.body).questions.map(question => Number(question.id));
+    const checklist = {
+      target_alignment: "satisfied", objective_alignment: "satisfied", linguistic_clarity: "satisfied",
+      answer_key: "satisfied", distractors: "satisfied", fairness_accessibility: "satisfied",
+      stimulus_rights_quality: "satisfied",
+    };
+    for (const questionId of itemIds) {
+      for (const [reviewerPage, reviewerName] of [[reviewer, "reviewer-one"], [secondReviewer, "reviewer-two"]]) {
+        const itemReview = await api(reviewerPage, `${center}/admin/placement-tests/${testId}/revisions/${revisionId}/item-reviews`, "POST", {
+          question_id: questionId, stage: "pre_pilot", round: 1, decision: "approved_for_pilot",
+          note: `Independent E2E pre-pilot review by ${reviewerName}.`, checklist,
+        });
+        assert.equal(itemReview.status, 201, `Question ${questionId} receives independent pre-pilot approval: ${JSON.stringify(itemReview.body)}`);
+      }
+    }
+    const openPilot = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}`, "PATCH", { status: "open" });
+    assert.equal(openPilot.status, 200, `Pilot opens after two independent approvals per item: ${JSON.stringify(openPilot.body)}`);
+
     const assignment = await api(admin, `${center}/admin/placement-tests/${testId}/assignments`, "POST", { student_profile_id: fixture.studentProfileId });
     assert.equal(assignment.status, 201, `Admin assigns test to isolated student: ${JSON.stringify(assignment.body)}`);
     const assignmentId = Number((assignment.body.data ?? assignment.body).id);
     assert.ok(assignmentId > 0, "Assignment is persisted.");
+    const linkAssignment = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}/assignments`, "POST", { assignment_ids: [assignmentId] });
+    assert.equal(linkAssignment.status, 200, `Assignment is linked to the pinned pilot revision: ${JSON.stringify(linkAssignment.body)}`);
+    assert.equal((linkAssignment.body.data ?? linkAssignment.body).linked_count, 1, "Exactly one isolated candidate is linked to the pilot.");
 
     const studentContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     const student = await studentContext.newPage();
@@ -239,6 +271,26 @@ async function main() {
     assert.ok(result?.id, "Submitted result is available to the reviewer.");
     assert.equal(Number(result.overall_percentage), 100, "Four correct responses produce the expected 100% overall score.");
     assert.equal(result.review_status, "pending", "Result awaits human confirmation before student sees a confirmed level.");
+
+    const closePilot = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}`, "PATCH", { status: "closed" });
+    assert.equal(closePilot.status, 200, `Pilot closes after the controlled attempt: ${JSON.stringify(closePilot.body)}`);
+    for (const questionId of itemIds) {
+      for (const [reviewerPage, reviewerName] of [[reviewer, "reviewer-one"], [secondReviewer, "reviewer-two"]]) {
+        const postReview = await api(reviewerPage, `${center}/admin/placement-tests/${testId}/revisions/${revisionId}/item-reviews`, "POST", {
+          question_id: questionId, stage: "post_pilot", round: 1, decision: "retain",
+          note: `E2E post-pilot review by ${reviewerName}; inspect pilot evidence before operational use.`, checklist,
+        });
+        assert.equal(postReview.status, 201, `Question ${questionId} receives post-pilot review: ${JSON.stringify(postReview.body)}`);
+      }
+    }
+    const pilotReport = await api(reviewer, `${center}/admin/placement-pilots/${pilotRunId}`);
+    assert.equal(pilotReport.status, 200, "Reviewer can inspect the completed controlled pilot report.");
+    const report = pilotReport.body.data ?? pilotReport.body;
+    assert.equal(report.population.completed_attempts, 1, "Pilot report counts the completed student attempt.");
+    assert.equal(report.items.length, 4, "Pilot report analyzes all four skill items.");
+    assert.ok(report.items.every(item => item.candidate_exposure.attempt_exposure_count === 1), "Each item records one candidate exposure, independently of bank usage.");
+    assert.ok(report.items.every(item => item.usage.bank_import_count === 0), "Synthetic direct-authored items do not report bank imports as candidate exposure.");
+    assert.ok(report.items.every(item => item.reviews.some(review => review.stage === "post_pilot" && review.decision === "retain")), "Pilot report includes post-pilot review decisions.");
 
     const review = await api(reviewer, `${center}/admin/placement-tests/${testId}/results/${result.id}/review`, "POST", {
       confirmed_cefr_level_template_id: a1.id,
