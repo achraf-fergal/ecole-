@@ -164,6 +164,62 @@ class PlacementItemBankTest extends TestCase
         $this->assertNotNull($importedSnapshotQuestion);
     }
 
+    public function test_original_english_a1_a2_pack_can_be_saved_as_unpublished_item_bank_drafts(): void
+    {
+        [$center, $author, $language] = $this->context();
+        $base = "/api/centers/{$center->slug}/admin/placement-item-bank";
+        $token = $this->tokenFor($author);
+        $packPath = database_path('content/placement/english-core-skills-a1-a2-pilot-draft-v0.1.json');
+        $pack = json_decode((string) file_get_contents($packPath), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame('draft_for_expert_review', $pack['status']);
+        $this->assertCount(16, $pack['items']);
+
+        $createdRevisionIds = [];
+        foreach ($pack['items'] as $item) {
+            $payload = $item['payload'];
+            $payload['title'] = $item['title'];
+            $payload['language_id'] = (int) $language->id;
+            $payload['target_cefr_level_template_id'] = (int) LevelTemplate::query()
+                ->where('code', $item['target_cefr_code'])->value('id');
+            unset($payload['target_cefr_code']);
+            $payload['source_title'] = $pack['pack_id'];
+
+            $response = $this->withHeader('Authorization', "Bearer {$token}")
+                ->postJson($base, $payload)
+                ->assertCreated()
+                ->assertJsonPath('data.latest_revision.status', 'draft')
+                ->assertJsonPath('data.latest_revision.assessment_skill', $item['assessment_skill']);
+
+            $revisionId = (int) $response->json('data.latest_revision.id');
+            $createdRevisionIds[] = $revisionId;
+            $revision = PlacementItemBankRevision::query()->findOrFail($revisionId);
+
+            $this->assertSame($item['payload']['prompt'], $revision->content_snapshot['prompt']);
+            $this->assertSame($pack['pack_id'], $revision->content_snapshot['source_title']);
+            $this->assertSame($item['payload']['task_type'], $revision->task_type);
+            $this->assertSame($item['payload']['target_cefr_code'], $revision->targetCefrLevel?->code);
+            $this->assertSame(1, collect($revision->content_snapshot['options'])->where('is_correct', true)->count());
+
+            if ($item['assessment_skill'] === 'listening') {
+                $this->assertSame('listening_audio', $revision->content_snapshot['stimulus']['kind']);
+                $this->assertNull($revision->content_snapshot['stimulus']['audio_asset']);
+                $this->assertNotEmpty($revision->content_snapshot['stimulus']['transcript']);
+            }
+            if ($item['assessment_skill'] === 'reading') {
+                $this->assertSame('reading_passage', $revision->content_snapshot['stimulus']['kind']);
+                $this->assertNotEmpty($revision->content_snapshot['stimulus']['reading_content']['blocks']);
+            }
+        }
+
+        $this->assertCount(16, array_unique($createdRevisionIds));
+        $this->assertSame(16, PlacementItemBankEntry::query()->forCenter((int) $center->id)->count());
+        $this->assertSame(16, PlacementItemBankRevision::query()->forCenter((int) $center->id)->where('status', 'draft')->count());
+        $this->assertSame(0, PlacementItemBankRevision::query()->forCenter((int) $center->id)->where('status', 'approved')->count());
+        $this->assertSame(8, PlacementItemBankRevision::query()->forCenter((int) $center->id)->whereHas('targetCefrLevel', fn ($query) => $query->where('code', 'A1'))->count());
+        $this->assertSame(8, PlacementItemBankRevision::query()->forCenter((int) $center->id)->whereHas('targetCefrLevel', fn ($query) => $query->where('code', 'A2'))->count());
+    }
+
     public function test_item_bank_rejects_task_and_response_type_mismatch(): void
     {
         [$center, $author, $language] = $this->context();
