@@ -64,7 +64,16 @@ export const getPlacementAudioPreview = (center: string, testId: number, stimulu
 export const assignPlacementTest = (center: string, testId: number, student_profile_id: number) => request<PlacementAssignment>(`${base(center)}/${testId}/assignments`, json("POST", { student_profile_id }));
 export const listPlacementAssignments = (center: string, testId: number) => request<PlacementAssignment[]>(`${base(center)}/${testId}/assignments`);
 export const listStudentPlacementAssignments = (center: string) => request<PlacementAssignment[]>(`/api/centers/${encodeURIComponent(center)}/placement-tests/assignments`);
-export async function getStudentPlacementAssignment(center: string, assignment: number) { const response = await authFetch(`/api/centers/${encodeURIComponent(center)}/placement-tests/assignments/${assignment}`); const body = await response.json(); if (!response.ok) throw new Error(body.message ?? "Could not load placement test."); return body as { data: PlacementAssignment; test: PlacementTest; latest_result: { review_status: string; submitted_at: string | null; confirmed_level: PlacementResult["confirmed_level"] } | null }; }
+export async function getStudentPlacementAssignment(center: string, assignment: number) {
+  const response = await authFetch(`/api/centers/${encodeURIComponent(center)}/placement-tests/assignments/${assignment}`);
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.message ?? "Could not load placement test.");
+  return body as {
+    data: PlacementAssignment;
+    test: PlacementTest;
+    latest_result: PlacementStudentResultSummary | null;
+  };
+}
 export const startPlacementAttempt = (center: string, assignment: number) => request<ExerciseAttemptData>(`/api/centers/${encodeURIComponent(center)}/placement-tests/assignments/${assignment}/attempts`, json("POST", {}));
 export const getPlacementAttempt = (center: string, assignment: number, attempt: number) => request<ExerciseAttemptData>(`/api/centers/${encodeURIComponent(center)}/placement-tests/assignments/${assignment}/attempts/${attempt}`);
 export const getPlacementAudioAccess = (route: string) => request<{ url: string; mime_type: string; expires_at: string }>(route);
