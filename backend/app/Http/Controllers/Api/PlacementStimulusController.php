@@ -36,7 +36,7 @@ class PlacementStimulusController extends Controller
     {
         $center = $this->center($request);
         $test = $this->test($center, $placementTest);
-        $item = $service->save($center, $test, $this->validatedStimulus($request));
+        $item = $service->save($center, $test, $this->validatedStimulus($request), $request->user());
 
         return response()->json(['data' => $this->payload($item->load('mediaAsset'))], 201);
     }
@@ -45,7 +45,7 @@ class PlacementStimulusController extends Controller
     {
         $center = $this->center($request);
         $test = $this->test($center, $placementTest);
-        $item = $service->save($center, $test, $this->validatedStimulus($request), (int) $stimulus);
+        $item = $service->save($center, $test, $this->validatedStimulus($request), $request->user(), (int) $stimulus);
 
         return response()->json(['data' => $this->payload($item->load('mediaAsset'))]);
     }

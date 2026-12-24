@@ -17,6 +17,7 @@ use App\Models\PlacementMediaAsset;
 use App\Models\PlacementPilotRun;
 use App\Models\PlacementStimulus;
 use App\Models\PlacementTest;
+use App\Models\PlacementTestRevision;
 use App\Models\PlacementTestAssignment;
 use App\Models\PlacementTestResult;
 use App\Models\QuestionOption;
@@ -68,6 +69,12 @@ class PlacementTestTest extends TestCase
 
         $this->withHeader('Authorization', "Bearer {$token}")
             ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$revisionId}/approve")
+            ->assertForbidden();
+        $this->assertNull(PlacementTestRevision::query()->findOrFail($revisionId)->approved_at, 'A creator cannot approve their own draft revision.');
+
+        $reviewerToken = $this->independentReviewerToken($center);
+        $this->withHeader('Authorization', "Bearer {$reviewerToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$revisionId}/approve")
             ->assertOk();
 
         $this->withHeader('Authorization', "Bearer {$token}")
@@ -76,11 +83,46 @@ class PlacementTestTest extends TestCase
             ->assertJsonPath('data.status', PlacementTest::STATUS_PUBLISHED);
     }
 
+    public function test_current_revision_editor_is_recorded_and_cannot_approve_their_own_revision(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $payload = $this->blueprintV2Payload($language, $lowerLevel, $upperLevel);
+
+        $created = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests", $payload)
+            ->assertCreated();
+        $testId = (int) $created->json('data.id');
+        $this->ensurePublicationStimulusFixtures($base, $testId, $adminToken);
+
+        $editor = $this->independentReviewer($center);
+        $editorToken = $this->tokenFor($editor);
+        $this->withHeader('Authorization', "Bearer {$editorToken}")
+            ->putJson("{$base}/admin/placement-tests/{$testId}", ['title' => 'Revision authored by a second administrator'])
+            ->assertOk();
+
+        $revisionId = (int) PlacementTest::query()->findOrFail($testId)->draft_revision_id;
+        $revision = PlacementTestRevision::query()->findOrFail($revisionId);
+        $this->assertSame((int) $editor->id, (int) $revision->created_by_user_id, 'The immutable revision records the actual editor, not just the original test creator.');
+
+        $this->withHeader('Authorization', "Bearer {$editorToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$revisionId}/approve")
+            ->assertForbidden();
+        $this->assertNull($revision->fresh()->approved_at, 'A rejected self-approval leaves the revision unapproved.');
+
+        // The original creator did not author this revision and may review it.
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$revisionId}/approve")
+            ->assertOk();
+    }
+
     public function test_blueprint_v2_rejects_cefr_task_and_exact_count_mismatches(): void
     {
         [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
         $base = "/api/centers/{$center->slug}";
         $token = $this->tokenFor($admin);
+        $reviewerToken = $this->independentReviewerToken($center);
         $invalidCells = [
             ['cefr_code' => 'B1'],
             ['task_type' => 'gap_fill'],
@@ -104,7 +146,7 @@ class PlacementTestTest extends TestCase
                 ->getJson("{$base}/admin/placement-tests/{$testId}")
                 ->assertOk()->json('data.draft_revision.id');
 
-            $this->withHeader('Authorization', "Bearer {$token}")
+            $this->withHeader('Authorization', "Bearer {$reviewerToken}")
                 ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$revisionId}/approve")
                 ->assertUnprocessable();
         }
@@ -128,6 +170,7 @@ class PlacementTestTest extends TestCase
         [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
         $base = "/api/centers/{$center->slug}";
         $token = $this->tokenFor($admin);
+        $reviewerToken = $this->independentReviewerToken($center);
         $payload = $this->definitionPayload($language, $lowerLevel, $upperLevel);
         $payload['blueprint']['version'] = 2;
         $payload['blueprint']['cells'] = [];
@@ -140,7 +183,7 @@ class PlacementTestTest extends TestCase
         $testId = (int) $created->json('data.id');
         $revisionId = (int) PlacementTest::query()->findOrFail($testId)->draft_revision_id;
 
-        $this->withHeader('Authorization', "Bearer {$token}")
+        $this->withHeader('Authorization', "Bearer {$reviewerToken}")
             ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$revisionId}/approve")
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['blueprint.cells']);
@@ -690,10 +733,10 @@ class PlacementTestTest extends TestCase
         $this->assertNull($zeroVariance['corrected_item_rest']['value']);
         $this->assertStringContainsString('zero variance', $zeroVariance['corrected_item_rest']['reason']);
 
-        $placements->update($center, $test, ['title' => 'Version B with unchanged question identity']);
+        $placements->update($center, $test, ['title' => 'Version B with unchanged question identity'], $admin);
         $draftRevision = $test->fresh()->draftRevision;
         $this->assertSame($revision->questions_snapshot[0]['id'], $draftRevision->questions_snapshot[0]['id']);
-        $placements->approveRevision($center, $test->fresh(), (int) $draftRevision->id, $admin);
+        $placements->approveRevision($center, $test->fresh(), (int) $draftRevision->id, $this->independentReviewer($center));
         $placements->publish($center, $test->fresh());
         $newRevisionAssignment = $placements->assign($center, $test->fresh(), $profiles[0], $admin, null);
         $newRevisionAttempt = $placements->start($student, $center, $newRevisionAssignment);
@@ -970,7 +1013,8 @@ class PlacementTestTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->putJson("{$base}/admin/placement-tests/{$test->id}", ['title' => 'Revised Placement Test'])->assertOk();
         $draftRevisionId = (int) PlacementTest::query()->findOrFail($test->id)->draft_revision_id;
-        $this->withHeader('Authorization', "Bearer {$adminToken}")
+        $reviewerToken = $this->independentReviewerToken($center);
+        $this->withHeader('Authorization', "Bearer {$reviewerToken}")
             ->postJson("{$base}/admin/placement-tests/{$test->id}/revisions/{$draftRevisionId}/approve")->assertOk();
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests/{$test->id}/publish")->assertOk();
@@ -1270,7 +1314,7 @@ class PlacementTestTest extends TestCase
         $this->ensurePublicationStimulusFixtures($base, $testId, $this->tokenFor($admin));
         $revisionId = (int) $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
             ->getJson("{$base}/admin/placement-tests/{$testId}")->assertOk()->json('data.draft_revision.id');
-        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
+        $this->withHeader('Authorization', 'Bearer '.$this->independentReviewerToken($center))
             ->postJson("{$base}/admin/placement-tests/{$testId}/revisions/{$revisionId}/approve")->assertUnprocessable();
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
             ->postJson("{$base}/admin/placement-tests/{$testId}/publish")->assertUnprocessable();
@@ -1679,7 +1723,9 @@ class PlacementTestTest extends TestCase
         $path = "{$base}/admin/placement-tests/{$testId}";
         $revisionId = $this->withHeader('Authorization', "Bearer {$token}")
             ->getJson($path)->assertOk()->json('data.draft_revision.id');
-        $this->withHeader('Authorization', "Bearer {$token}")
+        $test = PlacementTest::query()->with('center')->findOrFail($testId);
+        $reviewerToken = $this->independentReviewerToken($test->center);
+        $this->withHeader('Authorization', "Bearer {$reviewerToken}")
             ->postJson("{$path}/revisions/{$revisionId}/approve")->assertUnprocessable();
         $this->withHeader('Authorization', "Bearer {$token}")
             ->postJson("{$path}/publish")->assertUnprocessable();
@@ -1702,7 +1748,9 @@ class PlacementTestTest extends TestCase
         $this->ensurePublicationStimulusFixtures($base, $testId, $token);
         $path = "{$base}/admin/placement-tests/{$testId}";
         $revisionId = $this->withHeader('Authorization', "Bearer {$token}")->getJson($path)->assertOk()->json('data.draft_revision.id');
-        $this->withHeader('Authorization', "Bearer {$token}")->postJson("{$path}/revisions/{$revisionId}/approve")->assertOk();
+        $test = PlacementTest::query()->with('center')->findOrFail($testId);
+        $reviewerToken = $this->independentReviewerToken($test->center);
+        $this->withHeader('Authorization', "Bearer {$reviewerToken}")->postJson("{$path}/revisions/{$revisionId}/approve")->assertOk();
 
         return $this->withHeader('Authorization', "Bearer {$token}")->postJson("{$path}/publish");
     }
@@ -1810,6 +1858,21 @@ class PlacementTestTest extends TestCase
         $membership->roles()->attach(Role::query()->where('key', $role)->firstOrFail()->id);
 
         return StudentProfile::factory()->forMembership($membership)->create();
+    }
+
+    private function independentReviewer(Center $center): User
+    {
+        $reviewer = $this->userWithRole($center, 'center_admin');
+        $reviewer->centerMemberships()->firstOrFail()->roles()->attach(
+            Role::query()->where('key', 'assessment_reviewer')->value('id')
+        );
+
+        return $reviewer;
+    }
+
+    private function independentReviewerToken(Center $center): string
+    {
+        return $this->tokenFor($this->independentReviewer($center));
     }
 
     private function tokenFor(User $user): string

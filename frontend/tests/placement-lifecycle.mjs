@@ -257,13 +257,37 @@ async function main() {
     assert.ok(builderDesktopLayout.documentWidth <= builderDesktopLayout.viewportWidth + 1, "Builder has no desktop horizontal overflow.");
     await admin.screenshot({ path: "playwright-placement-lifecycle-admin-builder-desktop.png", fullPage: true });
     await admin.setViewportSize({ width: 390, height: 844 });
-    const builderMobileLayout = await admin.evaluate(() => ({
-      viewportWidth: document.documentElement.clientWidth,
-      documentWidth: document.documentElement.scrollWidth,
-    }));
-    assert.equal(builderMobileLayout.viewportWidth, 390, "Builder mobile evidence uses a 390px viewport.");
-    assert.ok(builderMobileLayout.documentWidth <= builderMobileLayout.viewportWidth + 1, "Builder has no mobile horizontal overflow.");
+    const builderMobileLayout = await admin.evaluate(() => {
+      const viewportWidth = document.documentElement.clientWidth;
+      const documentWidth = document.documentElement.scrollWidth;
+      const overflowCandidates = Array.from(document.querySelectorAll("body *"))
+        .map(element => {
+          const rect = element.getBoundingClientRect();
+          const style = window.getComputedStyle(element);
+          return {
+            tag: element.tagName.toLowerCase(),
+            id: element.id || null,
+            className: typeof element.className === "string" ? element.className : element.getAttribute("class"),
+            left: Math.round(rect.left),
+            right: Math.round(rect.right),
+            width: Math.round(rect.width),
+            scrollWidth: element.scrollWidth,
+            clientWidth: element.clientWidth,
+            overflowX: style.overflowX,
+            text: (element.textContent || "").trim().replace(/\s+/g, " ").slice(0, 90),
+          };
+        })
+        .filter(element => element.right > viewportWidth + 1 || element.left < -1)
+        .sort((left, right) => right.right - left.right)
+        .slice(0, 15);
+      return { viewportWidth, documentWidth, overflowCandidates };
+    });
     await admin.screenshot({ path: "playwright-placement-lifecycle-admin-builder-mobile.png", fullPage: true });
+    assert.equal(builderMobileLayout.viewportWidth, 390, "Builder mobile evidence uses a 390px viewport.");
+    assert.ok(
+      builderMobileLayout.documentWidth <= builderMobileLayout.viewportWidth + 1,
+      `Builder has no mobile horizontal overflow. Candidates: ${JSON.stringify(builderMobileLayout.overflowCandidates)}`,
+    );
     await admin.setViewportSize({ width: 1440, height: 1000 });
 
     await admin.goto(directoryUrl, { waitUntil: "networkidle" });

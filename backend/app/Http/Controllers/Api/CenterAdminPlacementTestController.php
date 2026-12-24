@@ -64,7 +64,7 @@ class CenterAdminPlacementTestController extends Controller
         $center = $this->center($request);
         $test = $this->findTest($center, (int) $placementTest);
         $data = $this->validateDefinition($request, $center, false);
-        $updated = $placements->update($center, $test, $data);
+        $updated = $placements->update($center, $test, $data, $request->user());
 
         return response()->json(['data' => $this->testPayload($updated, true)]);
     }

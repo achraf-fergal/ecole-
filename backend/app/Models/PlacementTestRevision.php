@@ -16,7 +16,7 @@ class PlacementTestRevision extends Model
     public const SUPERSEDED = 'superseded';
 
     protected $fillable = [
-        'center_id', 'placement_test_id', 'version_number', 'status', 'title', 'instructions', 'max_attempts',
+        'center_id', 'placement_test_id', 'created_by_user_id', 'version_number', 'status', 'title', 'instructions', 'max_attempts',
         'scoring_version', 'scoring_rules_snapshot', 'blueprint_version', 'blueprint_snapshot',
         'questions_snapshot', 'stimuli_snapshot', 'approved_by_user_id', 'approved_at', 'published_at',
     ];
@@ -50,6 +50,11 @@ class PlacementTestRevision extends Model
     public function placementTest(): BelongsTo
     {
         return $this->belongsTo(PlacementTest::class);
+    }
+
+    public function author(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by_user_id');
     }
 
     public function approver(): BelongsTo
