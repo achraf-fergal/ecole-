@@ -7,6 +7,7 @@ use App\Models\PlacementItemReview;
 use App\Models\PlacementPilotRun;
 use App\Models\PlacementTestAssignment;
 use App\Models\PlacementTestRevision;
+use App\Models\Question;
 use Illuminate\Support\Collection;
 
 class PlacementPilotAnalyticsService
