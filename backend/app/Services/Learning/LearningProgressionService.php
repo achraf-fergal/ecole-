@@ -574,15 +574,23 @@ class LearningProgressionService
                 $creditedSeconds = min($positionDelta, $elapsedSeconds * 2.25);
             }
 
-            $accumulated = (float) $session->accumulated_watched_seconds + $creditedSeconds;
+            $watchedRanges = is_array($session->watched_ranges) ? $session->watched_ranges : [];
+            if ($creditedSeconds > 0) {
+                $watchedRanges = $this->mergeWatchedRanges(
+                    $watchedRanges,
+                    (float) $session->last_position_seconds,
+                    $currentPositionSeconds
+                );
+            }
+            $accumulated = $this->watchedRangeDuration($watchedRanges);
             $session->forceFill([
+                'watched_ranges' => $watchedRanges,
                 'accumulated_watched_seconds' => round($accumulated, 3),
                 'last_position_seconds' => round($currentPositionSeconds, 3),
                 'last_playback_state' => $isPlaying,
                 'last_heartbeat_at' => $now,
             ])->save();
 
-            $accumulated = (float) $session->fresh()->accumulated_watched_seconds;
             $required = (int) $session->required_watch_seconds;
 
             return [
@@ -647,6 +655,54 @@ class LearningProgressionService
     }
 
  the minimum tracked duration.'
+        );
+    }
+
+    /**
+     * Merge newly observed forward playback into unique content-position ranges.
+     *
+     * @param list<array{0: float, 1: float}> $ranges
+     * @return list<array{0: float, 1: float}>
+     */
+    private function mergeWatchedRanges(array $ranges, float $start, float $end): array
+    {
+        if ($end <= $start) {
+            return $ranges;
+        }
+
+        $ranges[] = [round($start, 3), round($end, 3)];
+        usort($ranges, fn (array $left, array $right): int => (float) $left[0] <=> (float) $right[0]);
+
+        $merged = [];
+        foreach ($ranges as $range) {
+            if (! is_array($range) || count($range) !== 2) {
+                continue;
+            }
+
+            $rangeStart = max(0.0, (float) $range[0]);
+            $rangeEnd = max($rangeStart, (float) $range[1]);
+            $lastIndex = count($merged) - 1;
+
+            if ($lastIndex < 0 || $rangeStart > $merged[$lastIndex][1] + 0.05) {
+                $merged[] = [$rangeStart, $rangeEnd];
+                continue;
+            }
+
+            $merged[$lastIndex][1] = max($merged[$lastIndex][1], $rangeEnd);
+        }
+
+        return $merged;
+    }
+
+    /**
+     * @param list<array{0: float, 1: float}> $ranges
+     */
+    private function watchedRangeDuration(array $ranges): float
+    {
+        return array_reduce(
+            $ranges,
+            fn (float $total, array $range): float => $total + max(0.0, (float) $range[1] - (float) $range[0]),
+            0.0
         );
     }
 
