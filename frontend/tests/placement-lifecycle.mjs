@@ -433,10 +433,16 @@ async function main() {
     assert.equal(assignResponse.status(), 201, `Admin assigns the test through the student workspace: ${await assignResponse.text()}`);
     const assignBody = await assignResponse.json();
     const assignmentId = Number((assignBody.data ?? assignBody).id);
-    assert.ok(assignmentId > 0, "Assignment is persisted.");
-    const linkAssignment = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}/assignments`, "POST", { assignment_ids: [assignmentId] });
-    assert.equal(linkAssignment.status, 200, `Assignment is linked to the pinned pilot revision: ${JSON.stringify(linkAssignment.body)}`);
-    assert.equal((linkAssignment.body.data ?? linkAssignment.body).linked_count, 1, "Exactly one isolated candidate is linked to the pilot.");
+    assert.ok(assignmentId > 0, "Primary student assignment is persisted.");
+    const incompleteAssignmentResponse = await api(admin, `${center}/admin/placement-tests/${testId}/assignments`, "POST", {
+      student_profile_id: fixture.incompleteStudentProfileId,
+    });
+    assert.equal(incompleteAssignmentResponse.status, 201, `Second isolated candidate receives a published-test assignment: ${JSON.stringify(incompleteAssignmentResponse.body)}`);
+    const incompleteAssignmentId = Number((incompleteAssignmentResponse.body.data ?? incompleteAssignmentResponse.body).id);
+    assert.ok(incompleteAssignmentId > 0, "Incomplete-pilot candidate assignment is persisted.");
+    const linkAssignment = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}/assignments`, "POST", { assignment_ids: [assignmentId, incompleteAssignmentId] });
+    assert.equal(linkAssignment.status, 200, `Both assignments are linked to the pinned pilot revision: ${JSON.stringify(linkAssignment.body)}`);
+    assert.equal((linkAssignment.body.data ?? linkAssignment.body).linked_count, 2, "Two isolated candidates are linked to the pilot.");
 
     const studentContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     const student = await studentContext.newPage();
@@ -529,6 +535,31 @@ async function main() {
     await retakeSubmissionDialog.getByRole("button", { name: "Submit for review" }).click();
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
 
+    const incompleteStudentContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const incompleteStudent = await incompleteStudentContext.newPage();
+    await login(incompleteStudent, fixture.incompleteStudentEmail, fixture.incompleteStudentPassword);
+    const incompletePlayerUrl = `${BASE_URL}/my-learning/placement-tests/${incompleteAssignmentId}?center=${encodeURIComponent(fixture.centerSlug)}`;
+    const incompletePlayerResponse = await incompleteStudent.goto(incompletePlayerUrl, { waitUntil: "networkidle" });
+    assert.equal(incompletePlayerResponse.status(), 200, "Second candidate can open their assigned placement test.");
+    const incompleteStartPromise = incompleteStudent.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/placement-tests/assignments/${incompleteAssignmentId}/attempts`) && response.request().method() === "POST",
+    { timeout: 15000 });
+    await incompleteStudent.getByRole("button", { name: "Start or resume attempt" }).click();
+    const incompleteStartResponse = await incompleteStartPromise;
+    assert.equal(incompleteStartResponse.status(), 201, `Second candidate starts a separate attempt: ${await incompleteStartResponse.text()}`);
+    const incompleteAttemptBody = await incompleteStartResponse.json();
+    const incompleteAttemptId = Number((incompleteAttemptBody.data ?? incompleteAttemptBody).id);
+    assert.ok(incompleteAttemptId > 0, "Incomplete candidate attempt is persisted.");
+    const incompleteFirstAnswer = incompleteStudent.locator('input[type="radio"][data-option-id]').first();
+    await incompleteFirstAnswer.waitFor({ state: "visible" });
+    const incompleteSavePromise = incompleteStudent.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/placement-tests/assignments/${incompleteAssignmentId}/attempts/${incompleteAttemptId}`) && response.request().method() === "PATCH",
+    { timeout: 15000 });
+    await incompleteFirstAnswer.check();
+    const incompleteSaveResponse = await incompleteSavePromise;
+    assert.equal(incompleteSaveResponse.status(), 200, `One answer is saved before the candidate leaves the attempt: ${await incompleteSaveResponse.text()}`);
+    await incompleteStudentContext.close();
+
     const results = await api(reviewer, `${center}/admin/placement-tests/${testId}/results`);
     assert.equal(results.status, 200, "Reviewer can inspect submitted placement results.");
     const resultRows = results.body.data ?? results.body;
@@ -563,13 +594,18 @@ async function main() {
     const pilotReport = await api(reviewer, `${center}/admin/placement-pilots/${pilotRunId}`);
     assert.equal(pilotReport.status, 200, "Reviewer can inspect the completed controlled pilot report.");
     const report = pilotReport.body.data ?? pilotReport.body;
+    assert.equal(report.population.assigned_students, 2, "Pilot population includes both assigned candidates.");
     assert.equal(report.population.completed_attempts, 2, "Pilot report counts both completed attempts.");
-    assert.equal(report.population.first_attempt_students, 1, "Pilot distinguishes the first attempt per candidate.");
+    assert.equal(report.population.incomplete_attempts, 1, "Pilot separately counts the second candidate's unfinished attempt.");
+    assert.equal(Number(report.population.completion_rate), 0.5, "Pilot completion rate excludes the unfinished candidate.");
+    assert.equal(report.population.first_attempt_students, 1, "Pilot distinguishes the first completed attempt per candidate.");
     assert.equal(report.population.retake_attempts, 1, "Pilot reports the retake separately from first attempts.");
     assert.equal(Number(report.population.first_attempt_mean_percentage), 100, "Pilot's first-attempt mean excludes the retake.");
     assert.equal(Number(report.population.retake_mean_percentage), 50, "Pilot reports the 50% retake in its own population metric.");
     assert.equal(report.items.length, 4, "Pilot report analyzes all four skill items.");
-    assert.ok(report.items.every(item => item.candidate_exposure.attempt_exposure_count === 2), "Each item records two attempt exposures, independently of bank usage.");
+    assert.ok(report.items.every(item => item.candidate_exposure.attempt_exposure_count === 3), "Each item records two completed and one incomplete attempt delivery.");
+    assert.ok(report.items.every(item => item.candidate_exposure.distinct_candidate_count === 2), "Exposure counts two distinct candidate profiles.");
+    assert.ok(report.items.every(item => item.candidate_exposure.incomplete_attempt_exposure_count === 1), "Incomplete delivery exposure remains separate from completed responses.");
     assert.ok(report.items.every(item => item.usage.bank_import_count === 0), "Synthetic direct-authored items do not report bank imports as candidate exposure.");
     assert.ok(report.items.every(item => item.n === 1), "Response statistics use one first completed attempt per candidate, not both attempts.");
     assert.ok(report.items.every(item => Number(item.facility?.value) === 1), "First-attempt item facility reflects the four correct responses.");
@@ -624,17 +660,53 @@ async function main() {
     await reviewer.screenshot({ path: "playwright-placement-lifecycle-pilot-report-mobile.png", fullPage: true });
     assert.equal(pilotMobile.overflow, false, `Pilot workspace has no mobile horizontal overflow. Diagnostics: ${JSON.stringify(pilotMobile)}`);
 
-    for (const record of (results.body.data ?? results.body)) {
-      const review = await api(reviewer, `${center}/admin/placement-tests/${testId}/results/${record.id}/review`, "POST", {
-        confirmed_cefr_level_template_id: a1.id,
-        review_note: "Controlled E2E override: intentionally replace the B1 recommendation with A1 to verify the audited override workflow.",
-      });
-      assert.equal(review.status, 200, `Reviewer confirms result ${record.id}: ${JSON.stringify(review.body)}`);
-      assert.equal(review.body.data?.review_status, "overridden", "A changed CEFR recommendation is recorded as an override.");
-      assert.equal(review.body.data?.recommended_level?.code, "B1", "The original automated recommendation remains visible to staff.");
-      assert.equal(review.body.data?.confirmed_level?.code, "A1", "The reviewer-confirmed level records the explicit override.");
-      assert.match(review.body.data?.review_note ?? "", /intentionally replace the B1 recommendation/i, "The override reason is retained in the audit record.");
+    await reviewer.goto(directoryUrl, { waitUntil: "networkidle" });
+    await reviewer.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
+    await reviewer.getByRole("heading", { name: /Results inbox \(2\)/ }).waitFor();
+    assert.equal(await reviewer.getByLabel("Confirm level").count(), 2, "Reviewer UI renders a review form for each completed attempt.");
+    await reviewer.setViewportSize({ width: 1440, height: 1000 });
+    await reviewer.screenshot({ path: "playwright-placement-lifecycle-review-inbox-desktop.png", fullPage: true });
+    await reviewer.setViewportSize({ width: 390, height: 844 });
+    const reviewMobileLayout = await reviewer.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+      overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    }));
+    assert.equal(reviewMobileLayout.overflow, false, `Reviewer result inbox has no mobile horizontal overflow: ${JSON.stringify(reviewMobileLayout)}`);
+    await reviewer.screenshot({ path: "playwright-placement-lifecycle-review-inbox-mobile.png", fullPage: true });
+    await reviewer.setViewportSize({ width: 1440, height: 1000 });
+
+    for (let index = 0; index < resultRows.length; index += 1) {
+      const confirmLevel = reviewer.getByLabel("Confirm level").first();
+      await confirmLevel.selectOption(String(a1.id));
+      await reviewer.getByLabel("Review note / override reason").first().fill(
+        "Controlled E2E override: intentionally replace the B1 recommendation with A1 to verify the audited override workflow.",
+      );
+      const reviewResponsePromise = reviewer.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname.includes(`/admin/placement-tests/${testId}/results/`) && url.pathname.endsWith("/review") && response.request().method() === "POST";
+      }, { timeout: 15000 });
+      const saveReviewButton = reviewer.getByRole("button", { name: "Save review", exact: true }).first();
+      await assertTextContrast(saveReviewButton, "Reviewer result save action");
+      await saveReviewButton.focus();
+      await reviewer.keyboard.press("Enter");
+      const reviewResponse = await reviewResponsePromise;
+      assert.equal(reviewResponse.status(), 200, `Reviewer UI saves result ${index + 1}: ${await reviewResponse.text()}`);
+      const reviewBody = await reviewResponse.json();
+      const reviewed = reviewBody.data ?? reviewBody;
+      assert.equal(reviewed.review_status, "overridden", "A changed CEFR recommendation is recorded as an override.");
+      assert.equal(reviewed.recommended_level?.code, "B1", "The original automated recommendation remains visible to staff.");
+      assert.equal(reviewed.confirmed_level?.code, "A1", "The reviewer-confirmed level records the explicit override.");
+      assert.match(reviewed.review_note ?? "", /intentionally replace the B1 recommendation/i, "The override reason is retained in the audit record.");
+      await reviewer.getByText("Result review saved. Student enrollment and cohort were not changed.", { exact: true }).waitFor();
+      await reviewer.waitForFunction(expected => Array.from(document.querySelectorAll("button")).filter(button => button.textContent?.trim() === "Save review").length === expected, resultRows.length - index - 1, { timeout: 10000 });
     }
+    const confirmedResults = await api(reviewer, `${center}/admin/placement-tests/${testId}/results`);
+    assert.equal(confirmedResults.status, 200, "Reviewer UI updates remain readable from the result audit endpoint.");
+    const confirmedRows = confirmedResults.body.data ?? confirmedResults.body;
+    assert.equal(confirmedRows.length, 2, "Both completed attempts remain separately auditable.");
+    assert.ok(confirmedRows.every(record => record.review_status === "overridden" && record.confirmed_level?.code === "A1"), "Both attempts retain the B1 recommendation and the reviewer's A1 override.");
+
     await student.reload({ waitUntil: "networkidle" });
     await student.getByRole("heading", { name: "Confirmed placement", level: 2 }).waitFor();
     await student.getByText("(A1)", { exact: false }).waitFor();
@@ -654,7 +726,7 @@ async function main() {
     await studentContext.close();
     await reviewerContext.close();
     await adminContext.close();
-    console.log("PASS: placement lifecycle browser workflow (admin create → independent approval → publish → assign → student start/save/resume/submit → reviewer result confirmation).");
+    console.log("PASS: placement lifecycle browser workflow (admin create → independent approval → publish → assign → student start/save/resume/submit/retake → second candidate incomplete attempt → reviewer result inbox override → confirmed student result).");
   } catch (error) {
     primaryError = error;
     throw error;
