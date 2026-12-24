@@ -256,9 +256,25 @@ async function main() {
     for (let index = 0; index < 4; index += 1) {
       const firstOption = student.locator('input[type="radio"][data-option-id]').first();
       await firstOption.check();
+      const labelledControls = await student.locator('input[type="radio"][data-option-id]').evaluateAll(nodes => nodes.length > 0 && nodes.every(node => Boolean(node.getAttribute("aria-label")?.trim())));
+      assert.equal(labelledControls, true, "Student response controls expose accessible names.");
+      if (index === 3) {
+        await student.locator('audio[aria-label="E2E Listening Audio"]').waitFor({ state: "attached", timeout: 10000 });
+      }
       if (index < 3) await student.getByRole("button", { name: "Next" }).click();
     }
+    const progressName = await student.getByRole("progressbar").getAttribute("aria-label");
+    assert.ok(progressName?.includes("Question 4 of 4"), "Question progress exposes a meaningful accessible label.");
     await student.screenshot({ path: "playwright-placement-lifecycle-student-last-question.png", fullPage: true });
+    await student.setViewportSize({ width: 390, height: 844 });
+    const activeMobile = await student.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+      overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    }));
+    assert.equal(activeMobile.overflow, false, "Active student question has no horizontal overflow on mobile.");
+    await student.screenshot({ path: "playwright-placement-lifecycle-student-active-mobile.png", fullPage: true });
+    await student.setViewportSize({ width: 1440, height: 1000 });
     await student.getByRole("button", { name: "Review submission" }).click();
     await student.getByRole("dialog").getByRole("button", { name: "Submit for review" }).click();
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
