@@ -39,9 +39,9 @@ class PlacementPilotAnalyticsService
         ]))->groupBy('question_id');
         $sourceRevisionIds = collect($revision->questions_snapshot ?? [])
             ->pluck('source_placement_item_bank_revision_id')->filter()->map(fn ($id): int => (int) $id)->unique();
-        $usageBySourceRevision = $sourceRevisionIds->isEmpty() ? collect() : Question::query()
+        $usageBySourceRevision = $sourceRevisionIds->isEmpty() ? collect() : Question::query()->forCenter((int) $run->center_id)
             ->whereIn('source_placement_item_bank_revision_id', $sourceRevisionIds)
-            ->selectRaw('source_placement_item_bank_revision_id, COUNT(*) as usage_count')
+            ->selectRaw('source_placement_item_bank_revision_id, COUNT(DISTINCT exercise_id) as usage_count')
             ->groupBy('source_placement_item_bank_revision_id')
             ->pluck('usage_count', 'source_placement_item_bank_revision_id');
         $stimuliById = collect($revision->stimuli_snapshot ?? [])->keyBy(fn (array $stimulus): int => (int) $stimulus['id']);
