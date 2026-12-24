@@ -145,7 +145,7 @@ async function main() {
     await admin.locator("form").getByLabel("Task type").selectOption("selected_response");
     await admin.locator("form").getByLabel("Question type").selectOption("single_choice");
     await admin.getByLabel("Learning objective").fill("Select a basic possessive determiner before a familiar singular noun.");
-    await admin.getByLabel(/CEFR descriptor/).fill(
+    await admin.locator("form").getByLabel(/CEFR descriptor/).fill(
       "CEFR Companion Volume (2020), Grammatical accuracy / General linguistic range, A1: a very basic repertoire of simple sentence patterns in familiar concrete situations. Working hypothesis only; independent expert confirmation is required.",
     );
     await admin.getByLabel("Question prompt").fill('Choose the correct word: "I am Ben. This is ___ school bag."');
