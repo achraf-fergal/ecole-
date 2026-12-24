@@ -854,7 +854,15 @@ class E2EFixtureManager
             DB::table('placement_tests')->where('center_id', $centerId)->delete();
         }
 
-        // 2. Student lesson progress.
+        // 2. Playback sessions reference students, lessons, revisions, steps and assets.
+        // Delete them before any of those parent rows are removed.
+        if (Schema::hasTable('video_playback_sessions')) {
+            DB::table('video_playback_sessions')
+                ->where('center_id', $centerId)
+                ->delete();
+        }
+
+        // 3. Student lesson progress.
         DB::table('lesson_progresses')
             ->where('center_id', $centerId)
             ->delete();
