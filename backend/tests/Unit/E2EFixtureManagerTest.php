@@ -328,7 +328,35 @@ class E2EFixtureManagerTest extends TestCase
         $imageKey = $fixture['imageStorageKey'];
         $pdfKey = $fixture['pdfStorageKey'];
 
+        $step = DB::table('lesson_revision_steps')
+            ->where('center_id', $centerId)
+            ->where('lesson_id', $lessonId)
+            ->first();
+        $this->assertNotNull($step, 'The fixture publishes a revision step for the video-session FK test.');
+        DB::table('video_playback_sessions')->insert([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'center_id' => $centerId,
+            'student_profile_id' => $fixture['studentProfileId'],
+            'lesson_id' => $lessonId,
+            'lesson_revision_id' => $step->lesson_revision_id,
+            'lesson_revision_step_id' => $step->id,
+            'lesson_asset_id' => $fixture['imageAssetId'],
+            'provider' => 'youtube',
+            'duration_seconds' => 120,
+            'required_watch_seconds' => 60,
+            'accumulated_watched_seconds' => 0,
+            'last_position_seconds' => 0,
+            'watched_ranges' => json_encode([]),
+            'last_playback_state' => false,
+            'last_heartbeat_at' => now(),
+            'expires_at' => now()->addHours(2),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
         E2EFixtureManager::teardown($centerId);
+
+        $this->assertDatabaseMissing('video_playback_sessions', ['center_id' => $centerId]);
 
         $this->assertDatabaseMissing('centers', ['id' => $centerId]);
         $this->assertDatabaseMissing('users', ['id' => $adminId]);
