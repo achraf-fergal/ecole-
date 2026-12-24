@@ -147,16 +147,27 @@ async function main() {
     assert.equal(audio.status, 201, `Listening audio uploaded: ${JSON.stringify(audio.body)}`);
 
     const detail = await api(admin, `${center}/admin/placement-tests/${testId}`);
-    assert.equal(detail.status, 200, "Admin can reload the newly created test.");
-    const full = detail.body.data ?? detail.body;
-    const revisedQuestions = full.questions.map((question, index) => ({
-      id: question.id, prompt: question.prompt, question_type: question.question_type,
-      assessment_skill: question.assessment_skill, placement_task_type: question.placement_task_type,
-      target_cefr_level_template_id: question.target_cefr_level_template_id,
+    assert.equal(detail.status, 200, "Admin can reload the newly created draft.");
+    const revisedQuestions = skills.map((skill, index) => ({
+      prompt: [
+        "Choose the correct form of the verb.",
+        "Choose the word closest in meaning to happy.",
+        "Read the passage and choose the correct detail.",
+        "Listen to the short recording and choose the correct detail.",
+      ][index],
+      question_type: "single_choice",
+      assessment_skill: skill,
+      placement_task_type: taskTypes[index],
+      target_cefr_level_template_id: a1.id,
       placement_stimulus_id: index === 2 ? Number((reading.body.data ?? reading.body).id) : index === 3 ? listeningId : null,
-      answer_config: question.answer_config ?? null, explanation: question.explanation ?? null,
-      points: Number(question.points), sort_order: question.sort_order,
-      options: question.options.map(option => ({ id: option.id, option_text: option.option_text, is_correct: option.is_correct, sort_order: option.sort_order })),
+      answer_config: null,
+      explanation: null,
+      points: 1,
+      sort_order: index,
+      options: [
+        { option_text: "Correct answer", is_correct: true, sort_order: 0 },
+        { option_text: "Distractor", is_correct: false, sort_order: 1 },
+      ],
     }));
     const update = await api(admin, `${center}/admin/placement-tests/${testId}`, "PUT", {
       questions: revisedQuestions,
