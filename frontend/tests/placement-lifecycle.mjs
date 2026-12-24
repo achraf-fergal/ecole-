@@ -778,6 +778,21 @@ async function main() {
     await student.screenshot({ path: "playwright-placement-lifecycle-student-mobile.png", fullPage: true });
     assert.ok(await student.getByRole("heading", { name: "Confirmed placement", level: 2 }).isVisible(), "Confirmed result remains readable on mobile.");
 
+    // Verify the Arabic student-facing result, RTL layout and translated skill summary.
+    await student.getByLabel("Language").selectOption("ar");
+    await student.waitForURL(url => url.searchParams.get("locale") === "ar", { timeout: 10000 });
+    await student.getByRole("heading", { name: "المستوى المؤكد", level: 2 }).waitFor({ state: "visible" });
+    await student.getByRole("heading", { name: "الأداء في هذه المحاولة" }).waitFor({ state: "visible" });
+    assert.equal(await student.locator('main[dir="rtl"][lang="ar"]').count(), 1, "Arabic result uses RTL direction and Arabic language metadata.");
+    const arabicMobile = await student.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+      overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    }));
+    assert.equal(arabicMobile.viewport, 390);
+    assert.equal(arabicMobile.overflow, false, `Arabic student result has no mobile horizontal overflow: ${JSON.stringify(arabicMobile)}`);
+    await student.screenshot({ path: "playwright-placement-lifecycle-student-mobile-ar.png", fullPage: true });
+
     await studentContext.close();
     await reviewerContext.close();
     await adminContext.close();
