@@ -54,7 +54,7 @@ class PlacementItemBankService
 
     public static function taskTypes(): array
     {
-        return self::TASK_TYPES;
+        return PlacementAssessmentTaxonomy::taskTypes();
     }
 
     private function storageChecksum(string $diskName, string $key): ?string
@@ -116,7 +116,7 @@ class PlacementItemBankService
             $query->whereHas('latestRevision', fn ($revision) => $revision->whereHas('targetCefrLevel', fn ($level) => $level->where('code', $filters['cefr_code'])));
         }
 
-        return $query->limit(200)->get();
+        return $query->paginate(\n            max(1, min(100, (int) ($filters['per_page'] ?? 25))),\n            ['*'],\n            'page',\n            max(1, (int) ($filters['page'] ?? 1)),\n        );
     }
 
     public function find(Center $center, int $entryId): PlacementItemBankEntry
