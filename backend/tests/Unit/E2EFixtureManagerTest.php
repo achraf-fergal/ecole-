@@ -328,18 +328,59 @@ class E2EFixtureManagerTest extends TestCase
         $imageKey = $fixture['imageStorageKey'];
         $pdfKey = $fixture['pdfStorageKey'];
 
-        $step = DB::table('lesson_revision_steps')
-            ->where('center_id', $centerId)
-            ->where('lesson_id', $lessonId)
-            ->first();
-        $this->assertNotNull($step, 'The fixture publishes a revision step for the video-session FK test.');
+        // The generic fixture intentionally has no published lesson content.
+        // Create the minimal revision/block/step needed to exercise the new FK.
+        $now = now();
+        $revisionId = DB::table('lesson_revisions')->insertGetId([
+            'center_id' => $centerId,
+            'lesson_id' => $lessonId,
+            'version_number' => 1,
+            'status' => 'draft',
+            'title' => 'E2E teardown revision',
+            'description' => null,
+            'content_locale' => 'en',
+            'duration_minutes' => 1,
+            'created_by_user_id' => null,
+            'published_by_user_id' => null,
+            'published_at' => null,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        DB::table('lessons')->where('center_id', $centerId)->where('id', $lessonId)
+            ->update(['draft_revision_id' => $revisionId]);
+        $blockId = DB::table('lesson_blocks')->insertGetId([
+            'center_id' => $centerId,
+            'lesson_id' => $lessonId,
+            'lesson_revision_id' => $revisionId,
+            'block_type' => 'media',
+            'sort_order' => 0,
+            'content_json' => null,
+            'lesson_asset_id' => $fixture['imageAssetId'],
+            'exercise_id' => null,
+            'settings' => null,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $stepId = DB::table('lesson_revision_steps')->insertGetId([
+            'center_id' => $centerId,
+            'course_id' => $fixture['courseId'],
+            'lesson_id' => $lessonId,
+            'lesson_revision_id' => $revisionId,
+            'lesson_block_id' => $blockId,
+            'step_type' => 'media',
+            'node_index' => null,
+            'sort_order' => 0,
+            'is_required' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
         DB::table('video_playback_sessions')->insert([
             'id' => (string) \Illuminate\Support\Str::uuid(),
             'center_id' => $centerId,
             'student_profile_id' => $fixture['studentProfileId'],
             'lesson_id' => $lessonId,
-            'lesson_revision_id' => $step->lesson_revision_id,
-            'lesson_revision_step_id' => $step->id,
+            'lesson_revision_id' => $revisionId,
+            'lesson_revision_step_id' => $stepId,
             'lesson_asset_id' => $fixture['imageAssetId'],
             'provider' => 'youtube',
             'duration_seconds' => 120,
