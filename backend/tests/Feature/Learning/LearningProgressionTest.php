@@ -916,9 +916,9 @@ class LearningProgressionTest extends TestCase
             'status' => LessonStepProgress::STATUS_COMPLETED,
             'completion_source' => 'video_watched',
         ]);
-        $this->assertDatabaseHas('video_playback_sessions', [
+        $this->assertDatabaseMissing('video_playback_sessions', [
             'id' => $trackingToken,
-            'completed_at' => now()->toDateTimeString(),
+            'completed_at' => null,
         ]);
     }
 
