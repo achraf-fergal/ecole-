@@ -420,12 +420,7 @@ class PlacementTestService
             return ['version' => 1, 'skills' => $skills];
         }
 
-        $taskTypesBySkill = [
-            'grammar' => ['selected_response', 'true_false', 'gap_fill', 'open_gap_fill', 'short_answer', 'other'],
-            'vocabulary' => ['selected_response', 'true_false', 'word_in_context', 'collocation_choice', 'gap_fill', 'open_gap_fill', 'short_answer', 'other'],
-            'reading' => ['read_and_select', 'extended_reading', 'gap_fill', 'open_gap_fill', 'short_answer', 'other'],
-            'listening' => ['listen_and_select', 'short_listening', 'extended_listening', 'gap_fill', 'open_gap_fill', 'short_answer', 'other'],
-        ];
+        $taskTypesBySkill = PlacementAssessmentTaxonomy::taskTypesBySkill();
         // Drafts may be saved before the assessment specialist finalizes the matrix.
         // Publication below requires at least one complete cell and exact coverage.
         $rawCells = $blueprint['cells'] ?? [];
@@ -458,6 +453,9 @@ class PlacementTestService
             }
             if (! in_array($questionType, Question::TYPES, true)) {
                 throw ValidationException::withMessages(["blueprint.cells.{$index}.question_type" => ['Cell response type is unsupported.']]);
+            }
+            if (! PlacementAssessmentTaxonomy::isCompatible((string) $taskType, (string) $questionType)) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.question_type" => ["Response type '{$questionType}' is not compatible with task type '{$taskType}'."]]);
             }
             $expectedStimulus = match ($skill) {
                 'grammar', 'vocabulary' => 'none',
