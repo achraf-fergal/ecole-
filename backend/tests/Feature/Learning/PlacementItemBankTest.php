@@ -258,8 +258,8 @@ class PlacementItemBankTest extends TestCase
         $this->assertSame(4, $revisions->where('assessment_skill', 'vocabulary')->count());
         $this->assertSame(4, $revisions->where('assessment_skill', 'reading')->count());
         $this->assertSame(4, $revisions->where('assessment_skill', 'listening')->count());
-        $this->assertSame(4, $revisions->filter(fn ($revision) => $revision->assessment_skill === 'listening'
-            && is_array($revision->content_snapshot['stimulus']['audio_asset'] ?? null))->count(), 0,
+        $this->assertSame(0, $revisions->filter(fn ($revision) => $revision->assessment_skill === 'listening'
+            && is_array($revision->content_snapshot['stimulus']['audio_asset'] ?? null))->count(),
             'The pack cannot manufacture a verified audio asset.');
 
         $repeatExit = Artisan::call('placement:import-content-pack', [
