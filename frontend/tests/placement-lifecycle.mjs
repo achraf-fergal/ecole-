@@ -143,16 +143,29 @@ async function main() {
     await stimulusWorkspace.getByText("E2E Reading Passage", { exact: true }).waitFor();
 
     await stimulusWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).click();
+    await stimulusWorkspace.getByText("New Listening stimulus", { exact: true }).waitFor();
     await stimulusWorkspace.getByLabel("Title").fill("E2E Listening Audio");
     await stimulusWorkspace.getByLabel("Private transcript for authorized staff").fill("The library opens at nine in the morning.");
-    await stimulusWorkspace.locator('input[type="file"]').setInputFiles({
+    const audioInput = stimulusWorkspace.locator('input[type="file"]');
+    await audioInput.setInputFiles({
       name: "placement-e2e.wav",
       mimeType: "audio/wav",
       buffer: wavFixture(),
     });
+    assert.equal(await audioInput.evaluate(input => input.files?.length ?? 0), 1, "Listening audio file is attached to the admin form.");
     await stimulusWorkspace.getByLabel("Attribution").fill("Synthetic E2E audio");
     await stimulusWorkspace.getByLabel("Content license").fill("Created for isolated automated testing");
+    const createListeningResponsePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/admin/placement-tests/${testId}/stimuli`) && response.request().method() === "POST",
+    { timeout: 15000 });
+    const uploadListeningResponsePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.includes(`/admin/placement-tests/${testId}/stimuli/`) && new URL(response.url()).pathname.endsWith("/audio") && response.request().method() === "POST",
+    { timeout: 15000 });
     await stimulusWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true }).click();
+    const createListeningResponse = await createListeningResponsePromise;
+    assert.equal(createListeningResponse.status(), 201, `Listening stimulus is created through the admin UI: ${await createListeningResponse.text()}`);
+    const uploadListeningResponse = await uploadListeningResponsePromise;
+    assert.equal(uploadListeningResponse.status(), 201, `Listening audio is uploaded through the admin UI: ${await uploadListeningResponse.text()}`);
     await stimulusWorkspace.getByText("E2E Listening Audio", { exact: true }).waitFor();
 
     // Author all four questions in the shared question editor, not by writing
