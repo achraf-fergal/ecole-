@@ -256,6 +256,10 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
   }, []);
 
   useEffect(() => {
+    setBankPage(1);
+  }, [filterStatus, filterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType]);
+
+  useEffect(() => {
     if (!user || !allowed) return;
     let active = true;
     Promise.all([
