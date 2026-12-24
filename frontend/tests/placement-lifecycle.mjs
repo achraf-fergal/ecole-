@@ -294,7 +294,8 @@ async function main() {
     assert.equal(results.status, 200, "Reviewer can inspect submitted placement results.");
     const result = (results.body.data ?? results.body)[0];
     assert.ok(result?.id, "Submitted result is available to the reviewer.");
-    assert.equal((results.body.data ?? results.body).length, 2, "Both completed attempts create separate auditable results.");\n    assert.equal(Number(result.overall_percentage), 100, "Four correct responses produce the expected 100% overall score.");
+    assert.equal((results.body.data ?? results.body).length, 2, "Both completed attempts create separate auditable results.");
+    assert.equal(Number(result.overall_percentage), 100, "Four correct responses produce the expected 100% overall score.");
     assert.equal(result.review_status, "pending", "Result awaits human confirmation before student sees a confirmed level.");
 
     const closePilot = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}`, "PATCH", { status: "closed" });
