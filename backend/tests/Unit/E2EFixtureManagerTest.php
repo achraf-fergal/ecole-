@@ -431,20 +431,24 @@ class E2EFixtureManagerTest extends TestCase
             ['name' => 'Template B1', 'sort_order' => 2, 'is_active' => true]
         );
 
-        $initialTemplateIds = LevelTemplate::query()->orderBy('id')->pluck('id')->all();
-        $this->assertNotEmpty($initialTemplateIds);
+        $beforeSetupTemplateIds = LevelTemplate::query()->orderBy('id')->pluck('id')->all();
+        $this->assertNotEmpty($beforeSetupTemplateIds);
 
-        // Run fixture setup and teardown
+        // Fixture setup ensures the global CEFR reference catalogue exists.
+        // Snapshot after setup so teardown is tested independently of that seeding.
         $fixture = E2EFixtureManager::setup();
         $this->assertDatabaseHas('centers', ['id' => $fixture['centerId']]);
+        $templateIdsBeforeTeardown = LevelTemplate::query()->orderBy('id')->pluck('id')->all();
+        $this->assertContains((int) LevelTemplate::query()->where('code', 'A1')->value('id'), $templateIdsBeforeTeardown);
+        $this->assertContains((int) LevelTemplate::query()->where('code', 'C2')->value('id'), $templateIdsBeforeTeardown);
 
         E2EFixtureManager::teardown($fixture['centerId']);
         $this->assertDatabaseMissing('centers', ['id' => $fixture['centerId']]);
 
-        // Verify that global level templates are 100% unchanged
+        // Teardown must preserve every global reference row created before it began.
         $afterTemplateIds = LevelTemplate::query()->orderBy('id')->pluck('id')->all();
         $this->assertSame(
-            $initialTemplateIds,
+            $templateIdsBeforeTeardown,
             $afterTemplateIds,
             'Global level_templates reference records must remain completely intact after fixture teardown.'
         );
