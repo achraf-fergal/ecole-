@@ -55,10 +55,8 @@ async function api(page, path, method = "GET", body = undefined) {
   }, { path, method, body });
 }
 
-function relativeLuminance(cssColor) {
-  const channels = cssColor.match(/[\\d.]+/g)?.slice(0, 3).map(Number) ?? [];
-  assert.equal(channels.length, 3, `Expected an opaque RGB color, received "${cssColor}".`);
-  const [red, green, blue] = channels.map(channel => {
+function relativeLuminance(color) {
+  const [red, green, blue] = [color.r, color.g, color.b].map(channel => {
     const value = channel / 255;
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
   });
@@ -68,12 +66,28 @@ function relativeLuminance(cssColor) {
 async function assertTextContrast(locator, label) {
   const colors = await locator.evaluate(element => {
     const style = window.getComputedStyle(element);
-    return { foreground: style.color, background: style.backgroundColor };
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d", { colorSpace: "srgb" });
+    if (!context) throw new Error("A 2D canvas context is required for color contrast checks.");
+    const sample = cssColor => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = cssColor;
+      context.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+      return { r, g, b, a };
+    };
+    return {
+      foreground: sample(style.color),
+      background: sample(style.backgroundColor),
+      foregroundCss: style.color,
+      backgroundCss: style.backgroundColor,
+    };
   });
+  assert.equal(colors.background.a, 255, `${label} needs an opaque background; received ${colors.backgroundCss}.`);
   const foreground = relativeLuminance(colors.foreground);
   const background = relativeLuminance(colors.background);
   const ratio = (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
-  assert.ok(ratio >= 4.5, `${label} contrast is ${ratio.toFixed(2)}:1; normal text requires at least 4.5:1.`);
+  assert.ok(ratio >= 4.5, `${label} contrast is ${ratio.toFixed(2)}:1 (${colors.foregroundCss} on ${colors.backgroundCss}); normal text requires at least 4.5:1.`);
   return ratio;
 }
 
@@ -355,13 +369,13 @@ async function main() {
 
     await admin.goto(directoryUrl, { waitUntil: "networkidle" });
     await admin.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
-    const publishPromise = admin.waitForResponse(response =>
-      new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/publish`) && response.request().method() === "POST",
-    { timeout: 15000 });
     const publishButton = admin.getByRole("button", { name: "Publish test", exact: true });
     await admin.getByText("Approved by authorized reviewer", { exact: false }).waitFor();
     assert.equal(await publishButton.isEnabled(), true, "Admin can publish only after reviewer approval is loaded.");
     await assertTextContrast(publishButton, "Admin publish action");
+    const publishPromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/publish`) && response.request().method() === "POST",
+    { timeout: 15000 });
     await publishButton.focus();
     await admin.keyboard.press("Enter");
     const publishResponse = await publishPromise;
