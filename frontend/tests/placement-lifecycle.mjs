@@ -461,14 +461,25 @@ async function main() {
     assert.equal(await student.locator('input[type="radio"][data-option-id]').first().isChecked(), true, "Saved response is restored when the student resumes after reload.");
 
     for (let index = 0; index < 4; index += 1) {
+      await student.getByText(`Question ${index + 1} of 4`, { exact: true }).waitFor({ state: "visible" });
       const firstOption = student.locator('input[type="radio"][data-option-id]').first();
       await firstOption.check();
+      assert.equal(await firstOption.isChecked(), true, `The first response is selected for question ${index + 1}.`);
       const labelledControls = await student.locator('input[type="radio"][data-option-id]').evaluateAll(nodes => nodes.length > 0 && nodes.every(node => Boolean(node.getAttribute("aria-label")?.trim())));
       assert.equal(labelledControls, true, "Student response controls expose accessible names.");
       if (index === 3) {
-        await student.locator('audio[aria-label="E2E Listening Audio"]').waitFor({ state: "attached", timeout: 10000 });
+        const audio = student.locator('audio[aria-label="E2E Listening Audio"]');
+        await audio.waitFor({ state: "visible", timeout: 10000 });
+        await audio.evaluate(element => element.load());
+        await student.waitForFunction(() => {
+          const element = document.querySelector('audio[aria-label="E2E Listening Audio"]');
+          return Boolean(element && element.readyState >= 1 && Number.isFinite(element.duration) && element.duration > 0);
+        }, null, { timeout: 10000 });
       }
-      if (index < 3) await student.getByRole("button", { name: "Next" }).click();
+      if (index < 3) {
+        await student.getByRole("button", { name: "Next" }).click();
+        await student.getByText(`Question ${index + 2} of 4`, { exact: true }).waitFor({ state: "visible" });
+      }
     }
     const progressName = await student.getByRole("progressbar").getAttribute("aria-label");
     assert.ok(progressName?.includes("Question 4 of 4"), "Question progress exposes a meaningful accessible label.");
@@ -486,7 +497,9 @@ async function main() {
     await assertTextContrast(reviewSubmissionButton, "Student review-submission action");
     await reviewSubmissionButton.focus();
     await student.keyboard.press("Enter");
-    const submitForReviewButton = student.getByRole("dialog").getByRole("button", { name: "Submit for review" });
+    const firstSubmissionDialog = student.getByRole("dialog");
+    await firstSubmissionDialog.getByText("4 answered · 0 unanswered", { exact: true }).waitFor({ state: "visible" });
+    const submitForReviewButton = firstSubmissionDialog.getByRole("button", { name: "Submit for review" });
     await assertTextContrast(submitForReviewButton, "Student submit-for-review action");
     await submitForReviewButton.focus();
     await student.keyboard.press("Enter");
@@ -496,12 +509,19 @@ async function main() {
 
     await student.getByRole("button", { name: "Start next attempt" }).click();
     for (let index = 0; index < 4; index += 1) {
+      await student.getByText(`Question ${index + 1} of 4`, { exact: true }).waitFor({ state: "visible" });
       const answerOption = student.locator('input[type="radio"][data-option-id]').nth(index < 2 ? 0 : 1);
       await answerOption.check();
-      if (index < 3) await student.getByRole("button", { name: "Next" }).click();
+      assert.equal(await answerOption.isChecked(), true, `Retake response is selected for question ${index + 1}.`);
+      if (index < 3) {
+        await student.getByRole("button", { name: "Next" }).click();
+        await student.getByText(`Question ${index + 2} of 4`, { exact: true }).waitFor({ state: "visible" });
+      }
     }
     await student.getByRole("button", { name: "Review submission" }).click();
-    await student.getByRole("dialog").getByRole("button", { name: "Submit for review" }).click();
+    const retakeSubmissionDialog = student.getByRole("dialog");
+    await retakeSubmissionDialog.getByText("4 answered · 0 unanswered", { exact: true }).waitFor({ state: "visible" });
+    await retakeSubmissionDialog.getByRole("button", { name: "Submit for review" }).click();
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
 
     const results = await api(reviewer, `${center}/admin/placement-tests/${testId}/results`);
