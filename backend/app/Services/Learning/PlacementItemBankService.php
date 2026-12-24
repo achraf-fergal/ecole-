@@ -26,13 +26,6 @@ use Throwable;
 
 class PlacementItemBankService
 {
-    private const TASK_TYPES = [
-        'selected_response', 'true_false', 'gap_fill', 'open_gap_fill',
-        'word_in_context', 'collocation_choice', 'read_and_select', 'listen_and_select',
-        'extended_reading', 'short_listening', 'extended_listening',
-        'short_answer', 'other',
-    ];
-
     private const REVIEW_CHECKLIST = [
         'content_accuracy', 'cefr_alignment', 'task_validity', 'answer_key',
         'distractors', 'language_quality', 'fairness_accessibility', 'source_rights',
@@ -76,8 +69,8 @@ class PlacementItemBankService
         }
     }
 
-    /** @return Collection<int, PlacementItemBankEntry> */
-    public function list(Center $center, array $filters = []): Collection
+    /** @return LengthAwarePaginator<PlacementItemBankEntry> */
+    public function list(Center $center, array $filters = []): LengthAwarePaginator
     {
         $query = PlacementItemBankEntry::query()->forCenter((int) $center->id)
             ->with([
