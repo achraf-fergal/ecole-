@@ -205,7 +205,8 @@ class PlacementStimulusController extends Controller
         return $request->validate([
             'kind' => ['required', 'in:reading_passage,listening_audio'],
             'title' => ['required', 'string', 'max:255'],
-            'reading_content' => ['sometimes', 'array:blocks'],
+            // Listening stimuli intentionally carry a null reading_content value.
+            'reading_content' => ['sometimes', 'nullable', 'array:blocks'],
             'reading_content.blocks' => ['sometimes', 'array', 'min:1', 'max:200'],
             'reading_content.blocks.*' => ['required', 'array:type,text,items'],
             'reading_content.blocks.*.type' => ['required', 'in:paragraph,heading,list'],
