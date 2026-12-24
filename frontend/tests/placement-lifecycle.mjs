@@ -586,15 +586,12 @@ async function main() {
 
     const closePilot = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}`, "PATCH", { status: "closed" });
     assert.equal(closePilot.status, 200, `Pilot closes after the controlled attempt: ${JSON.stringify(closePilot.body)}`);
-    for (const questionId of itemIds) {
-      for (const [reviewerPage, reviewerName] of [[reviewer, "reviewer-one"], [secondReviewer, "reviewer-two"]]) {
-        const postReview = await api(reviewerPage, `${center}/admin/placement-tests/${testId}/revisions/${revisionId}/item-reviews`, "POST", {
-          question_id: questionId, stage: "post_pilot", round: 1, decision: "retain",
-          note: `E2E post-pilot review by ${reviewerName}; inspect pilot evidence before operational use.`, checklist,
-        });
-        assert.equal(postReview.status, 201, `Question ${questionId} receives post-pilot review: ${JSON.stringify(postReview.body)}`);
-      }
-    }
+    const blockedPostPilotReview = await api(reviewer, `${center}/admin/placement-tests/${testId}/revisions/${revisionId}/item-reviews`, "POST", {
+      question_id: itemIds[0], stage: "post_pilot", round: 1, decision: "retain",
+      note: "Post-pilot review must wait until the separately assigned incomplete candidate finishes.", checklist,
+    });
+    assert.equal(blockedPostPilotReview.status, 409, `Post-pilot review remains blocked while an assigned candidate has an in-progress attempt: ${JSON.stringify(blockedPostPilotReview.body)}`);
+    assert.match(blockedPostPilotReview.body?.message ?? "", /all in-progress pilot attempts.*finish/i, "The API explains why post-pilot review is blocked.");
     const pilotReport = await api(reviewer, `${center}/admin/placement-pilots/${pilotRunId}`);
     assert.equal(pilotReport.status, 200, "Reviewer can inspect the completed controlled pilot report.");
     const report = pilotReport.body.data ?? pilotReport.body;
@@ -614,7 +611,8 @@ async function main() {
     assert.ok(report.items.every(item => item.n === 1), "Response statistics use one first completed attempt per candidate, not both attempts.");
     assert.ok(report.items.every(item => Number(item.facility?.value) === 1), "First-attempt item facility reflects the four correct responses.");
     assert.ok(report.items.every(item => item.unanswered_count === 0 && Number(item.omission_proportion) === 0), "Response and omission metrics are explicit and separate from exposure.");
-    assert.ok(report.items.every(item => item.reviews.some(review => review.stage === "post_pilot" && review.decision === "retain")), "Pilot report includes post-pilot review decisions.");
+    assert.ok(report.items.every(item => item.reviews.some(review => review.stage === "pre_pilot" && review.decision === "approved_for_pilot")), "Pilot report retains the independent pre-pilot review history.");
+    assert.ok(report.items.every(item => !item.reviews.some(review => review.stage === "post_pilot")), "Post-pilot decisions are not recorded while an assigned attempt remains in progress.");
 
     await reviewer.goto(directoryUrl, { waitUntil: "networkidle" });
     await reviewer.getByRole("heading", { name: "Pilot workspace", level: 2 }).waitFor();
@@ -730,7 +728,7 @@ async function main() {
     await studentContext.close();
     await reviewerContext.close();
     await adminContext.close();
-    console.log("PASS: placement lifecycle browser workflow (admin create → independent approval → publish → assign → student start/save/resume/submit/retake → second candidate incomplete attempt → reviewer result inbox override → confirmed student result).");
+    console.log("PASS: placement lifecycle browser workflow (admin create → independent approval → publish → assign → student start/save/resume/submit/retake → incomplete candidate exposure → post-pilot review guard → reviewer result inbox override → confirmed student result).");
   } catch (error) {
     primaryError = error;
     throw error;
