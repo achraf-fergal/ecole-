@@ -16,6 +16,7 @@ use App\Models\Question;
 use App\Models\QuestionOption;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
