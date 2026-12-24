@@ -29,10 +29,10 @@ async function login(page, email, password) {
   });
   assert.ok([200, 204].includes(csrf.status), "CSRF cookie endpoint is available.");
   assert.ok(csrf.cookie, "Browser received the XSRF cookie.");
-  await page.getByLabel(/email/i).fill(email);
-  await page.getByLabel(/password/i).fill(password);
+  await page.locator('input[name="email"]').fill(email);
+  await page.locator('input[name="password"]').fill(password);
   const responsePromise = page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/login" && response.request().method() === "POST");
-  await page.getByRole("button", { name: /sign in/i }).click();
+  await page.locator('button[type="submit"]').click();
   const response = await responsePromise;
   assert.equal(response.status(), 200, `Login succeeded for ${email}.`);
   await page.waitForURL(url => !url.pathname.includes("/login"), { timeout: 10000 });
