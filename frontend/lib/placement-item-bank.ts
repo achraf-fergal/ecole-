@@ -59,6 +59,11 @@ export interface PlacementItemBankRevision {
   reviews: PlacementItemBankReview[];
 }
 
+export interface PlacementItemBankPage {
+  items: PlacementItemBankEntry[];
+  meta: { current_page: number; last_page: number; per_page: number; total: number; from: number | null; to: number | null };
+}
+
 export interface PlacementItemBankEntry {
   id: number;
   title: string;
@@ -122,14 +127,14 @@ const json = (method: string, data: unknown): RequestInit => ({
 
 export function listPlacementItemBank(
   center: string,
-  filters: { q?: string; language_id?: number; skill?: BankSkill | ""; cefr_code?: string; question_type?: QuestionType | ""; task_type?: BankTaskType | ""; status?: "active" | "retired" | "all" } = {}
-): Promise<PlacementItemBankEntry[]> {
+  filters: { q?: string; language_id?: number; skill?: BankSkill | ""; cefr_code?: string; question_type?: QuestionType | ""; task_type?: BankTaskType | ""; status?: "active" | "retired" | "all"; page?: number; per_page?: number } = {}
+): Promise<PlacementItemBankPage> {
   const params = new URLSearchParams();
   Object.entries(filters).forEach(([key, value]) => {
     if (value !== undefined && value !== "") params.set(key, String(value));
   });
   const query = params.toString();
-  return request<PlacementItemBankEntry[]>(base(center) + (query ? "?" + query : ""));
+  return request<PlacementItemBankPage>(base(center) + (query ? "?" + query : ""));
 }
 
 export function getPlacementItemBankEntry(center: string, entryId: number): Promise<PlacementItemBankEntry> {
