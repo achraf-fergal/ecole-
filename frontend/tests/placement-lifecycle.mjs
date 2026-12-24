@@ -316,7 +316,9 @@ async function main() {
     await reviewer.goto(directoryUrl, { waitUntil: "networkidle" });
     await reviewer.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
     const reviewerBandSection = reviewer.locator('section[aria-labelledby="score-band-heading"]');
-    await reviewerBandSection.getByLabel("Minimum %").first().waitFor({ state: "visible" });
+    // The editor is selected before its detail request resolves. Wait for the
+    // second persisted band rather than treating the initial one-row state as loaded.
+    await reviewerBandSection.getByLabel("Minimum %").nth(1).waitFor({ state: "visible" });
     assert.equal(await reviewerBandSection.getByLabel("Minimum %").count(), 2, "Reviewer editor renders both persisted score bands.");
     const approveButton = reviewer.getByRole("button", { name: "Approve this draft revision", exact: true });
     const readinessText = await reviewer.locator("aside").filter({ hasText: "Publication readiness" }).innerText();
@@ -391,9 +393,18 @@ async function main() {
     const overflow = await student.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
     assert.equal(overflow, false, "Student placement intro has no horizontal overflow.");
 
-    await student.getByRole("button", { name: "Start or resume attempt" }).click();
-    await student.locator('input[type="radio"][data-option-id]').first().check();
-    await student.getByRole("button", { name: "Next" }).click();
+    const startAttemptButton = student.getByRole("button", { name: "Start or resume attempt" });
+    await startAttemptButton.focus();
+    await student.keyboard.press("Enter");
+    const firstResponse = student.locator('input[type="radio"][data-option-id]').first();
+    await firstResponse.waitFor({ state: "visible" });
+    await firstResponse.focus();
+    await student.keyboard.press("Space");
+    assert.equal(await firstResponse.isChecked(), true, "Student can select an answer using the keyboard.");
+    const nextQuestionButton = student.getByRole("button", { name: "Next" });
+    await nextQuestionButton.focus();
+    await student.keyboard.press("Enter");
+    assert.equal(await student.getByText("Question 2 of 4").count(), 1, "Student can navigate questions using the keyboard.");
     await student.reload({ waitUntil: "networkidle" });
     await student.getByRole("button", { name: "Start or resume attempt" }).click();
     assert.equal(await student.locator('input[type="radio"][data-option-id]').first().isChecked(), true, "Saved response is restored when the student resumes after reload.");
@@ -420,8 +431,12 @@ async function main() {
     assert.equal(activeMobile.overflow, false, "Active student question has no horizontal overflow on mobile.");
     await student.screenshot({ path: "playwright-placement-lifecycle-student-active-mobile.png", fullPage: true });
     await student.setViewportSize({ width: 1440, height: 1000 });
-    await student.getByRole("button", { name: "Review submission" }).click();
-    await student.getByRole("dialog").getByRole("button", { name: "Submit for review" }).click();
+    const reviewSubmissionButton = student.getByRole("button", { name: "Review submission" });
+    await reviewSubmissionButton.focus();
+    await student.keyboard.press("Enter");
+    const submitForReviewButton = student.getByRole("dialog").getByRole("button", { name: "Submit for review" });
+    await submitForReviewButton.focus();
+    await student.keyboard.press("Enter");
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
     await student.getByText("Your answers are recorded.", { exact: false }).waitFor();
     assert.equal(await student.getByText(/100%/).count(), 0, "Student does not see internal score bands or provisional score.");
@@ -441,6 +456,10 @@ async function main() {
     assert.ok(result?.id, "Submitted result is available to the reviewer.");
     assert.equal((results.body.data ?? results.body).length, 2, "Both completed attempts create separate auditable results.");
     assert.equal(Number(result.overall_percentage), 100, "Four correct responses produce the expected 100% overall score.");
+    for (const skill of ["grammar", "vocabulary", "reading", "listening"]) {
+      assert.equal(Number(result.skill_scores?.[skill]?.percentage), 100, `The ${skill} score matches the four correct item responses.`);
+    }
+    assert.equal(result.recommended_level?.code, "B1", "A 100% score maps to the configured 50–100 B1 band.");
     assert.equal(result.review_status, "pending", "Result awaits human confirmation before student sees a confirmed level.");
 
     const closePilot = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}`, "PATCH", { status: "closed" });
@@ -488,9 +507,13 @@ async function main() {
     for (const record of (results.body.data ?? results.body)) {
       const review = await api(reviewer, `${center}/admin/placement-tests/${testId}/results/${record.id}/review`, "POST", {
         confirmed_cefr_level_template_id: a1.id,
-        review_note: "E2E reviewer confirms the controlled fixture result.",
+        review_note: "Controlled E2E override: intentionally replace the B1 recommendation with A1 to verify the audited override workflow.",
       });
       assert.equal(review.status, 200, `Reviewer confirms result ${record.id}: ${JSON.stringify(review.body)}`);
+      assert.equal(review.body.data?.review_status, "overridden", "A changed CEFR recommendation is recorded as an override.");
+      assert.equal(review.body.data?.recommended_level?.code, "B1", "The original automated recommendation remains visible to staff.");
+      assert.equal(review.body.data?.confirmed_level?.code, "A1", "The reviewer-confirmed level records the explicit override.");
+      assert.match(review.body.data?.review_note ?? "", /intentionally replace the B1 recommendation/i, "The override reason is retained in the audit record.");
     }
     await student.reload({ waitUntil: "networkidle" });
     await student.getByRole("heading", { name: "Confirmed placement", level: 2 }).waitFor();
