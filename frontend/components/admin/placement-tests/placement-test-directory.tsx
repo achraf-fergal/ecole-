@@ -62,16 +62,25 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
 
   const load = useCallback(async () => {
     try {
-      const [list, options, templates] = await Promise.all([listPlacementTests(centerSlug), apiGetCenterAdminCourses(centerSlug, { perPage: 100 }), getPlacementLevelTemplates(centerSlug)]);
-      setTests(list);
-      setCourses(options);
-      setLevelTemplates(templates);
+      setTests(await listPlacementTests(centerSlug));
     } catch (error) { setErrors(errorLines(error)); }
   }, [centerSlug]);
 
   useEffect(() => {
-    apiGetMe().then(setUser).catch(error => setErrors(errorLines(error)));
-    Promise.all([apiGetCenterAdminCourses(centerSlug, { perPage: 100 }), getPlacementLevelTemplates(centerSlug)]).then(([options, templates]) => { setCourses(options); setLevelTemplates(templates); }).catch(error => setErrors(errorLines(error)));
+    let active = true;
+    Promise.all([
+      apiGetMe(),
+      apiGetCenterAdminCourses(centerSlug, { perPage: 100 }),
+      getPlacementLevelTemplates(centerSlug),
+    ]).then(([currentUser, options, templates]) => {
+      if (!active) return;
+      setCourses(options);
+      setLevelTemplates(templates);
+      setUser(currentUser);
+    }).catch(error => {
+      if (active) setErrors(errorLines(error));
+    });
+    return () => { active = false; };
   }, [centerSlug]);
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { if (user) void load(); }, [user, load]);
