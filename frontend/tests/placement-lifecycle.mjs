@@ -157,15 +157,32 @@ async function main() {
     await stimulusWorkspace.getByLabel("Content license").fill("Created for isolated automated testing");
     const createListeningResponsePromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/admin/placement-tests/${testId}/stimuli`) && response.request().method() === "POST",
-    { timeout: 15000 });
+    { timeout: 15000 }).then(response => ({ response })).catch(error => ({ error }));
     const uploadListeningResponsePromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.includes(`/admin/placement-tests/${testId}/stimuli/`) && new URL(response.url()).pathname.endsWith("/audio") && response.request().method() === "POST",
-    { timeout: 15000 });
-    await stimulusWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true }).click();
-    const createListeningResponse = await createListeningResponsePromise;
-    assert.equal(createListeningResponse.status(), 201, `Listening stimulus is created through the admin UI: ${await createListeningResponse.text()}`);
-    const uploadListeningResponse = await uploadListeningResponsePromise;
-    assert.equal(uploadListeningResponse.status(), 201, `Listening audio is uploaded through the admin UI: ${await uploadListeningResponse.text()}`);
+    { timeout: 15000 }).then(response => ({ response })).catch(error => ({ error }));
+    const saveListeningButton = stimulusWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true });
+    assert.equal(await saveListeningButton.isEnabled(), true, "Listening stimulus save button is enabled after all required fields are filled.");
+    console.log("Listening stimulus form before save:", await stimulusWorkspace.innerText());
+    await saveListeningButton.click();
+    const createListeningOutcome = await createListeningResponsePromise;
+    if (createListeningOutcome.error) {
+      const alert = stimulusWorkspace.getByRole("alert");
+      const alertText = await alert.count() ? await alert.innerText() : "No inline validation message was rendered.";
+      throw new Error(`Listening stimulus create request was not sent. ${alertText} Form: ${await stimulusWorkspace.innerText()}. ${createListeningOutcome.error.message}`);
+    }
+    const createListeningResponse = createListeningOutcome.response;
+    const createListeningBody = await createListeningResponse.text();
+    assert.equal(createListeningResponse.status(), 201, `Listening stimulus is created through the admin UI: ${createListeningBody}`);
+    const uploadListeningOutcome = await uploadListeningResponsePromise;
+    if (uploadListeningOutcome.error) {
+      const alert = stimulusWorkspace.getByRole("alert");
+      const alertText = await alert.count() ? await alert.innerText() : "No inline upload error was rendered.";
+      throw new Error(`Listening audio upload request was not sent. ${alertText} Form: ${await stimulusWorkspace.innerText()}. ${uploadListeningOutcome.error.message}`);
+    }
+    const uploadListeningResponse = uploadListeningOutcome.response;
+    const uploadListeningBody = await uploadListeningResponse.text();
+    assert.equal(uploadListeningResponse.status(), 201, `Listening audio is uploaded through the admin UI: ${uploadListeningBody}`);
     await stimulusWorkspace.getByText("E2E Listening Audio", { exact: true }).waitFor();
 
     // Author all four questions in the shared question editor, not by writing
