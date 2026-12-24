@@ -239,6 +239,30 @@ class E2EFixtureManager
                         'status' => StudentProfile::STATUS_ACTIVE,
                     ]);
 
+                // A second candidate intentionally leaves one Placement attempt incomplete.
+                $incompleteStudentPassword = 'Password123!@#';
+                $incompleteStudent = User::create([
+                    'name' => 'E2E Incomplete Student',
+                    'email' => 'incomplete_student_'.$uniq.'@example.test',
+                    'password' => $incompleteStudentPassword,
+                    'status' => User::STATUS_ACTIVE,
+                    'token_version' => 1,
+                ]);
+                $incompleteStudent->email_verified_at = now();
+                $incompleteStudent->save();
+                $incompleteStudentMembership = CenterUser::create([
+                    'center_id' => $center->id,
+                    'user_id' => $incompleteStudent->id,
+                    'status' => 'active',
+                ]);
+                $incompleteStudentMembership->roles()
+                    ->syncWithoutDetaching([$studentRole->id]);
+                $incompleteStudentProfile = StudentProfile::factory()
+                    ->forMembership($incompleteStudentMembership)
+                    ->create([
+                        'status' => StudentProfile::STATUS_ACTIVE,
+                    ]);
+
                 // 4. Create Course, Module and Lesson
                 $course = Course::factory()
                     ->forCenter($center)
@@ -444,6 +468,9 @@ class E2EFixtureManager
                     'studentUserId' => $student->id,
                     'studentEmail' => $student->email,
                     'studentPassword' => $studentPassword,
+                    'incompleteStudentProfileId' => $incompleteStudentProfile->id,
+                    'incompleteStudentEmail' => $incompleteStudent->email,
+                    'incompleteStudentPassword' => $incompleteStudentPassword,
                 ];
             });
         } catch (\Throwable $setupError) {
@@ -925,6 +952,7 @@ class E2EFixtureManager
                 "reviewer_{$fixtureToken}@example.test",
                 "reviewer2_{$fixtureToken}@example.test",
                 "student_{$fixtureToken}@example.test",
+                "incomplete_student_{$fixtureToken}@example.test",
             ];
 
             $fixtureUsers = DB::table('users')
