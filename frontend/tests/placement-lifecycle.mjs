@@ -507,11 +507,12 @@ async function main() {
     const results = await api(reviewer, `${center}/admin/placement-tests/${testId}/results`);
     assert.equal(results.status, 200, "Reviewer can inspect submitted placement results.");
     const resultRows = results.body.data ?? results.body;
-    assert.equal(resultRows.length, 2, "Both completed attempts create separate auditable results.");
+    console.log("Placement result payloads used for score verification:", JSON.stringify(resultRows, null, 2));
+    assert.equal(resultRows.length, 2, `Both completed attempts create separate auditable results. Payload: ${JSON.stringify(resultRows)}`);
     const perfectResult = resultRows.find(record => Number(record.overall_percentage) === 100);
     const lowerBoundaryResult = resultRows.find(record => Number(record.overall_percentage) === 50);
-    assert.ok(perfectResult?.id, "Four correct responses produce a separately auditable 100% result.");
-    assert.ok(lowerBoundaryResult?.id, "Two correct and two incorrect skill responses produce an exact 50% boundary result.");
+    assert.ok(perfectResult?.id, `Four correct responses produce a separately auditable 100% result. Actual results: ${JSON.stringify(resultRows)}`);
+    assert.ok(lowerBoundaryResult?.id, `Two correct and two incorrect skill responses produce an exact 50% boundary result. Actual results: ${JSON.stringify(resultRows)}`);
     for (const skill of ["grammar", "vocabulary", "reading", "listening"]) {
       assert.equal(Number(perfectResult.skill_scores?.[skill]?.percentage), 100, `The ${skill} score matches the four correct item responses.`);
     }
