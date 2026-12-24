@@ -142,8 +142,8 @@ async function main() {
     await admin.locator("form").getByLabel("Language").selectOption(String(fixture.languageId));
     await admin.locator("form").getByLabel("Skill").selectOption("grammar");
     await admin.getByLabel("Target CEFR level").selectOption(String(a1.id));
-    await admin.getByLabel("Task type").selectOption("selected_response");
-    await admin.getByLabel("Question type").selectOption("single_choice");
+    await admin.locator("form").getByLabel("Task type").selectOption("selected_response");
+    await admin.locator("form").getByLabel("Question type").selectOption("single_choice");
     await admin.getByLabel("Learning objective").fill("Select a basic possessive determiner before a familiar singular noun.");
     await admin.getByLabel(/CEFR descriptor/).fill(
       "CEFR Companion Volume (2020), Grammatical accuracy / General linguistic range, A1: a very basic repertoire of simple sentence patterns in familiar concrete situations. Working hypothesis only; independent expert confirmation is required.",
