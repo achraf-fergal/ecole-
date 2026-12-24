@@ -108,6 +108,8 @@ async function main() {
     await admin.getByRole("button", { name: "Create test", exact: true }).click();
     await admin.getByLabel("Title").fill("E2E Four-Skill Placement Lifecycle");
     await admin.getByLabel("Language").selectOption(String(fixture.languageId));
+    await admin.getByPlaceholder("Write clear instructions for students…").fill("Answer each question. This is a controlled test fixture.");
+    await admin.getByLabel("Maximum attempts").fill("2");
     await admin.getByLabel("Minimum %").nth(0).fill("0");
     await admin.getByLabel("Maximum %").nth(0).fill("49.99");
     await admin.getByLabel("Recommended level").nth(0).selectOption(String(a1.id));
@@ -128,27 +130,6 @@ async function main() {
     const skills = ["grammar", "vocabulary", "reading", "listening"];
     const taskTypes = ["selected_response", "word_in_context", "read_and_select", "listen_and_select"];
     const policies = ["none", "none", "reading_passage", "listening_audio"];
-    const questions = skills.map((skill, index) => ({
-      prompt: [
-        "Choose the correct form of the verb.",
-        "Choose the word closest in meaning to happy.",
-        "Read the passage and choose the correct detail.",
-        "Listen to the short recording and choose the correct detail.",
-      ][index],
-      question_type: "single_choice",
-      assessment_skill: skill,
-      placement_task_type: taskTypes[index],
-      target_cefr_level_template_id: a1.id,
-      placement_stimulus_id: null,
-      points: 1,
-      sort_order: index,
-      options: [
-        { option_text: "Correct answer", is_correct: true, sort_order: 0 },
-        { option_text: "Distractor", is_correct: false, sort_order: 1 },
-      ],
-    }));
-
-
     const reading = await api(admin, `${center}/admin/placement-tests/${testId}/stimuli`, "POST", {
       kind: "reading_passage", title: "E2E Reading Passage",
       reading_content: { blocks: [{ type: "paragraph", text: "Mina visits the library every Saturday to borrow books." }] },
