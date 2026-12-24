@@ -556,6 +556,10 @@ async function main() {
       new URL(response.url()).pathname.endsWith(`/placement-tests/assignments/${incompleteAssignmentId}/attempts/${incompleteAttemptId}`) && response.request().method() === "PATCH",
     { timeout: 15000 });
     await incompleteFirstAnswer.check();
+    // Move to the next item to flush the player's debounced autosave before
+    // the browser context closes; the candidate deliberately does not submit.
+    await incompleteStudent.getByRole("button", { name: "Next" }).click();
+    await incompleteStudent.getByText("Question 2 of 4", { exact: true }).waitFor({ state: "visible" });
     const incompleteSaveResponse = await incompleteSavePromise;
     assert.equal(incompleteSaveResponse.status(), 200, `One answer is saved before the candidate leaves the attempt: ${await incompleteSaveResponse.text()}`);
     await incompleteStudentContext.close();
