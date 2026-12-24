@@ -1352,6 +1352,7 @@ class PlacementTestTest extends TestCase
         ])->assertCreated()->json('data');
         $listening = $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-tests/{$testId}/stimuli", [
             'kind' => PlacementStimulus::LISTENING, 'title' => 'Shared audio', 'transcript' => 'Private transcript text.',
+            'reading_content' => null,
             'attribution' => 'Original educator content', 'content_license' => 'Original',
         ])->assertCreated()->json('data');
         $fileA = $this->waveUpload();
