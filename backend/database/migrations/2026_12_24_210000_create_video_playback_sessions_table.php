@@ -21,6 +21,7 @@ return new class extends Migration
             $table->unsignedInteger('required_watch_seconds');
             $table->decimal('accumulated_watched_seconds', 10, 3)->default(0);
             $table->decimal('last_position_seconds', 10, 3)->default(0);
+            $table->json('watched_ranges')->nullable();
             $table->boolean('last_playback_state')->default(false);
             $table->timestamp('last_heartbeat_at');
             $table->timestamp('expires_at');
