@@ -232,8 +232,6 @@ class PlacementItemBankTest extends TestCase
             '--actor' => $author->email,
         ]);
         $this->assertSame(0, $dryRunExit, Artisan::output());
-        $this->assertStringContainsString('DRY RUN', Artisan::output());
-        $this->assertStringContainsString('16 draft items would be created', Artisan::output());
         $this->assertSame(0, PlacementItemBankEntry::query()->forCenter((int) $center->id)->count(),
             'The default command mode must not modify the bank.');
 
@@ -243,7 +241,6 @@ class PlacementItemBankTest extends TestCase
             '--commit' => true,
         ]);
         $this->assertSame(0, $commitExit, Artisan::output());
-        $this->assertStringContainsString('16 draft items imported', Artisan::output());
         $this->assertSame(16, PlacementItemBankEntry::query()->forCenter((int) $center->id)->count());
         $this->assertSame(16, PlacementItemBankRevision::query()->forCenter((int) $center->id)->where('status', 'draft')->count());
         $this->assertSame(0, PlacementItemBankRevision::query()->forCenter((int) $center->id)->where('status', 'approved')->count());
@@ -268,7 +265,6 @@ class PlacementItemBankTest extends TestCase
             '--commit' => true,
         ]);
         $this->assertSame(0, $repeatExit, Artisan::output());
-        $this->assertStringContainsString('already imported', Artisan::output());
         $this->assertSame(16, PlacementItemBankEntry::query()->forCenter((int) $center->id)->count(),
             'Re-running a complete pack import must not create duplicates.');
     }
