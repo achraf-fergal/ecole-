@@ -33,7 +33,7 @@ const copy = {
     submittedHelp: "Your answers are recorded. Your center will review and confirm your placement result.", confirmedHelp: "Your center has reviewed your result and confirmed this placement level.",
     confirmed: "Confirmed placement", pending: "Your result is awaiting review.",
     performanceTitle: "Performance in this attempt", overallPerformance: "Overall performance", skillPerformance: "Performance by skill",
-    points: "points", notAvailable: "Not available",
+    point: "point", points: "points", notAvailable: "Not available",
     performanceDisclaimer: "These figures describe your performance in this attempt only. They are not separately calibrated CEFR levels for each skill or an official certificate. This assessment covers Grammar, Vocabulary, Reading and Listening only.",
     remaining: "Attempts remaining", remainingAfter: "Remaining after this attempt", saved: "All answers saved", saving: "Saving your answers…", saveFailed: "Some answers could not be saved",
     question: "Question", of: "of", previous: "Previous", next: "Next", reviewSubmit: "Review submission", reviewTitle: "Review before submitting",
@@ -51,7 +51,7 @@ const copy = {
     submittedHelp: "Vos réponses sont enregistrées. Votre centre examinera et confirmera votre résultat de placement.", confirmedHelp: "Votre centre a examiné votre résultat et confirmé ce niveau de placement.",
     confirmed: "Placement confirmé", pending: "Votre résultat est en attente de révision.",
     performanceTitle: "Performance pendant cette tentative", overallPerformance: "Performance globale", skillPerformance: "Performance par compétence",
-    points: "points", notAvailable: "Non disponible",
+    point: "point", points: "points", notAvailable: "Non disponible",
     performanceDisclaimer: "Ces chiffres décrivent uniquement votre performance pendant cette tentative. Ils ne constituent pas des niveaux CECRL étalonnés séparément pour chaque compétence ni un certificat officiel. Cette évaluation couvre la grammaire, le vocabulaire, la lecture et l’écoute.",
     remaining: "Tentatives restantes", remainingAfter: "Tentatives restantes après celle-ci", saved: "Toutes les réponses sont enregistrées", saving: "Enregistrement des réponses…", saveFailed: "Certaines réponses n’ont pas été enregistrées",
     question: "Question", of: "sur", previous: "Précédent", next: "Suivant", reviewSubmit: "Vérifier l’envoi", reviewTitle: "Vérifiez vos réponses avant l’envoi",
@@ -69,7 +69,7 @@ const copy = {
     submittedHelp: "تم حفظ إجاباتك. سيراجع المركز نتيجة تحديد المستوى ويؤكدها.", confirmedHelp: "راجع المركز نتيجتك وأكد مستوى تحديد المستوى هذا.",
     confirmed: "المستوى المؤكد", pending: "نتيجتك بانتظار المراجعة.",
     performanceTitle: "الأداء في هذه المحاولة", overallPerformance: "الأداء الإجمالي", skillPerformance: "الأداء حسب المهارة",
-    points: "نقطة", notAvailable: "غير متاح",
+    point: "نقطة", points: "نقاط", notAvailable: "غير متاح",
     performanceDisclaimer: "تعكس هذه الأرقام أداءك في هذه المحاولة فقط. وهي لا تمثل مستويات CEFR معايرة لكل مهارة على حدة، ولا تشكل شهادة رسمية. يغطي هذا التقييم القواعد والمفردات والقراءة والاستماع فقط.",
     remaining: "المحاولات المتبقية", remainingAfter: "المحاولات المتبقية بعد هذه المحاولة", saved: "تم حفظ جميع الإجابات", saving: "جارٍ حفظ الإجابات…", saveFailed: "تعذر حفظ بعض الإجابات",
     question: "السؤال", of: "من", previous: "السابق", next: "التالي", reviewSubmit: "مراجعة الإرسال", reviewTitle: "راجع إجاباتك قبل الإرسال",
@@ -293,7 +293,7 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
             return <div key={skill} className="rounded-lg border border-slate-200 p-3">
               <p className="text-sm font-bold text-[#102b4c]">{skillLabels[locale][skill]}</p>
               {performance ? <>
-                <p className="mt-1 text-sm text-slate-700">{formatPoints(performance.points_earned, locale)} / {formatPoints(performance.points_available, locale)} {t.points}</p>
+                <p className="mt-1 text-sm text-slate-700">{formatPoints(performance.points_earned, locale)} / {formatPoints(performance.points_available, locale)} {performance.points_available === 1 ? t.point : t.points}</p>
                 <p className="mt-1 text-lg font-black text-teal-800">{performance.percentage === null ? t.notAvailable : `${performance.percentage.toFixed(1)}%`}</p>
               </> : <p className="mt-2 text-sm text-slate-500">{t.notAvailable}</p>}
             </div>;
