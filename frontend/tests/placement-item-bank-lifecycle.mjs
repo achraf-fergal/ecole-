@@ -283,6 +283,8 @@ async function main() {
     await reviewer.setViewportSize({ width: 390, height: 844 });
     await reviewer.goto(itemBankUrl, { waitUntil: "networkidle" });
     await reviewer.getByRole("button").filter({ hasText: title }).click();
+    await reviewer.getByRole("heading", { name: title, exact: true }).waitFor({ state: "visible" });
+    await reviewer.getByText("Independent reviews (2/2 required)", { exact: true }).waitFor({ state: "visible" });
     await assertNoHorizontalOverflow(reviewer, "Placement Item Bank review workspace");
     await reviewer.screenshot({ path: "playwright-placement-item-bank-review-mobile.png", fullPage: true });
 
