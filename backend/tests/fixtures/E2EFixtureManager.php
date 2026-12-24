@@ -569,7 +569,8 @@ class E2EFixtureManager
         // was removed by an earlier teardown, but file deletion failed.
         $disk = Storage::disk('private');
 
-        $disk->deleteDirectory($storageRoot);\n        $disk->deleteDirectory($placementStorageRoot);
+        $disk->deleteDirectory($storageRoot);
+        $disk->deleteDirectory($placementStorageRoot);
 
         $remainingFiles = $disk->allFiles($storageRoot);
 
