@@ -31,6 +31,7 @@ use App\Models\User;
 use App\Services\Learning\LearningProgressionService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use PHPOpenSourceSaver\JWTAuth\JWTGuard;
 use Tests\TestCase;
 
