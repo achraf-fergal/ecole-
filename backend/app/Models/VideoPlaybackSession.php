@@ -29,6 +29,7 @@ class VideoPlaybackSession extends Model
         'required_watch_seconds',
         'accumulated_watched_seconds',
         'last_position_seconds',
+        'watched_ranges',
         'last_playback_state',
         'last_heartbeat_at',
         'expires_at',
