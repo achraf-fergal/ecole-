@@ -393,7 +393,10 @@ class LearningProgressionService
             'last_accessed_at' => $now,
             'created_at' => $now,
             'updated_at' => $now,
-        ]], ['center_id', 'student_profile_id', 'lesson_    public function completeViewedStep(Course $course, Lesson $lesson, LessonRevisionStep $step, StudentProfile $student, string $event, ?string $trackingToken = null): void
+        ]], ['center_id', 'student_profile_id', 'lesson_id'], ['last_accessed_at', 'updated_at']);
+    }
+
+    public function completeViewedStep(Course $course, Lesson $lesson, LessonRevisionStep $step, StudentProfile $student, string $event, ?string $trackingToken = null): void
     {
         $this->assertStepUnlocked($course, $lesson, $step, $student);
         $block = $step->block()->with('asset')->firstOrFail();
