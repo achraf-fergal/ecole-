@@ -139,7 +139,7 @@ async function main() {
     await admin.getByRole("button", { name: "New bank item", exact: true }).click();
 
     await admin.getByLabel("Item title").fill(title);
-    await admin.getByLabel("Language").selectOption(String(fixture.languageId));
+    await admin.locator("form").getByLabel("Language").selectOption(String(fixture.languageId));
     await admin.getByLabel("Skill").selectOption("grammar");
     await admin.getByLabel("Target CEFR level").selectOption(String(a1.id));
     await admin.getByLabel("Task type").selectOption("selected_response");
