@@ -38,6 +38,7 @@ class VideoPlaybackSession extends Model
             'required_watch_seconds' => 'integer',
             'accumulated_watched_seconds' => 'float',
             'last_position_seconds' => 'float',
+            'watched_ranges' => 'array',
             'last_playback_state' => 'boolean',
             'last_heartbeat_at' => 'datetime',
             'expires_at' => 'datetime',
