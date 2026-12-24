@@ -214,6 +214,12 @@ jobs:
           set -o pipefail
           node tests/browser-acceptance.mjs 2>&1 | tee browser-acceptance.log
 
+      - name: Run end-to-end Placement lifecycle in Chromium
+        working-directory: frontend
+        run: |
+          set -o pipefail
+          node tests/placement-lifecycle.mjs 2>&1 | tee placement-lifecycle.log
+
       - name: Upload browser and server evidence
         if: always()
         uses: actions/upload-artifact@v7
