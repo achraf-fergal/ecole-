@@ -55,6 +55,28 @@ async function api(page, path, method = "GET", body = undefined) {
   }, { path, method, body });
 }
 
+function relativeLuminance(cssColor) {
+  const channels = cssColor.match(/[\\d.]+/g)?.slice(0, 3).map(Number) ?? [];
+  assert.equal(channels.length, 3, `Expected an opaque RGB color, received "${cssColor}".`);
+  const [red, green, blue] = channels.map(channel => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
+async function assertTextContrast(locator, label) {
+  const colors = await locator.evaluate(element => {
+    const style = window.getComputedStyle(element);
+    return { foreground: style.color, background: style.backgroundColor };
+  });
+  const foreground = relativeLuminance(colors.foreground);
+  const background = relativeLuminance(colors.background);
+  const ratio = (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+  assert.ok(ratio >= 4.5, `${label} contrast is ${ratio.toFixed(2)}:1; normal text requires at least 4.5:1.`);
+  return ratio;
+}
+
 function wavFixture() {
   const sampleRate = 8000;
   const samples = sampleRate;
@@ -326,7 +348,8 @@ async function main() {
     const approvePromise = reviewer.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/revisions/${revisionId}/approve`) && response.request().method() === "POST",
     { timeout: 15000 });
-    await approveButton.click();
+    await approveButton.focus();
+    await reviewer.keyboard.press("Enter");
     const approveResponse = await approvePromise;
     assert.equal(approveResponse.status(), 200, `Independent reviewer approves revision through the admin UI: ${await approveResponse.text()}`);
 
@@ -335,7 +358,12 @@ async function main() {
     const publishPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/publish`) && response.request().method() === "POST",
     { timeout: 15000 });
-    await admin.getByRole("button", { name: "Publish test", exact: true }).click();
+    const publishButton = admin.getByRole("button", { name: "Publish test", exact: true });
+    await admin.getByText("Approved by authorized reviewer", { exact: false }).waitFor();
+    assert.equal(await publishButton.isEnabled(), true, "Admin can publish only after reviewer approval is loaded.");
+    await assertTextContrast(publishButton, "Admin publish action");
+    await publishButton.focus();
+    await admin.keyboard.press("Enter");
     const publishResponse = await publishPromise;
     assert.equal(publishResponse.status(), 200, `Center admin publishes approved test through the admin UI: ${await publishResponse.text()}`);
     const publishBody = await publishResponse.json();
@@ -372,7 +400,9 @@ async function main() {
     const assignPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments`) && response.request().method() === "POST",
     { timeout: 15000 });
-    await admin.getByRole("button", { name: "Assign E2E Four-Skill Placement Lifecycle", exact: true }).click();
+    const assignButton = admin.getByRole("button", { name: "Assign E2E Four-Skill Placement Lifecycle", exact: true });
+    await assignButton.focus();
+    await admin.keyboard.press("Enter");
     const assignResponse = await assignPromise;
     assert.equal(assignResponse.status(), 201, `Admin assigns the test through the student workspace: ${await assignResponse.text()}`);
     const assignBody = await assignResponse.json();
@@ -404,7 +434,7 @@ async function main() {
     const nextQuestionButton = student.getByRole("button", { name: "Next" });
     await nextQuestionButton.focus();
     await student.keyboard.press("Enter");
-    assert.equal(await student.getByText("Question 2 of 4").count(), 1, "Student can navigate questions using the keyboard.");
+    await student.getByText("Question 2 of 4").waitFor({ state: "visible" });
     await student.reload({ waitUntil: "networkidle" });
     await student.getByRole("button", { name: "Start or resume attempt" }).click();
     assert.equal(await student.locator('input[type="radio"][data-option-id]').first().isChecked(), true, "Saved response is restored when the student resumes after reload.");
@@ -432,9 +462,11 @@ async function main() {
     await student.screenshot({ path: "playwright-placement-lifecycle-student-active-mobile.png", fullPage: true });
     await student.setViewportSize({ width: 1440, height: 1000 });
     const reviewSubmissionButton = student.getByRole("button", { name: "Review submission" });
+    await assertTextContrast(reviewSubmissionButton, "Student review-submission action");
     await reviewSubmissionButton.focus();
     await student.keyboard.press("Enter");
     const submitForReviewButton = student.getByRole("dialog").getByRole("button", { name: "Submit for review" });
+    await assertTextContrast(submitForReviewButton, "Student submit-for-review action");
     await submitForReviewButton.focus();
     await student.keyboard.press("Enter");
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
@@ -443,7 +475,8 @@ async function main() {
 
     await student.getByRole("button", { name: "Start next attempt" }).click();
     for (let index = 0; index < 4; index += 1) {
-      await student.locator('input[type="radio"][data-option-id]').first().check();
+      const answerOption = student.locator('input[type="radio"][data-option-id]').nth(index < 2 ? 0 : 1);
+      await answerOption.check();
       if (index < 3) await student.getByRole("button", { name: "Next" }).click();
     }
     await student.getByRole("button", { name: "Review submission" }).click();
@@ -452,15 +485,22 @@ async function main() {
 
     const results = await api(reviewer, `${center}/admin/placement-tests/${testId}/results`);
     assert.equal(results.status, 200, "Reviewer can inspect submitted placement results.");
-    const result = (results.body.data ?? results.body)[0];
-    assert.ok(result?.id, "Submitted result is available to the reviewer.");
-    assert.equal((results.body.data ?? results.body).length, 2, "Both completed attempts create separate auditable results.");
-    assert.equal(Number(result.overall_percentage), 100, "Four correct responses produce the expected 100% overall score.");
+    const resultRows = results.body.data ?? results.body;
+    assert.equal(resultRows.length, 2, "Both completed attempts create separate auditable results.");
+    const perfectResult = resultRows.find(record => Number(record.overall_percentage) === 100);
+    const lowerBoundaryResult = resultRows.find(record => Number(record.overall_percentage) === 50);
+    assert.ok(perfectResult?.id, "Four correct responses produce a separately auditable 100% result.");
+    assert.ok(lowerBoundaryResult?.id, "Two correct and two incorrect skill responses produce an exact 50% boundary result.");
     for (const skill of ["grammar", "vocabulary", "reading", "listening"]) {
-      assert.equal(Number(result.skill_scores?.[skill]?.percentage), 100, `The ${skill} score matches the four correct item responses.`);
+      assert.equal(Number(perfectResult.skill_scores?.[skill]?.percentage), 100, `The ${skill} score matches the four correct item responses.`);
     }
-    assert.equal(result.recommended_level?.code, "B1", "A 100% score maps to the configured 50–100 B1 band.");
-    assert.equal(result.review_status, "pending", "Result awaits human confirmation before student sees a confirmed level.");
+    for (const [skill, expected] of [["grammar", 100], ["vocabulary", 100], ["reading", 0], ["listening", 0]]) {
+      assert.equal(Number(lowerBoundaryResult.skill_scores?.[skill]?.percentage), expected, `The 50% boundary attempt has the expected ${skill} score.`);
+    }
+    assert.equal(perfectResult.recommended_level?.code, "B1", "A 100% score maps to the configured upper B1 boundary.");
+    assert.equal(lowerBoundaryResult.recommended_level?.code, "B1", "The exact 50% lower boundary is inclusive in the B1 score band.");
+    assert.equal(perfectResult.review_status, "pending", "Result awaits human confirmation before student sees a confirmed level.");
+    assert.equal(lowerBoundaryResult.review_status, "pending", "The boundary result also awaits human confirmation.");
 
     const closePilot = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}`, "PATCH", { status: "closed" });
     assert.equal(closePilot.status, 200, `Pilot closes after the controlled attempt: ${JSON.stringify(closePilot.body)}`);
@@ -479,6 +519,8 @@ async function main() {
     assert.equal(report.population.completed_attempts, 2, "Pilot report counts both completed attempts.");
     assert.equal(report.population.first_attempt_students, 1, "Pilot distinguishes the first attempt per candidate.");
     assert.equal(report.population.retake_attempts, 1, "Pilot reports the retake separately from first attempts.");
+    assert.equal(Number(report.population.first_attempt_mean_percentage), 100, "Pilot's first-attempt mean excludes the retake.");
+    assert.equal(Number(report.population.retake_mean_percentage), 50, "Pilot reports the 50% retake in its own population metric.");
     assert.equal(report.items.length, 4, "Pilot report analyzes all four skill items.");
     assert.ok(report.items.every(item => item.candidate_exposure.attempt_exposure_count === 2), "Each item records two attempt exposures, independently of bank usage.");
     assert.ok(report.items.every(item => item.usage.bank_import_count === 0), "Synthetic direct-authored items do not report bank imports as candidate exposure.");
@@ -517,6 +559,7 @@ async function main() {
     }
     await student.reload({ waitUntil: "networkidle" });
     await student.getByRole("heading", { name: "Confirmed placement", level: 2 }).waitFor();
+    await student.getByText("(A1)", { exact: false }).waitFor();
     await student.screenshot({ path: "playwright-placement-lifecycle-student-result.png", fullPage: true });
 
     await student.setViewportSize({ width: 390, height: 844 });
