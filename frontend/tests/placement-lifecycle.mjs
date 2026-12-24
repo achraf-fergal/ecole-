@@ -301,11 +301,13 @@ async function main() {
     assert.ok(report.items.every(item => item.usage.bank_import_count === 0), "Synthetic direct-authored items do not report bank imports as candidate exposure.");
     assert.ok(report.items.every(item => item.reviews.some(review => review.stage === "post_pilot" && review.decision === "retain")), "Pilot report includes post-pilot review decisions.");
 
-    const review = await api(reviewer, `${center}/admin/placement-tests/${testId}/results/${result.id}/review`, "POST", {
-      confirmed_cefr_level_template_id: a1.id,
-      review_note: "E2E reviewer confirms the controlled fixture result.",
-    });
-    assert.equal(review.status, 200, `Reviewer confirms placement result: ${JSON.stringify(review.body)}`);
+    for (const record of (results.body.data ?? results.body)) {
+      const review = await api(reviewer, `${center}/admin/placement-tests/${testId}/results/${record.id}/review`, "POST", {
+        confirmed_cefr_level_template_id: a1.id,
+        review_note: "E2E reviewer confirms the controlled fixture result.",
+      });
+      assert.equal(review.status, 200, `Reviewer confirms result ${record.id}: ${JSON.stringify(review.body)}`);
+    }
     await student.reload({ waitUntil: "networkidle" });
     await student.getByRole("heading", { name: "Confirmed placement", level: 2 }).waitFor();
     await student.screenshot({ path: "playwright-placement-lifecycle-student-result.png", fullPage: true });
