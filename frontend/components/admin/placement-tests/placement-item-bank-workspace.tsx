@@ -216,6 +216,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
   const [selectedImports, setSelectedImports] = useState<number[]>([]);
   const [targetTestId, setTargetTestId] = useState("");
   const [filterQuery, setFilterQuery] = useState("");
+  const [debouncedFilterQuery, setDebouncedFilterQuery] = useState("");
   const [filterLanguage, setFilterLanguage] = useState("");
   const [filterSkill, setFilterSkill] = useState<BankSkill | "">("");
   const [filterCefr, setFilterCefr] = useState("");
@@ -231,13 +232,18 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setDebouncedFilterQuery(filterQuery.trim()), 350);
+    return () => window.clearTimeout(timeout);
+  }, [filterQuery]);
+
   const center = user ? resolveActiveCenter(user, centerSlug) : null;
   const allowed = Boolean(user && center && hasCenterRole(center, "center_admin"));
   const canReview = Boolean(user && center && hasCenterRole(center, "assessment_reviewer"));
 
   const loadItems = useCallback(async () => {
     const list = await listPlacementItemBank(centerSlug, {
-      q: filterQuery, language_id: filterLanguage ? Number(filterLanguage) : undefined, skill: filterSkill, cefr_code: filterCefr, question_type: filterQuestionType, task_type: filterTaskType, status: filterStatus, page: bankPage, per_page: 25,
+      q: debouncedFilterQuery, language_id: filterLanguage ? Number(filterLanguage) : undefined, skill: filterSkill, cefr_code: filterCefr, question_type: filterQuestionType, task_type: filterTaskType, status: filterStatus, page: bankPage, per_page: 25,
     });
     setItems(list.items);
     setBankMeta(list.meta);
@@ -250,7 +256,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
         setSelected(null);
       }
     }
-  }, [centerSlug, filterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType, filterStatus, selected, bankPage]);
+  }, [centerSlug, debouncedFilterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType, filterStatus, selected, bankPage]);
 
   useEffect(() => {
     apiGetMe().then(setUser).catch(error => setError(errorMessage(error)));
@@ -263,7 +269,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
       apiGetCenterAdminCourses(centerSlug, { perPage: 100 }),
       getPlacementLevelTemplates(centerSlug),
       listPlacementTests(centerSlug),
-      listPlacementItemBank(centerSlug, { status: filterStatus, q: filterQuery, language_id: filterLanguage ? Number(filterLanguage) : undefined, skill: filterSkill, cefr_code: filterCefr, question_type: filterQuestionType, task_type: filterTaskType, page: bankPage, per_page: 25 }),
+      listPlacementItemBank(centerSlug, { status: filterStatus, q: debouncedFilterQuery, language_id: filterLanguage ? Number(filterLanguage) : undefined, skill: filterSkill, cefr_code: filterCefr, question_type: filterQuestionType, task_type: filterTaskType, page: bankPage, per_page: 25 }),
     ]).then(([options, templates, testList, bankItems]) => {
       if (!active) return;
       setLanguages(options.language_options);
@@ -275,7 +281,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
     }).catch(error => { if (active) setError(errorMessage(error)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [user, allowed, centerSlug, filterStatus, filterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType, bankPage]);
+  }, [user, allowed, centerSlug, filterStatus, debouncedFilterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType, bankPage]);
 
   const selectedRevision: PlacementItemBankRevision | null = selected?.latest_revision ?? null;
   const approvals = useMemo(() => {
@@ -449,7 +455,6 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
                 <label className="text-xs font-semibold text-slate-700 col-span-2">Task type<select value={filterTaskType} onChange={event => { setFilterTaskType(event.target.value as BankTaskType | ""); setBankPage(1); }} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"><option value="">All task types</option>{taskTypes.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label>
               </div>
               <label className="mt-3 block text-xs font-semibold text-slate-700">Entry status<select value={filterStatus} onChange={event => { setFilterStatus(event.target.value as typeof filterStatus); setBankPage(1); }} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"><option value="active">Active</option><option value="retired">Retired</option><option value="all">All</option></select></label>
-              <button type="button" onClick={() => void loadItems()} className="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Apply filters</button>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
               <div className="flex items-center justify-between px-1 pb-2"><h2 className="font-bold text-slate-900">Bank items</h2><span className="text-xs text-slate-500">{bankMeta.total} total · {items.length} on this page</span></div>
