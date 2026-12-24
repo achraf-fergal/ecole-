@@ -244,6 +244,7 @@ async function main() {
     assert.equal(refreshedTest.questions.length, 4, "Four authored questions are persisted.");
     assert.deepEqual(refreshedTest.questions.map(question => question.assessment_skill), skills, "All four required skills are persisted in the intended order.");
     assert.deepEqual(refreshedTest.blueprint.cells.map(cell => cell.skill), skills, "Blueprint cells persist the same four-skill distribution.");
+    assert.equal(refreshedTest.scoring_rules?.bands?.length, 2, `Both score bands persist after the admin saves the draft: ${JSON.stringify(refreshedTest.scoring_rules)}`);
     const revisionId = Number(refreshedTest.draft_revision.id);
     assert.ok(revisionId > 0, "Latest draft revision is available for approval.");
 
@@ -310,9 +311,13 @@ async function main() {
     assert.equal(reviewerTest.status, 200, "Independent reviewer can load the draft placement test.");
     assert.equal(reviewerTest.body.data?.draft_revision?.id, revisionId, "Reviewer receives the exact pending draft revision.");
     assert.equal(reviewerTest.body.data?.draft_revision?.approved_at, null, "The draft remains unapproved until the independent reviewer acts.");
+    assert.equal(reviewerTest.body.data?.scoring_rules?.bands?.length, 2, `Reviewer API returns both score bands from the current draft revision: ${JSON.stringify(reviewerTest.body.data?.scoring_rules)}`);
 
     await reviewer.goto(directoryUrl, { waitUntil: "networkidle" });
     await reviewer.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
+    const reviewerBandSection = reviewer.locator('section[aria-labelledby="score-band-heading"]');
+    await reviewerBandSection.getByLabel("Minimum %").first().waitFor({ state: "visible" });
+    assert.equal(await reviewerBandSection.getByLabel("Minimum %").count(), 2, "Reviewer editor renders both persisted score bands.");
     const approveButton = reviewer.getByRole("button", { name: "Approve this draft revision", exact: true });
     const readinessText = await reviewer.locator("aside").filter({ hasText: "Publication readiness" }).innerText();
     assert.equal(await approveButton.isEnabled(), true, `Approval must be enabled only after all readiness checks pass. Current readiness:\n${readinessText}`);
