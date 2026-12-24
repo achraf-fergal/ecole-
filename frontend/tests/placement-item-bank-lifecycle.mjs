@@ -1,0 +1,311 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const FIXTURE = path.join(ROOT, "backend/tests/fixtures/E2EFixtureManager.php");
+const BASE_URL = process.env.BASE_URL || "http://127.0.0.1:3000";
+const CENTER_PATH = slug => `/api/centers/${encodeURIComponent(slug)}`;
+
+function fixtureCommand(operation, centerId) {
+  const args = operation === "setup" ? [FIXTURE, "setup"] : [FIXTURE, "teardown", String(Number(centerId))];
+  const output = execFileSync("php", args, { cwd: ROOT, encoding: "utf8" });
+  const lines = output.trim().split(/\r?\n/);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    try { return JSON.parse(lines[index]); } catch { /* Ignore framework log lines. */ }
+  }
+  throw new Error(`Could not parse fixture ${operation} output:\n${output}`);
+}
+
+async function login(page, email, password) {
+  await page.goto(`${BASE_URL}/login`, { waitUntil: "networkidle" });
+  const csrf = await page.evaluate(async () => {
+    const response = await fetch("/api/auth/csrf-cookie", {
+      credentials: "include",
+      headers: { Accept: "application/json" },
+    });
+    return {
+      status: response.status,
+      cookie: document.cookie.split("; ").find(item => item.startsWith("XSRF-TOKEN=")) ?? null,
+    };
+  });
+  assert.ok([200, 204].includes(csrf.status), "CSRF cookie endpoint is available.");
+  assert.ok(csrf.cookie, "Browser received the XSRF cookie.");
+  await page.locator('input[name="email"]').fill(email);
+  await page.locator('input[name="password"]').fill(password);
+  const responsePromise = page.waitForResponse(response =>
+    new URL(response.url()).pathname === "/api/auth/login" && response.request().method() === "POST",
+  );
+  await page.locator('button[type="submit"]').click();
+  const response = await responsePromise;
+  assert.equal(response.status(), 200, `Login succeeded for ${email}.`);
+  await page.waitForURL(url => !url.pathname.includes("/login"), { timeout: 10000 });
+}
+
+async function api(page, url, method = "GET", body = undefined) {
+  return page.evaluate(async ({ url, method, body }) => {
+    const cookie = document.cookie.split("; ").find(item => item.startsWith("XSRF-TOKEN="));
+    const headers = { Accept: "application/json" };
+    if (cookie && method !== "GET") {
+      headers["X-XSRF-TOKEN"] = decodeURIComponent(cookie.slice("XSRF-TOKEN=".length));
+    }
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const response = await fetch(url, {
+      method,
+      credentials: "include",
+      headers,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    let json = {};
+    try { json = text ? JSON.parse(text) : {}; } catch { json = { raw: text }; }
+    return { status: response.status, body: json };
+  }, { url, method, body });
+}
+
+async function reviewExactRevision(page, title, reviewerName) {
+  const itemButton = page.getByRole("button", { name: new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) });
+  await itemButton.waitFor({ state: "visible" });
+  await itemButton.click();
+  await page.getByRole("heading", { name: "Review this exact revision" }).waitFor({ state: "visible" });
+
+  const checks = [
+    "Content accuracy",
+    "CEFR alignment",
+    "Task validity",
+    "Answer key",
+    "Distractors",
+    "Language quality",
+    "Fairness and accessibility",
+    "Source rights and licensing",
+  ];
+  for (const check of checks) {
+    await page.getByLabel(check).selectOption("satisfied");
+  }
+  await page.getByLabel("Decision").selectOption("approve");
+  await page.getByLabel("Review note").fill(
+    `${reviewerName}: reviewed the exact immutable revision, prompt, key, distractors, working CEFR rationale, accessibility and E2E content provenance.`,
+  );
+  const responsePromise = page.waitForResponse(response => {
+    const pathname = new URL(response.url()).pathname;
+    return pathname.includes("/admin/placement-item-bank/")
+      && pathname.endsWith("/reviews")
+      && response.request().method() === "POST";
+  }, { timeout: 15000 });
+  await page.getByRole("button", { name: "Record review", exact: true }).click();
+  const response = await responsePromise;
+  assert.equal(response.status(), 201, `${reviewerName} records an independent review: ${await response.text()}`);
+  await page.getByText("Review recorded in the append-only history.", { exact: true }).waitFor();
+}
+
+async function assertNoHorizontalOverflow(page, label) {
+  const diagnostics = await page.evaluate(() => ({
+    viewport: document.documentElement.clientWidth,
+    document: document.documentElement.scrollWidth,
+    body: document.body.scrollWidth,
+    overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+  }));
+  assert.equal(diagnostics.viewport, 390, `${label} uses the intended 390px viewport.`);
+  assert.equal(diagnostics.overflow, false, `${label} has no horizontal overflow: ${JSON.stringify(diagnostics)}`);
+}
+
+async function main() {
+  let fixture;
+  let browser;
+  let primaryError = null;
+  const title = "E2E Item Bank A1 Grammar — possessive determiner";
+  try {
+    fixture = fixtureCommand("setup");
+    browser = await chromium.launch({ headless: true });
+
+    const adminContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const admin = await adminContext.newPage();
+    await login(admin, fixture.adminEmail, fixture.adminPassword);
+    const center = CENTER_PATH(fixture.centerSlug);
+    const itemBankUrl = `${BASE_URL}/admin/centers/${encodeURIComponent(fixture.centerSlug)}/placement-item-bank`;
+
+    const levelResponse = await api(admin, `${center}/admin/placement-tests/level-templates`);
+    assert.equal(levelResponse.status, 200, "Admin can load active CEFR templates.");
+    const levels = levelResponse.body.data ?? levelResponse.body;
+    const a1 = levels.find(level => level.code === "A1");
+    const b1 = levels.find(level => level.code === "B1");
+    assert.ok(a1?.id && b1?.id, "A1 and B1 templates exist in the isolated database.");
+
+    const bankResponse = await admin.goto(itemBankUrl, { waitUntil: "networkidle" });
+    assert.equal(bankResponse.status(), 200, "Placement Item Bank workspace loads.");
+    await admin.getByRole("heading", { name: "Placement item bank", level: 1 }).waitFor();
+    await admin.getByRole("button", { name: "New bank item", exact: true }).click();
+
+    await admin.getByLabel("Item title").fill(title);
+    await admin.getByLabel("Language").selectOption(String(fixture.languageId));
+    await admin.getByLabel("Skill").selectOption("grammar");
+    await admin.getByLabel("Target CEFR level").selectOption(String(a1.id));
+    await admin.getByLabel("Task type").selectOption("selected_response");
+    await admin.getByLabel("Question type").selectOption("single_choice");
+    await admin.getByLabel("Learning objective").fill("Select a basic possessive determiner before a familiar singular noun.");
+    await admin.getByLabel(/CEFR descriptor/).fill(
+      "CEFR Companion Volume (2020), Grammatical accuracy / General linguistic range, A1: a very basic repertoire of simple sentence patterns in familiar concrete situations. Working hypothesis only; independent expert confirmation is required.",
+    );
+    await admin.getByLabel("Question prompt").fill('Choose the correct word: "I am Ben. This is ___ school bag."');
+    await admin.getByLabel("Options (one per line)").fill("my\nmine\nme\nI");
+    await admin.getByLabel(/Correct option indexes/).fill("0");
+    await admin.getByLabel("Points").fill("1");
+    await admin.getByLabel(/Explanation/).fill(
+      '"My" is the possessive determiner used before a noun. "Mine" is used without a following noun.',
+    );
+    await admin.getByLabel("Source title").fill("Original E2E item-bank authoring");
+    await admin.getByLabel("Attribution").fill("Original synthetic content created only for the isolated automated test.");
+    await admin.getByLabel("Content license / usage rights").fill("Internal E2E-only content; not for external distribution.");
+    await admin.getByLabel("Accessibility notes").fill("Keyboard-operable single choice; no colour-only, visual-only or audio-only cue.");
+
+    const createResponsePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname === `${center}/admin/placement-item-bank`
+      && response.request().method() === "POST",
+    { timeout: 15000 });
+    await admin.getByRole("button", { name: "Save draft item", exact: true }).click();
+    const createResponse = await createResponsePromise;
+    assert.equal(createResponse.status(), 201, `Admin UI saves a Draft bank item: ${await createResponse.text()}`);
+    const createdBody = await createResponse.json();
+    const item = createdBody.data ?? createdBody;
+    const entryId = Number(item.id);
+    const revisionId = Number(item.latest_revision.id);
+    assert.ok(entryId > 0 && revisionId > 0, "Saved bank item and immutable draft revision have server identities.");
+    await admin.getByText("Draft revision saved. It is not reusable until two independent reviewers approve it.", { exact: true }).waitFor();
+    assert.equal(await admin.getByRole("heading", { name: "Review this exact revision" }).count(), 0,
+      "The author/admin without the independent reviewer role cannot review their own item.");
+
+    // The centre's two independent reviewer accounts must both review the same immutable revision.
+    const reviewerContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const reviewer = await reviewerContext.newPage();
+    await login(reviewer, fixture.reviewerEmail, fixture.reviewerPassword);
+    await reviewer.goto(itemBankUrl, { waitUntil: "networkidle" });
+    await reviewExactRevision(reviewer, title, "First independent reviewer");
+    await reviewer.getByText("Independent reviews (1/2 required)", { exact: true }).waitFor();
+
+    const secondReviewerContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const secondReviewer = await secondReviewerContext.newPage();
+    await login(secondReviewer, fixture.secondReviewerEmail, fixture.secondReviewerPassword);
+    await secondReviewer.goto(itemBankUrl, { waitUntil: "networkidle" });
+    await reviewExactRevision(secondReviewer, title, "Second independent reviewer");
+    await secondReviewer.getByText("Independent reviews (2/2 required)", { exact: true }).waitFor();
+    const publishPromise = secondReviewer.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/admin/placement-item-bank/${entryId}/revisions/${revisionId}/publish`)
+      && response.request().method() === "POST",
+    { timeout: 15000 });
+    await secondReviewer.getByRole("button", { name: "Approve reusable version", exact: true }).click();
+    const publishResponse = await publishPromise;
+    assert.equal(publishResponse.status(), 200, `Two independent approvals allow this exact version to be approved: ${await publishResponse.text()}`);
+    await secondReviewer.getByText("This exact item revision is approved and can now be imported into draft placement tests.", { exact: true }).waitFor();
+
+    const approvedDetailResponse = await api(secondReviewer, `${center}/admin/placement-item-bank/${entryId}`);
+    assert.equal(approvedDetailResponse.status, 200, "Approved item can be reloaded from the center-scoped Item Bank API.");
+    const approvedEntry = approvedDetailResponse.body.data ?? approvedDetailResponse.body;
+    assert.equal(approvedEntry.latest_revision.status, "approved");
+    assert.equal(approvedEntry.latest_revision.id, revisionId);
+    assert.equal(approvedEntry.latest_revision.reviews.length, 2);
+    assert.ok(approvedEntry.latest_revision.reviews.every(review => review.decision === "approve"));
+    assert.equal(new Set(approvedEntry.latest_revision.reviews.map(review => review.reviewer_user_id)).size, 2,
+      "The two approval records belong to different reviewers.");
+
+    // Create a separate draft test so this import does not mutate the main
+    // published student lifecycle fixture.
+    const draftTestPayload = {
+      language_id: fixture.languageId,
+      title: "E2E Item Bank Import Target",
+      instructions: "Controlled draft used to verify approved bank-item import.",
+      max_attempts: 1,
+      scoring_rules: { bands: [
+        { min_score: 0, max_score: 49.99, level_template_id: a1.id },
+        { min_score: 50, max_score: 100, level_template_id: b1.id },
+      ] },
+      blueprint: { skills: Object.fromEntries(["grammar", "vocabulary", "reading", "listening"].map(skill => [
+        skill, { required: true, min_questions: 1 },
+      ])) },
+      questions: ["grammar", "vocabulary", "reading", "listening"].map(skill => ({
+        prompt: `Select the ${skill} answer in this isolated draft.`,
+        question_type: "single_choice",
+        assessment_skill: skill,
+        target_cefr_level_template_id: a1.id,
+        points: 1,
+        options: [
+          { option_text: "Correct", is_correct: true, sort_order: 0 },
+          { option_text: "Incorrect", is_correct: false, sort_order: 1 },
+        ],
+      })),
+    };
+    const draftTestResponse = await api(admin, `${center}/admin/placement-tests`, "POST", draftTestPayload);
+    assert.equal(draftTestResponse.status, 201, `A separate draft import target is created: ${JSON.stringify(draftTestResponse.body)}`);
+    const draftTest = draftTestResponse.body.data ?? draftTestResponse.body;
+    const draftTestId = Number(draftTest.id);
+    assert.ok(draftTestId > 0, "Draft import target has a server identity.");
+
+    await admin.goto(itemBankUrl, { waitUntil: "networkidle" });
+    const importHeading = admin.getByRole("heading", { name: "Import approved items into a draft placement test" });
+    const importSection = admin.locator("section").filter({ has: importHeading });
+    await importSection.getByLabel("Target placement test").selectOption(String(draftTestId));
+    const itemRow = importSection.locator("label").filter({ hasText: title });
+    await itemRow.waitFor({ state: "visible" });
+    await itemRow.locator('input[type="checkbox"]').check();
+    const importResponsePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/admin/placement-tests/${draftTestId}/item-bank-imports`)
+      && response.request().method() === "POST",
+    { timeout: 15000 });
+    await importSection.getByRole("button", { name: "Import selected (1)", exact: true }).click();
+    const importResponse = await importResponsePromise;
+    assert.equal(importResponse.status(), 201, `Approved bank revision imports into a draft test: ${await importResponse.text()}`);
+    const importBody = await importResponse.json();
+    const importData = importBody.data ?? importBody;
+    assert.equal(importData.imported_count, 1);
+    assert.equal(importData.question_ids.length, 1);
+    assert.ok(importData.draft_revision_id > 0);
+    await admin.getByText(new RegExp(`1 approved item\\(s\\) imported\\. New test draft revision: ${importData.draft_revision_id}\\.`)).waitFor();
+
+    const reloadedTest = await api(admin, `${center}/admin/placement-tests/${draftTestId}`);
+    assert.equal(reloadedTest.status, 200, "Imported draft test can be reloaded.");
+    const reloadedData = reloadedTest.body.data ?? reloadedTest.body;
+    assert.equal(reloadedData.draft_revision.id, importData.draft_revision_id);
+    assert.equal(reloadedData.questions.length, 5, "The four draft questions plus one approved bank item are present.");
+    assert.ok(reloadedData.questions.some(question => question.id === importData.question_ids[0]
+      && question.prompt === 'Choose the correct word: "I am Ben. This is ___ school bag."'),
+    "The imported question is present in the draft test.");
+
+    await admin.goto(itemBankUrl, { waitUntil: "networkidle" });
+    await admin.getByRole("button", { name: new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).click();
+    await admin.setViewportSize({ width: 1440, height: 1000 });
+    await admin.screenshot({ path: "playwright-placement-item-bank-desktop.png", fullPage: true });
+    await admin.setViewportSize({ width: 390, height: 844 });
+    await assertNoHorizontalOverflow(admin, "Placement Item Bank author workspace");
+    await admin.screenshot({ path: "playwright-placement-item-bank-mobile.png", fullPage: true });
+
+    await reviewer.setViewportSize({ width: 390, height: 844 });
+    await reviewer.goto(itemBankUrl, { waitUntil: "networkidle" });
+    await reviewer.getByRole("button", { name: new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).click();
+    await assertNoHorizontalOverflow(reviewer, "Placement Item Bank review workspace");
+    await reviewer.screenshot({ path: "playwright-placement-item-bank-review-mobile.png", fullPage: true });
+
+    await adminContext.close();
+    await reviewerContext.close();
+    await secondReviewerContext.close();
+    console.log("PASS: Placement Item Bank browser workflow (admin creates draft → author cannot self-review → two independent reviewers approve the same immutable revision → publish approved bank item → create separate draft test → import approved revision → verify resulting test draft → desktop/mobile visual checks).");
+  } catch (error) {
+    primaryError = error;
+    throw error;
+  } finally {
+    if (browser) await browser.close();
+    if (fixture?.centerId) {
+      try {
+        fixtureCommand("teardown", fixture.centerId);
+      } catch (cleanupError) {
+        console.error("Fixture teardown failed after the Item Bank browser run.", cleanupError);
+        if (!primaryError) throw cleanupError;
+      }
+    }
+  }
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
