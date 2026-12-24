@@ -229,6 +229,7 @@ async function runVideoFlow({ failFirstCompletion }) {
   let completionAttempts = 0;
   let overviewFetches = 0;
   const completionRequests = [];
+  const heartbeatRequests = [];
 
   const overviewPayload = () => ({
     data: {
@@ -368,7 +369,8 @@ async function runVideoFlow({ failFirstCompletion }) {
     location: { origin: "http://localhost:3000" },
     setTimeout,
     clearTimeout,
-    setInterval,
+    // Speed up only this unit test's player heartbeat timer; production remains five seconds.
+    setInterval: (callback) => setInterval(callback, 1000),
     clearInterval,
     YT: {
       PlayerState: { PLAYING: 1 },
@@ -407,6 +409,17 @@ async function runVideoFlow({ failFirstCompletion }) {
           embed_url: "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
           open_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
           tracking_token: "srv-video-token-xyz",
+        },
+      });
+    }
+    if (method === "POST" && u.includes("/learn/lessons/10/steps/50/video-heartbeats")) {
+      const parsed = JSON.parse(String(init.body ?? "{}"));
+      heartbeatRequests.push(parsed);
+      return makeResponse({
+        data: {
+          accumulated_watched_seconds: heartbeatRequests.length * 5,
+          required_watch_seconds: 20,
+          eligible: heartbeatRequests.length >= 5,
         },
       });
     }
@@ -473,7 +486,7 @@ async function runVideoFlow({ failFirstCompletion }) {
     await new Promise((resolve) => setTimeout(resolve, 1050));
     await flushTicks(10);
 
-    return { rootEl, completionRequests, getOverviewFetches: () => overviewFetches, isStepCompleted: () => stepCompleted, flushTicks };
+    return { rootEl, completionRequests, heartbeatRequests, getOverviewFetches: () => overviewFetches, isStepCompleted: () => stepCompleted, flushTicks };
   } finally {
     globalThis._cleanupVideoTest = async () => {
       onStateChangeHandler?.({ data: 0 });
@@ -492,6 +505,8 @@ test("video tracking token is propagated from LessonVideoPlayer through Learning
   const ctx = await runVideoFlow({ failFirstCompletion: false });
   try {
     assert.equal(ctx.completionRequests.length, 1);
+    assert.ok(ctx.heartbeatRequests.length >= 5, "Player sends periodic playback heartbeats before completion.");
+    assert.ok(ctx.heartbeatRequests.every(request => request.tracking_token === "srv-video-token-xyz"));
     assert.deepEqual(ctx.completionRequests[0], {
       event: "video_watched",
       tracking_token: "srv-video-token-xyz",
