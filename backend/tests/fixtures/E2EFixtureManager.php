@@ -169,7 +169,17 @@ class E2EFixtureManager
                     'user_id' => $reviewer->id,
                     'status' => 'active',
                 ]);
-                $reviewerRoles = Role::query()->whereIn('key', ['center_admin', 'assessment_reviewer'])->pluck('id');
+                // The browser database is migrated without running RoleSeeder. Create the reviewer role explicitly so the fixture is self-contained.
+                $assessmentReviewerRole = Role::firstOrCreate(
+                    ['key' => 'assessment_reviewer'],
+                    [
+                        'name' => 'Assessment Reviewer',
+                        'description' => 'Approves placement assessment revisions and reviews results.',
+                        'is_system' => true,
+                    ]
+                );
+                $reviewerRoles = Role::query()->where('key', 'center_admin')->pluck('id')
+                    ->push($assessmentReviewerRole->id)->unique()->values();
                 $reviewerMembership->roles()->sync($reviewerRoles);
 
                 $secondReviewerPassword = 'Password123!@#';

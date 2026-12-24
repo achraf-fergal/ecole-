@@ -302,6 +302,15 @@ async function main() {
     const secondReviewer = await secondReviewerContext.newPage();
     await login(secondReviewer, fixture.secondReviewerEmail, fixture.secondReviewerPassword);
 
+    const reviewerMe = await api(reviewer, "/api/auth/me");
+    assert.equal(reviewerMe.status, 200, "Independent reviewer can load their authenticated identity.");
+    const reviewerCenter = (reviewerMe.body.user?.centers ?? []).find(centerRecord => centerRecord.slug === fixture.centerSlug);
+    assert.ok(reviewerCenter?.roles?.some(role => role.key === "assessment_reviewer"), "Reviewer fixture grants the assessment_reviewer role in the active center.");
+    const reviewerTest = await api(reviewer, `${center}/admin/placement-tests/${testId}`);
+    assert.equal(reviewerTest.status, 200, "Independent reviewer can load the draft placement test.");
+    assert.equal(reviewerTest.body.data?.draft_revision?.id, revisionId, "Reviewer receives the exact pending draft revision.");
+    assert.equal(reviewerTest.body.data?.draft_revision?.approved_at, null, "The draft remains unapproved until the independent reviewer acts.");
+
     await reviewer.goto(directoryUrl, { waitUntil: "networkidle" });
     await reviewer.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
     const approveButton = reviewer.getByRole("button", { name: "Approve this draft revision", exact: true });
