@@ -40,6 +40,7 @@ interface YouTubeApi {
     events: {
       onReady: () => void;
       onStateChange: (event: { data: number; target: YouTubePlayer }) => void;
+      onError: (event: { data: number }) => void;
     };
   }) => YouTubePlayer;
   PlayerState: { PLAYING: number };
@@ -201,6 +202,13 @@ export default function LessonVideoPlayer({
                   void sendHeartbeat(player.getCurrentTime(), false);
                 }
               },
+              onError: () => {
+                stopTimer();
+                if (!cancelled) {
+                  setHasError(true);
+                  setIsLoading(false);
+                }
+              },
             },
           });
           cleanup = () => {
@@ -235,14 +243,31 @@ export default function LessonVideoPlayer({
             stopTimer();
             void sendHeartbeat(player.currentTime, false);
           };
+          const onWaiting = () => {
+            stopTimer();
+            void sendHeartbeat(player.currentTime, false);
+          };
+          const onError = () => {
+            stopTimer();
+            if (!cancelled) {
+              setHasError(true);
+              setIsLoading(false);
+            }
+          };
           player.addEventListener("play", onPlay);
+          player.addEventListener("playing", onPlay);
           player.addEventListener("pause", onPause);
+          player.addEventListener("waiting", onWaiting);
           player.addEventListener("ended", onEnded);
+          player.addEventListener("error", onError);
           cleanup = () => {
             stopTimer();
             player.removeEventListener("play", onPlay);
+            player.removeEventListener("playing", onPlay);
             player.removeEventListener("pause", onPause);
+            player.removeEventListener("waiting", onWaiting);
             player.removeEventListener("ended", onEnded);
+            player.removeEventListener("error", onError);
           };
         })
         .catch(() => {
@@ -299,8 +324,8 @@ export default function LessonVideoPlayer({
       {trackingUnavailable && access.provider !== "google_drive" && onHeartbeat && (
         <div role="status" className="mt-3 flex flex-wrap items-center gap-3 text-xs text-amber-800">
           <span>
-            Playback progress could not be confirmed by the learning server. This step remains incomplete until tracking resumes.
-            <button type="button" onClick={() => { setTrackingUnavailable(false); setRetryCount((count) => count + 1); }} className="ml-1 font-semibold underline">Retry tracking</button>
+            Playback progress could not be confirmed by the learning server. This step remains incomplete until a new tracking session is started.
+            <button type="button" onClick={() => window.location.reload()} className="ml-1 font-semibold underline">Reload lesson and retry</button>
           </span>
         </div>
       )}
