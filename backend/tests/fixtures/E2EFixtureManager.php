@@ -696,7 +696,12 @@ class E2EFixtureManager
     {
         $centerId = $center->id;
 
-        // 1. Assessment answers and attempts.
+        // 1. Placement result/attempt lifecycle. Delete dependents before
+        // assignments, pilot runs, revisions and the owning placement test.
+        if (Schema::hasTable('placement_test_results')) {
+            DB::table('placement_test_results')->where('center_id', $centerId)->delete();
+        }
+
         DB::table('exercise_attempt_answers')
             ->where('center_id', $centerId)
             ->delete();
@@ -704,6 +709,26 @@ class E2EFixtureManager
         DB::table('exercise_attempts')
             ->where('center_id', $centerId)
             ->delete();
+
+        if (Schema::hasTable('placement_test_assignments')) {
+            DB::table('placement_test_assignments')->where('center_id', $centerId)->delete();
+        }
+
+        if (Schema::hasTable('placement_pilot_runs')) {
+            DB::table('placement_pilot_runs')->where('center_id', $centerId)->delete();
+        }
+
+        if (Schema::hasTable('placement_item_reviews')) {
+            DB::table('placement_item_reviews')->where('center_id', $centerId)->delete();
+        }
+
+        if (Schema::hasTable('placement_test_revisions')) {
+            DB::table('placement_test_revisions')->where('center_id', $centerId)->delete();
+        }
+
+        if (Schema::hasTable('placement_tests')) {
+            DB::table('placement_tests')->where('center_id', $centerId)->delete();
+        }
 
         // 2. Student lesson progress.
         DB::table('lesson_progresses')
