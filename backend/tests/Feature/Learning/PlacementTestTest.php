@@ -90,6 +90,9 @@ class PlacementTestTest extends TestCase
         foreach ($invalidCells as $override) {
             $payload = $this->blueprintV2Payload($language, $lowerLevel, $upperLevel);
             $payload['blueprint']['cells'][0] = array_merge($payload['blueprint']['cells'][0], $override);
+            if (($override['task_type'] ?? null) === 'gap_fill') {
+                $payload['blueprint']['cells'][0]['question_type'] = 'fill_in_the_blanks';
+            }
 
             $created = $this->withHeader('Authorization', "Bearer {$token}")
                 ->postJson("{$base}/admin/placement-tests", $payload)
