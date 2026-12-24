@@ -397,6 +397,95 @@ class PlacementItemBankTest extends TestCase
         );
     }
 
+    public function test_item_bank_handles_one_thousand_entries_with_bounded_pages_and_no_n_plus_one_listing_queries(): void
+    {
+        [$center, $author, $language] = $this->context();
+        $now = now();
+        $levelId = (int) LevelTemplate::query()->where('code', 'A1')->value('id');
+        $firstEntryId = (int) (DB::table('placement_item_bank_entries')->max('id') ?? 0) + 1;
+        $firstRevisionId = (int) (DB::table('placement_item_bank_revisions')->max('id') ?? 0) + 1;
+        $entries = [];
+        $revisions = [];
+
+        for ($index = 0; $index < 1000; $index++) {
+            $entryId = $firstEntryId + $index;
+            $entries[] = [
+                'id' => $entryId,
+                'center_id' => $center->id,
+                'language_id' => $language->id,
+                'created_by_user_id' => $author->id,
+                'title' => 'High-volume bank entry '.$index,
+                'status' => PlacementItemBankEntry::STATUS_ACTIVE,
+                'created_at' => $now,
+                'updated_at' => $now->copy()->addSeconds($index),
+            ];
+            $revisions[] = [
+                'id' => $firstRevisionId + $index,
+                'center_id' => $center->id,
+                'entry_id' => $entryId,
+                'version_number' => 1,
+                'status' => PlacementItemBankRevision::STATUS_DRAFT,
+                'assessment_skill' => 'grammar',
+                'target_cefr_level_template_id' => $levelId,
+                'question_type' => 'single_choice',
+                'task_type' => 'selected_response',
+                'learning_objective' => 'Recognize a familiar grammatical structure.',
+                'cefr_descriptor' => 'A working descriptor for the A1 content review.',
+                'content_snapshot' => json_encode([
+                    'prompt' => 'Choose the correct form for item '.$index.'.',
+                    'options' => [
+                        ['option_text' => 'Correct', 'is_correct' => true, 'sort_order' => 0],
+                        ['option_text' => 'Incorrect', 'is_correct' => false, 'sort_order' => 1],
+                    ],
+                ], JSON_THROW_ON_ERROR),
+                'created_by_user_id' => $author->id,
+                'approved_at' => null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+
+        foreach (array_chunk($entries, 250) as $chunk) {
+            DB::table('placement_item_bank_entries')->insert($chunk);
+        }
+        foreach (array_chunk($revisions, 250) as $chunk) {
+            DB::table('placement_item_bank_revisions')->insert($chunk);
+        }
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        try {
+            $response = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($author))
+                ->getJson("/api/centers/{$center->slug}/admin/placement-item-bank?page=1&per_page=100")
+                ->assertOk()
+                ->assertJsonPath('data.meta.current_page', 1)
+                ->assertJsonPath('data.meta.per_page', 100)
+                ->assertJsonPath('data.meta.total', 1000);
+            $queryCount = count(DB::getQueryLog());
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        $this->assertCount(100, $response->json('data.items'));
+        $this->assertLessThanOrEqual(
+            20,
+            $queryCount,
+            "Listing 100 of 1,000 bank entries should use a bounded eager-loaded query count, not one query per row. Actual: {$queryCount}."
+        );
+
+        $lastPage = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($author))
+            ->getJson("/api/centers/{$center->slug}/admin/placement-item-bank?page=10&per_page=100")
+            ->assertOk()
+            ->assertJsonPath('data.meta.current_page', 10)
+            ->assertJsonPath('data.meta.last_page', 10);
+
+        $this->assertCount(100, $lastPage->json('data.items'));
+        $this->assertNotSame(
+            array_column($response->json('data.items'), 'id'),
+            array_column($lastPage->json('data.items'), 'id')
+        );
+    }
+
     private function context(): array
     {
         $center = Center::factory()->create();
