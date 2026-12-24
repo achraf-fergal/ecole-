@@ -484,6 +484,7 @@ class E2EFixtureManager
         }
 
         $storageRoot = 'e2e_fixtures/centers/'.$centerId;
+        $placementStorageRoot = 'placement/'.$centerId;
 
         $center = Center::query()
             ->whereKey($centerId)
