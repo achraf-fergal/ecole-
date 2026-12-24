@@ -146,9 +146,9 @@ async function main() {
     await admin.getByLabel("Title").fill("E2E Four-Skill Placement Lifecycle");
     await admin.getByLabel("Language").selectOption(String(fixture.languageId));
     await admin.getByPlaceholder("Write clear instructions for students…").fill("Answer each question. This is a controlled test fixture.");
-    await admin.getByLabel("Maximum attempts").fill("2");
+    await admin.getByLabel("Maximum attempts").fill("3");
     await admin.getByLabel("Minimum %").nth(0).fill("0");
-    await admin.getByLabel("Maximum %").nth(0).fill("49.99");
+    await admin.getByLabel("Maximum %").nth(0).fill("20");
     await admin.getByLabel("Recommended level").nth(0).selectOption(String(a1.id));
     await admin.getByRole("button", { name: "Add score band", exact: true }).click();
     await admin.getByLabel("Minimum %").nth(1).fill("50");
@@ -535,6 +535,30 @@ async function main() {
     await retakeSubmissionDialog.getByRole("button", { name: "Submit for review" }).click();
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
 
+    // The third attempt scores 25% (one of four equally weighted skills).
+    // The configured 21–49.99 gap must not produce an automatic CEFR level.
+    await student.getByRole("button", { name: "Start next attempt" }).click();
+    for (let index = 0; index < 4; index += 1) {
+      await student.getByText(`Question ${index + 1} of 4`, { exact: true }).waitFor({ state: "visible" });
+      const answerOption = student.locator('input[type="radio"][data-option-id]').nth(index === 0 ? 0 : 1);
+      await answerOption.check();
+      assert.equal(await answerOption.isChecked(), true, `Manual-review response is selected for question ${index + 1}.`);
+      if (index < 3) {
+        await student.getByRole("button", { name: "Next" }).click();
+        await student.getByText(`Question ${index + 2} of 4`, { exact: true }).waitFor({ state: "visible" });
+      }
+    }
+    await student.getByRole("button", { name: "Review submission" }).click();
+    const manualReviewSubmissionDialog = student.getByRole("dialog");
+    await manualReviewSubmissionDialog.getByText("4 answered · 0 unanswered", { exact: true }).waitFor({ state: "visible" });
+    await manualReviewSubmissionDialog.getByRole("button", { name: "Submit for review" }).click();
+    await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
+    assert.equal(
+      await student.getByText(/25%|manual review|required/i).count(),
+      0,
+      "Student does not see the provisional percentage or internal manual-review state.",
+    );
+
     const incompleteStudentContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const incompleteStudent = await incompleteStudentContext.newPage();
     await login(incompleteStudent, fixture.incompleteStudentEmail, fixture.incompleteStudentPassword);
@@ -568,11 +592,20 @@ async function main() {
     assert.equal(results.status, 200, "Reviewer can inspect submitted placement results.");
     const resultRows = results.body.data ?? results.body;
     console.log("Placement result payloads used for score verification:", JSON.stringify(resultRows, null, 2));
-    assert.equal(resultRows.length, 2, `Both completed attempts create separate auditable results. Payload: ${JSON.stringify(resultRows)}`);
+    assert.equal(resultRows.length, 3, `The two scored attempts and one manual-review result remain separately auditable. Payload: ${JSON.stringify(resultRows)}`);
     const perfectResult = resultRows.find(record => Number(record.overall_percentage) === 100);
     const lowerBoundaryResult = resultRows.find(record => Number(record.overall_percentage) === 50);
+    const manualReviewResult = resultRows.find(record => Number(record.overall_percentage) === 25);
     assert.ok(perfectResult?.id, `Four correct responses produce a separately auditable 100% result. Actual results: ${JSON.stringify(resultRows)}`);
     assert.ok(lowerBoundaryResult?.id, `Two correct and two incorrect skill responses produce an exact 50% boundary result. Actual results: ${JSON.stringify(resultRows)}`);
+    assert.ok(manualReviewResult?.id, `One correct response produces the 25% result inside the configured score-band gap. Actual results: ${JSON.stringify(resultRows)}`);
+    assert.equal(manualReviewResult.manual_review_required, true, "A score inside a CEFR band gap explicitly requires manual review.");
+    assert.equal(manualReviewResult.review_status, "manual_review_required", "The result is kept in the manual-review state.");
+    assert.equal(manualReviewResult.recommended_level, null, "The system does not invent a CEFR recommendation for a score-band gap.");
+    assert.equal(manualReviewResult.confirmed_level, null, "No level is confirmed before the reviewer acts.");
+    for (const [skill, expected] of [["grammar", 100], ["vocabulary", 0], ["reading", 0], ["listening", 0]]) {
+      assert.equal(Number(manualReviewResult.skill_scores?.[skill]?.percentage), expected, `The manual-review scenario preserves the expected ${skill} score.`);
+    }
     for (const skill of ["grammar", "vocabulary", "reading", "listening"]) {
       assert.equal(Number(perfectResult.skill_scores?.[skill]?.percentage), 100, `The ${skill} score matches the four correct item responses.`);
     }
@@ -596,15 +629,15 @@ async function main() {
     assert.equal(pilotReport.status, 200, "Reviewer can inspect the completed controlled pilot report.");
     const report = pilotReport.body.data ?? pilotReport.body;
     assert.equal(report.population.assigned_students, 2, "Pilot population includes both assigned candidates.");
-    assert.equal(report.population.completed_attempts, 2, "Pilot report counts both completed attempts.");
+    assert.equal(report.population.completed_attempts, 3, "Pilot report counts all three completed attempts, including manual review.");
     assert.equal(report.population.incomplete_attempts, 1, "Pilot separately counts the second candidate's unfinished attempt.");
     assert.equal(Number(report.population.completion_rate), 0.5, "Pilot completion rate excludes the unfinished candidate.");
     assert.equal(report.population.first_attempt_students, 1, "Pilot distinguishes the first completed attempt per candidate.");
-    assert.equal(report.population.retake_attempts, 1, "Pilot reports the retake separately from first attempts.");
+    assert.equal(report.population.retake_attempts, 2, "Pilot reports both retakes separately from the first attempt.");
     assert.equal(Number(report.population.first_attempt_mean_percentage), 100, "Pilot's first-attempt mean excludes the retake.");
-    assert.equal(Number(report.population.retake_mean_percentage), 50, "Pilot reports the 50% retake in its own population metric.");
+    assert.equal(Number(report.population.retake_mean_percentage), 37.5, "Pilot averages the 50% and 25% retakes separately from the first attempt.");
     assert.equal(report.items.length, 4, "Pilot report analyzes all four skill items.");
-    assert.ok(report.items.every(item => item.candidate_exposure.attempt_exposure_count === 3), "Each item records two completed and one incomplete attempt delivery.");
+    assert.ok(report.items.every(item => item.candidate_exposure.attempt_exposure_count === 4), "Each item records three completed and one incomplete attempt delivery.");
     assert.ok(report.items.every(item => item.candidate_exposure.distinct_candidate_count === 2), "Exposure counts two distinct candidate profiles.");
     assert.ok(report.items.every(item => item.candidate_exposure.incomplete_attempt_exposure_count === 1), "Incomplete delivery exposure remains separate from completed responses.");
     assert.ok(report.items.every(item => item.usage.bank_import_count === 0), "Synthetic direct-authored items do not report bank imports as candidate exposure.");
@@ -664,8 +697,9 @@ async function main() {
 
     await reviewer.goto(directoryUrl, { waitUntil: "networkidle" });
     await reviewer.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
-    await reviewer.getByRole("heading", { name: /Results inbox \(2\)/ }).waitFor();
-    assert.equal(await reviewer.getByLabel("Confirm level").count(), 2, "Reviewer UI renders a review form for each completed attempt.");
+    await reviewer.getByRole("heading", { name: /Results inbox \(3\)/ }).waitFor();
+    assert.equal(await reviewer.getByLabel("Confirm level").count(), 3, "Reviewer UI renders a review form for each completed result, including manual review.");
+    await reviewer.getByText(/Manual review required/).first().waitFor({ state: "visible" });
     await reviewer.setViewportSize({ width: 1440, height: 1000 });
     await reviewer.screenshot({ path: "playwright-placement-lifecycle-review-inbox-desktop.png", fullPage: true });
     await reviewer.setViewportSize({ width: 390, height: 844 });
@@ -682,7 +716,7 @@ async function main() {
       const confirmLevel = reviewer.getByLabel("Confirm level").first();
       await confirmLevel.selectOption(String(a1.id));
       await reviewer.getByLabel("Review note / override reason").first().fill(
-        "Controlled E2E override: intentionally replace the B1 recommendation with A1 to verify the audited override workflow.",
+        "Controlled E2E review: confirm A1 after checking the automated B1 recommendation or the manual-review requirement.",
       );
       const reviewResponsePromise = reviewer.waitForResponse(response => {
         const url = new URL(response.url());
@@ -696,18 +730,27 @@ async function main() {
       assert.equal(reviewResponse.status(), 200, `Reviewer UI saves result ${index + 1}: ${await reviewResponse.text()}`);
       const reviewBody = await reviewResponse.json();
       const reviewed = reviewBody.data ?? reviewBody;
-      assert.equal(reviewed.review_status, "overridden", "A changed CEFR recommendation is recorded as an override.");
-      assert.equal(reviewed.recommended_level?.code, "B1", "The original automated recommendation remains visible to staff.");
-      assert.equal(reviewed.confirmed_level?.code, "A1", "The reviewer-confirmed level records the explicit override.");
-      assert.match(reviewed.review_note ?? "", /intentionally replace the B1 recommendation/i, "The override reason is retained in the audit record.");
+      assert.equal(reviewed.review_status, "overridden", "A reviewer-confirmed level is recorded as an audited override.");
+      if (reviewed.manual_review_required) {
+        assert.equal(reviewed.recommended_level, null, "Manual review remains distinct from an automated recommendation after confirmation.");
+      } else {
+        assert.equal(reviewed.recommended_level?.code, "B1", "The original automated recommendation remains visible to staff.");
+      }
+      assert.equal(reviewed.confirmed_level?.code, "A1", "The reviewer-confirmed level records the explicit decision.");
+      assert.match(reviewed.review_note ?? "", /manual-review requirement/i, "The reviewer records why the decision was made.");
       await reviewer.getByText("Result review saved. Student enrollment and cohort were not changed.", { exact: true }).waitFor();
       await reviewer.waitForFunction(expected => Array.from(document.querySelectorAll("button")).filter(button => button.textContent?.trim() === "Save review").length === expected, resultRows.length - index - 1, { timeout: 10000 });
     }
     const confirmedResults = await api(reviewer, `${center}/admin/placement-tests/${testId}/results`);
     assert.equal(confirmedResults.status, 200, "Reviewer UI updates remain readable from the result audit endpoint.");
     const confirmedRows = confirmedResults.body.data ?? confirmedResults.body;
-    assert.equal(confirmedRows.length, 2, "Both completed attempts remain separately auditable.");
-    assert.ok(confirmedRows.every(record => record.review_status === "overridden" && record.confirmed_level?.code === "A1"), "Both attempts retain the B1 recommendation and the reviewer's A1 override.");
+    assert.equal(confirmedRows.length, 3, "All three completed results remain separately auditable.");
+    assert.ok(confirmedRows.every(record => record.review_status === "overridden" && record.confirmed_level?.code === "A1"), "Every result records the reviewer's explicit A1 confirmation.");
+    const confirmedManualReview = confirmedRows.find(record => record.id === manualReviewResult.id);
+    assert.equal(confirmedManualReview?.manual_review_required, true, "The audit record still identifies the result as having required manual review.");
+    assert.equal(confirmedManualReview?.recommended_level, null, "Manual confirmation does not fabricate an automated recommendation.");
+    assert.ok(confirmedManualReview?.reviewed_at, "The manual-review decision is timestamped in the audit record.");
+    assert.match(confirmedManualReview?.review_note ?? "", /manual-review requirement/i, "The manual-review reason is retained in the audit record.");
 
     await student.reload({ waitUntil: "networkidle" });
     await student.getByRole("heading", { name: "Confirmed placement", level: 2 }).waitFor();
@@ -731,7 +774,7 @@ async function main() {
     await studentContext.close();
     await reviewerContext.close();
     await adminContext.close();
-    console.log("PASS: placement lifecycle browser workflow (admin create → independent approval → publish → assign → student start/save/resume/submit/retake → incomplete candidate exposure → post-pilot review guard → reviewer result inbox override → confirmed student result).");
+    console.log("PASS: placement lifecycle browser workflow (admin create → independent approval → publish → assign → student start/save/resume/submit/retake → 50% CEFR boundary → 25% manual-review result → incomplete candidate exposure → post-pilot review guard → reviewer result inbox override/manual confirmation → confirmed student result).");
   } catch (error) {
     primaryError = error;
     throw error;
