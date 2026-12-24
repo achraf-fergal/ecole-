@@ -756,16 +756,7 @@ class E2EFixtureManager
             ->where('center_id', $centerId)
             ->delete();
 
-        // Placement media rows reference exercises with RESTRICT semantics.
-        // Remove only the rows belonging to this validated E2E center before
-        // deleting the exercise; physical files are removed after commit.
-        if (Schema::hasTable('placement_media_assets')) {
-            DB::table('placement_media_assets')
-                ->where('center_id', $centerId)
-                ->delete();
-        }
-
-        // 6. Exercises, questions and options.
+        // 6. Exercises, questions, Placement stimuli/media and options.
         $exerciseIds = DB::table('exercises')
             ->where('center_id', $centerId)
             ->pluck('id');
@@ -782,6 +773,22 @@ class E2EFixtureManager
 
                 DB::table('questions')
                     ->whereIn('id', $questionIds)
+                    ->delete();
+            }
+
+            // Questions reference stimuli, and stimuli reference media assets.
+            // Delete in child-to-parent order before deleting the Exercise.
+            if (Schema::hasTable('placement_stimuli')) {
+                DB::table('placement_stimuli')
+                    ->where('center_id', $centerId)
+                    ->whereIn('exercise_id', $exerciseIds)
+                    ->delete();
+            }
+
+            if (Schema::hasTable('placement_media_assets')) {
+                DB::table('placement_media_assets')
+                    ->where('center_id', $centerId)
+                    ->whereIn('exercise_id', $exerciseIds)
                     ->delete();
             }
 
