@@ -20,6 +20,16 @@ const emptyEditorState = (kind: PlacementStimulus["kind"]): StimulusEditorState 
 });
 const emptyDraft = (kind: PlacementStimulus["kind"]): Draft => ({ kind, title: "", reading_content: kind === "reading_passage" ? { blocks: [] } : null, transcript: "", source_url: "", attribution: "", content_license: "" });
 
+function isOptionalHttpsUrl(value: string): boolean {
+  const candidate = value.trim();
+  if (!candidate) return true;
+  try {
+    return new URL(candidate).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export default function PlacementStimulusAuthoring({ centerSlug, testId, disabled, allowedKind, onChanged }: { centerSlug: string; testId: number; disabled?: boolean; allowedKind?: PlacementStimulus["kind"]; onChanged: () => void }) {
   const headingId = useId();
   const [items, setItems] = useState<PlacementStimulus[]>([]);
@@ -77,7 +87,8 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
   );
   const audioContentReady = draft.kind !== "listening_audio" || Boolean(audioFile || activeAudioAlreadyAttached);
   const requiredMetadataReady = Boolean(draft.title.trim() && draft.attribution.trim() && draft.content_license.trim());
-  const canSaveStimulus = !disabled && !busy && requiredMetadataReady && readingContentReady && audioContentReady;
+  const sourceUrlValid = isOptionalHttpsUrl(draft.source_url ?? "");
+  const canSaveStimulus = !disabled && !busy && requiredMetadataReady && sourceUrlValid && readingContentReady && audioContentReady;
 
   const save = async () => {
     if (!canSaveStimulus) return;
@@ -186,9 +197,10 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
         {typeof editing === "number" && draft.media_asset && <button type="button" onClick={async () => { try { const access = await getPlacementAudioPreview(centerSlug, testId, editing); setPreviewUrl(access.url); } catch (caught) { setError(caught instanceof Error ? caught.message : "Preview unavailable."); } }} className="min-h-9 rounded border px-3 text-xs font-bold">Load authorized preview</button>}
         {previewUrl && <audio controls preload="none" src={previewUrl} className="w-full" aria-label="Authorized Listening preview">Audio preview is not supported by this browser.</audio>}
       </>}
-      <div className="grid gap-2 sm:grid-cols-3"><label className="block text-xs font-bold">Source URL (HTTPS)<input value={draft.source_url ?? ""} onChange={event => setDraft(previous => ({ ...previous, source_url: event.target.value }))} className="mt-1 min-h-10 w-full rounded border bg-white p-2" /></label><label className="block text-xs font-bold">Attribution<input value={draft.attribution} onChange={event => setDraft(previous => ({ ...previous, attribution: event.target.value }))} className="mt-1 min-h-10 w-full rounded border bg-white p-2" /></label><label className="block text-xs font-bold">Content license<input value={draft.content_license} onChange={event => setDraft(previous => ({ ...previous, content_license: event.target.value }))} placeholder="Original educator content" className="mt-1 min-h-10 w-full rounded border bg-white p-2" /></label></div>
+      <div className="grid gap-2 sm:grid-cols-3"><label className="block text-xs font-bold">Source URL (HTTPS)<input type="url" pattern="https://.+" title="Enter an HTTPS URL." placeholder="https://example.org/source" value={draft.source_url ?? ""} onChange={event => setDraft(previous => ({ ...previous, source_url: event.target.value }))} className="mt-1 min-h-10 w-full rounded border bg-white p-2" /></label><label className="block text-xs font-bold">Attribution<input value={draft.attribution} onChange={event => setDraft(previous => ({ ...previous, attribution: event.target.value }))} placeholder="Author, publisher or rights holder" className="mt-1 min-h-10 w-full rounded border bg-white p-2" /></label><label className="block text-xs font-bold">Content license<input value={draft.content_license} onChange={event => setDraft(previous => ({ ...previous, content_license: event.target.value }))} placeholder="Licence name or written permission reference" className="mt-1 min-h-10 w-full rounded border bg-white p-2" /></label></div>
       {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
-      {!canSaveStimulus && <p className="text-xs text-amber-800">Complete the title, attribution and content license. Listening also requires an audio file; Reading requires passage text.</p>}
+      {!sourceUrlValid && <p role="alert" className="text-sm text-rose-800">Source URL must be a valid HTTPS address or left blank.</p>}
+      {!canSaveStimulus && sourceUrlValid && <p className="text-xs text-amber-800">Complete the title, attribution and content license. Listening also requires an audio file; Reading requires passage text.</p>}
       <div className="flex gap-2"><button type="button" disabled={!canSaveStimulus} onClick={() => void save()} className="min-h-10 rounded bg-teal-800 px-4 text-sm font-bold text-white disabled:opacity-50">{busy ? "Saving…" : "Save stimulus and create revision"}</button><button type="button" disabled={busy || disabled} onClick={() => { setEditing(null); setError(""); setAudioFile(null); }} className="min-h-10 rounded border px-4 text-sm font-bold">Cancel</button></div>
     </div>}
   </section>;

@@ -1418,6 +1418,14 @@ class PlacementTestTest extends TestCase
             ->postJson("{$base}/admin/placement-tests", $this->definitionPayload($language, $lower, $upper))->assertCreated();
         $testId = (int) $created->json('data.id');
 
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/stimuli", [
+                'kind' => PlacementStimulus::READING, 'title' => 'HTTP source must be rejected',
+                'reading_content' => ['blocks' => [['type' => 'paragraph', 'text' => 'Source URL validation fixture.']]],
+                'source_url' => 'http://example.test/source',
+                'attribution' => 'E2E source author', 'content_license' => 'Test-only permission',
+            ])->assertUnprocessable()->assertJsonValidationErrors(['source_url']);
+
         $reading = $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-tests/{$testId}/stimuli", [
             'kind' => PlacementStimulus::READING, 'title' => 'Shared passage',
             'reading_content' => ['blocks' => [['type' => 'paragraph', 'text' => 'Original passage text.']]],

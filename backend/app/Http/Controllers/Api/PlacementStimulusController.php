@@ -214,7 +214,7 @@ class PlacementStimulusController extends Controller
             'reading_content.blocks.*.items' => ['sometimes', 'array', 'min:1', 'max:100'],
             'reading_content.blocks.*.items.*' => ['string', 'max:2000'],
             'transcript' => ['sometimes', 'nullable', 'string', 'max:10000'],
-            'source_url' => ['sometimes', 'nullable', 'url', 'max:2048'],
+            'source_url' => ['sometimes', 'nullable', 'url:https', 'max:2048'],
             'attribution' => ['required', 'string', 'max:1000'],
             'content_license' => ['required', 'string', 'max:255'],
         ]);

@@ -302,6 +302,29 @@ test("switching back to a cached FITB response syncs the latest authored prompt 
     "Switching away restores a readable student-facing gap at the same prompt position.");
 });
 
+test("restoring a generated FITB placeholder does not discard extra prompt text", () => {
+  const sourcePrompt = "Choose the correct form of the verb.";
+  const sourceQuestion = {
+    ...createQuestionDraft("single_choice"),
+    prompt: sourcePrompt,
+  };
+
+  const fitb = switchDraftQuestionType(sourceQuestion, "fill_in_the_blanks");
+  assert.equal(fitb.prompt, `${sourcePrompt} [blank_1]`);
+
+  const restored = switchDraftQuestionType(fitb, "single_choice");
+  assert.equal(restored.prompt, sourcePrompt,
+    "Switching back removes only the placeholder automatically appended for FITB.");
+
+  const editedFitb = {
+    ...fitb,
+    prompt: `${sourcePrompt} [blank_1] Add a supporting instruction.`,
+  };
+  const restoredWithEdit = switchDraftQuestionType(editedFitb, "single_choice");
+  assert.equal(restoredWithEdit.prompt, `${sourcePrompt} _____ Add a supporting instruction.`,
+    "Text added after the generated placeholder is preserved when changing response format.");
+});
+
 test("changing question response formats preserves inactive option, short-answer, and blank configurations", () => {
   const choice = {
     ...createQuestionDraft("multiple_select"),

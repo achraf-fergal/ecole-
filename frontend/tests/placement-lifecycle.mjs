@@ -184,6 +184,13 @@ async function main() {
     await readingWorkspace.getByLabel("Reading block 3 list item 2").fill(readingBlocks[2].items[1]);
     await readingWorkspace.getByLabel("Attribution").fill("Synthetic E2E content");
     await readingWorkspace.getByLabel("Content license").fill("Created for isolated automated testing");
+    const stimulusSourceUrl = readingWorkspace.getByLabel("Source URL (HTTPS)");
+    assert.equal(await stimulusSourceUrl.getAttribute("pattern"), "https://.+", "Shared stimulus source input enforces HTTPS.");
+    await stimulusSourceUrl.fill("http://example.test/source");
+    assert.equal(await readingWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true }).isDisabled(), true, "An HTTP source URL cannot be saved.");
+    assert.match(await readingWorkspace.getByRole("alert").innerText(), /HTTPS/i, "The source URL message explains the required scheme.");
+    await stimulusSourceUrl.fill("");
+    assert.equal(await readingWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true }).isEnabled(), true, "The optional source URL may be blank.");
     const createReadingResponsePromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith("/admin/placement-tests/" + testId + "/stimuli") && response.request().method() === "POST",
     { timeout: 15000 });

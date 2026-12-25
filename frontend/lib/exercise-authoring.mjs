@@ -833,8 +833,16 @@ function synchronizeQuestionTypeConfiguration(question, type, configuration) {
 
   const currentPrompt = String(question.prompt ?? "");
   const cachedTargetPrompt = String(configuration.prompt ?? "").trim();
+  const normalizedCurrentPrompt = currentPrompt.trim();
+  const cachedPromptSuffix = cachedTargetPrompt && normalizedCurrentPrompt.startsWith(cachedTargetPrompt)
+    ? normalizedCurrentPrompt.slice(cachedTargetPrompt.length).trim()
+    : null;
+  // FITB initialization can append one generated placeholder to a prompt that had no gap.
+  // Restore the original only when that placeholder is the entire suffix; preserve author edits.
+  const onlyGeneratedTrailingPlaceholder = cachedPromptSuffix !== null
+    && (cachedPromptSuffix === "" || /^\[[a-zA-Z0-9_-]+\]$/.test(cachedPromptSuffix));
   const prompt = question.question_type === "fill_in_the_blanks"
-    ? cachedTargetPrompt && currentPrompt.trim().startsWith(cachedTargetPrompt)
+    ? onlyGeneratedTrailingPlaceholder
       ? cachedTargetPrompt
       : currentPrompt.replace(/\s*\[([a-zA-Z0-9_-]+)\]/g, " _____").replace(/\s+/g, " ").trim()
     : currentPrompt;

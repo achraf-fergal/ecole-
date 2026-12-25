@@ -167,6 +167,12 @@ async function main() {
     assert.equal(await authorForm.getByLabel("Source title").inputValue(), "", "Source title must not claim an unverified default source.");
     assert.equal(await authorForm.getByLabel("Attribution").inputValue(), "", "Attribution must be supplied rather than assumed to belong to the centre.");
     assert.equal(await authorForm.getByLabel("Content license / usage rights").inputValue(), "", "Usage rights must be explicitly documented by the author.");
+    const sourceUrlField = authorForm.getByLabel("Source URL (HTTPS)");
+    assert.equal(await sourceUrlField.getAttribute("pattern"), "https://.+", "The browser enforces the API's HTTPS-only source URL contract.");
+    assert.equal(await sourceUrlField.evaluate(input => input.required), false, "A source URL is optional when the source title and rights record are complete.");
+    await sourceUrlField.fill("http://example.test/source");
+    assert.equal(await sourceUrlField.evaluate(input => input.checkValidity()), false, "HTTP source URLs are rejected before form submission.");
+    await sourceUrlField.fill("");
 
     await admin.setViewportSize({ width: 1440, height: 1000 });
     const bankDesktopLayout = await admin.evaluate(() => ({
