@@ -66,7 +66,7 @@ test("skill changes warn before excluding authored Reading or Listening stimulus
     reading_blocks: [
       { type: "heading", text: "The library" },
       { type: "paragraph", text: "Mina borrows books." },
-      { type: "list", items_text: "She reads.\\nShe returns books." },
+      { type: "list", items_text: ["She reads.", "She returns books."].join(String.fromCharCode(10)) },
     ],
   };
   assert.equal(hasPlacementItemBankStimulusData("reading", "grammar", readingDraft), true);
