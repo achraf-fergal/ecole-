@@ -107,9 +107,9 @@ const emptyForm = (languageId = "", levelId = ""): BankForm => ({
   short_answer_normalization: { case_sensitive: false, trim_whitespace: true, collapse_internal_whitespace: true, punctuation_sensitive: true, diacritic_sensitive: true },
   blank_answers_by_id: {}, blank_points_by_id: {}, blank_normalization_by_id: {},
   stimulus_title: "", reading_blocks: [], listening_transcript: "",
-  source_title: "Original item authoring", source_url: "",
-  attribution: "Created by this language center.",
-  content_license: "Original content owned by this language center.",
+  source_title: "", source_url: "",
+  attribution: "",
+  content_license: "",
   accessibility_notes: "",
 });
 
