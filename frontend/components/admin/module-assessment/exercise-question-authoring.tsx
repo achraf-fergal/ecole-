@@ -14,10 +14,12 @@ export function newAssessmentQuestion(type: QuestionType = "single_choice"): Dra
   return createClientQuestionDraft(type, createQuestionDraft);
 }
 
-export function ExerciseQuestionAuthoring({ questions, onChange, disabled = false, previewTitle, previewInstructions, passingScore, showPreview = true, onAddQuestion, onMoveQuestion, onDuplicateQuestion, onDeleteQuestion, onChangeQuestionType, selectedQuestionId, onSelectQuestion, renderQuestionMetadata }: {
+export function ExerciseQuestionAuthoring({ questions, onChange, disabled = false, previewTitle, previewInstructions, passingScore, showPreview = true, onAddQuestion, onMoveQuestion, onDuplicateQuestion, onDeleteQuestion, onChangeQuestionType, selectedQuestionId, onSelectQuestion, renderQuestionMetadata, questionTypeOptions, questionTypeLabel = "Question type" }: {
   questions: DraftQuestion[];
   onChange: (questions: DraftQuestion[]) => void;
   renderQuestionMetadata?: (question: DraftQuestion, index: number) => ReactNode;
+  questionTypeOptions?: (question: DraftQuestion, index: number) => readonly QuestionType[];
+  questionTypeLabel?: string;
   disabled?: boolean;
   previewTitle: string;
   previewInstructions: string;
@@ -46,6 +48,9 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
     ? questions.findIndex((q) => q.clientId === selectedId)
     : questions.length ? 0 : -1;
   const selected = questions[selectedIndex] ?? null;
+  const availableQuestionTypes = selected
+    ? questionTypeOptions?.(selected, selectedIndex) ?? QUESTION_TYPE_OPTIONS.map((option) => option.value)
+    : [];
   const readError = (path: string) => validation.errors?.[path];
   const patch = (index: number, values: Partial<DraftQuestion>) => onChange(questions.map((q, i) => i === index ? { ...q, ...values } : q));
   const move = (index: number, by: number) => {
@@ -55,7 +60,7 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
     [next[index], next[target]] = [next[target], next[index]];
     onChange(next.map((q, sort_order) => ({ ...q, sort_order })));
   };
-  const add = () => { if (onAddQuestion) { onAddQuestion(); return; } const q = newAssessmentQuestion(); onChange([...questions, { ...q, sort_order: questions.length }]); select(q.clientId); };
+  const add = () => { if (onAddQuestion) { const clientId = onAddQuestion(); if (clientId) select(clientId); return; } const q = newAssessmentQuestion(); onChange([...questions, { ...q, sort_order: questions.length }]); select(q.clientId); };
   const remove = (index: number) => { if (onDeleteQuestion) { onDeleteQuestion(index); return; } const next = questions.filter((_, i) => i !== index).map((q, sort_order) => ({ ...q, sort_order })); onChange(next); select(next[Math.min(index, next.length - 1)]?.clientId ?? null); };
   const duplicate = (index: number) => {
     if (onDuplicateQuestion) { onDuplicateQuestion(index); return; }
@@ -70,10 +75,21 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
     {questions.length === 0 ? <div className="rounded-xl border border-dashed p-8 text-center text-sm text-slate-500">Add a question to build the final assessment.</div> : <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[230px_minmax(0,1fr)]">
       <nav aria-label="Question list" className="min-w-0 space-y-2">{questions.map((q, i) => { const type = QUESTION_TYPE_OPTIONS.find((t) => t.value === q.question_type); const hasError = Boolean(validation.questionErrors?.[i]); return <button key={q.clientId} type="button" aria-current={q.clientId === selectedId ? "step" : undefined} onClick={() => select(q.clientId)} className={`w-full rounded-xl border p-3 text-left ${q.clientId === selectedId ? "border-[#0e8988] bg-teal-50" : "border-slate-200 bg-white"}`}><div className="flex justify-between text-xs font-bold"><span>Q{i + 1} Â· {type?.shortLabel ?? q.question_type}</span><span>{q.points} pts</span></div><p className="mt-1 truncate text-xs text-slate-600">{q.prompt || "Empty prompt"}</p><span className={`text-[10px] ${hasError ? "text-amber-700" : "text-emerald-700"}`}>{hasError ? "Needs attention" : "Ready"}</span></button>; })}</nav>
       {selected && <fieldset key={selected.clientId} className="min-w-0 rounded-xl border border-slate-200 p-3 sm:p-4"><legend className="px-1 text-xs font-bold text-slate-700">Question {selectedIndex + 1}</legend><div className="space-y-3">
-        <div><span className="text-xs font-semibold text-slate-700">Question type</span><div role="radiogroup" className="mt-1.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{QUESTION_TYPE_OPTIONS.map((type) => <button key={type.value} type="button" role="radio" aria-checked={selected.question_type === type.value} disabled={disabled} onClick={() => changeType(type.value)} className={`rounded-xl border p-2.5 text-left ${selected.question_type === type.value ? "border-[#0e8988] bg-teal-50 ring-1 ring-[#0e8988]" : "border-slate-200"}`}><span className="text-xs font-bold">{type.label}</span><p className="mt-1 text-[11px] text-slate-600">{type.description}</p><p className="text-[10px] text-slate-400">Best for: {type.useCase}</p></button>)}</div></div>
+        {renderQuestionMetadata?.(selected, selectedIndex)}
+        <div>
+          <span className="text-xs font-semibold text-slate-700">{questionTypeLabel}</span>
+          {questionTypeOptions && <p className="mt-1 text-[11px] text-slate-500">Available response formats are filtered by the selected task type.</p>}
+          <div role="radiogroup" aria-label={questionTypeLabel} className="mt-1.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {QUESTION_TYPE_OPTIONS.filter((type) => availableQuestionTypes.includes(type.value)).map((type) => <button key={type.value} type="button" role="radio" aria-checked={selected.question_type === type.value} disabled={disabled} onClick={() => changeType(type.value)} className={`rounded-xl border p-2.5 text-left ${selected.question_type === type.value ? "border-[#0e8988] bg-teal-50 ring-1 ring-[#0e8988]" : "border-slate-200"}`}>
+              <span className="text-xs font-bold">{type.label}</span>
+              <p className="mt-1 text-[11px] text-slate-600">{type.description}</p>
+              <p className="text-[10px] text-slate-400">Best for: {type.useCase}</p>
+            </button>)}
+          </div>
+          {availableQuestionTypes.length === 0 && <p role="alert" className="mt-2 text-xs text-rose-700">No response format is compatible with this task. Select another task.</p>}
+        </div>
         {selected.question_type !== "fill_in_the_blanks" && <label className="block max-w-[200px] text-xs font-semibold">Points<input type="number" min={0} step={0.01} value={selected.points ?? 1} disabled={disabled} onChange={(e) => patch(selectedIndex, { points: Number(e.target.value) })} className="mt-1 w-full rounded-lg border border-slate-300 p-2"/>{readError(`questions.${selectedIndex}.points`) && <span role="alert" className="text-rose-700">{readError(`questions.${selectedIndex}.points`)}</span>}</label>}
         {selected.question_type !== "fill_in_the_blanks" && <label className="block text-xs font-semibold">Prompt<textarea rows={2} value={selected.prompt} disabled={disabled} onChange={(e) => patch(selectedIndex, { prompt: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2"/>{readError(`questions.${selectedIndex}.prompt`) && <span role="alert" className="text-rose-700">{readError(`questions.${selectedIndex}.prompt`)}</span>}</label>}
-        {renderQuestionMetadata?.(selected, selectedIndex)}
       </div>
       {selected.question_type === "single_choice" && <SingleChoiceEditor question={selected} questionIndex={selectedIndex} readError={readError} onUpdateQuestion={(p) => patch(selectedIndex, p)}/>}
       {selected.question_type === "true_false" && <TrueFalseEditor question={selected} questionIndex={selectedIndex} readError={readError} onUpdateQuestion={(p) => patch(selectedIndex, p)}/>}

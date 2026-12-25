@@ -256,18 +256,40 @@ async function main() {
     for (let index = 0; index < skills.length; index += 1) {
       const skill = ["Grammar", "Vocabulary", "Reading", "Listening"][index];
       await admin.getByRole("button", { name: skill, exact: true }).click();
+      await admin.getByLabel("New question task type").selectOption(taskTypes[index]);
       await questionAuthoring.getByRole("button", { name: "+ Add question", exact: true }).click();
-      await questionAuthoring.getByLabel("Prompt").fill(prompts[index]);
-      await questionAuthoring.getByLabel("Question 1 option 1").fill("Correct answer");
-      await questionAuthoring.getByLabel("Question 1 option 2").fill("Distractor");
-      assert.equal(await questionAuthoring.getByLabel(/assessment skill/i).count(), 0, "The selected skill is inherited by a new question; there is no redundant question-level skill selector.");
-      await questionAuthoring.getByLabel("Question 1 task type").selectOption(taskTypes[index]);
+
+      const questionTask = questionAuthoring.getByLabel("Question 1 task type");
+      assert.equal(await questionTask.inputValue(), taskTypes[index], "A new question inherits the task chosen before it was added.");
+      const responseFormats = questionAuthoring.getByRole("radiogroup", { name: "Response format" });
+      assert.equal(await responseFormats.getByRole("radio").count(), 2, "Only response formats compatible with the chosen task are shown.");
+      const authoringOrderIsCorrect = await questionAuthoring.evaluate(root => {
+        const task = root.querySelector('[aria-label="Question 1 task type"]');
+        const response = root.querySelector('[role="radiogroup"][aria-label="Response format"]');
+        const prompt = Array.from(root.querySelectorAll("label")).find(element => element.textContent?.trim().startsWith("Prompt"))?.querySelector("textarea");
+        return Boolean(task && response && prompt
+          && (task.compareDocumentPosition(response) & Node.DOCUMENT_POSITION_FOLLOWING)
+          && (response.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING));
+      });
+      assert.equal(authoringOrderIsCorrect, true, "Task and response format are chosen before the question prompt is written.");
+
+      if (index === 0) {
+        await questionTask.selectOption("true_false");
+        assert.equal(await responseFormats.getByRole("radio").count(), 1, "Changing the task to True/False hides incompatible response formats.");
+        await questionTask.selectOption(taskTypes[index]);
+        assert.equal(await responseFormats.getByRole("radio").count(), 2, "Restoring the selected-response task restores its two supported formats.");
+      }
+
       await questionAuthoring.getByLabel("Question 1 CEFR target").selectOption(String(a1.id));
       if (skills[index] === "reading") {
         await questionAuthoring.getByLabel("Question 1 shared stimulus").selectOption({ label: "E2E Reading Passage" });
       } else if (skills[index] === "listening") {
         await questionAuthoring.getByLabel("Question 1 shared stimulus").selectOption({ label: "E2E Listening Audio" });
       }
+      await questionAuthoring.getByLabel("Prompt").fill(prompts[index]);
+      await questionAuthoring.getByLabel("Question 1 option 1").fill("Correct answer");
+      await questionAuthoring.getByLabel("Question 1 option 2").fill("Distractor");
+      assert.equal(await questionAuthoring.getByLabel(/assessment skill/i).count(), 0, "A question inherits its skill from the selected skill workspace.");
     }
 
     // Capture the skill-first authoring workspace at desktop and mobile widths.
@@ -283,16 +305,15 @@ async function main() {
     await admin.screenshot({ path: "playwright-placement-lifecycle-skill-authoring-mobile.png", fullPage: true });
     await admin.setViewportSize({ width: 1440, height: 1000 });
     await admin.getByRole("button", { name: "Blueprint & placement outcome", exact: true }).click();
-    // Define exact Blueprint v2 distribution cells in the admin workspace.
+    // Generate exact Blueprint v2 cells from the authored questions, then inspect the derived counts.
     const blueprint = admin.locator('section[aria-labelledby="blueprint-heading"]');
-    for (let index = 0; index < skills.length; index += 1) {
-      await blueprint.getByRole("button", { name: "Add distribution cell", exact: true }).click();
-      await blueprint.getByLabel("Skill").nth(index).selectOption(skills[index]);
-      await blueprint.getByLabel("CEFR").nth(index).selectOption("A1");
-      await blueprint.getByLabel("Task type").nth(index).selectOption(taskTypes[index]);
-      await blueprint.getByLabel("Response type").nth(index).selectOption("single_choice");
-      await blueprint.getByLabel("Exact count").nth(index).fill("1");
-    }
+    await blueprint.getByRole("button", { name: "Generate from questions", exact: true }).click();
+    assert.equal(await blueprint.getByLabel("Exact count").count(), skills.length, "The Blueprint generator creates one cell for each distinct authored task/skill combination.");
+    assert.deepEqual(
+      await blueprint.getByLabel("Exact count").evaluateAll(inputs => inputs.map(input => input.value)),
+      skills.map(() => "1"),
+      "Each generated Blueprint cell counts its matching authored question exactly.",
+    );
 
     const saveRevisionPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/admin/placement-tests/${testId}`) && response.request().method() === "PUT",
