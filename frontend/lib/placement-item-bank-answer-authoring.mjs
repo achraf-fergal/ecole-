@@ -136,6 +136,39 @@ export function hasPlacementItemBankResponseData(questionType, prompt, draft, ne
   return false;
 }
 
+/**
+ * Detect when changing the Item Bank skill would exclude authored stimulus
+ * material from the next immutable revision.
+ *
+ * @param {string} currentSkill
+ * @param {string} nextSkill
+ * @param {any} draft
+ */
+export function hasPlacementItemBankStimulusData(currentSkill, nextSkill, draft) {
+  if (!currentSkill || !nextSkill || currentSkill === nextSkill) return false;
+
+  const stimulusSkill = draft?.stimulus_skill
+    ?? (draft?.stimulus_title || draft?.listening_transcript || draft?.reading_blocks?.length
+      || draft?.has_local_audio_file || draft?.has_stored_audio ? currentSkill : null);
+  if (!stimulusSkill || stimulusSkill === nextSkill) return false;
+
+  const hasReadingMaterial = Array.isArray(draft?.reading_blocks)
+    && draft.reading_blocks.some(block => block && (
+      String(block.text ?? "").trim()
+      || String(block.items_text ?? "").split(/\\r?\\n/).some(item => item.trim())
+    ));
+  const hasListeningMaterial = Boolean(
+    String(draft?.listening_transcript ?? "").trim()
+    || draft?.has_local_audio_file
+    || draft?.has_stored_audio
+  );
+  const hasUntypedStimulusDraft = Boolean(String(draft?.stimulus_title ?? "").trim());
+
+  if (stimulusSkill === "reading") return hasReadingMaterial || hasUntypedStimulusDraft;
+  if (stimulusSkill === "listening") return hasListeningMaterial || hasUntypedStimulusDraft;
+  return false;
+}
+
 export function buildPlacementItemBankAnswerConfig(questionType, prompt, draft) {
   if (questionType === "short_answer") {
     const acceptedAnswers = answersFromText(draft.short_answer_answers_text);
