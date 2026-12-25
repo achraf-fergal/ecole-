@@ -221,7 +221,7 @@ test("changing question response formats preserves inactive option, short-answer
     choice.options.map(({ option_text, is_correct }) => ({ option_text, is_correct })),
   );
   assert.equal(restoredChoice.points, 3);
-  assert.deepEqual(restoredChoice.answer_config, choice.answer_config);
+  assert.deepEqual(restoredChoice.answer_config, choice.answer_config ?? null);
 
   const authoredShortAnswer = {
     ...createQuestionDraft("short_answer"),
