@@ -106,21 +106,6 @@ function wavFixture() {
   return buffer;
 }
 
-async function uploadWav(page, url, wavBase64) {
-  return page.evaluate(async ({ url, wavBase64 }) => {
-    const cookie = document.cookie.split("; ").find(item => item.startsWith("XSRF-TOKEN="));
-    const bytes = Uint8Array.from(atob(wavBase64), char => char.charCodeAt(0));
-    const form = new FormData();
-    form.append("file", new Blob([bytes], { type: "audio/wav" }), "placement-e2e.wav");
-    const response = await fetch(url, {
-      method: "POST", credentials: "include",
-      headers: { Accept: "application/json", ...(cookie ? { "X-XSRF-TOKEN": decodeURIComponent(cookie.slice("XSRF-TOKEN=".length)) } : {}) },
-      body: form,
-    });
-    return { status: response.status, body: await response.json().catch(() => ({})) };
-  }, { url, wavBase64 });
-}
-
 async function main() {
   let fixture;
   let browser;
@@ -177,7 +162,6 @@ async function main() {
     await admin.getByRole("heading", { name: "Build skill content", exact: true }).waitFor();
     const skills = ["grammar", "vocabulary", "reading", "listening"];
     const taskTypes = ["selected_response", "word_in_context", "read_and_select", "listen_and_select"];
-    const policies = ["none", "none", "reading_passage", "listening_audio"];
 
     // Skill selection precedes stimulus authoring. Each skill shows only its own materials.
     await admin.getByRole("button", { name: "Reading", exact: true }).click();
