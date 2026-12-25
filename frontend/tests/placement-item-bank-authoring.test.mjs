@@ -5,6 +5,7 @@ import {
   getPlacementItemBankBlankIds,
   getPlacementItemBankBlankPoints,
   hasPlacementItemBankResponseData,
+  hasPlacementItemBankStimulusData,
   readPlacementItemBankAnswerDraft,
 } from "../lib/placement-item-bank-answer-authoring.mjs";
 
@@ -55,6 +56,36 @@ test("response format guard protects authored answers but ignores untouched defa
 
   assert.equal(hasPlacementItemBankResponseData("true_false", "The statement is true.", { correct_indexes: "0" }, "single_choice"), false);
   assert.equal(hasPlacementItemBankResponseData("true_false", "The statement is true.", { correct_indexes: "1" }, "single_choice"), true);
+});
+
+
+test("skill changes warn before excluding authored Reading or Listening stimulus data", () => {
+  const readingDraft = {
+    stimulus_skill: "reading",
+    stimulus_title: "Library passage",
+    reading_blocks: [
+      { type: "heading", text: "The library" },
+      { type: "paragraph", text: "Mina borrows books." },
+      { type: "list", items_text: "She reads.\\nShe returns books." },
+    ],
+  };
+  assert.equal(hasPlacementItemBankStimulusData("reading", "grammar", readingDraft), true);
+  assert.equal(hasPlacementItemBankStimulusData("reading", "vocabulary", readingDraft), true);
+  assert.equal(hasPlacementItemBankStimulusData("reading", "reading", readingDraft), false,
+    "Keeping Reading includes the authored passage in the next revision.");
+
+  const listeningDraft = {
+    stimulus_skill: "listening",
+    stimulus_title: "Morning announcement",
+    listening_transcript: "The library opens at nine.",
+    has_local_audio_file: true,
+  };
+  assert.equal(hasPlacementItemBankStimulusData("listening", "grammar", listeningDraft), true);
+  assert.equal(hasPlacementItemBankStimulusData("grammar", "listening", listeningDraft), false,
+    "Switching back to the stimulus skill retains the current audio/transcript draft.");
+  assert.equal(hasPlacementItemBankStimulusData("listening", "listening", listeningDraft), false);
+  assert.equal(hasPlacementItemBankStimulusData("grammar", "vocabulary", {}), false,
+    "A category switch without stimulus data does not interrupt authoring.");
 });
 
 test("short-answer authoring round-trips accepted answers and normalization without JSON editing", () => {
