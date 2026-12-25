@@ -260,6 +260,10 @@ async function main() {
     const createListeningResponse = createListeningOutcome.response;
     const createListeningBody = await createListeningResponse.text();
     assert.equal(createListeningResponse.status(), 201, `Listening stimulus is created through the admin UI: ${createListeningBody}`);
+    const createdListeningPayload = JSON.parse(createListeningBody);
+    const createdListeningStimulus = createdListeningPayload.data ?? createdListeningPayload;
+    const listeningStimulusId = Number(createdListeningStimulus.id);
+    assert.ok(listeningStimulusId > 0, "The first Listening audio stimulus response exposes its persisted ID.");
     const uploadListeningOutcome = await uploadListeningResponsePromise;
     if (uploadListeningOutcome.error) {
       const alert = listeningWorkspace.getByRole("alert");
