@@ -609,8 +609,35 @@ async function main() {
     assert.equal(overflow, false, "Student placement intro has no horizontal overflow.");
 
     const startAttemptButton = student.getByRole("button", { name: "Start or resume attempt" });
+    const attemptStartResponsePromise = student.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(\`/placement-tests/assignments/\${assignmentId}/attempts\`)
+      && response.request().method() === "POST",
+    { timeout: 15000 });
     await startAttemptButton.focus();
     await student.keyboard.press("Enter");
+    const attemptStartResponse = await attemptStartResponsePromise;
+    assert.equal(attemptStartResponse.status(), 201, "Student attempt starts successfully.");
+    const attemptStartBody = await attemptStartResponse.json();
+    const attemptStartPayload = attemptStartBody.data ?? attemptStartBody;
+    console.log("[Placement attempt stimulus payload]", JSON.stringify({
+      questions: (attemptStartPayload.questions ?? []).map(question => ({
+        id: question.id,
+        skill: question.assessment_skill,
+        stimulus_id: question.placement_stimulus_id,
+      })),
+      stimuli: (attemptStartPayload.stimuli ?? []).map(stimulus => ({
+        id: stimulus.id,
+        kind: stimulus.kind,
+        title: stimulus.title,
+        reading_block_count: stimulus.reading_content?.blocks?.length ?? 0,
+        access_route: stimulus.access_route ?? null,
+      })),
+    }));
+    assert.ok(
+      attemptStartPayload.questions?.slice(2, 4).every(question => question.placement_stimulus_id === readingStimulusIds[0])
+      && attemptStartPayload.stimuli?.some(stimulus => stimulus.id === readingStimulusIds[0] && stimulus.kind === "reading_passage" && stimulus.title === "E2E Reading Passage Revised" && stimulus.reading_content?.blocks?.length === 3),
+      "A student's published attempt includes the pinned shared Reading title and complete passage snapshot.",
+    );
     const firstResponse = student.locator('input[type="radio"][data-option-id]').first();
     await firstResponse.waitFor({ state: "visible" });
     await firstResponse.focus();
