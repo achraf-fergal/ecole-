@@ -17,7 +17,7 @@ import { ExerciseQuestionAuthoring, newAssessmentQuestion } from "@/components/a
 import { placementResponsesForTask, placementTasksForSkill, placementTaskMetadata } from "@/lib/placement-assessment-taxonomy";
 import type { DraftQuestion } from "@/components/admin/lesson-editor/exercise-builder-types";
 import { toDraftQuestion } from "@/components/admin/lesson-editor/exercise-builder-types";
-import { switchDraftQuestionType } from "@/lib/exercise-authoring.mjs";
+import { hasAuthoredResponseDataBeforeTypeChange, switchDraftQuestionType } from "@/lib/exercise-authoring.mjs";
 import type { AdminFullExercise } from "@/lib/admin-learning";
 import PlacementTestPreviewButton from "./placement-test-preview";
 import PlacementStimulusAuthoring from "./placement-stimulus-authoring";
@@ -52,6 +52,15 @@ const taskTypeDescriptions = Object.fromEntries(
 function errorLines(error: unknown): string[] {
   if (!(error instanceof Error)) return ["The request failed. Please try again."];
   return error.message.split("\n").map(line => line.trim()).filter(Boolean);
+}
+
+function confirmPlacementResponseFormatChange(question: DraftQuestion, nextType: DraftQuestion["question_type"]): boolean {
+  if (!hasAuthoredResponseDataBeforeTypeChange(question, nextType)) return true;
+  const currentLabel = question.question_type.replaceAll("_", " ");
+  const nextLabel = nextType.replaceAll("_", " ");
+  return window.confirm(
+    `Change response format from ${currentLabel} to ${nextLabel}? The next saved revision stores only the selected response format. The current answers and settings will not be available after you save and reopen this revision. Continue?`
+  );
 }
 
 export default function PlacementTestDirectory({ centerSlug, studentId }: { centerSlug: string; studentId?: number }) {
@@ -315,6 +324,12 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
   };
 
   const updateQuestionMetadata = (index: number, patch: Partial<SkillQuestion>) => {
+    const currentQuestion = questions[index];
+    const nextTask = patch.placement_task_type;
+    if (currentQuestion && nextTask && !placementResponsesForTask(nextTask).includes(currentQuestion.question_type)) {
+      const nextResponse = placementResponsesForTask(nextTask)[0];
+      if (nextResponse && !confirmPlacementResponseFormatChange(currentQuestion, nextResponse)) return;
+    }
     setQuestions(previous => previous.map((question, questionIndex) => {
       if (questionIndex !== index) return question;
       const nextTask = patch.placement_task_type;
@@ -361,6 +376,8 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     const retainedStimulusId = existingStimulus?.kind === requiredStimulusKind
       ? current.placement_stimulus_id ?? null
       : null;
+
+    if (!confirmPlacementResponseFormatChange(currentQuestion, nextResponse)) return;
 
     setQuestions(previous => {
       const updated = previous.map((question, questionIndex) => {
@@ -565,6 +582,8 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
                 const localQuestion = activeSkillQuestions[index];
                 const globalIndex = localQuestion ? questions.findIndex(question => question.clientId === localQuestion.clientId) : -1;
                 if (globalIndex < 0) return;
+                const currentQuestion = questions[globalIndex];
+                if (!currentQuestion || !confirmPlacementResponseFormatChange(currentQuestion, type)) return;
                 setQuestions(previous => previous.map((question, questionIndex) => {
                   if (questionIndex !== globalIndex) return question;
                   const item = question as SkillQuestion;
