@@ -610,7 +610,7 @@ async function main() {
 
     const startAttemptButton = student.getByRole("button", { name: "Start or resume attempt" });
     const attemptStartResponsePromise = student.waitForResponse(response =>
-      new URL(response.url()).pathname.endsWith(\`/placement-tests/assignments/\${assignmentId}/attempts\`)
+      new URL(response.url()).pathname.endsWith("/placement-tests/assignments/" + assignmentId + "/attempts")
       && response.request().method() === "POST",
     { timeout: 15000 });
     await startAttemptButton.focus();
