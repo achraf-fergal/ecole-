@@ -166,6 +166,14 @@ async function main() {
     const testId = Number((createBody.data ?? createBody).id);
     assert.ok(testId > 0, "Admin UI created a persistent placement test.");
     await admin.getByRole("heading", { name: "Build skill content", exact: true }).waitFor();
+    await admin.getByRole("button", { name: "1. Details", exact: true }).click();
+    const existingDraftUpdate = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/admin/placement-tests/${testId}`) && response.request().method() === "PATCH",
+    { timeout: 15000 });
+    await admin.getByRole("button", { name: "Save draft and continue", exact: true }).click();
+    const updateResponse = await existingDraftUpdate;
+    assert.equal(updateResponse.status(), 200, `Saving Details on an existing draft returns to skill authoring: ${await updateResponse.text()}`);
+    await admin.getByRole("heading", { name: "Build skill content", exact: true }).waitFor();
     const skills = ["grammar", "vocabulary", "reading", "listening"];
     const taskTypes = ["selected_response", "word_in_context", "read_and_select", "listen_and_select"];
     const policies = ["none", "none", "reading_passage", "listening_audio"];
