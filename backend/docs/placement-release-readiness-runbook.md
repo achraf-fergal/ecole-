@@ -5,7 +5,8 @@
 
 ## 1. Verified engineering baseline
 
-Candidate commit: fc9b98b615aa839254ff57e761edf9bc94c6e661
+Executable-code baseline: fc9b98b615aa839254ff57e761edf9bc94c6e661  
+Documentation-only head before this review cycle: 6851f85609c1431af6d4fb363392ec5c7aaad742
 
 - Frontend CI: PASS — ESLint, route type generation, TypeScript, Node tests, and Next.js production build.
 - Backend CI: PASS — PHP 8.4 PHPUnit suite with SQLite and MySQL 8 acceptance.
@@ -103,6 +104,7 @@ Important limitation: browser-reported telemetry is not cryptographic proof that
 
 ### Security gates
 
+- [x] Targeted static review of student-facing Placement assignment, attempt, stimulus, and result serialization; no answer-key or provisional-result disclosure was found in the reviewed paths. See [placement-student-api-security-review.md](placement-student-api-security-review.md). Existing regression tests assert answer-key redaction, pending-result redaction, and cross-center/student ownership rejection. This is not a full security audit or a deployed-environment test.
 - [ ] Review all Placement and Item Bank routes for center scoping and role checks.
 - [ ] Test cross-center reads, writes, approvals, imports, audio previews, signed URLs, and result access.
 - [ ] Test same-center cross-student session reuse.
