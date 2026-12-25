@@ -172,7 +172,7 @@ async function main() {
 
     // Skill selection precedes stimulus authoring. Each skill shows only its own materials.
     await admin.getByRole("button", { name: "Reading", exact: true }).click();
-    const readingWorkspace = admin.locator('section[aria-labelledby="placement-stimuli-title"]');
+    const readingWorkspace = admin.locator('[data-placement-active-skill="reading"] [data-placement-stimulus-kind="reading_passage"]');
     assert.equal(await readingWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).count(), 0, "Reading authoring does not show Listening-only controls.");
     await readingWorkspace.getByRole("button", { name: "Add Reading passage", exact: true }).click();
     await readingWorkspace.getByLabel("Title").fill("E2E Reading Passage");
@@ -191,7 +191,7 @@ async function main() {
     })));
     console.log("[Placement stimulus context diagnostic]", JSON.stringify(renderedStimulusContexts));
     assert.deepEqual(renderedStimulusContexts, [{ kind: "listening_audio", activeSkill: "listening", heading: "Shared Listening audio" }], `Only one stimulus workspace may exist, and it must match the selected Listening skill: ${JSON.stringify(renderedStimulusContexts)}`);
-    const listeningWorkspace = admin.locator('[data-placement-active-skill="listening"] section[aria-labelledby="placement-stimuli-title"]');
+    const listeningWorkspace = admin.locator('[data-placement-active-skill="listening"] [data-placement-stimulus-kind="listening_audio"]');
     assert.equal(await listeningWorkspace.getByRole("button", { name: "Add Reading passage", exact: true }).count(), 0, "Listening authoring does not show Reading-only controls.");
     await listeningWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).click();
     await listeningWorkspace.getByLabel("Title").fill("E2E Listening Audio");
