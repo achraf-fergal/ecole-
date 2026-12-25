@@ -31,6 +31,7 @@ import {
   buildPlacementItemBankAnswerConfig,
   getPlacementItemBankBlankIds,
   hasPlacementItemBankResponseData,
+  hasPlacementItemBankStimulusData,
   getPlacementItemBankBlankPoints,
   readPlacementItemBankAnswerDraft,
 } from "@/lib/placement-item-bank-answer-authoring.mjs";
@@ -72,6 +73,7 @@ type BankForm = {
   title: string;
   language_id: string;
   assessment_skill: BankSkill;
+  stimulus_skill: BankSkill | null;
   target_cefr_level_template_id: string;
   question_type: QuestionType;
   task_type: BankTaskType;
@@ -98,7 +100,7 @@ type BankForm = {
 };
 
 const emptyForm = (languageId = "", levelId = ""): BankForm => ({
-  title: "", language_id: languageId, assessment_skill: "grammar",
+  title: "", language_id: languageId, assessment_skill: "grammar", stimulus_skill: null,
   target_cefr_level_template_id: levelId, question_type: "single_choice",
   task_type: "selected_response", learning_objective: "", cefr_descriptor: "",
   prompt: "", explanation: "", points: "1",
@@ -183,6 +185,7 @@ function formFromEntry(entry: PlacementItemBankEntry): BankForm {
     ...emptyForm(String(entry.language_id), String(revision?.target_cefr_level_template_id ?? "")),
     title: entry.title,
     assessment_skill: revision?.assessment_skill ?? "grammar",
+    stimulus_skill: stimulus ? (revision?.assessment_skill ?? null) : null,
     question_type: revision?.question_type ?? "single_choice",
     task_type: revision?.task_type ?? "selected_response",
     learning_objective: revision?.learning_objective ?? "",
@@ -332,7 +335,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
     const currentLabel = questionTypes.find(type => type.value === form.question_type)?.label ?? form.question_type;
     const nextLabel = questionTypes.find(type => type.value === nextType)?.label ?? nextType;
     const reducesMultipleAnswers = form.question_type === "multiple_select" && nextType === "single_choice"
-      && String(form.correct_indexes ?? "").split(",").map(value => value.trim()).filter(Boolean).length > 1;
+      && selectedCorrectOptionIndexes(form.correct_indexes).length > 1;
     const additionalNote = reducesMultipleAnswers
       ? " Only the first selected correct option will remain selected in Single choice."
       : "";
@@ -341,8 +344,49 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
     );
   }
 
+  function confirmSkillChange(nextSkill: BankSkill, nextTask: BankTaskType, nextType: QuestionType): boolean {
+    const losesResponseData = hasPlacementItemBankResponseData(form.question_type, form.prompt, form, nextType);
+    const losesStimulusData = hasPlacementItemBankStimulusData(form.assessment_skill, nextSkill, {
+      ...form,
+      has_local_audio_file: Boolean(audioFile),
+      has_stored_audio: Boolean(selectedRevision?.content.stimulus?.audio_asset?.available),
+    });
+    if (!losesResponseData && !losesStimulusData) return true;
+
+    const details: string[] = [];
+    if (losesResponseData) {
+      details.push(`The current ${questionTypes.find(type => type.value === form.question_type)?.label ?? form.question_type} answers/settings will not be included in the next saved revision because it uses ${questionTypes.find(type => type.value === nextType)?.label ?? nextType}.`);
+    }
+    if (losesStimulusData) {
+      const stimulusLabel = form.stimulus_skill === "listening" || form.assessment_skill === "listening" ? "Listening audio/transcript" : "Reading passage";
+      details.push(`The current ${stimulusLabel} will not be attached to the next ${skillLabels[nextSkill]} revision. It stays in this editor until you save or clear it, but it will not be available after saving and reopening the new revision.`);
+    }
+    const currentLabel = skillLabels[form.assessment_skill];
+    return window.confirm(`Change skill from ${currentLabel} to ${skillLabels[nextSkill]}? ${details.join(" ")} Continue?`);
+  }
+
   function updateForm<K extends keyof BankForm>(key: K, value: BankForm[K]) {
-    setForm(current => ({ ...current, [key]: value }));
+    setForm(current => ({
+      ...current,
+      [key]: value,
+      ...((key === "stimulus_title" || key === "listening_transcript") && String(value ?? "").trim() && !current.stimulus_skill
+        ? { stimulus_skill: current.assessment_skill }
+        : {}),
+    }));
+  }
+
+  function selectedCorrectOptionIndexes(value: string): number[] {
+    return [...new Set(String(value ?? "").split(",").map(part => Number(part.trim())).filter(index => Number.isInteger(index) && index >= 0))].sort((a, b) => a - b);
+  }
+
+  function updateCorrectOption(index: number, checked: boolean) {
+    setForm(current => {
+      const selectedIndexes = selectedCorrectOptionIndexes(current.correct_indexes);
+      const nextIndexes = current.question_type === "multiple_select"
+        ? checked ? [...new Set([...selectedIndexes, index])] : selectedIndexes.filter(value => value !== index)
+        : checked ? [index] : [];
+      return { ...current, correct_indexes: nextIndexes.sort((a, b) => a - b).join(",") };
+    });
   }
 
   function applyResponseFormatChange(nextType: QuestionType) {
@@ -355,7 +399,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
 
   function addReadingBlock(type: "heading" | "paragraph" | "list") {
     const block = createPlacementItemBankReadingBlock(type);
-    setForm(current => ({ ...current, reading_blocks: [...current.reading_blocks, block] }));
+    setForm(current => ({ ...current, stimulus_skill: current.stimulus_skill ?? current.assessment_skill, reading_blocks: [...current.reading_blocks, block] }));
   }
 
   function updateReadingBlock(clientId: string, value: string) {
@@ -412,6 +456,18 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
 
   async function saveItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (["single_choice", "multiple_select", "true_false"].includes(form.question_type)) {
+      const optionCount = form.question_type === "true_false" ? 2 : lines(form.options_text).length;
+      const correctIndexes = selectedCorrectOptionIndexes(form.correct_indexes);
+      if (correctIndexes.length === 0 || correctIndexes.some(index => index >= optionCount)) {
+        setError("Select at least one correct response from the options below.");
+        return;
+      }
+      if (form.question_type !== "multiple_select" && correctIndexes.length !== 1) {
+        setError("Select exactly one correct response for this question type.");
+        return;
+      }
+    }
     setBusy(true); setError(""); setNotice("");
     try {
       const payload = toPayload(form);
@@ -567,7 +623,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
                 <div className="grid gap-3 md:grid-cols-2">
                   <label className="text-xs font-semibold text-slate-700">Item title<input required minLength={2} maxLength={255} value={form.title} onChange={event => updateForm("title", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
                   <label className="text-xs font-semibold text-slate-700">Language<select required value={form.language_id} disabled={Boolean(editingEntryId)} onChange={event => updateForm("language_id", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"><option value="">Select language</option>{languages.map(language => <option key={language.id} value={language.id}>{language.name} ({language.code})</option>)}</select></label>
-                  <label className="text-xs font-semibold text-slate-700">Skill<select value={form.assessment_skill} onChange={event => { const skill = event.target.value as BankSkill; const nextTask: BankTaskType = skill === "reading" ? "extended_reading" : skill === "listening" ? "short_listening" : "selected_response"; const nextType = placementResponsesForTask(nextTask)[0]; if (!confirmResponseFormatChange(nextType)) return; updateForm("assessment_skill", skill); updateForm("task_type", nextTask); applyResponseFormatChange(nextType); }} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal">{skills.map(skill => <option key={skill} value={skill}>{skillLabels[skill]}</option>)}</select></label>
+                  <label className="text-xs font-semibold text-slate-700">Skill<select value={form.assessment_skill} onChange={event => { const skill = event.target.value as BankSkill; const nextTask: BankTaskType = skill === "reading" ? "extended_reading" : skill === "listening" ? "short_listening" : "selected_response"; const nextType = placementResponsesForTask(nextTask)[0]; if (!confirmSkillChange(skill, nextTask, nextType)) return; updateForm("assessment_skill", skill); updateForm("task_type", nextTask); applyResponseFormatChange(nextType); }} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal">{skills.map(skill => <option key={skill} value={skill}>{skillLabels[skill]}</option>)}</select></label>
                   <label className="text-xs font-semibold text-slate-700">Task type<select aria-label="Task type" value={form.task_type} onChange={event => { const task = event.target.value as BankTaskType; const nextType = placementResponsesForTask(task).includes(form.question_type) ? form.question_type : placementResponsesForTask(task)[0]; if (!confirmResponseFormatChange(nextType)) return; updateForm("task_type", task); if (nextType !== form.question_type) applyResponseFormatChange(nextType); }} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal">{placementTasksForSkill(form.assessment_skill).map(task => taskTypes.find(type => type.value === task)).filter((type): type is (typeof taskTypes)[number] => Boolean(type)).map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label>
                   <label className="text-xs font-semibold text-slate-700">Response format<select aria-label="Response format" value={form.question_type} onChange={event => { const nextType = event.target.value as QuestionType; if (!confirmResponseFormatChange(nextType)) return; applyResponseFormatChange(nextType); }} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal">{placementResponsesForTask(form.task_type).map(response => questionTypes.find(type => type.value === response)).filter((type): type is (typeof questionTypes)[number] => Boolean(type)).map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select><span className="mt-1 block text-[11px] font-normal leading-4 text-slate-500">Only the selected response format is stored in the next revision. A change after entering answers asks for confirmation.</span></label>
                   <label className="text-xs font-semibold text-slate-700">Target CEFR level<select required value={form.target_cefr_level_template_id} onChange={event => updateForm("target_cefr_level_template_id", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"><option value="">Select target level</option>{levels.map(level => <option key={level.id} value={level.id}>{level.code} · {level.name}</option>)}</select></label>
@@ -576,8 +632,25 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
                 <label className="block text-xs font-semibold text-slate-700">CEFR descriptor (working specification, not a validated score cut)<textarea required minLength={5} value={form.cefr_descriptor} onChange={event => updateForm("cefr_descriptor", event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
                 <label className="block text-xs font-semibold text-slate-700">Question prompt<textarea required minLength={2} value={form.prompt} onChange={event => updateForm("prompt", event.target.value)} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
                 {(form.question_type === "single_choice" || form.question_type === "multiple_select" || form.question_type === "true_false") && <>
-                  {form.question_type !== "true_false" && <label className="block text-xs font-semibold text-slate-700">Options (one per line)<textarea value={form.options_text} onChange={event => updateForm("options_text", event.target.value)} rows={4} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>}
-                  <label className="block text-xs font-semibold text-slate-700">Correct option indexes (zero-based; comma-separated for multiple select)<input value={form.correct_indexes} onChange={event => updateForm("correct_indexes", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/><span className="mt-1 block font-normal text-slate-500">Example: 0 for the first option, or 0,2 for two correct responses.</span></label>
+                  {form.question_type !== "true_false" && <label className="block text-xs font-semibold text-slate-700">Options (one per line)<textarea aria-label="Options (one per line)" value={form.options_text} onChange={event => updateForm("options_text", event.target.value)} rows={4} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/><span className="mt-1 block font-normal text-slate-500">Enter one answer option per line. Then select the correct answer below.</span></label>}
+                  <fieldset className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <legend className="px-1 text-xs font-bold text-slate-800">{form.question_type === "multiple_select" ? "Correct answers" : "Correct answer"}</legend>
+                    <p className="text-[11px] text-slate-500">{form.question_type === "multiple_select" ? "Select every correct option." : "Select the one correct option."}</p>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {(form.question_type === "true_false" ? ["True", "False"] : lines(form.options_text)).map((option, index) => <label key={index} className="flex min-h-11 items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-800">
+                        <input
+                          type={form.question_type === "multiple_select" ? "checkbox" : "radio"}
+                          name={form.question_type === "multiple_select" ? undefined : "placement-item-bank-correct-option"}
+                          aria-label={`Mark option ${index + 1} as correct`}
+                          checked={selectedCorrectOptionIndexes(form.correct_indexes).includes(index)}
+                          onChange={event => updateCorrectOption(index, event.target.checked)}
+                          className="h-4 w-4 shrink-0 accent-slate-900"
+                        />
+                        <span className="min-w-0 break-words"><span className="mr-2 font-bold text-slate-500">{String.fromCharCode(65 + index)}.</span>{option || `Option ${index + 1}`}</span>
+                      </label>)}
+                    </div>
+                    {selectedCorrectOptionIndexes(form.correct_indexes).length === 0 && <p role="status" className="text-xs text-amber-800">Select at least one correct response to save this item.</p>}
+                  </fieldset>
                 </>}
                 {form.question_type === "short_answer" && <section className="space-y-3 rounded-xl border border-slate-200 p-3">
                   <div>
@@ -642,7 +715,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
                     </section>)}
                   </section> : <>
                     <label className="block text-xs font-semibold text-slate-700">Transcript (hidden from students during the attempt)<textarea value={form.listening_transcript} onChange={event => updateForm("listening_transcript", event.target.value)} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"/></label>
-                    <label className="block text-xs font-semibold text-slate-700">Audio file (MP3, M4A, OGG, WAV or WebM)<input type="file" accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/webm,.mp3,.m4a,.ogg,.oga,.wav,.webm" onChange={event => setAudioFile(event.target.files?.[0] ?? null)} className="mt-1 block w-full text-sm font-normal"/></label>
+                    <label className="block text-xs font-semibold text-slate-700">Audio file (MP3, M4A, OGG, WAV or WebM)<input type="file" accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/webm,.mp3,.m4a,.ogg,.oga,.wav,.webm" onChange={event => { setAudioFile(event.target.files?.[0] ?? null); setForm(current => ({ ...current, stimulus_skill: current.stimulus_skill ?? current.assessment_skill })); }} className="mt-1 block w-full text-sm font-normal"/></label>
                     {selectedRevision?.content.stimulus?.audio_asset?.available && <div data-testid="placement-item-bank-audio-authoring" data-audio-available="true" data-preview-authorized={canPreviewAudio ? "true" : "false"} data-selected-entry-id={selected?.id ?? ""} data-selected-revision-id={selectedRevision.id} data-revision-author-id={selectedRevision.created_by_user_id} data-current-user-id={user?.id ?? ""} className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
                       <p className="text-xs font-semibold text-emerald-800">Stored audio: {selectedRevision.content.stimulus.audio_asset.original_filename}. Upload a new file to replace it in the next draft revision.</p>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
