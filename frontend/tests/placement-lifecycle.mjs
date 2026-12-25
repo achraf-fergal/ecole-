@@ -163,8 +163,9 @@ async function main() {
     const policies = ["none", "none", "reading_passage", "listening_audio"];
 
     // Skill selection precedes stimulus authoring. Each skill shows only its own materials.
-    await admin.getByRole("button", { name: "Reading", exact: true }).click();
+    await admin.getByRole("tab", { name: "Reading", exact: true }).click();
     const readingWorkspace = admin.locator('section[aria-labelledby="placement-stimuli-title"]');
+    assert.equal(await readingWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).count(), 0, "Reading authoring does not show Listening-only controls.");
     await readingWorkspace.getByRole("button", { name: "Add Reading passage", exact: true }).click();
     await readingWorkspace.getByLabel("Title").fill("E2E Reading Passage");
     await readingWorkspace.getByLabel("Passage text").fill("Mina visits the library every Saturday to borrow books.");
@@ -173,8 +174,9 @@ async function main() {
     await readingWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true }).click();
     await readingWorkspace.getByText("E2E Reading Passage", { exact: true }).waitFor();
 
-    await admin.getByRole("button", { name: "Listening", exact: true }).click();
+    await admin.getByRole("tab", { name: "Listening", exact: true }).click();
     const listeningWorkspace = admin.locator('section[aria-labelledby="placement-stimuli-title"]');
+    assert.equal(await listeningWorkspace.getByRole("button", { name: "Add Reading passage", exact: true }).count(), 0, "Listening authoring does not show Reading-only controls.");
     await listeningWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).click();
     await listeningWorkspace.getByLabel("Title").fill("E2E Listening Audio");
     await listeningWorkspace.getByLabel("Private transcript for authorized staff").fill("The library opens at nine in the morning.");
@@ -229,7 +231,7 @@ async function main() {
     ];
     for (let index = 0; index < skills.length; index += 1) {
       const skill = ["Grammar", "Vocabulary", "Reading", "Listening"][index];
-      await admin.getByRole("button", { name: skill, exact: true }).click();
+      await admin.getByRole("tab", { name: skill, exact: true }).click();
       await questionAuthoring.getByRole("button", { name: "+ Add question", exact: true }).click();
       await questionAuthoring.getByLabel("Prompt").fill(prompts[index]);
       await questionAuthoring.getByLabel("Question 1 option 1").fill("Correct answer");
@@ -244,7 +246,19 @@ async function main() {
       }
     }
 
-    await admin.getByRole("button", { name: "Blueprint & placement outcome", exact: true }).click();
+    // Capture the skill-first authoring workspace at desktop and mobile widths.
+    await admin.setViewportSize({ width: 1440, height: 1000 });
+    await admin.screenshot({ path: "playwright-placement-lifecycle-skill-authoring-desktop.png", fullPage: true });
+    await admin.setViewportSize({ width: 390, height: 844 });
+    const skillBuilderMobile = await admin.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+      overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    }));
+    assert.equal(skillBuilderMobile.overflow, false, `Skill-first builder has no mobile horizontal overflow: ${JSON.stringify(skillBuilderMobile)}`);
+    await admin.screenshot({ path: "playwright-placement-lifecycle-skill-authoring-mobile.png", fullPage: true });
+    await admin.setViewportSize({ width: 1440, height: 1000 });
+        await admin.getByRole("button", { name: "Blueprint & placement outcome", exact: true }).click();
     // Define exact Blueprint v2 distribution cells in the admin workspace.
     const blueprint = admin.locator('section[aria-labelledby="blueprint-heading"]');
     for (let index = 0; index < skills.length; index += 1) {
