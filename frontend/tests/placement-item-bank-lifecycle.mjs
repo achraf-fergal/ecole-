@@ -267,9 +267,24 @@ async function main() {
       "CEFR Companion Volume (2020), Grammatical accuracy / General linguistic range, A1: a very basic repertoire of simple sentence patterns in familiar concrete situations. Working hypothesis only; independent expert confirmation is required.",
     );
     await authorForm.getByLabel("Question prompt").fill('Choose the correct word: "I am Ben. This is ___ school bag."');
+
+    // True/False converts to an ordinary choice editor without losing its labels or answer key.
+    await bankTask.selectOption("true_false");
+    assert.equal(await responseFormatSelect.inputValue(), "true_false");
+    await authorForm.getByLabel("Mark option 2 as correct").check();
+    await bankTask.selectOption("selected_response");
+    assert.equal(await bankTask.inputValue(), "selected_response");
+    assert.equal(await responseFormatSelect.inputValue(), "single_choice");
+    assert.equal(await authorForm.getByLabel("Options (one per line)").inputValue(), "True\nFalse",
+      "True/False option labels are preserved when converting to Single choice.");
+    assert.equal(await authorForm.getByLabel("Mark option 2 as correct").isChecked(), true,
+      "The selected False answer remains correct after conversion.");
+
     await authorForm.getByLabel("Options (one per line)").fill("my\nmine\nme\nI");
+    await authorForm.getByLabel("Mark option 1 as correct").check();
     assert.equal(await authorForm.getByLabel("Mark option 1 as correct").isChecked(), true,
       "The first option is shown as the current correct answer.");
+    assert.equal(await authorForm.getByLabel("Mark option 2 as correct").isChecked(), false);
 
     await responseFormatSelect.selectOption("multiple_select");
     await authorForm.getByLabel("Mark option 2 as correct").check();
