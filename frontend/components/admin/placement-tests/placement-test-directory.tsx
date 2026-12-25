@@ -403,7 +403,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-xs font-semibold">Assessment category
-          <select aria-label={\`Question \${index + 1} assessment category\`} value={skill} disabled={busy} onChange={event => updateQuestionSkill(globalIndex, event.target.value as PlacementSkill)} className="mt-1 min-h-10 w-full rounded border bg-white px-2">
+          <select aria-label={`Question ${index + 1} assessment category`} value={skill} disabled={busy} onChange={event => updateQuestionSkill(globalIndex, event.target.value as PlacementSkill)} className="mt-1 min-h-10 w-full rounded border bg-white px-2">
             {skills.map(option => <option key={option} value={option}>{skillNames[option]}</option>)}
           </select>
         </label>
