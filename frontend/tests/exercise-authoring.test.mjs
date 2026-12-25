@@ -10,6 +10,7 @@ import {
   findDuplicateOptionIndexes,
   generateUniqueBlankId,
   getBlankCompletionState,
+  hasAuthoredResponseDataBeforeTypeChange,
   isQuestionAnswered,
   normalizeOptionLabel,
   normalizeShortAnswer,
@@ -195,6 +196,60 @@ test("FITB inline blank conversion, rename sync, delete sync, and centralized dr
   assert.equal(extractFirstErrorQuestionIndex(validation.errors), 1);
 });
 
+
+test("response format change guard distinguishes populated answers from untouched editor defaults", () => {
+  const emptyChoice = createQuestionDraft("single_choice");
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(emptyChoice, "short_answer"), false,
+    "An untouched option editor must not trigger a destructive-change warning.");
+
+  const authoredChoice = {
+    ...emptyChoice,
+    prompt: "Choose the correct form.",
+    options: [
+      { option_text: "goes", is_correct: true, sort_order: 0 },
+      { option_text: "go", is_correct: false, sort_order: 1 },
+    ],
+  };
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(authoredChoice, "short_answer"), true,
+    "Populated option text and answer key must be protected before switching to a text response.");
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(authoredChoice, "multiple_select"), false,
+    "Single-choice to multiple-select retains the same option rows in the current authoring model.");
+
+  const authoredShort = {
+    ...createQuestionDraft("short_answer"),
+    answer_config: {
+      accepted_answers: ["children"],
+      normalization: { ...DEFAULT_SHORT_ANSWER_NORMALIZATION },
+    },
+  };
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(authoredShort, "single_choice"), true);
+
+  const customNormalization = {
+    ...createQuestionDraft("short_answer"),
+    answer_config: {
+      accepted_answers: [""],
+      normalization: { ...DEFAULT_SHORT_ANSWER_NORMALIZATION, case_sensitive: true },
+    },
+  };
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(customNormalization, "single_choice"), true,
+    "Custom normalization is authored response configuration even before an accepted answer is filled in.");
+
+  const untouchedBlanks = createQuestionDraft("fill_in_the_blanks");
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(untouchedBlanks, "single_choice"), false,
+    "The untouched starter placeholder is not treated as authored content.");
+  const authoredBlanks = {
+    ...untouchedBlanks,
+    prompt: "We [blank_1] to [blank_2] every day.",
+    answer_config: {
+      blanks: [
+        { id: "blank_1", points: 1, accepted_answers: ["walk"], normalization: { ...DEFAULT_SHORT_ANSWER_NORMALIZATION } },
+        { id: "blank_2", points: 1, accepted_answers: [""], normalization: { ...DEFAULT_SHORT_ANSWER_NORMALIZATION } },
+      ],
+    },
+  };
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(authoredBlanks, "single_choice"), true,
+    "Authored blank placeholders and accepted answers must be protected.");
+});
 
 test("changing question response formats preserves inactive option, short-answer, and blank configurations", () => {
   const choice = {
