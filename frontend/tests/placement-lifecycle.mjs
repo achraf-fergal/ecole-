@@ -295,7 +295,20 @@ async function main() {
       await questionAuthoring.getByLabel("Prompt").fill(prompts[index]);
       await questionAuthoring.getByLabel("Question 1 option 1").fill("Correct answer");
       await questionAuthoring.getByLabel("Question 1 option 2").fill("Distractor");
-      assert.equal(await questionAuthoring.getByLabel(/assessment skill/i).count(), 0, "A question inherits its skill from the selected skill workspace.");
+      const category = questionAuthoring.getByLabel("Question 1 assessment category");
+      assert.equal(await category.inputValue(), skills[index], "Every question exposes its own explicit skill classification.");
+      if (index === 0) {
+        await category.selectOption("vocabulary");
+        await admin.locator('[data-placement-active-skill="vocabulary"]').waitFor();
+        const movedToVocabulary = questionAuthoring.getByLabel("Question 1 assessment category");
+        assert.equal(await movedToVocabulary.inputValue(), "vocabulary", "Changing the category moves the question into the Vocabulary workspace.");
+        assert.equal(await questionAuthoring.getByLabel("Prompt").inputValue(), prompts[index], "Changing the category preserves the question prompt.");
+        await movedToVocabulary.selectOption("grammar");
+        await admin.locator('[data-placement-active-skill="grammar"]').waitFor();
+        const movedBackToGrammar = questionAuthoring.getByLabel("Question 1 assessment category");
+        assert.equal(await movedBackToGrammar.inputValue(), "grammar", "The question can be reassigned to its original category.");
+        assert.equal(await questionAuthoring.getByLabel("Prompt").inputValue(), prompts[index], "Moving the question back preserves its authored prompt.");
+      }
     }
 
     // Capture the skill-first authoring workspace at desktop and mobile widths.
