@@ -459,13 +459,32 @@ async function main() {
     assert.equal(listeningUploadBody.data.content.stimulus.audio_asset.available, true);
     assert.equal(listeningUploadBody.data.content.stimulus.audio_asset.original_filename, "e2e-listening-announcement.wav");
     await admin.getByText("Stored audio: e2e-listening-announcement.wav.").waitFor({ state: "visible" });
+    const authorProfileResponse = await api(admin, "/api/auth/me");
+    assert.equal(authorProfileResponse.status, 200, "The author identity can be reloaded before preview.");
+    const authorProfile = authorProfileResponse.body.user;
+    assert.equal(Number(authorProfile.id), Number(fixture.adminUserId), "The browser is still authenticated as the Item Bank author.");
+    const authorMembership = authorProfile.centers.find(membership => membership.slug === fixture.centerSlug);
+    assert.ok(authorMembership?.roles.some(role => role.key === "center_admin"), "The Item Bank author has the center-admin role.");
+    assert.equal(authorMembership.roles.some(role => role.key === "assessment_reviewer"), false,
+      "The preview path is tested with an author who is not an assessment reviewer.");
+
+    const listeningDetailResponse = await api(admin, `${center}/admin/placement-item-bank/${listeningEntry.id}`);
+    assert.equal(listeningDetailResponse.status, 200, "The saved Listening item can be reloaded after upload.");
+    const listeningDetail = listeningDetailResponse.body.data ?? listeningDetailResponse.body;
+    assert.equal(Number(listeningDetail.latest_revision.id), Number(listeningEntry.latest_revision.id));
+    assert.equal(Number(listeningDetail.latest_revision.created_by_user_id), Number(authorProfile.id),
+      "The previewed immutable revision belongs to the currently authenticated author.");
+
+    const previewButton = admin.getByRole("button", { name: "Preview listening audio", exact: true });
+    await previewButton.waitFor({ state: "visible" });
+    const previewEnabled = await previewButton.isEnabled();
+    assert.equal(previewEnabled, true,
+      `The revision author can preview their own audio without reviewer role (user=${authorProfile.id}, revisionAuthor=${listeningDetail.latest_revision.created_by_user_id}, roles=${authorMembership.roles.map(role => role.key).join(",")}).`);
+
     const authorPreviewPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname === `${center}/admin/placement-item-bank/${listeningEntry.id}/revisions/${listeningEntry.latest_revision.id}/audio-preview`
       && response.request().method() === "GET",
     { timeout: 15000 });
-    const previewButton = admin.getByRole("button", { name: "Preview listening audio", exact: true });
-    await previewButton.waitFor({ state: "visible" });
-    assert.equal(await previewButton.isEnabled(), true, "The author can preview the audio on their own revision without reviewer role.");
     await previewButton.click();
     const authorPreviewResponse = await authorPreviewPromise;
     assert.equal(authorPreviewResponse.status(), 200, `The item author receives a short-lived audio preview URL: ${await authorPreviewResponse.text()}`);
