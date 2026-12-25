@@ -18,6 +18,65 @@ export function createClientId(prefix = "cid") {
 }
 
 /** @param {"single_choice"|"true_false"|"multiple_select"|"short_answer"|"fill_in_the_blanks"} [type] */
+const CHOICE_RESPONSE_TYPES = new Set(["single_choice", "multiple_select"]);
+
+function hasNonDefaultShortAnswerNormalization(config) {
+  const settings = { ...DEFAULT_SHORT_ANSWER_NORMALIZATION, ...(config?.normalization ?? {}) };
+  return Object.keys(DEFAULT_SHORT_ANSWER_NORMALIZATION).some(key =>
+    settings[key] !== DEFAULT_SHORT_ANSWER_NORMALIZATION[key]
+  );
+}
+
+/**
+ * Return true when changing response type would omit authored, type-specific data
+ * from the next saved revision. Single-choice/multiple-select conversions retain
+ * their option rows and are therefore not treated as data loss.
+ *
+ * @param {any} question
+ * @param {string} nextType
+ */
+export function hasAuthoredResponseDataBeforeTypeChange(question, nextType) {
+  if (!question || !nextType || question.question_type === nextType) return false;
+
+  const currentType = question.question_type;
+  if (CHOICE_RESPONSE_TYPES.has(currentType) && CHOICE_RESPONSE_TYPES.has(nextType)) return false;
+
+  if (currentType === "short_answer") {
+    const config = question.answer_config ?? {};
+    const hasAcceptedAnswer = Array.isArray(config.accepted_answers)
+      && config.accepted_answers.some(answer => typeof answer === "string" && answer.trim() !== "");
+    return hasAcceptedAnswer || hasNonDefaultShortAnswerNormalization(config);
+  }
+
+  if (currentType === "fill_in_the_blanks") {
+    const config = question.answer_config ?? {};
+    const defaultPrompt = createQuestionDraft("fill_in_the_blanks").prompt;
+    const promptHasAuthoredPlaceholders = getPlaceholderIds(question.prompt ?? "").length > 0
+      && question.prompt !== defaultPrompt;
+    const blanks = Array.isArray(config.blanks) ? config.blanks : [];
+    const hasAuthoredBlankSettings = blanks.some(blank =>
+      (Array.isArray(blank.accepted_answers) && blank.accepted_answers.some(answer => typeof answer === "string" && answer.trim() !== ""))
+      || Number(blank.points ?? 1) !== 1
+      || hasNonDefaultShortAnswerNormalization(blank)
+    );
+    return promptHasAuthoredPlaceholders || hasAuthoredBlankSettings || blanks.length > 1;
+  }
+
+  const defaultQuestion = createQuestionDraft(currentType);
+  const currentOptions = Array.isArray(question.options) ? question.options : [];
+  const defaultOptions = Array.isArray(defaultQuestion.options) ? defaultQuestion.options : [];
+  return currentOptions.length !== defaultOptions.length || currentOptions.some((option, index) => {
+    const baseline = defaultOptions[index] ?? { option_text: "", is_correct: false };
+    return String(option.option_text ?? "").trim() !== String(baseline.option_text ?? "").trim()
+      || Boolean(option.is_correct) !== Boolean(baseline.is_correct);
+  });
+}
+
+function getPlaceholderIds(prompt) {
+  const match = typeof prompt === "string" ? prompt.match(/\\[([a-zA-Z0-9_-]+)\\]/g) ?? [] : [];
+  return match.map(token => token.slice(1, -1));
+}
+
 export function createQuestionDraft(type = "single_choice") {
   const question = {
     prompt: "",
