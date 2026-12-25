@@ -196,22 +196,45 @@ async function main() {
     const bankSkill = authorForm.getByLabel("Skill");
     const bankTask = authorForm.getByLabel("Task type");
     const responseFormatSelect = authorForm.getByLabel("Response format");
-    for (const skill of Object.keys(expectedTasksBySkill)) {
-      await bankSkill.selectOption(skill);
-      const expectedSkillTasks = expectedTasksBySkill[skill];
-      assert.deepEqual(
-        await bankTask.locator("option").evaluateAll(options => options.map(option => option.value)),
-        expectedSkillTasks,
-        `The Item Bank ${skill} category exposes exactly its supported task families.`,
-      );
-      for (const task of expectedSkillTasks) {
-        await bankTask.selectOption(task);
-        assert.deepEqual(
-          await responseFormatSelect.locator("option").evaluateAll(options => options.map(option => option.value)),
-          expectedResponseTypesByTask[task],
-          `The Item Bank ${task} task only offers its supported response formats.`,
+    const taskChangeDialogs = [];
+    const acceptTaskChangeDialog = async dialog => {
+      taskChangeDialogs.push(dialog.message());
+      await dialog.accept();
+    };
+    admin.on("dialog", acceptTaskChangeDialog);
+    try {
+      for (const skill of Object.keys(expectedTasksBySkill)) {
+        await bankSkill.selectOption(skill);
+        await admin.waitForFunction(
+          expectedSkill => document.querySelector('form select[aria-label="Skill"]')?.value === expectedSkill,
+          skill,
+          { timeout: 5000 },
         );
+        const expectedSkillTasks = expectedTasksBySkill[skill];
+        assert.deepEqual(
+          await bankTask.locator("option").evaluateAll(options => options.map(option => option.value)),
+          expectedSkillTasks,
+          `The Item Bank ${skill} category exposes exactly its supported task families.`,
+        );
+        for (const task of expectedSkillTasks) {
+          const dialogsBefore = taskChangeDialogs.length;
+          await bankTask.selectOption(task);
+          await admin.waitForFunction(
+            expectedTask => document.querySelector('form select[aria-label="Task type"]')?.value === expectedTask,
+            task,
+            { timeout: 5000 },
+          );
+          assert.equal(taskChangeDialogs.length, dialogsBefore,
+            `An untouched Item Bank form must not require confirmation when selecting ${task}. Unexpected dialogs: ${taskChangeDialogs.slice(dialogsBefore).join(" | ")}`);
+          assert.deepEqual(
+            await responseFormatSelect.locator("option").evaluateAll(options => options.map(option => option.value)),
+            expectedResponseTypesByTask[task],
+            `The Item Bank ${task} task only offers its supported response formats (selected task: ${await bankTask.inputValue()}).`,
+          );
+        }
       }
+    } finally {
+      admin.off("dialog", acceptTaskChangeDialog);
     }
     await bankSkill.selectOption("grammar");
     await bankTask.selectOption("selected_response");
