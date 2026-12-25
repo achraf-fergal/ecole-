@@ -5,15 +5,25 @@
 
 ## 1. Verified engineering baseline
 
-Executable-code baseline: fc9b98b615aa839254ff57e761edf9bc94c6e661  
-Documentation-only head before this review cycle: 6851f85609c1431af6d4fb363392ec5c7aaad742
+Verified executable-code baseline: `d21e4bcac6ef3024e3ecbc90a826baa74c326df6`
 
-- Frontend CI: PASS — ESLint, route type generation, TypeScript, Node tests, and Next.js production build.
-- Backend CI: PASS — PHP 8.4 PHPUnit suite with SQLite and MySQL 8 acceptance.
-- Playwright: PASS — 17 existing browser workflows, Placement lifecycle, and Placement Item Bank lifecycle on isolated MySQL + Laravel + Next.js + Chromium, including desktop/mobile smoke captures and uploaded artifacts.
-- PR #7 remains Draft / open / unmerged. No production deployment was performed.
+- [Frontend CI](https://github.com/achraf-fergal/ecole-/actions/runs/51792285255): PASS — ESLint, Next.js route types, TypeScript, Node tests, and production build.
+- [Backend CI](https://github.com/achraf-fergal/ecole-/actions/runs/51792285255): PASS — PHP 8.4 PHPUnit suite with SQLite and MySQL 8 acceptance.
+- Timetable Management Playwright: PASS — run 51792285255.
+- [Full-stack Browser Acceptance](https://github.com/achraf-fergal/ecole-/actions/runs/51792285050): PASS — all 17 general workflows, Placement lifecycle, and Placement Item Bank lifecycle on isolated MySQL + Laravel + Next.js + Chromium.
+- Placement evidence includes Reading and Listening shared stimuli, browser navigation and signed audio access, learner submission/retake, manual-review result confirmation, reviewer inbox, author preview, and two-person Item Bank approval/publication/import.
+- Item Bank evidence includes private audio upload/checksum and author-only/reviewer preview access; the authoring/list refresh race is fixed and covered by the passing lifecycle test.
+- Provenance metadata now starts empty rather than asserting ownership; both Item Bank and shared-stimulus source URLs are HTTPS-only at the API boundary and browser form.
+- FITB format switching restores only the generated placeholder and keeps additional author text; unit and browser checks pass.
+- Desktop/mobile smoke screenshots and no-horizontal-overflow checks are attached to the Browser Acceptance artifact.
 
-These results prove covered software workflows. They do not prove production capacity, human attention during video playback, psychometric validity, CEFR cut-score validity, content rights, or production recovery readiness.
+### Visual administration review
+
+- Desktop: the Item Bank list and authoring form are visible together; Placement Builder separates identity, skill/question authoring, and Blueprint; reviewer results are grouped by candidate.
+- Mobile: layouts stack without horizontal overflow and student Arabic/RTL result rendering is readable. Item Bank authoring and the reviewer inbox are long single-column workflows with substantial vertical scrolling. They are usable for trained staff, but desktop remains the more efficient administrative workspace; a future mobile-specific staged/summary navigation would improve efficiency without hiding required rights/review fields.
+- PR #7 remains Draft / open / unmerged. No staging or production deployment was performed.
+
+These passing checks prove the covered automated software workflows only. They do not prove production capacity, external-provider playback in production, production recovery readiness, content ownership/rights approval, human accessibility/usability, or psychometric validity and CEFR cut-score validity.
 
 ## 2. Staging promotion procedure
 
