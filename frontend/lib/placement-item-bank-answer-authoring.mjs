@@ -155,7 +155,7 @@ export function hasPlacementItemBankStimulusData(currentSkill, nextSkill, draft)
   const hasReadingMaterial = Array.isArray(draft?.reading_blocks)
     && draft.reading_blocks.some(block => block && (
       String(block.text ?? "").trim()
-      || String(block.items_text ?? "").split(/\\r?\\n/).some(item => item.trim())
+      || String(block.items_text ?? "").split(/\r?\n/).some(item => item.trim())
     ));
   const hasListeningMaterial = Boolean(
     String(draft?.listening_transcript ?? "").trim()
