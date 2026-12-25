@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { createPlacementStimulus, getPlacementAudioPreview, listPlacementStimuli, updatePlacementStimulus, uploadPlacementAudio, type PlacementStimulus } from "@/lib/placement-tests";
 
 type Draft = Omit<PlacementStimulus, "id" | "media_asset"> & Pick<PlacementStimulus, "media_asset">;
 const emptyDraft = (kind: PlacementStimulus["kind"]): Draft => ({ kind, title: "", reading_content: kind === "reading_passage" ? { blocks: [] } : null, transcript: "", source_url: "", attribution: "", content_license: "" });
 
 export default function PlacementStimulusAuthoring({ centerSlug, testId, disabled, allowedKind, onChanged }: { centerSlug: string; testId: number; disabled?: boolean; allowedKind?: PlacementStimulus["kind"]; onChanged: () => void }) {
+  const headingId = useId();
   const [items, setItems] = useState<PlacementStimulus[]>([]);
   const [editing, setEditing] = useState<number | "new-reading" | "new-listening" | null>(null);
   const [draft, setDraft] = useState<Draft>(emptyDraft("reading_passage"));
@@ -25,6 +26,17 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
     });
     return () => { active = false; };
   }, [centerSlug, testId]);
+  useEffect(() => {
+    // Keep one editor mounted while switching skill context, but never carry
+    // an in-progress Reading form into Listening or vice versa.
+    const nextKind = allowedKind === "listening_audio" ? "listening_audio" : "reading_passage";
+    setEditing(null);
+    setDraft(emptyDraft(nextKind));
+    setReadingText("");
+    setAudioFile(null);
+    setPreviewUrl("");
+    setError("");
+  }, [allowedKind]);
   const beginNew = (kind: PlacementStimulus["kind"]) => {
     setDraft(emptyDraft(kind)); setReadingText(""); setEditing(kind === "reading_passage" ? "new-reading" : "new-listening"); setError("");
   };
@@ -62,8 +74,8 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
     finally { setBusy(false); }
   };
 
-  return <section data-placement-stimulus-kind={allowedKind ?? "all"} className="space-y-3 rounded-xl border border-slate-200 p-4" aria-labelledby="placement-stimuli-title">
-    <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 id="placement-stimuli-title" className="font-black text-[#102b4c]">{allowedKind === "reading_passage" ? "Shared Reading passages" : allowedKind === "listening_audio" ? "Shared Listening audio" : "Shared Reading and Listening materials"}</h3><p className="text-xs text-slate-600">Materials can be reused by related questions and are pinned into each immutable test revision.</p></div><div className="flex gap-2">{(!allowedKind || allowedKind === "reading_passage") && <button type="button" disabled={disabled} onClick={() => beginNew("reading_passage")} className="min-h-9 rounded-lg border px-3 text-xs font-bold disabled:opacity-50">Add Reading passage</button>}{(!allowedKind || allowedKind === "listening_audio") && <button type="button" disabled={disabled} onClick={() => beginNew("listening_audio")} className="min-h-9 rounded-lg border px-3 text-xs font-bold disabled:opacity-50">Add Listening audio</button>}</div></div>
+  return <section data-placement-stimulus-kind={allowedKind ?? "all"} className="space-y-3 rounded-xl border border-slate-200 p-4" aria-labelledby={headingId}>
+    <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 id={headingId} className="font-black text-[#102b4c]">{allowedKind === "reading_passage" ? "Shared Reading passages" : allowedKind === "listening_audio" ? "Shared Listening audio" : "Shared Reading and Listening materials"}</h3><p className="text-xs text-slate-600">Materials can be reused by related questions and are pinned into each immutable test revision.</p></div><div className="flex gap-2">{(!allowedKind || allowedKind === "reading_passage") && <button type="button" disabled={disabled} onClick={() => beginNew("reading_passage")} className="min-h-9 rounded-lg border px-3 text-xs font-bold disabled:opacity-50">Add Reading passage</button>}{(!allowedKind || allowedKind === "listening_audio") && <button type="button" disabled={disabled} onClick={() => beginNew("listening_audio")} className="min-h-9 rounded-lg border px-3 text-xs font-bold disabled:opacity-50">Add Listening audio</button>}</div></div>
     {visibleItems.length > 0 && <ul className="grid gap-2 sm:grid-cols-2">{visibleItems.map(item => <li key={item.id} className="rounded-lg bg-slate-50 p-3"><div className="flex items-start justify-between gap-2"><div><p className="text-xs font-bold uppercase text-teal-800">{item.kind === "reading_passage" ? "Reading" : "Listening"}</p><p className="font-semibold">{item.title}</p><p className="mt-1 text-xs text-slate-600">{item.kind === "reading_passage" ? `${item.reading_content?.blocks.length ?? 0} content blocks` : item.media_asset?.original_filename ?? "Audio not uploaded"}</p></div><button type="button" disabled={disabled} onClick={() => beginEdit(item)} className="min-h-8 rounded border px-2 text-xs font-bold">Edit</button></div></li>)}</ul>}
     {visibleItems.length === 0 && editing === null && <p className="rounded-lg border border-dashed p-3 text-xs text-slate-600">No {allowedKind === "reading_passage" ? "Reading passages" : allowedKind === "listening_audio" ? "Listening audio files" : "shared materials"} yet. Add one here to attach it to related questions.</p>}
     {editing !== null && <div className="space-y-3 rounded-xl border border-teal-200 bg-teal-50/40 p-3">
