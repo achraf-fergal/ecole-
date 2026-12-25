@@ -392,12 +392,12 @@ async function main() {
         await admin.locator('[data-placement-active-skill="vocabulary"]').waitFor();
         const movedToVocabulary = questionAuthoring.getByLabel("Question 1 assessment category");
         assert.equal(await movedToVocabulary.inputValue(), "vocabulary", "Changing the category moves the question into the Vocabulary workspace.");
-        assert.equal(await questionAuthoring.getByLabel("Prompt").inputValue(), prompts[index], "Changing the category preserves the question prompt.");
+        assert.equal(await questionAuthoring.getByLabel("Prompt").inputValue(), `${prompts[index]} _____`, "Changing the category preserves the authored prompt and the visible gap at its original position.");
         await movedToVocabulary.selectOption("grammar");
         await admin.locator('[data-placement-active-skill="grammar"]').waitFor();
         const movedBackToGrammar = questionAuthoring.getByLabel("Question 1 assessment category");
         assert.equal(await movedBackToGrammar.inputValue(), "grammar", "The question can be reassigned to its original category.");
-        assert.equal(await questionAuthoring.getByLabel("Prompt").inputValue(), prompts[index], "Moving the question back preserves its authored prompt.");
+        assert.equal(await questionAuthoring.getByLabel("Prompt").inputValue(), `${prompts[index]} _____`, "Moving the question back preserves the authored prompt and visible gap.");
       }
     }
 
