@@ -33,7 +33,14 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
     setReadingText(item.reading_content?.blocks.map(block => block.type === "list" ? block.items.join("\n") : block.text).join("\n\n") ?? "");
     setEditing(item.id); setError(""); setPreviewUrl("");
   };
+  const activeAudioAlreadyAttached = draft.media_asset?.status === "active";
+  const readingContentReady = draft.kind !== "reading_passage" || readingText.trim().length > 0;
+  const audioContentReady = draft.kind !== "listening_audio" || Boolean(audioFile || activeAudioAlreadyAttached);
+  const requiredMetadataReady = Boolean(draft.title.trim() && draft.attribution.trim() && draft.content_license.trim());
+  const canSaveStimulus = !disabled && !busy && requiredMetadataReady && readingContentReady && audioContentReady;
+
   const save = async () => {
+    if (!canSaveStimulus) return;
     setBusy(true); setError("");
     try {
       const blocks = readingText.split(/\n\s*\n/).map(text => text.trim()).filter(Boolean).map(text => ({ type: "paragraph" as const, text }));
@@ -41,6 +48,11 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
       const saved = typeof editing === "number"
         ? await updatePlacementStimulus(centerSlug, testId, editing, payload)
         : await createPlacementStimulus(centerSlug, testId, payload);
+      // Persist the stimulus ID before upload so a failed audio transfer can be retried
+      // against the same record rather than creating a duplicate Listening stimulus.
+      setEditing(saved.id);
+      setDraft(saved);
+      setItems(previous => [...previous.filter(item => item.id !== saved.id), saved]);
       let final = saved;
       if (audioFile && saved.kind === "listening_audio") final = await uploadPlacementAudio(centerSlug, testId, saved.id, audioFile);
       setItems(previous => [...previous.filter(item => item.id !== final.id), final]);
@@ -57,14 +69,18 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
       <label className="block text-xs font-bold">Title<input value={draft.title} onChange={event => setDraft(previous => ({ ...previous, title: event.target.value }))} className="mt-1 min-h-10 w-full rounded border bg-white p-2" /></label>
       {draft.kind === "reading_passage" ? <label className="block text-xs font-bold">Passage text<textarea value={readingText} onChange={event => setReadingText(event.target.value)} rows={8} className="mt-1 w-full rounded border bg-white p-3 text-sm leading-6" /><span className="mt-1 block font-normal text-slate-600">Blank lines create separate paragraph blocks. HTML is not accepted.</span></label> : <>
         <label className="block text-xs font-bold">Private transcript for authorized staff<textarea value={draft.transcript ?? ""} onChange={event => setDraft(previous => ({ ...previous, transcript: event.target.value }))} rows={4} className="mt-1 w-full rounded border bg-white p-3" /></label>
-        <label className="block text-xs font-bold">Audio file (MP3, M4A, OGG, WAV or WebM)<input type="file" accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/webm,.mp3,.m4a,.ogg,.oga,.wav,.webm" onChange={event => setAudioFile(event.target.files?.[0] ?? null)} className="mt-1 block min-h-10 w-full rounded border bg-white p-2" /></label>
+        <label className="block text-xs font-bold">Audio file (MP3, M4A, OGG, WAV or WebM)<input type="file" disabled={disabled || busy} accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/webm,.mp3,.m4a,.ogg,.oga,.wav,.webm" onChange={event => setAudioFile(event.target.files?.[0] ?? null)} className="mt-1 block min-h-10 w-full rounded border bg-white p-2" /></label>
+        {audioFile && <p className="text-xs font-semibold text-teal-900">Selected audio: {audioFile.name}</p>}
+        {audioFile && <p className="text-xs text-slate-600">{audioFile.type || "Detected MIME will be checked by the server"} · {(audioFile.size / 1024 / 1024).toFixed(2)} MB</p>}
         {draft.media_asset && <p className="text-xs text-slate-600">Current private media: {draft.media_asset.original_filename} · {draft.media_asset.mime_type} · {draft.media_asset.size_bytes} bytes</p>}
+        <p className="text-xs text-slate-500">The transcript is private staff reference material; it is not delivered to students. Audio is stored privately and served through an authorized, time-limited access route.</p>
         {typeof editing === "number" && draft.media_asset && <button type="button" onClick={async () => { try { const access = await getPlacementAudioPreview(centerSlug, testId, editing); setPreviewUrl(access.url); } catch (caught) { setError(caught instanceof Error ? caught.message : "Preview unavailable."); } }} className="min-h-9 rounded border px-3 text-xs font-bold">Load authorized preview</button>}
         {previewUrl && <audio controls preload="none" src={previewUrl} className="w-full" aria-label="Authorized Listening preview">Audio preview is not supported by this browser.</audio>}
       </>}
       <div className="grid gap-2 sm:grid-cols-3"><label className="block text-xs font-bold">Source URL (HTTPS)<input value={draft.source_url ?? ""} onChange={event => setDraft(previous => ({ ...previous, source_url: event.target.value }))} className="mt-1 min-h-10 w-full rounded border bg-white p-2" /></label><label className="block text-xs font-bold">Attribution<input value={draft.attribution} onChange={event => setDraft(previous => ({ ...previous, attribution: event.target.value }))} className="mt-1 min-h-10 w-full rounded border bg-white p-2" /></label><label className="block text-xs font-bold">Content license<input value={draft.content_license} onChange={event => setDraft(previous => ({ ...previous, content_license: event.target.value }))} placeholder="Original educator content" className="mt-1 min-h-10 w-full rounded border bg-white p-2" /></label></div>
       {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
-      <div className="flex gap-2"><button type="button" disabled={busy} onClick={() => void save()} className="min-h-10 rounded bg-teal-800 px-4 text-sm font-bold text-white disabled:opacity-50">{busy ? "Saving…" : "Save stimulus and create revision"}</button><button type="button" disabled={busy} onClick={() => { setEditing(null); setError(""); setAudioFile(null); }} className="min-h-10 rounded border px-4 text-sm font-bold">Cancel</button></div>
+      {!canSaveStimulus && <p className="text-xs text-amber-800">Complete the title, attribution and content license. Listening also requires an audio file; Reading requires passage text.</p>}
+      <div className="flex gap-2"><button type="button" disabled={!canSaveStimulus} onClick={() => void save()} className="min-h-10 rounded bg-teal-800 px-4 text-sm font-bold text-white disabled:opacity-50">{busy ? "Saving…" : "Save stimulus and create revision"}</button><button type="button" disabled={busy || disabled} onClick={() => { setEditing(null); setError(""); setAudioFile(null); }} className="min-h-10 rounded border px-4 text-sm font-bold">Cancel</button></div>
     </div>}
   </section>;
 }

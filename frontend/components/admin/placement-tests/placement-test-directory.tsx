@@ -13,7 +13,8 @@ import {
   listPlacementStimuli,
   type PlacementTest, type PlacementResult, type PlacementSkill, type PlacementStimulus, type PlacementTaskType,
 } from "@/lib/placement-tests";
-import { ExerciseQuestionAuthoring } from "@/components/admin/module-assessment/exercise-question-authoring";
+import { ExerciseQuestionAuthoring, newAssessmentQuestion } from "@/components/admin/module-assessment/exercise-question-authoring";
+import { placementResponsesForTask } from "@/lib/placement-assessment-taxonomy";
 import type { DraftQuestion } from "@/components/admin/lesson-editor/exercise-builder-types";
 import { toDraftQuestion } from "@/components/admin/lesson-editor/exercise-builder-types";
 import type { AdminFullExercise } from "@/lib/admin-learning";
@@ -98,6 +99,17 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     if (count < requirement.min_questions) messages.push(`${skillNames[skill]} needs ${requirement.min_questions - count} more question(s) to meet its configured minimum.`);
     return messages;
   });
+  const questionClassificationErrors = questions.flatMap((question, index) => {
+    const item = question as SkillQuestion;
+    const skill = item.assessment_skill ?? "grammar";
+    const task = item.placement_task_type;
+    if (!task) return [`Question ${index + 1} needs a task classification.`];
+    if (!taskTypesBySkill[skill].includes(task)) return [`Question ${index + 1} has a task type that is not valid for ${skillNames[skill]}.`];
+    if (!placementResponsesForTask(task).includes(question.question_type)) {
+      return [`Question ${index + 1}: response type ${question.question_type.replaceAll("_", " ")} is not compatible with task ${task.replaceAll("_", " ")}.`];
+    }
+    return [];
+  });
   const stimulusReadinessErrors = questions.flatMap((question, index) => {
     const classified = question as SkillQuestion;
     const stimulus = stimuli.find(item => item.id === classified.placement_stimulus_id);
@@ -152,6 +164,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     ...(!questions.length ? ["Add at least one question."] : []),
     ...skills.filter(skill => (skillCounts[skill] ?? 0) < 1).map(skill => `Add at least one ${skillNames[skill]} question to cover the required domain.`),
     ...blueprintCoverageErrors,
+    ...questionClassificationErrors,
     ...blueprintCellErrors,
     ...questions.flatMap((question, index) => (question as SkillQuestion).target_cefr_level_template_id
       ? []
@@ -204,6 +217,59 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
       };
     }),
   });
+
+  const updateQuestionMetadata = (index: number, patch: Partial<SkillQuestion>) => {
+    setQuestions(previous => previous.map((question, questionIndex) => questionIndex === index
+      ? Object.assign({}, question, patch)
+      : question));
+    setServerApprovalAccepted(false);
+  };
+
+  const renderQuestionMetadata = (question: DraftQuestion, index: number) => {
+    const item = question as SkillQuestion;
+    const skill = item.assessment_skill ?? "grammar";
+    const compatibleTasks = taskTypesBySkill[skill].filter(task => placementResponsesForTask(task).includes(question.question_type));
+    const task = item.placement_task_type && compatibleTasks.includes(item.placement_task_type)
+      ? item.placement_task_type
+      : compatibleTasks[0] ?? "other";
+    const allowedStimulusKind = skill === "reading" ? "reading_passage" : skill === "listening" ? "listening_audio" : null;
+    const allowedStimuli = allowedStimulusKind ? stimuli.filter(stimulus => stimulus.kind === allowedStimulusKind) : [];
+
+    return <section aria-label={`Question ${index + 1} assessment classification`} className="space-y-3 rounded-lg border border-teal-200 bg-teal-50/50 p-3">
+      <div>
+        <h3 className="text-sm font-black text-[#102b4c]">Assessment classification</h3>
+        <p className="mt-1 text-xs text-slate-600">Choose what this question measures. Task types and shared materials depend on the selected skill.</p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block text-xs font-semibold">Assessment skill
+          <select aria-label={`Question ${index + 1} assessment skill`} value={skill} disabled={busy} onChange={event => {
+            const nextSkill = event.target.value as PlacementSkill;
+            const nextTask = taskTypesBySkill[nextSkill].find(option => placementResponsesForTask(option).includes(question.question_type)) ?? "other";
+            updateQuestionMetadata(index, { assessment_skill: nextSkill, placement_task_type: nextTask, placement_stimulus_id: null });
+          }} className="mt-1 min-h-10 w-full rounded border bg-white px-2">
+            {skills.map(option => <option key={option} value={option}>{skillNames[option]}</option>)}
+          </select>
+        </label>
+        <label className="block text-xs font-semibold">Task type
+          <select aria-label={`Question ${index + 1} task type`} value={task} disabled={busy} onChange={event => updateQuestionMetadata(index, { placement_task_type: event.target.value as PlacementTaskType })} className="mt-1 min-h-10 w-full rounded border bg-white px-2">
+            {compatibleTasks.map(option => <option key={option} value={option}>{option.replaceAll("_", " ")}</option>)}
+          </select>
+        </label>
+        <label className="block text-xs font-semibold">Target CEFR
+          <select aria-label={`Question ${index + 1} CEFR target`} value={item.target_cefr_level_template_id ?? ""} disabled={busy} onChange={event => updateQuestionMetadata(index, { target_cefr_level_template_id: event.target.value ? Number(event.target.value) : null })} className="mt-1 min-h-10 w-full rounded border bg-white px-2">
+            <option value="">Select CEFR target</option>
+            {levelTemplates.map(level => <option key={level.id} value={level.id}>{level.code}</option>)}
+          </select>
+        </label>
+        {allowedStimulusKind && <label className="block text-xs font-semibold">Shared {skill === "reading" ? "Reading passage" : "Listening audio"}
+          <select aria-label={`Question ${index + 1} shared stimulus`} value={item.placement_stimulus_id ?? ""} disabled={busy} onChange={event => updateQuestionMetadata(index, { placement_stimulus_id: event.target.value ? Number(event.target.value) : null })} className="mt-1 min-h-10 w-full rounded border bg-white px-2">
+            <option value="">Select shared material</option>
+            {allowedStimuli.map(stimulus => <option key={stimulus.id} value={stimulus.id}>{stimulus.title}</option>)}
+          </select>
+        </label>}
+      </div>
+    </section>;
+  };
 
   const save = async () => {
     setBusy(true); setErrors([]); setNotice("");
@@ -274,14 +340,73 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
           </div>
         </section>
 
-        {selected && <PlacementStimulusAuthoring centerSlug={centerSlug} testId={selected.id} disabled={busy} onChanged={() => { setServerApprovalAccepted(false); setNotice("Stimulus updated. Review and approve the new draft revision before publishing."); void Promise.all([getPlacementTest(centerSlug, selected.id), listPlacementStimuli(centerSlug, selected.id)]).then(([fresh, items]) => { setSelected(fresh); setStimuli(items); }).catch(error => setErrors(errorLines(error))); }} />}
-        <ExerciseQuestionAuthoring questions={questions} onChange={next => { setQuestions(next); setServerApprovalAccepted(false); }} previewTitle={title || "Placement test"} previewInstructions={instructions || "Student preview."} passingScore={0} showPreview={false} />
-        <section className="space-y-3" aria-labelledby="questions-by-skill-heading"><div><h3 id="questions-by-skill-heading" className="font-black text-[#102b4c]">Questions grouped by skill</h3><p className="text-xs text-slate-500">This view groups your authored questions for coverage review; it does not change their order in the exercise.</p></div><div className="grid gap-3 md:grid-cols-2">{skills.map(skill => {
-          const group = questions.map((question, index) => ({ question: question as SkillQuestion, index })).filter(item => (item.question.assessment_skill ?? "grammar") === skill);
-          const requirement = requirements[skill] ?? { required: true, min_questions: 1 };
-          const sufficient = group.length >= requirement.min_questions;
-          return <section key={skill} className="rounded-xl border bg-slate-50 p-3"><div className="flex items-center justify-between gap-2"><h4 className="font-bold">{skillNames[skill]}</h4><span className={`text-xs font-bold ${sufficient ? "text-emerald-800" : "text-amber-800"}`}>{group.length} question{group.length === 1 ? "" : "s"} · minimum {requirement.min_questions}</span></div>{group.length ? <ul className="mt-2 space-y-2">{group.map(({ question, index }) => { const qSkill = question.assessment_skill ?? "grammar"; const allowedStimuli = stimuli.filter(item => item.kind === (qSkill === "reading" ? "reading_passage" : qSkill === "listening" ? "listening_audio" : "")); return <li key={question.clientId} className="rounded-lg border bg-white p-2"><p className="line-clamp-2 text-xs text-slate-700">Q{index + 1}: {question.prompt || "Prompt not written"}</p><label className="mt-2 flex items-center gap-2 text-xs font-semibold">Classify as<select value={qSkill} onChange={event => { setQuestions(previous => previous.map((item, i) => i === index ? Object.assign({}, item, { assessment_skill: event.target.value as PlacementSkill, placement_task_type: taskTypesBySkill[event.target.value as PlacementSkill][0], placement_stimulus_id: null }) : item)); setServerApprovalAccepted(false); }} className="min-h-9 rounded border bg-white px-2">{skills.map(option => <option key={option} value={option}>{skillNames[option]}</option>)}</select></label><label className="mt-2 flex items-center gap-2 text-xs font-semibold">Task type<select aria-label={`Question ${index + 1} task type`} value={question.placement_task_type ?? ""} onChange={event => { setQuestions(previous => previous.map((item, i) => i === index ? Object.assign({}, item, { placement_task_type: (event.target.value || null) as PlacementTaskType | null }) : item)); setServerApprovalAccepted(false); }} className="min-h-9 rounded border bg-white px-2"><option value="">Select task type</option>{taskTypesBySkill[qSkill].map(option => <option key={option} value={option}>{option.replaceAll("_", " ")}</option>)}</select></label>{(qSkill === "reading" || qSkill === "listening") && <label className="mt-2 flex items-center gap-2 text-xs font-semibold">Shared stimulus<select value={question.placement_stimulus_id ?? ""} onChange={event => { setQuestions(previous => previous.map((item, i) => i === index ? Object.assign({}, item, { placement_stimulus_id: event.target.value ? Number(event.target.value) : null }) : item)); setServerApprovalAccepted(false); }} className="min-h-9 rounded border bg-white px-2"><option value="">No shared stimulus</option>{allowedStimuli.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>}<label className="mt-2 flex items-center gap-2 text-xs font-semibold">Target CEFR reference<select value={question.target_cefr_level_template_id ?? ""} onChange={event => { setQuestions(previous => previous.map((item, i) => i === index ? Object.assign({}, item, { target_cefr_level_template_id: event.target.value ? Number(event.target.value) : null }) : item)); setServerApprovalAccepted(false); }} className="min-h-9 rounded border bg-white px-2"><option value="">Select CEFR target (required)</option>{levelTemplates.map(level => <option key={level.id} value={level.id}>{level.code}</option>)}</select></label></li>; })}</ul> : <p className="mt-2 text-xs text-slate-500">No questions classified under this skill.</p>}</section>;
-        })}</div></section>
+        {selected
+          ? <PlacementStimulusAuthoring centerSlug={centerSlug} testId={selected.id} disabled={busy} onChanged={() => { setServerApprovalAccepted(false); setNotice("Stimulus updated. Review and approve the new draft revision before publishing."); void Promise.all([getPlacementTest(centerSlug, selected.id), listPlacementStimuli(centerSlug, selected.id)]).then(([fresh, items]) => { setSelected(fresh); setStimuli(items); }).catch(error => setErrors(errorLines(error))); }} />
+          : <section aria-labelledby="placement-stimulus-prerequisite-heading" className="rounded-xl border border-sky-200 bg-sky-50/50 p-4">
+              <h3 id="placement-stimulus-prerequisite-heading" className="font-black text-[#102b4c]">Save a draft before adding audio or reading materials</h3>
+              <p className="mt-1 text-sm text-slate-700">After the first save, you can add Reading passages and upload Listening audio files. You can then attach each shared material to the matching question.</p>
+            </section>}
+        <ExerciseQuestionAuthoring
+          questions={questions}
+          onChange={next => {
+            setQuestions(next.map(question => {
+              const item = question as SkillQuestion;
+              const skill = item.assessment_skill ?? "grammar";
+              return Object.assign({}, question, {
+                assessment_skill: skill,
+                placement_task_type: item.placement_task_type ?? taskTypesBySkill[skill][0],
+              });
+            }));
+            setServerApprovalAccepted(false);
+          }}
+          onChangeQuestionType={(index, type) => {
+            setQuestions(previous => previous.map((question, questionIndex) => {
+              if (questionIndex !== index) return question;
+              const item = question as SkillQuestion;
+              const fresh = newAssessmentQuestion(type);
+              const skill = item.assessment_skill ?? "grammar";
+              const compatibleTask = taskTypesBySkill[skill].find(option => placementResponsesForTask(option).includes(type)) ?? "other";
+              return Object.assign({}, fresh, {
+                id: question.id,
+                clientId: question.clientId,
+                sort_order: question.sort_order,
+                assessment_skill: skill,
+                placement_task_type: item.placement_task_type && placementResponsesForTask(item.placement_task_type).includes(type)
+                  ? item.placement_task_type
+                  : compatibleTask,
+                target_cefr_level_template_id: item.target_cefr_level_template_id ?? null,
+                placement_stimulus_id: item.placement_stimulus_id ?? null,
+              });
+            }));
+            setServerApprovalAccepted(false);
+          }}
+          renderQuestionMetadata={renderQuestionMetadata}
+          previewTitle={title || "Placement test"}
+          previewInstructions={instructions || "Student preview."}
+          passingScore={0}
+          showPreview={false}
+        />
+        <section className="space-y-3" aria-labelledby="questions-by-skill-heading">
+          <div><h3 id="questions-by-skill-heading" className="font-black text-[#102b4c]">Skill coverage summary</h3><p className="text-xs text-slate-500">Edit classification in the selected question above. This summary updates as you work.</p></div>
+          <div className="grid gap-3 md:grid-cols-2">{skills.map(skill => {
+            const group = questions.map((question, index) => ({ question: question as SkillQuestion, index }))
+              .filter(({ question }) => (question.assessment_skill ?? "grammar") === skill);
+            const requirement = requirements[skill] ?? { required: true, min_questions: 1 };
+            const sufficient = group.length >= requirement.min_questions;
+            return <section key={skill} className="rounded-xl border bg-slate-50 p-3">
+              <div className="flex items-center justify-between gap-2"><h4 className="font-bold">{skillNames[skill]}</h4><span className={`text-xs font-bold ${sufficient ? "text-emerald-800" : "text-amber-800"}`}>{group.length} question{group.length === 1 ? "" : "s"} · minimum {requirement.min_questions}</span></div>
+              {group.length ? <ul className="mt-2 space-y-2">{group.map(({ question, index }) => {
+                const level = levelTemplates.find(item => item.id === question.target_cefr_level_template_id)?.code ?? "CEFR not set";
+                const stimulus = stimuli.find(item => item.id === question.placement_stimulus_id);
+                return <li key={question.clientId} className="rounded-lg border bg-white p-2">
+                  <p className="text-xs font-semibold">Q{index + 1}: {question.prompt || "Prompt not written"}</p>
+                  <p className="mt-1 text-xs text-slate-600">Task: {question.placement_task_type?.replaceAll("_", " ") ?? "Not classified"} · {level}</p>
+                  {stimulus && <p className="mt-1 text-xs text-slate-600">Material: {stimulus.title}</p>}
+                </li>;
+              })}</ul> : <p className="mt-2 text-xs text-slate-500">No questions classified under this skill.</p>}
+            </section>;
+          })}</div>
+        </section>
 
         <PlacementTestPreviewButton questions={questions} title={title} instructions={instructions} stimuli={stimuli} centerSlug={centerSlug} testId={selected?.id} />
         <div className="flex flex-wrap gap-3"><button disabled={busy || !title.trim() || !languageId} onClick={() => void save()} className="min-h-11 rounded-lg bg-[#092443] px-5 font-bold text-white disabled:opacity-50">{busy ? "Saving…" : "Save draft"}</button>{selected && canReviewBlueprint && selected.draft_revision && !selected.draft_revision.approved_at && <button disabled={busy || readinessIssues.length > 0} onClick={() => void approveDraft()} className="min-h-11 rounded-lg border border-indigo-700 px-5 font-bold text-indigo-800 disabled:opacity-50">Approve this draft revision</button>}{selected && <button disabled={busy || !publishReady} onClick={() => void publish()} className="min-h-11 rounded-lg bg-teal-700 px-5 font-bold text-white disabled:opacity-50">Publish test</button>}</div>

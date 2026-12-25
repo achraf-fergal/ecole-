@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { useState } from "react";
+import type { ReactNode } from "react";
 import type { QuestionType } from "@/lib/learning";
 import { createQuestionDraft, sumBlankPoints, validateExerciseDraft } from "@/lib/exercise-authoring.mjs";
 import type { ExerciseDraft, DraftQuestion } from "../lesson-editor/exercise-builder-types";
@@ -13,9 +14,10 @@ export function newAssessmentQuestion(type: QuestionType = "single_choice"): Dra
   return createClientQuestionDraft(type, createQuestionDraft);
 }
 
-export function ExerciseQuestionAuthoring({ questions, onChange, disabled = false, previewTitle, previewInstructions, passingScore, showPreview = true, onAddQuestion, onMoveQuestion, onDuplicateQuestion, onDeleteQuestion, onChangeQuestionType, selectedQuestionId, onSelectQuestion }: {
+export function ExerciseQuestionAuthoring({ questions, onChange, disabled = false, previewTitle, previewInstructions, passingScore, showPreview = true, onAddQuestion, onMoveQuestion, onDuplicateQuestion, onDeleteQuestion, onChangeQuestionType, selectedQuestionId, onSelectQuestion, renderQuestionMetadata }: {
   questions: DraftQuestion[];
   onChange: (questions: DraftQuestion[]) => void;
+  renderQuestionMetadata?: (question: DraftQuestion, index: number) => ReactNode;
   disabled?: boolean;
   previewTitle: string;
   previewInstructions: string;
@@ -71,6 +73,7 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
         <div><span className="text-xs font-semibold text-slate-700">Question type</span><div role="radiogroup" className="mt-1.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{QUESTION_TYPE_OPTIONS.map((type) => <button key={type.value} type="button" role="radio" aria-checked={selected.question_type === type.value} disabled={disabled} onClick={() => changeType(type.value)} className={`rounded-xl border p-2.5 text-left ${selected.question_type === type.value ? "border-[#0e8988] bg-teal-50 ring-1 ring-[#0e8988]" : "border-slate-200"}`}><span className="text-xs font-bold">{type.label}</span><p className="mt-1 text-[11px] text-slate-600">{type.description}</p><p className="text-[10px] text-slate-400">Best for: {type.useCase}</p></button>)}</div></div>
         {selected.question_type !== "fill_in_the_blanks" && <label className="block max-w-[200px] text-xs font-semibold">Points<input type="number" min={0} step={0.01} value={selected.points ?? 1} disabled={disabled} onChange={(e) => patch(selectedIndex, { points: Number(e.target.value) })} className="mt-1 w-full rounded-lg border border-slate-300 p-2"/>{readError(`questions.${selectedIndex}.points`) && <span role="alert" className="text-rose-700">{readError(`questions.${selectedIndex}.points`)}</span>}</label>}
         {selected.question_type !== "fill_in_the_blanks" && <label className="block text-xs font-semibold">Prompt<textarea rows={2} value={selected.prompt} disabled={disabled} onChange={(e) => patch(selectedIndex, { prompt: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2"/>{readError(`questions.${selectedIndex}.prompt`) && <span role="alert" className="text-rose-700">{readError(`questions.${selectedIndex}.prompt`)}</span>}</label>}
+        {renderQuestionMetadata?.(selected, selectedIndex)}
       </div>
       {selected.question_type === "single_choice" && <SingleChoiceEditor question={selected} questionIndex={selectedIndex} readError={readError} onUpdateQuestion={(p) => patch(selectedIndex, p)}/>}
       {selected.question_type === "true_false" && <TrueFalseEditor question={selected} questionIndex={selectedIndex} readError={readError} onUpdateQuestion={(p) => patch(selectedIndex, p)}/>}
