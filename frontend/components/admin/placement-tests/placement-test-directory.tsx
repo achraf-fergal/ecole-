@@ -68,6 +68,39 @@ function confirmPlacementResponseFormatChange(question: DraftQuestion, nextType:
   );
 }
 
+function confirmPlacementQuestionSkillChange(
+  question: DraftQuestion,
+  nextSkill: PlacementSkill,
+  nextResponse: DraftQuestion["question_type"],
+  existingStimulus: PlacementStimulus | undefined,
+): boolean {
+  const skillQuestion = question as SkillQuestion;
+  const currentSkill = skillQuestion.assessment_skill ?? "grammar";
+  const losesResponseData = hasAuthoredResponseDataBeforeTypeChange(question, nextResponse);
+  const requiredStimulusKind = nextSkill === "reading"
+    ? "reading_passage"
+    : nextSkill === "listening" ? "listening_audio" : null;
+  const losesStimulusLink = Boolean(
+    skillQuestion.placement_stimulus_id
+    && (existingStimulus?.kind ?? null) !== requiredStimulusKind
+  );
+  if (!losesResponseData && !losesStimulusLink) return true;
+
+  const details: string[] = [];
+  if (losesResponseData) {
+    const reducesMultipleAnswers = question.question_type === "multiple_select" && nextResponse === "single_choice"
+      && question.options.filter(option => Boolean(option.is_correct)).length > 1;
+    details.push(`The current ${question.question_type.replaceAll("_", " ")} answers/settings will not be included in the next saved revision because it will use ${nextResponse.replaceAll("_", " ")}.${reducesMultipleAnswers ? " Only the first correct option will remain selected." : ""}`);
+  }
+  if (losesStimulusLink) {
+    const label = existingStimulus?.kind === "reading_passage" ? "Reading passage" : "Listening audio";
+    details.push(`The link to the shared ${label} will be removed from this question in the next saved revision. The shared material itself remains in this test, and you can link a compatible material if you return to ${skillNames[existingStimulus?.kind === "reading_passage" ? "reading" : "listening"]}.`);
+  }
+  return window.confirm(
+    `Change question category from ${skillNames[currentSkill]} to ${skillNames[nextSkill]}? ${details.join(" ")} Continue?`
+  );
+}
+
 export default function PlacementTestDirectory({ centerSlug, studentId }: { centerSlug: string; studentId?: number }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [tests, setTests] = useState<PlacementTest[]>([]);
@@ -382,7 +415,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
       ? current.placement_stimulus_id ?? null
       : null;
 
-    if (!confirmPlacementResponseFormatChange(currentQuestion, nextResponse)) return;
+    if (!confirmPlacementQuestionSkillChange(currentQuestion, nextSkill, nextResponse, existingStimulus)) return;
 
     setQuestions(previous => {
       const updated = previous.map((question, questionIndex) => {
