@@ -745,8 +745,13 @@ async function main() {
     await sharedAudioOnPreviousQuestion.waitFor({ state: "visible" });
     assert.equal(await sharedAudioOnPreviousQuestion.evaluate(element => element.paused), true, "Navigating back to the first Listening question does not autoplay the shared recording.");
     assert.equal(await student.locator('input[type="radio"][data-option-id]').first().isChecked(), true, "The saved answer remains selected when navigating back to a question sharing the same audio.");
+    const returnAudioAccess = student.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/stimuli/${listeningStimulusIds[0]}/access`),
+    { timeout: 10000 });
     await student.getByRole("button", { name: "Next" }).click();
     await student.getByText("Question 6 of 6", { exact: true }).waitFor({ state: "visible" });
+    const returnAudioResponse = await returnAudioAccess;
+    assert.equal(returnAudioResponse.status(), 200, "Returning to the second shared Listening question obtains a fresh authorized audio URL.");
 
     assert.ok(audioAccessResponses.length >= 4, `Student navigation obtains a fresh authorized access response for both questions using the shared audio. Requests observed: ${audioAccessResponses.length}`);
     const audioAccessPayloads = await Promise.all(audioAccessResponses.map(async response => ({
