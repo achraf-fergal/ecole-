@@ -396,8 +396,8 @@ async function main() {
     assert.equal(await blueprint.getByLabel("Exact count").count(), skills.length, "The Blueprint generator creates one cell for each distinct authored task/skill combination.");
     assert.deepEqual(
       await blueprint.getByLabel("Exact count").evaluateAll(inputs => inputs.map(input => input.value)),
-      skills.map(() => "1"),
-      "Each generated Blueprint cell counts its matching authored question exactly.",
+      skills.map(skill => skill === "reading" || skill === "listening" ? "2" : "1"),
+      "Each generated Blueprint cell counts the exact number of questions sharing its skill, task, response format and stimulus policy.",
     );
 
     const saveRevisionPromise = admin.waitForResponse(response =>
@@ -410,13 +410,19 @@ async function main() {
     const refreshed = await api(admin, `${center}/admin/placement-tests/${testId}`);
     assert.equal(refreshed.status, 200, "Admin can reload the completed draft from the server.");
     const refreshedTest = refreshed.body.data ?? refreshed.body;
-    assert.equal(refreshedTest.questions.length, 4, "Four authored questions are persisted.");
-    assert.deepEqual(refreshedTest.questions.map(question => question.assessment_skill), skills, "All four required skills are persisted in the intended order.");
-    assert.deepEqual(refreshedTest.questions.map(question => question.placement_task_type), taskTypes, "Each question's exact task family is persisted.");
-    assert.deepEqual(refreshedTest.questions.map(question => question.target_cefr_level_template_id), skills.map(() => a1.id), "Each question's CEFR target is persisted.");
-    assert.ok(refreshedTest.questions[2].placement_stimulus_id > 0, "Reading question references the saved passage.");
-    assert.ok(refreshedTest.questions[3].placement_stimulus_id > 0, "Listening question references the uploaded audio.");
-    assert.deepEqual(refreshedTest.blueprint.cells.map(cell => cell.skill), skills, "Blueprint cells persist the same four-skill distribution.");
+    assert.equal(refreshedTest.questions.length, 6, "The six authored questions are persisted.");
+    const expectedQuestionSkills = ["grammar", "vocabulary", "reading", "reading", "listening", "listening"];
+    const expectedQuestionTasks = [taskTypes[0], taskTypes[1], "read_and_select", "read_and_select", "listen_and_select", "listen_and_select"];
+    assert.deepEqual(refreshedTest.questions.map(question => question.assessment_skill), expectedQuestionSkills, "All six questions retain their explicit skill categories and skill-first ordering.");
+    assert.deepEqual(refreshedTest.questions.map(question => question.placement_task_type), expectedQuestionTasks, "Each question's exact task family is persisted.");
+    assert.deepEqual(refreshedTest.questions.map(question => question.target_cefr_level_template_id), Array.from({ length: 6 }, () => a1.id), "Each question's CEFR target is persisted.");
+    assert.deepEqual(refreshedTest.questions.map(question => Number(question.points)), [1, 1, 0.5, 0.5, 0.5, 0.5], "Question weights keep the four skill domains equally weighted.");
+    assert.equal(refreshedTest.questions.reduce((total, question) => total + Number(question.points), 0), 4, "The six-question form preserves the original four equally weighted skill points.");
+    const readingStimulusIds = refreshedTest.questions.slice(2, 4).map(question => question.placement_stimulus_id);
+    assert.ok(readingStimulusIds.every(id => Number(id) > 0) && readingStimulusIds[0] === readingStimulusIds[1], "Both Reading questions reference the same saved passage.");
+    const listeningStimulusIds = refreshedTest.questions.slice(4, 6).map(question => question.placement_stimulus_id);
+    assert.ok(listeningStimulusIds.every(id => Number(id) > 0) && listeningStimulusIds[0] === listeningStimulusIds[1], "Both Listening questions reference the same uploaded audio.");
+    assert.deepEqual(refreshedTest.blueprint.cells.map(cell => cell.skill), skills, "Blueprint cells retain one grouped distribution cell per skill.");
     assert.equal(refreshedTest.scoring_rules?.bands?.length, 2, `Both score bands persist after the admin saves the draft: ${JSON.stringify(refreshedTest.scoring_rules)}`);
     const revisionId = Number(refreshedTest.draft_revision.id);
     assert.ok(revisionId > 0, "Latest draft revision is available for approval.");
