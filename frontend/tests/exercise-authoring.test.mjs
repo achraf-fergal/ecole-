@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
+  DEFAULT_SHORT_ANSWER_NORMALIZATION,
   areAllBlanksAnswered,
   convertPromptSelectionToBlank,
   createQuestionDraft,
