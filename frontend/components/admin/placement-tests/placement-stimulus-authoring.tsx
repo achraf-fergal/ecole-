@@ -4,18 +4,19 @@ import { useEffect, useId, useState, type SetStateAction } from "react";
 import { createPlacementStimulus, getPlacementAudioPreview, listPlacementStimuli, updatePlacementStimulus, uploadPlacementAudio, type PlacementStimulus } from "@/lib/placement-tests";
 
 type Draft = Omit<PlacementStimulus, "id" | "media_asset"> & Pick<PlacementStimulus, "media_asset">;
+type ReadingBlock = NonNullable<PlacementStimulus["reading_content"]>["blocks"][number];
 type StimulusEditing = number | "new-reading" | "new-listening" | null;
 type StimulusEditorState = {
   kind: PlacementStimulus["kind"];
   editing: StimulusEditing;
   draft: Draft;
-  readingText: string;
+  readingBlocks: ReadingBlock[];
   audioFile: File | null;
   previewUrl: string;
   error: string;
 };
 const emptyEditorState = (kind: PlacementStimulus["kind"]): StimulusEditorState => ({
-  kind, editing: null, draft: emptyDraft(kind), readingText: "", audioFile: null, previewUrl: "", error: "",
+  kind, editing: null, draft: emptyDraft(kind), readingBlocks: [], audioFile: null, previewUrl: "", error: "",
 });
 const emptyDraft = (kind: PlacementStimulus["kind"]): Draft => ({ kind, title: "", reading_content: kind === "reading_passage" ? { blocks: [] } : null, transcript: "", source_url: "", attribution: "", content_license: "" });
 
@@ -25,7 +26,7 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
   const [editor, setEditor] = useState<StimulusEditorState>(() => emptyEditorState(allowedKind ?? "reading_passage"));
   const activeKind = allowedKind ?? editor.kind;
   const currentEditor = editor.kind === activeKind ? editor : emptyEditorState(activeKind);
-  const { editing, draft, readingText, audioFile, previewUrl, error } = currentEditor;
+  const { editing, draft, readingBlocks, audioFile, previewUrl, error } = currentEditor;
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
 
@@ -40,7 +41,7 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
   }
   const setEditing = (value: SetStateAction<StimulusEditing>) => updateEditorField("editing", value);
   const setDraft = (value: SetStateAction<Draft>) => updateEditorField("draft", value);
-  const setReadingText = (value: SetStateAction<string>) => updateEditorField("readingText", value);
+  const setReadingBlocks = (value: SetStateAction<ReadingBlock[]>) => updateEditorField("readingBlocks", value);
   const setAudioFile = (value: SetStateAction<File | null>) => updateEditorField("audioFile", value);
   const setPreviewUrl = (value: SetStateAction<string>) => updateEditorField("previewUrl", value);
   const setError = (value: SetStateAction<string>) => updateEditorField("error", value);
@@ -65,13 +66,15 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
     setEditor({
       ...emptyEditorState(item.kind),
       draft: { ...item, reading_content: item.reading_content },
-      readingText: item.reading_content?.blocks.map(block => block.type === "list" ? block.items.join("\n") : block.text).join("\n\n") ?? "",
+      readingBlocks: item.reading_content?.blocks.map(block => block.type === "list" ? { type: "list" as const, items: [...block.items] } : { type: block.type, text: block.text }) ?? [],
       editing: item.id,
     });
   };
   const visibleItems = allowedKind ? items.filter(item => item.kind === allowedKind) : items;
   const activeAudioAlreadyAttached = draft.media_asset?.status === "active";
-  const readingContentReady = draft.kind !== "reading_passage" || readingText.trim().length > 0;
+  const readingContentReady = draft.kind !== "reading_passage" || readingBlocks.some(block =>
+    block.type === "list" ? block.items.some(item => item.trim().length > 0) : block.text.trim().length > 0
+  );
   const audioContentReady = draft.kind !== "listening_audio" || Boolean(audioFile || activeAudioAlreadyAttached);
   const requiredMetadataReady = Boolean(draft.title.trim() && draft.attribution.trim() && draft.content_license.trim());
   const canSaveStimulus = !disabled && !busy && requiredMetadataReady && readingContentReady && audioContentReady;
@@ -80,7 +83,14 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
     if (!canSaveStimulus) return;
     setBusy(true); setError("");
     try {
-      const blocks = readingText.split(/\n\s*\n/).map(text => text.trim()).filter(Boolean).map(text => ({ type: "paragraph" as const, text }));
+      const blocks = readingBlocks.flatMap(block => {
+        if (block.type === "list") {
+          const items = block.items.map(item => item.trim()).filter(Boolean);
+          return items.length ? [{ type: "list" as const, items }] : [];
+        }
+        const text = block.text.trim();
+        return text ? [{ type: block.type, text }] : [];
+      });
       const payload: Draft = { ...draft, reading_content: draft.kind === "reading_passage" ? { blocks } : null, source_url: draft.source_url || null };
       const saved = typeof editing === "number"
         ? await updatePlacementStimulus(centerSlug, testId, editing, payload)
@@ -106,7 +116,65 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
     {editing !== null && <div className="space-y-3 rounded-xl border border-teal-200 bg-teal-50/40 p-3">
       <p className="text-sm font-black">{editing === "new-reading" ? "New Reading passage" : editing === "new-listening" ? "New Listening stimulus" : "Edit stimulus"}</p>
       <label className="block text-xs font-bold">Title<input value={draft.title} onChange={event => setDraft(previous => ({ ...previous, title: event.target.value }))} className="mt-1 min-h-10 w-full rounded border bg-white p-2" /></label>
-      {draft.kind === "reading_passage" ? <label className="block text-xs font-bold">Passage text<textarea value={readingText} onChange={event => setReadingText(event.target.value)} rows={8} className="mt-1 w-full rounded border bg-white p-3 text-sm leading-6" /><span className="mt-1 block font-normal text-slate-600">Blank lines create separate paragraph blocks. HTML is not accepted.</span></label> : <>
+      {draft.kind === "reading_passage" ? <div className="space-y-3" aria-label="Reading content blocks">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-bold">Reading content blocks</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy || disabled} onClick={() => setReadingBlocks(previous => [...previous, { type: "heading", text: "" }])} className="min-h-8 rounded border bg-white px-2 text-xs font-bold disabled:opacity-50">Add heading</button>
+            <button type="button" disabled={busy || disabled} onClick={() => setReadingBlocks(previous => [...previous, { type: "paragraph", text: "" }])} className="min-h-8 rounded border bg-white px-2 text-xs font-bold disabled:opacity-50">Add paragraph</button>
+            <button type="button" disabled={busy || disabled} onClick={() => setReadingBlocks(previous => [...previous, { type: "list", items: [""] }])} className="min-h-8 rounded border bg-white px-2 text-xs font-bold disabled:opacity-50">Add list</button>
+          </div>
+        </div>
+        {readingBlocks.length === 0 && <p className="rounded border border-dashed bg-white p-3 text-xs text-slate-600">Add a heading, paragraph or list to build the passage in the order students will read it.</p>}
+        {readingBlocks.map((block, blockIndex) => <section key={blockIndex} aria-label={"Reading block " + (blockIndex + 1)} className="space-y-2 rounded-lg border bg-white p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="min-w-40 flex-1 text-xs font-semibold">Block type
+              <select aria-label={"Reading block " + (blockIndex + 1) + " type"} value={block.type} disabled={busy || disabled} onChange={event => {
+                const nextType = event.target.value as ReadingBlock["type"];
+                setReadingBlocks(previous => previous.map((current, index) => {
+                  if (index !== blockIndex) return current;
+                  if (current.type === "list") {
+                    const text = current.items.join("\n");
+                    return nextType === "list" ? current : { type: nextType, text };
+                  }
+                  if (nextType === "list") {
+                    const items = current.text.split(/\n/).map(item => item.trim()).filter(Boolean);
+                    return { type: "list", items: items.length ? items : [""] };
+                  }
+                  return { type: nextType, text: current.text };
+                }));
+              }} className="mt-1 min-h-9 w-full rounded border px-2">
+                <option value="heading">Heading</option>
+                <option value="paragraph">Paragraph</option>
+                <option value="list">List</option>
+              </select>
+            </label>
+            <button type="button" aria-label={"Move reading block " + (blockIndex + 1) + " up"} disabled={busy || disabled || blockIndex === 0} onClick={() => setReadingBlocks(previous => {
+              const target = blockIndex - 1;
+              const next = [...previous];
+              [next[target], next[blockIndex]] = [next[blockIndex], next[target]];
+              return next;
+            })} className="mt-4 min-h-9 rounded border px-2 text-xs font-bold disabled:opacity-40">Move up</button>
+            <button type="button" aria-label={"Move reading block " + (blockIndex + 1) + " down"} disabled={busy || disabled || blockIndex === readingBlocks.length - 1} onClick={() => setReadingBlocks(previous => {
+              const target = blockIndex + 1;
+              const next = [...previous];
+              [next[blockIndex], next[target]] = [next[target], next[blockIndex]];
+              return next;
+            })} className="mt-4 min-h-9 rounded border px-2 text-xs font-bold disabled:opacity-40">Move down</button>
+            <button type="button" aria-label={"Remove reading block " + (blockIndex + 1)} disabled={busy || disabled} onClick={() => setReadingBlocks(previous => previous.filter((_, index) => index !== blockIndex))} className="mt-4 min-h-9 rounded border px-2 text-xs font-bold text-rose-700 disabled:opacity-40">Remove block</button>
+          </div>
+          {block.type === "list" ? <div className="space-y-2">
+            {block.items.map((item, itemIndex) => <div key={itemIndex} className="flex items-center gap-2">
+              <input aria-label={"Reading block " + (blockIndex + 1) + " list item " + (itemIndex + 1)} value={item} disabled={busy || disabled} onChange={event => setReadingBlocks(previous => previous.map((current, index) => index !== blockIndex || current.type !== "list" ? current : { ...current, items: current.items.map((value, position) => position === itemIndex ? event.target.value : value) }))} className="min-h-10 min-w-0 flex-1 rounded border px-3 text-sm" />
+              <button type="button" aria-label={"Remove list item " + (itemIndex + 1) + " from block " + (blockIndex + 1)} disabled={busy || disabled || block.items.length === 1} onClick={() => setReadingBlocks(previous => previous.map((current, index) => index !== blockIndex || current.type !== "list" ? current : { ...current, items: current.items.filter((_, position) => position !== itemIndex) }))} className="min-h-9 rounded border px-2 text-xs font-bold disabled:opacity-40">Remove</button>
+            </div>)}
+            <button type="button" disabled={busy || disabled} onClick={() => setReadingBlocks(previous => previous.map((current, index) => index !== blockIndex || current.type !== "list" ? current : { ...current, items: [...current.items, ""] }))} className="min-h-8 rounded border px-3 text-xs font-bold">Add list item</button>
+          </div> : <label className="block text-xs font-semibold">{block.type === "heading" ? "Heading text" : "Paragraph text"}
+            <textarea aria-label={"Reading block " + (blockIndex + 1) + " text"} value={block.text} disabled={busy || disabled} onChange={event => setReadingBlocks(previous => previous.map((current, index) => index === blockIndex && current.type !== "list" ? { ...current, text: event.target.value } : current))} rows={block.type === "heading" ? 2 : 5} className="mt-1 w-full rounded border p-3 text-sm leading-6" />
+          </label>}
+        </section>)}
+        <p className="text-xs font-normal text-slate-600">Use headings, paragraphs and lists in reading order. Content is plain text; HTML is not accepted.</p>
+      </div> : <>
         <label className="block text-xs font-bold">Private transcript for authorized staff<textarea value={draft.transcript ?? ""} onChange={event => setDraft(previous => ({ ...previous, transcript: event.target.value }))} rows={4} className="mt-1 w-full rounded border bg-white p-3" /></label>
         <label className="block text-xs font-bold">Audio file (MP3, M4A, OGG, WAV or WebM)<input type="file" disabled={disabled || busy} accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/webm,.mp3,.m4a,.ogg,.oga,.wav,.webm" onChange={event => setAudioFile(event.target.files?.[0] ?? null)} className="mt-1 block min-h-10 w-full rounded border bg-white p-2" /></label>
         {audioFile && <p className="text-xs font-semibold text-teal-900">Selected audio: {audioFile.name}</p>}

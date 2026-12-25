@@ -185,11 +185,45 @@ async function main() {
     assert.equal(await readingWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).count(), 0, "Reading authoring does not show Listening-only controls.");
     await readingWorkspace.getByRole("button", { name: "Add Reading passage", exact: true }).click();
     await readingWorkspace.getByLabel("Title").fill("E2E Reading Passage");
-    await readingWorkspace.getByLabel("Passage text").fill("Mina visits the library every Saturday to borrow books.");
+    const readingBlocks = [
+      { type: "heading", text: "The library" },
+      { type: "paragraph", text: "Mina visits the library every Saturday to borrow books." },
+      { type: "list", items: ["She borrows books.", "She returns them on time."] },
+    ];
+    await readingWorkspace.getByRole("button", { name: "Add heading", exact: true }).click();
+    await readingWorkspace.getByLabel("Reading block 1 text").fill(readingBlocks[0].text);
+    await readingWorkspace.getByRole("button", { name: "Add paragraph", exact: true }).click();
+    await readingWorkspace.getByLabel("Reading block 2 text").fill(readingBlocks[1].text);
+    await readingWorkspace.getByRole("button", { name: "Add list", exact: true }).click();
+    await readingWorkspace.getByLabel("Reading block 3 list item 1").fill(readingBlocks[2].items[0]);
+    await readingWorkspace.getByRole("button", { name: "Add list item", exact: true }).click();
+    await readingWorkspace.getByLabel("Reading block 3 list item 2").fill(readingBlocks[2].items[1]);
     await readingWorkspace.getByLabel("Attribution").fill("Synthetic E2E content");
     await readingWorkspace.getByLabel("Content license").fill("Created for isolated automated testing");
+    const createReadingResponsePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith("/admin/placement-tests/" + testId + "/stimuli") && response.request().method() === "POST",
+    { timeout: 15000 });
     await readingWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true }).click();
+    const createReadingResponse = await createReadingResponsePromise;
+    assert.equal(createReadingResponse.status(), 201, "Reading passage is created through the admin UI.");
+    const createdReadingBody = await createReadingResponse.json();
+    const readingStimulusId = createdReadingBody.data.id;
+    assert.deepEqual(createdReadingBody.data.reading_content.blocks, readingBlocks, "The authored heading, paragraph and list blocks are preserved on creation.");
     await readingWorkspace.getByText("E2E Reading Passage", { exact: true }).waitFor();
+
+    // A metadata-only edit must not flatten headings or list blocks into paragraphs.
+    const readingCard = readingWorkspace.locator("li").filter({ hasText: "E2E Reading Passage" });
+    await readingCard.getByRole("button", { name: "Edit", exact: true }).click();
+    await readingWorkspace.getByLabel("Title").fill("E2E Reading Passage Revised");
+    const updateReadingResponsePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith("/admin/placement-tests/" + testId + "/stimuli/" + readingStimulusId) && response.request().method() === "PUT",
+    { timeout: 15000 });
+    await readingWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true }).click();
+    const updateReadingResponse = await updateReadingResponsePromise;
+    assert.equal(updateReadingResponse.status(), 200, "The Reading stimulus metadata edit is saved.");
+    const updatedReadingBody = await updateReadingResponse.json();
+    assert.deepEqual(updatedReadingBody.data.reading_content.blocks, readingBlocks, "Editing only the title preserves exact Reading block types, contents and order.");
+    await readingWorkspace.getByText("E2E Reading Passage Revised", { exact: true }).waitFor();
 
     await admin.getByRole("button", { name: "Listening", exact: true }).click();
     const stimulusContexts = admin.locator("[data-placement-stimulus-kind]");
@@ -288,7 +322,7 @@ async function main() {
 
       await questionAuthoring.getByLabel("Question 1 CEFR target").selectOption(String(a1.id));
       if (skills[index] === "reading") {
-        await questionAuthoring.getByLabel("Question 1 shared stimulus").selectOption({ label: "E2E Reading Passage" });
+        await questionAuthoring.getByLabel("Question 1 shared stimulus").selectOption({ label: "E2E Reading Passage Revised" });
       } else if (skills[index] === "listening") {
         await questionAuthoring.getByLabel("Question 1 shared stimulus").selectOption({ label: "E2E Listening Audio" });
       }
