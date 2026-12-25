@@ -108,6 +108,7 @@ const COURSE_DETAILS_FR: Record<string, string> = {
   "Final Exam & Certificate": "Examen final et certificat",
   "Configure the course-level final exam and optional certificate.": "Configurez l'examen final du cours et le certificat facultatif.",
   "Manage Final Exam": "Gérer l'examen final",
+  "Manage Class Schedule": "Gerer l'emploi du temps",
   "This course may have been removed.": "Ce cours a peut-être été supprimé.",
   "Back to courses": "Retour aux cours",
   "No course description has been added.": "Aucune description n'a été ajoutée.",
@@ -267,6 +268,7 @@ const COURSE_DETAILS_FR: Record<string, string> = {
 };
 
 const COURSE_DETAILS_AR: Record<string, string> = {
+  "Manage Class Schedule": "\u0625\u062f\u0627\u0631\u0629 \u062c\u062f\u0648\u0644 \u0627\u0644\u062d\u0635\u0635",
   "Interface language": "لغة الواجهة",
   English: "الإنجليزية",
   French: "الفرنسية",
@@ -1223,6 +1225,12 @@ export default function CourseDetailsClient({
                     className="inline-flex min-h-10 items-center rounded-xl border border-slate-200 px-4 text-xs font-extrabold text-[#102b4c] hover:border-teal-300 hover:text-teal-800"
                   >
                     Cohorts &amp; Assignments
+                  </Link>
+                  <Link
+                    href={`/admin/timetable/manage?center=${encodeURIComponent(centerSlug)}&course=${encodeURIComponent(course.slug)}`}
+                    className="inline-flex min-h-10 items-center rounded-xl border border-teal-200 bg-teal-50 px-4 text-xs font-extrabold text-teal-900 hover:border-teal-400 hover:bg-teal-100"
+                  >
+                    {t("Manage Class Schedule")}
                   </Link>
                   <Link
                     href={`/admin/centers/${encodeURIComponent(centerSlug)}/enrollments?course_id=${course.id}`}

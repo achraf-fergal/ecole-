@@ -37,7 +37,11 @@ class CohortScheduleCompatibilityService
             ]);
         }
 
-        $normalizedSlots = $this->versionService->normalizeAndValidateSlots($rawSlots);
+        $normalizedSlots = $this->versionService->normalizeAndValidateSlots(
+            $rawSlots,
+            $cohort->course?->study_format === 'online' ? 'online' : 'in_person',
+        );
+        $this->versionService->assertDeliveryModesAllowed($cohort, $normalizedSlots);
 
         return DB::transaction(function () use ($center, $cohort, $actor, $normalizedSlots): CohortScheduleVersion {
             /** @var Cohort $lockedCohort */
@@ -188,7 +192,8 @@ class CohortScheduleCompatibilityService
             $exactMatches = $remaining->filter(static fn (CohortSchedule $candidate): bool => (int) $candidate->day_of_week === $slot['day_of_week']
                 && (string) $candidate->start_time === $slot['start_time']
                 && (string) $candidate->end_time === $slot['end_time']
-                && ($candidate->location_label ?? null) === $slot['location_label'])->values();
+                && ($candidate->location_label ?? null) === $slot['location_label']
+                && ($candidate->delivery_mode ?? 'in_person') === $slot['delivery_mode'])->values();
 
             if ($exactMatches->count() === 1) {
                 $matched = $exactMatches->first();

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Learning;
 
 use App\Http\Controllers\Controller;
 use App\Models\Center;
+use App\Models\Cohort;
 use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\LessonProgress;
@@ -13,9 +14,11 @@ use App\Models\StudentProfile;
 use App\Models\User;
 use App\Services\Learning\LearningAccessService;
 use App\Services\Learning\LearningProgressionService;
+use App\Services\Learning\WeeklyTimetableService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 
 class StudentMyLearningController extends Controller
 {
@@ -147,5 +150,98 @@ class StudentMyLearningController extends Controller
 
         return response()->json(['data' => $courses->values()->sortBy(fn (array $item) => $item['course']['title'])->values()])
             ->header('Cache-Control', 'private, no-store, max-age=0');
+    }
+
+    public function timetable(Request $request, WeeklyTimetableService $timetable): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User && $user->isActive(), 403);
+
+        $memberships = $user->centerMemberships()
+            ->where('status', 'active')
+            ->whereHas('roles', fn ($roles) => $roles->where('key', 'student'))
+            ->with('center')
+            ->get();
+        $centers = $memberships->map(fn ($membership) => $membership->center)
+            ->filter(fn ($center) => $center instanceof Center && $center->isActive())
+            ->keyBy('id');
+        $profiles = StudentProfile::query()
+            ->where('user_id', $user->id)
+            ->where('status', StudentProfile::STATUS_ACTIVE)
+            ->whereIn('center_id', $centers->keys())
+            ->get()
+            ->keyBy('center_id');
+        abort_if($centers->isEmpty() || $profiles->isEmpty(), 403, 'An active Student membership and profile are required.');
+
+        $validated = $request->validate(['week_date' => ['nullable', 'date_format:Y-m-d']]);
+        $weekDate = $validated['week_date'] ?? now($centers->first()->timezone ?: config('app.timezone', 'UTC'))->toDateString();
+        $utcRangeStart = Carbon::createFromFormat('!Y-m-d', $weekDate, 'UTC')->startOfWeek(Carbon::MONDAY)->subDays(2);
+        $utcRangeEnd = $utcRangeStart->copy()->addDays(11);
+
+        $enrollments = Enrollment::query()
+            ->whereIn('center_id', $centers->keys())
+            ->whereIn('student_profile_id', $profiles->pluck('id'))
+            ->whereNotNull('cohort_id')
+            ->where('status', Enrollment::STATUS_ACTIVE)
+            ->where('start_at', '<', $utcRangeEnd)
+            ->where(function ($query) use ($utcRangeStart): void {
+                $query->whereNull('end_at')->orWhere('end_at', '>=', $utcRangeStart);
+            })
+            ->whereHas('course', fn ($courses) => $courses->whereColumn('courses.center_id', 'enrollments.center_id')->published())
+            ->with([
+                'course:id,center_id,title,status',
+                'cohort:id,center_id,course_id,name,status,starts_at,ends_at,location_label',
+            ])
+            ->get();
+
+        $centerTimetables = [];
+        foreach ($centers as $center) {
+            $profile = $profiles->get($center->id);
+            if (! $profile instanceof StudentProfile) {
+                continue;
+            }
+
+            $centerEnrollments = $enrollments->filter(fn (Enrollment $enrollment): bool => (int) $enrollment->center_id === (int) $center->id
+                && (int) $enrollment->student_profile_id === (int) $profile->id
+                && $enrollment->cohort instanceof Cohort
+                && (int) $enrollment->cohort->center_id === (int) $center->id
+                && (int) $enrollment->cohort->course_id === (int) $enrollment->course_id
+                && in_array($enrollment->cohort->status, [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS], true)
+            );
+            $cohortIds = $centerEnrollments->pluck('cohort_id')->unique()->values();
+            $cohorts = $cohortIds->isEmpty()
+                ? collect()
+                : Cohort::query()
+                    ->where('center_id', $center->id)
+                    ->whereIn('id', $cohortIds)
+                    ->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS])
+                    ->whereHas('course', fn ($courses) => $courses->published())
+                    ->with('course:id,title,study_format')
+                    ->get();
+            $events = $timetable->occurrences($center, $cohorts, $weekDate)
+                ->filter(function (array $event) use ($centerEnrollments): bool {
+                    $occursAt = Carbon::parse($event['starts_at']);
+
+                    return $centerEnrollments->contains(fn (Enrollment $enrollment): bool => (int) $enrollment->cohort_id === (int) $event['cohort_id']
+                        && $enrollment->isActiveAt($occursAt)
+                    );
+                })
+                ->map(function (array $event): array {
+                    unset($event['teacher_user_ids']);
+
+                    return $event;
+                })
+                ->values();
+            $localWeekStart = Carbon::createFromFormat('!Y-m-d', $weekDate, $center->timezone ?: config('app.timezone', 'UTC'))->startOfWeek(Carbon::MONDAY);
+
+            $centerTimetables[] = [
+                'center' => ['id' => (int) $center->id, 'name' => $center->name, 'slug' => $center->slug, 'timezone' => $center->timezone ?: config('app.timezone', 'UTC')],
+                'week_start' => $localWeekStart->toDateString(),
+                'week_end' => $localWeekStart->copy()->addDays(6)->toDateString(),
+                'events' => $events,
+            ];
+        }
+
+        return response()->json(['data' => $centerTimetables])->header('Cache-Control', 'private, no-store, max-age=0');
     }
 }

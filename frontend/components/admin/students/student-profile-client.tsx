@@ -91,7 +91,7 @@ export default function StudentProfileClient({
     [centerSlug, user]
   );
 
-  const canManage = Boolean(user && hasCenterRole(activeCenter, "center_admin"));
+  const canManage = Boolean(user && (user.is_platform_admin || hasCenterRole(activeCenter, "center_admin")));
 
   const loadStudent = useCallback(async () => {
     const reqId = ++requestSeq.current;
@@ -225,6 +225,7 @@ export default function StudentProfileClient({
             </section>
           ) : (
             <>
+              {student.schedule_conflicts?.length ? <section role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><h2 className="font-bold">Weekly schedule conflicts</h2><p className="mt-1">This student has overlapping published classes. Enrollment remains active; review the timetable with the student.</p><ul className="mt-2 list-inside list-disc space-y-1">{student.schedule_conflicts.map((conflict, index) => <li key={`${conflict.date}:${index}`}>{conflict.date}: {conflict.first_course} ({conflict.first_start_time}–{conflict.first_end_time}) overlaps {conflict.second_course} ({conflict.second_start_time}–{conflict.second_end_time}).</li>)}</ul></section> : null}
               {/* Profile Header */}
               <header className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">

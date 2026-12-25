@@ -90,7 +90,7 @@ class E2EFixtureManager
         return $pdf;
     }
 
-    public static function setup(): array
+    public static function setup(bool $draftCohort = false): array
     {
         self::bootstrap();
 
@@ -98,7 +98,8 @@ class E2EFixtureManager
 
         try {
             return DB::transaction(function () use (
-                &$createdStorageFiles
+                &$createdStorageFiles,
+                $draftCohort
             ): array {
                 $uniq = 'e2e_'.Str::lower(Str::random(10));
 
@@ -299,7 +300,7 @@ class E2EFixtureManager
                         'name' => 'Cohort '.$uniq,
                         'starts_at' => now()->subDays(2),
                         'ends_at' => now()->addMonths(2),
-                        'status' => Cohort::STATUS_OPEN,
+                        'status' => $draftCohort ? Cohort::STATUS_DRAFT : Cohort::STATUS_OPEN,
                     ]);
 
                 $enrollment = Enrollment::factory()
@@ -434,6 +435,7 @@ class E2EFixtureManager
                     'lessonId' => $lesson->id,
 
                     'cohortId' => $cohort->id,
+                    'cohortStatus' => $cohort->status,
                     'enrollmentId' => $enrollment->id,
 
                     'assetId' => $imageAsset->id,
@@ -879,7 +881,24 @@ class E2EFixtureManager
             ->pluck('id');
 
         if ($cohortIds->isNotEmpty()) {
+            $hasRetainedScheduleVersions = DB::table('cohort_schedule_versions')
+                ->where('center_id', $centerId)
+                ->whereIn('cohort_id', $cohortIds)
+                ->where('status', '<>', 'draft')
+                ->exists();
+
+            if ($hasRetainedScheduleVersions) {
+                throw new \RuntimeException(
+                    'E2E cleanup refused to delete a published or retained cohort schedule version.'
+                );
+            }
+
             DB::table('cohort_schedules')
+                ->whereIn('cohort_id', $cohortIds)
+                ->delete();
+
+            DB::table('cohort_schedule_versions')
+                ->where('center_id', $centerId)
                 ->whereIn('cohort_id', $cohortIds)
                 ->delete();
         }
@@ -1086,8 +1105,8 @@ class E2EFixtureManager
 
 // CLI handler for setup/teardown
 if (php_sapi_name() === 'cli' && isset($argv[1])) {
-    if ($argv[1] === 'setup') {
-        $result = E2EFixtureManager::setup();
+    if ($argv[1] === 'setup' || $argv[1] === 'setup-draft') {
+        $result = E2EFixtureManager::setup($argv[1] === 'setup-draft');
         echo json_encode($result);
         exit(0);
     } elseif ($argv[1] === 'teardown' && isset($argv[2])) {

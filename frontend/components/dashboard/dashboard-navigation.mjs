@@ -5,7 +5,6 @@ export function hasCenterRole(center, roleKey) {
 
   return center.roles.some((role) => role.key === roleKey);
 }
-
 export function resolveActiveCenter(user, activeCenterSlug) {
   const centers = Array.isArray(user?.centers)
     ? user.centers
@@ -93,6 +92,7 @@ export function resolveDashboardNavModel(user, activeCenterSlug, options = {}) {
       showCenterAdminTools && activeCenter
         ? `/admin/centers/${encodeURIComponent(activeCenter.slug)}/certificates`
         : null,
+    timetableHref:`/admin/timetable?center=${encodeURIComponent(activeCenter?.slug ?? "")}`,
     trainingAssignmentsHref:
       showCenterAdminTools && activeCenter
         ? `/admin/training-assignments?center=${encodeURIComponent(activeCenter.slug)}`

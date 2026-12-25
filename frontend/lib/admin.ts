@@ -1,5 +1,46 @@
 import { authFetch } from "@/lib/auth";
+export type ScheduleDeliveryMode = "in_person" | "online";
 
+export interface CohortScheduleSlot {
+  id: number;
+  slot_key: string;
+  day_of_week: number;
+  start_time: string;
+  end_time: string;
+  location_label: string | null;
+  delivery_mode: ScheduleDeliveryMode;
+}
+
+export interface ScheduleVersion {
+  id: number;
+  cohort_id: number;
+  version_number: number;
+  status: "draft" | "published" | "withdrawn" | "discarded";
+  lock_version: number;
+  timezone_snapshot: string;
+  effective_from_date: string | null;
+  effective_until_date: string | null;
+  slots: CohortScheduleSlot[];
+}
+
+export interface ScheduleTimeline {
+  current: ScheduleVersion | null;
+  upcoming: ScheduleVersion[];
+  draft: ScheduleVersion | null;
+  historical: ScheduleVersion[];
+}
+
+export interface CenterTimetableAvailability {
+  version: 1;
+  timezone: string;
+  days: Record<
+    string,
+    Array<{
+      start: string;
+      end: string;
+    }>
+  >;
+}
 export interface CenterRole {
   id: number;
   key: string;
@@ -52,7 +93,7 @@ export interface TrainingAssignmentCohort {
   starts_at: string | null;
   ends_at: string | null;
   location_label: string | null;
-  schedules: { day_of_week: number; start_time: string; end_time: string; location_label: string | null }[];
+  schedules: { day_of_week: number; start_time: string; end_time: string; location_label: string | null; delivery_mode: "in_person" | "online" }[];
   active_enrollment_count: number;
   teacher: { id: number; name: string; email: string } | null;
 }

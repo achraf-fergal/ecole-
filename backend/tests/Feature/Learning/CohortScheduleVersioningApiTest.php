@@ -267,7 +267,7 @@ class CohortScheduleVersioningApiTest extends TestCase
             // 4. Create future Draft v2 (clones v1 slot_key with new row ID), publish, then withdraw.
             $res2 = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'req-v2']))
                 ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions", [
-                    'effective_from_date' => '2026-12-25',
+                    'effective_from_date' => '2099-12-25',
                     'base_version_id' => $v1Id,
                 ])
                 ->assertCreated()
@@ -291,7 +291,7 @@ class CohortScheduleVersioningApiTest extends TestCase
                 ])
                 ->assertOk()
                 ->assertJsonPath('schedule_version.status', 'published')
-                ->assertJsonPath('schedule_version.effective_from_date', '2026-12-25');
+                ->assertJsonPath('schedule_version.effective_from_date', '2099-12-25');
 
             // Withdraw future published v2.
             $this->withHeaders($auth)
@@ -305,7 +305,7 @@ class CohortScheduleVersioningApiTest extends TestCase
             // 5. Create Draft v3 and discard it; verify snapshot retained.
             $res3 = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'req-v3']))
                 ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohort->id}/schedule-versions", [
-                    'effective_from_date' => '2026-12-26',
+                    'effective_from_date' => '2099-12-26',
                 ])
                 ->assertCreated();
             $v3Id = $res3->json('schedule_version.id');
@@ -1461,14 +1461,14 @@ class CohortScheduleVersioningApiTest extends TestCase
             // Duplicate future effective date guard + withdrawn replacement:
             $futureV2 = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'dup-f1']))
                 ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions", [
-                    'effective_from_date' => '2026-12-25',
+                    'effective_from_date' => '2099-12-25',
                     'slots' => [['day_of_week' => CohortSchedule::FRIDAY, 'start_time' => '09:00', 'end_time' => '11:00']],
                 ])->assertCreated()->json('schedule_version.id');
             $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions/{$futureV2}/publish", [])->assertOk();
 
             $futureV3 = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'dup-f2']))
                 ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions", [
-                    'effective_from_date' => '2026-12-25',
+                    'effective_from_date' => '2099-12-25',
                     'slots' => [['day_of_week' => CohortSchedule::FRIDAY, 'start_time' => '14:00', 'end_time' => '16:00']],
                 ])->assertCreated()->json('schedule_version.id');
             $this->withHeaders($auth)
@@ -1481,7 +1481,7 @@ class CohortScheduleVersioningApiTest extends TestCase
 
             $futureV4 = $this->withHeaders(array_merge($auth, ['Idempotency-Key' => 'dup-f4']))
                 ->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions", [
-                    'effective_from_date' => '2026-12-25',
+                    'effective_from_date' => '2099-12-25',
                     'slots' => [['day_of_week' => CohortSchedule::FRIDAY, 'start_time' => '14:00', 'end_time' => '16:00']],
                 ])->assertCreated()->json('schedule_version.id');
             $this->withHeaders($auth)->postJson("/api/centers/{$center->slug}/admin/cohorts/{$cohortA->id}/schedule-versions/{$futureV4}/publish", [])->assertOk();

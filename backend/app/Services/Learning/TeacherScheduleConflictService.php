@@ -83,7 +83,8 @@ class TeacherScheduleConflictService
     
         $timezone = $this->resolveVersionTimezone($draftVersion, $center);
     
-        $versionStartDate = $draftVersion->effective_from_date?->toDateString();
+        $versionStartDate = $draftVersion->getRawOriginal('effective_from_date');
+        $versionStartDate = is_string($versionStartDate) ? $versionStartDate : null;
     
         if ($versionStartDate === null) {
             throw new ScheduleVersionConflictException(
@@ -466,12 +467,21 @@ class TeacherScheduleConflictService
                     );
 
                     foreach ($slots as $slot) {
+                        // Teachers may overlap across cohorts only when both lessons are online.
+                        if ($slot->delivery_mode === 'online' && $otherSlot->delivery_mode === 'online') {
+                            continue;
+                        }
+
                         $slotTeachers = $targetSlotTeachers[(int) $slot->id] ?? [];
                         if ($slotTeachers === []) {
                             continue;
                         }
 
-                        $sharedTeacherIds = array_intersect(array_keys($slotTeachers), array_keys($otherSlotTeachers));
+                        $sharedTeacherIds = array_intersect(
+                            array_keys($slotTeachers),
+                            array_keys($otherSlotTeachers)
+                        );
+
                         foreach ($sharedTeacherIds as $teacherId) {
                             foreach ($this->findIntersectingIntervals(
                                 $slotTeachers[$teacherId],
@@ -940,10 +950,16 @@ class TeacherScheduleConflictService
      */
     private function assignmentUtcInterval(TeachingAssignment $assignment, string $timezone): array
     {
-        $effectiveFrom = $assignment->effective_from?->toDateString()
-            ?? $assignment->getRawOriginal('effective_from');
-        $effectiveUntil = $assignment->effective_until?->toDateString()
-            ?? $assignment->getRawOriginal('effective_until');
+        // Proposed assignments are checked before they are persisted. Eloquent's
+        // getRawOriginal() is empty for those new models, so fall back to their
+        // raw attributes instead of treating an explicit start/end as unbounded.
+        $attributes = $assignment->getAttributes();
+        $effectiveFrom = $assignment->getRawOriginal('effective_from')
+            ?? ($attributes['effective_from'] ?? null);
+        $effectiveUntil = $assignment->getRawOriginal('effective_until')
+            ?? ($attributes['effective_until'] ?? null);
+        $effectiveFrom = is_string($effectiveFrom) ? $effectiveFrom : null;
+        $effectiveUntil = is_string($effectiveUntil) ? $effectiveUntil : null;
 
         $from = $effectiveFrom !== null
             ? Carbon::createFromFormat('!Y-m-d', (string) $effectiveFrom, $timezone)->setTimezone('UTC')

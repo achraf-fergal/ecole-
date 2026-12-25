@@ -10,10 +10,12 @@ use App\Http\Controllers\Api\CenterAdminDashboardController;
 use App\Http\Controllers\Api\CenterAdminEnrollmentBillingController;
 use App\Http\Controllers\Api\CenterAdminEnrollmentController;
 use App\Http\Controllers\Api\CenterAdminLeadController;
+use App\Http\Controllers\Api\CenterAdminPlacementItemBankController;
 use App\Http\Controllers\Api\CenterAdminPlacementTestController;
 use App\Http\Controllers\Api\CenterAdminPlacementItemBankController;
 use App\Http\Controllers\Api\CenterAdminStudentController;
 use App\Http\Controllers\Api\CenterAdminTeacherController;
+use App\Http\Controllers\Api\CenterAdminTimetableSettingsController;
 use App\Http\Controllers\Api\LeadStudentInvitationController;
 use App\Http\Controllers\Api\Learning\AdminCurriculumController;
 use App\Http\Controllers\Api\Learning\AdminExerciseController;
@@ -80,6 +82,10 @@ Route::prefix('public/centers/{center:slug}')->group(function () {
 Route::get('/my-learning', StudentMyLearningController::class)
     ->middleware(['auth.jwt', 'verified.api'])
     ->name('api.student.my-learning');
+
+Route::get('/my-timetable', [StudentMyLearningController::class, 'timetable'])
+    ->middleware(['auth.jwt', 'verified.api'])
+    ->name('api.student.my-timetable');
 
 Route::get('/public/certificates/{token}', [CourseFinalExamController::class, 'verify'])
     ->middleware('throttle:30,1')
@@ -263,6 +269,25 @@ Route::prefix('centers/{center}')
                     ->whereNumber('studentProfile')
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.students.enrollments.store');
+                Route::get(
+                    '/timetable/availability',
+                    [CenterAdminTimetableSettingsController::class, 'show']
+                )->name('api.centers.admin.timetable.availability.show');
+                Route::put(
+                    '/timetable/availability',
+                    [CenterAdminTimetableSettingsController::class, 'update']
+                )->middleware('csrf.api')
+                    ->name('api.centers.admin.timetable.availability.update');
+                Route::get('/placement-item-bank', [CenterAdminPlacementItemBankController::class, 'index'])->name('api.centers.admin.placement-item-bank.index');
+                Route::post('/placement-item-bank', [CenterAdminPlacementItemBankController::class, 'store'])->middleware('csrf.api')->name('api.centers.admin.placement-item-bank.store');
+                Route::get('/placement-item-bank/{entry}', [CenterAdminPlacementItemBankController::class, 'show'])->whereNumber('entry')->name('api.centers.admin.placement-item-bank.show');
+                Route::put('/placement-item-bank/{entry}', [CenterAdminPlacementItemBankController::class, 'update'])->whereNumber('entry')->middleware('csrf.api')->name('api.centers.admin.placement-item-bank.update');
+                Route::post('/placement-item-bank/{entry}/retire', [CenterAdminPlacementItemBankController::class, 'retire'])->whereNumber('entry')->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-item-bank.retire');
+                Route::post('/placement-item-bank/{entry}/revisions/{revision}/reviews', [CenterAdminPlacementItemBankController::class, 'review'])->whereNumber(['entry', 'revision'])->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-item-bank.reviews.store');
+                Route::post('/placement-item-bank/{entry}/revisions/{revision}/publish', [CenterAdminPlacementItemBankController::class, 'publish'])->whereNumber(['entry', 'revision'])->middleware(['role:assessment_reviewer', 'csrf.api'])->name('api.centers.admin.placement-item-bank.publish');
+                Route::post('/placement-item-bank/{entry}/revisions/{revision}/audio', [CenterAdminPlacementItemBankController::class, 'uploadAudio'])->whereNumber(['entry', 'revision'])->middleware('csrf.api')->name('api.centers.admin.placement-item-bank.audio');
+                Route::get('/placement-item-bank/{entry}/revisions/{revision}/audio-preview', [CenterAdminPlacementItemBankController::class, 'audioPreview'])->whereNumber(['entry', 'revision'])->name('api.centers.admin.placement-item-bank.audio-preview');
+                Route::post('/placement-tests/{placementTest}/item-bank-imports', [CenterAdminPlacementItemBankController::class, 'import'])->whereNumber('placementTest')->middleware('csrf.api')->name('api.centers.admin.placement-tests.item-bank-imports.store');
 
                 Route::get('/placement-item-bank', [CenterAdminPlacementItemBankController::class, 'index'])->name('api.centers.admin.placement-item-bank.index');
                 Route::post('/placement-item-bank', [CenterAdminPlacementItemBankController::class, 'store'])->middleware('csrf.api')->name('api.centers.admin.placement-item-bank.store');
@@ -342,6 +367,8 @@ Route::prefix('centers/{center}')
 
                 Route::get('/training-assignments', [TenantLearningAssignmentController::class, 'index'])
                     ->name('api.tenant.training-assignments.index');
+                Route::get('/timetable', [TenantLearningAssignmentController::class, 'timetable'])
+                    ->name('api.tenant.timetable.index');
                 Route::get('/courses/{course}/enrollments', [TenantLearningAssignmentController::class, 'enrollCourseStudent'])
                     ->name('api.tenant.courses.enrollments.index');
                 Route::post('/courses/{course}/enrollments', [TenantLearningAssignmentController::class, 'enrollCourseStudent'])
@@ -750,6 +777,8 @@ Route::prefix('centers/{center}')
                     ->name('api.centers.teacher.courses.index');
                 Route::get('/cohorts', [TeacherLearningController::class, 'cohorts'])
                     ->name('api.centers.teacher.cohorts');
+                Route::get('/timetable', [TeacherLearningController::class, 'timetable'])
+                    ->name('api.centers.teacher.timetable');
                 Route::get('/cohorts/{cohort}/roster', [TeacherLearningController::class, 'cohortRoster'])
                     ->whereNumber('cohort')
                     ->name('api.centers.teacher.cohorts.roster');
