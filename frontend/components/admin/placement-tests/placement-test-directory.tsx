@@ -17,6 +17,7 @@ import { ExerciseQuestionAuthoring, newAssessmentQuestion } from "@/components/a
 import { placementResponsesForTask, placementTasksForSkill, placementTaskMetadata } from "@/lib/placement-assessment-taxonomy";
 import type { DraftQuestion } from "@/components/admin/lesson-editor/exercise-builder-types";
 import { toDraftQuestion } from "@/components/admin/lesson-editor/exercise-builder-types";
+import { switchDraftQuestionType } from "@/lib/exercise-authoring.mjs";
 import type { AdminFullExercise } from "@/lib/admin-learning";
 import PlacementTestPreviewButton from "./placement-test-preview";
 import PlacementStimulusAuthoring from "./placement-stimulus-authoring";
@@ -319,15 +320,9 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
       if (nextTask && !placementResponsesForTask(nextTask).includes(question.question_type)) {
         const nextResponse = placementResponsesForTask(nextTask)[0];
         if (nextResponse) {
-          const fresh = newAssessmentQuestion(nextResponse);
           const current = question as SkillQuestion;
-          return Object.assign({}, fresh, {
-            id: question.id,
-            clientId: question.clientId,
-            sort_order: question.sort_order,
-            prompt: question.prompt,
-            explanation: question.explanation ?? null,
-            points: question.points,
+          const changed = switchDraftQuestionType(question, nextResponse);
+          return Object.assign({}, changed, {
             assessment_skill: current.assessment_skill ?? activeSkill,
             placement_task_type: nextTask,
             target_cefr_level_template_id: current.target_cefr_level_template_id ?? null,
@@ -514,11 +509,10 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
                 setQuestions(previous => previous.map((question, questionIndex) => {
                   if (questionIndex !== globalIndex) return question;
                   const item = question as SkillQuestion;
-                  const fresh = newAssessmentQuestion(type);
                   const compatible = taskTypesBySkill[activeSkill].filter(option => placementResponsesForTask(option).includes(type));
                   const selectedTask = item.placement_task_type && compatible.includes(item.placement_task_type) ? item.placement_task_type : compatible[0] ?? "other";
-                  return Object.assign({}, fresh, {
-                    id: question.id, clientId: question.clientId, sort_order: question.sort_order,
+                  const changed = switchDraftQuestionType(question, type);
+                  return Object.assign({}, changed, {
                     assessment_skill: activeSkill, placement_task_type: selectedTask,
                     target_cefr_level_template_id: item.target_cefr_level_template_id ?? null,
                     placement_stimulus_id: item.placement_stimulus_id ?? null,
