@@ -298,11 +298,13 @@ class PlacementItemBankTest extends TestCase
 
     public function test_listening_bank_revision_uploads_private_audio_and_exposes_only_a_temporary_preview(): void
     {
-        [$center, $author, $language] = $this->context();
+        [$center, , $language] = $this->context();
+        $audioAuthor = $this->userWithRoles($center, ['center_admin']);
+        $anotherAdmin = $this->userWithRoles($center, ['center_admin']);
         $reviewerOne = $this->userWithRoles($center, ['center_admin', 'assessment_reviewer']);
         $reviewerTwo = $this->userWithRoles($center, ['center_admin', 'assessment_reviewer']);
         $base = "/api/centers/{$center->slug}";
-        $authorToken = $this->tokenFor($author);
+        $authorToken = $this->tokenFor($audioAuthor);
 
         $payload = $this->bankPayload($language, 'listening');
         $payload['task_type'] = 'listen_and_select';
@@ -345,6 +347,21 @@ class PlacementItemBankTest extends TestCase
         $this->assertSame(hash('sha256', $waveBytes), $storedAudio['checksum_sha256']);
         $this->assertSame(strlen($waveBytes), $storedAudio['size_bytes']);
         Storage::disk('private')->assertExists($storedAudio['storage_key']);
+
+        $authorPreview = $this->withHeader('Authorization', "Bearer {$authorToken}")
+            ->getJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/audio-preview")
+            ->assertOk()
+            ->assertJsonPath('data.mime_type', 'audio/x-wav')
+            ->json('data');
+        $this->assertNotEmpty($authorPreview['url']);
+        $this->assertStringContainsString('signature=', $authorPreview['url']);
+        $this->get($authorPreview['url'])
+            ->assertOk()
+            ->assertHeader('Content-Type', 'audio/x-wav');
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($anotherAdmin))
+            ->getJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/audio-preview")
+            ->assertForbidden();
 
         foreach ([$reviewerOne, $reviewerTwo] as $reviewer) {
             $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($reviewer))
