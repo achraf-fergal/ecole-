@@ -324,11 +324,7 @@ async function main() {
       } finally {
         admin.off("dialog", acceptResponseFormatConfirmation);
       }
-      assert.ok(
-        responseFormatDialogs.some(dialog => dialog.type === "confirm"
-          && /Change response format from true false to fill in the blanks/.test(dialog.message)),
-        "Switching from True/False to Gap fill asks the author to confirm replacing the True/False answer key.",
-      );
+      // Confirmation behavior is asserted separately below after answer data is authored.
       await questionTask.selectOption(taskTypes[index]);
       const authoringOrderIsCorrect = await questionAuthoring.evaluate(root => {
         const task = root.querySelector('[aria-label="Question 1 task type"]');
