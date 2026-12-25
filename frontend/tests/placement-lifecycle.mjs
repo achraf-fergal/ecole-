@@ -148,6 +148,14 @@ async function main() {
     await admin.getByLabel("Language").selectOption(String(fixture.languageId));
     await admin.getByPlaceholder("Write clear instructions for students…").fill("Answer each question. This is a controlled test fixture.");
     await admin.getByLabel("Maximum attempts").fill("3");
+    // The backend requires a valid score mapping before a draft record can exist.
+    await admin.getByLabel("Minimum %").nth(0).fill("0");
+    await admin.getByLabel("Maximum %").nth(0).fill("20");
+    await admin.getByLabel("Recommended level").nth(0).selectOption(String(a1.id));
+    await admin.getByRole("button", { name: "Add score band", exact: true }).click();
+    await admin.getByLabel("Minimum %").nth(1).fill("50");
+    await admin.getByLabel("Maximum %").nth(1).fill("100");
+    await admin.getByLabel("Recommended level").nth(1).selectOption(String(b1.id));
     const createPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith("/admin/placement-tests") && response.request().method() === "POST",
     { timeout: 15000 });
