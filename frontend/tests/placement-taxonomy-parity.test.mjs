@@ -20,41 +20,41 @@ function valuesFromPhpArray(value) {
 }
 
 function parsePhpMap(source, constantName) {
-  const marker = \`private const \${constantName} = [\`;
+  const marker = `private const ${constantName} = [`;
   const declarationStart = source.indexOf(marker);
-  assert.notEqual(declarationStart, -1, \`PHP taxonomy must declare \${constantName}\`);
+  assert.notEqual(declarationStart, -1, `PHP taxonomy must declare ${constantName}`);
   const bodyStart = declarationStart + marker.length;
   const bodyEnd = source.indexOf("\n    ];", bodyStart);
-  assert.notEqual(bodyEnd, -1, \`PHP taxonomy \${constantName} must close its array\`);
+  assert.notEqual(bodyEnd, -1, `PHP taxonomy ${constantName} must close its array`);
 
   const rows = [...source.slice(bodyStart, bodyEnd).matchAll(/'([a-z_]+)'\s*=>\s*\[([^\]]*)\]/g)];
-  assert.ok(rows.length > 0, \`PHP taxonomy \${constantName} must contain mapping rows\`);
+  assert.ok(rows.length > 0, `PHP taxonomy ${constantName} must contain mapping rows`);
   return Object.fromEntries(rows.map(row => [row[1], valuesFromPhpArray(row[2])]));
 }
 
 function parseTypeScriptMap(source, constantName) {
-  const marker = \`export const \${constantName}:\`;
+  const marker = `export const ${constantName}:`;
   const declarationStart = source.indexOf(marker);
-  assert.notEqual(declarationStart, -1, \`TypeScript taxonomy must declare \${constantName}\`);
+  assert.notEqual(declarationStart, -1, `TypeScript taxonomy must declare ${constantName}`);
   const assignmentStart = source.indexOf("=", declarationStart);
   const bodyStart = source.indexOf("{", assignmentStart);
   const bodyEnd = source.indexOf("\n};", bodyStart);
   assert.ok(assignmentStart > declarationStart && bodyStart > assignmentStart && bodyEnd > bodyStart,
-    \`TypeScript taxonomy \${constantName} must use a closed object literal\`);
+    `TypeScript taxonomy ${constantName} must use a closed object literal`);
 
   const rows = [...source.slice(bodyStart + 1, bodyEnd).matchAll(/^\s{2}([a-z_]+):\s*\[([^\]]*)\],?\s*$/gm)];
-  assert.ok(rows.length > 0, \`TypeScript taxonomy \${constantName} must contain mapping rows\`);
+  assert.ok(rows.length > 0, `TypeScript taxonomy ${constantName} must contain mapping rows`);
   return Object.fromEntries(rows.map(row => [row[1], [...row[2].matchAll(/"([^"]+)"/g)].map(match => match[1])]));
 }
 
 function parseTypeScriptKeys(source, constantName, rowPattern) {
-  const marker = \`export const \${constantName}:\`;
+  const marker = `export const ${constantName}:`;
   const declarationStart = source.indexOf(marker);
-  assert.notEqual(declarationStart, -1, \`TypeScript taxonomy must declare \${constantName}\`);
+  assert.notEqual(declarationStart, -1, `TypeScript taxonomy must declare ${constantName}`);
   const assignmentStart = source.indexOf("=", declarationStart);
   const bodyStart = source.indexOf("{", assignmentStart);
   const bodyEnd = source.indexOf("\n};", bodyStart);
-  assert.ok(bodyEnd > bodyStart, \`TypeScript taxonomy \${constantName} must use a closed object literal\`);
+  assert.ok(bodyEnd > bodyStart, `TypeScript taxonomy ${constantName} must use a closed object literal`);
   return [...source.slice(bodyStart + 1, bodyEnd).matchAll(rowPattern)].map(row => row[1]);
 }
 
@@ -90,10 +90,10 @@ test("Placement skill, task and response contracts stay aligned across PHP and T
   );
 
   for (const [skill, tasks] of Object.entries(phpTasksBySkill)) {
-    assert.equal(new Set(tasks).size, tasks.length, \`\${skill} must not list a task twice.\`);
+    assert.equal(new Set(tasks).size, tasks.length, `${skill} must not list a task twice.`);
   }
   for (const [task, responses] of Object.entries(phpResponsesByTask)) {
-    assert.ok(responses.length > 0, \`\${task} must support at least one response format.\`);
-    assert.equal(new Set(responses).size, responses.length, \`\${task} must not repeat a response format.\`);
+    assert.ok(responses.length > 0, `${task} must support at least one response format.`);
+    assert.equal(new Set(responses).size, responses.length, `${task} must not repeat a response format.`);
   }
 });
