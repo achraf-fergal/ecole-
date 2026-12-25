@@ -352,20 +352,20 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
         {builderStep === "skills" && <>
           <section aria-labelledby="assessment-skills-heading" className="space-y-3">
             <div><h3 id="assessment-skills-heading" className="font-black text-[#102b4c]">Choose a skill before adding questions</h3><p className="mt-1 text-sm text-slate-600">All four skills are required for this diagnostic test. Each skill has its own task options and (where needed) shared reading or audio material.</p></div>
-            <div role="tablist" aria-label="Assessment skills" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {skills.map(skill => <button key={skill} type="button" role="tab" aria-label={skillNames[skill]} aria-selected={activeSkill === skill} onClick={() => setActiveSkill(skill)} className={`min-h-20 rounded-xl border p-3 text-start ${activeSkill === skill ? "border-teal-700 bg-teal-50 ring-1 ring-teal-700" : "border-slate-200 bg-white"}`}>
+            <div role="group" aria-label="Assessment skills" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {skills.map(skill => <button key={skill} type="button" aria-label={skillNames[skill]} aria-pressed={activeSkill === skill} onClick={() => setActiveSkill(skill)} className={`min-h-20 rounded-xl border p-3 text-start ${activeSkill === skill ? "border-teal-700 bg-teal-50 ring-1 ring-teal-700" : "border-slate-200 bg-white"}`}>
                 <span className="block text-sm font-black text-[#102b4c]">{skillNames[skill]}</span>
                 <span className="mt-1 block text-xs text-slate-600">{skillCounts[skill] ?? 0} questions · required</span>
                 <span className="mt-1 block text-[11px] text-slate-500">Minimum {requirements[skill]?.min_questions ?? 1}</span>
               </button>)}
             </div>
           </section>
-          <section aria-label={`${skillNames[activeSkill]} authoring workspace`} className="space-y-4 rounded-xl border border-teal-200 p-4">
+          <section aria-labelledby={`placement-skill-heading-${activeSkill}`} className="space-y-4 rounded-xl border border-teal-200 p-4">
             <div>
-              <h3 className="font-black text-[#102b4c]">{skillNames[activeSkill]} question workspace</h3>
+              <h3 id={`placement-skill-heading-${activeSkill}`} className="font-black text-[#102b4c]">{skillNames[activeSkill]} question workspace</h3>
               <p className="mt-1 text-sm text-slate-600">{activeSkill === "grammar" ? "Assess grammatical forms and structures with compatible selection, true/false, gap-fill or short-answer tasks." : activeSkill === "vocabulary" ? "Assess meaning, word use in context and collocations with compatible response formats." : activeSkill === "reading" ? "Create or reuse a passage first, then attach one passage to each related question." : "Upload or reuse an audio recording first, then attach it to related listening questions. Staff transcripts remain private."}</p>
             </div>
-            {(activeSkill === "reading" || activeSkill === "listening") && selected && <PlacementStimulusAuthoring centerSlug={centerSlug} testId={selected.id} allowedKind={activeSkill === "reading" ? "reading_passage" : "listening_audio"} disabled={busy} onChanged={() => { setServerApprovalAccepted(false); setNotice("Shared material updated. Review and approve the new draft revision before publishing."); void Promise.all([getPlacementTest(centerSlug, selected.id), listPlacementStimuli(centerSlug, selected.id)]).then(([fresh, items]) => { setSelected(fresh); setStimuli(items); }).catch(error => setErrors(errorLines(error))); }} />}
+            {(activeSkill === "reading" || activeSkill === "listening") && selected && <PlacementStimulusAuthoring key={activeSkill} centerSlug={centerSlug} testId={selected.id} allowedKind={activeSkill === "reading" ? "reading_passage" : "listening_audio"} disabled={busy} onChanged={() => { setServerApprovalAccepted(false); setNotice("Shared material updated. Review and approve the new draft revision before publishing."); void Promise.all([getPlacementTest(centerSlug, selected.id), listPlacementStimuli(centerSlug, selected.id)]).then(([fresh, items]) => { setSelected(fresh); setStimuli(items); }).catch(error => setErrors(errorLines(error))); }} />}
             {activeSkill === "reading" && !stimuli.some(item => item.kind === "reading_passage") && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Add a Reading passage above before saving questions for this skill.</p>}
             {activeSkill === "listening" && !stimuli.some(item => item.kind === "listening_audio" && item.media_asset?.status === "active") && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Upload a valid Listening audio file above before saving questions for this skill.</p>}
             <ExerciseQuestionAuthoring
