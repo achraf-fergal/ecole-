@@ -269,6 +269,37 @@ test("response format change guard distinguishes populated answers from untouche
     "Authored blank placeholders and accepted answers must be protected.");
 });
 
+test("switching back to a cached FITB response syncs the latest authored prompt and creates its blank", () => {
+  const original = {
+    ...createQuestionDraft("single_choice"),
+    prompt: "",
+    options: [
+      { option_text: "goes", is_correct: true, sort_order: 0 },
+      { option_text: "go", is_correct: false, sort_order: 1 },
+    ],
+  };
+
+  // The author inspects task families before writing the question prompt.
+  const initialFitb = switchDraftQuestionType(original, "fill_in_the_blanks");
+  const backToChoice = switchDraftQuestionType(initialFitb, "single_choice");
+  const authoredChoice = {
+    ...backToChoice,
+    prompt: "Choose the correct form: She ___ to school every day.",
+  };
+
+  // Later the task changes back to Open gap-fill. The cached FITB config must
+  // be synchronized with the shared prompt rather than restoring its empty starter.
+  const restoredFitb = switchDraftQuestionType(authoredChoice, "fill_in_the_blanks");
+  assert.equal(restoredFitb.prompt, "Choose the correct form: She ___ to school every day. [blank_1]");
+  assert.deepEqual(restoredFitb.answer_config.blanks.map(blank => blank.id), ["blank_1"]);
+  assert.deepEqual(restoredFitb.answer_config.blanks[0].accepted_answers, [""]);
+  assert.equal(restoredFitb.blankClientIds.length, 1);
+  assert.equal(restoredFitb.blankAnswerClientIds[0].length, 1);
+
+  const toChoiceAgain = switchDraftQuestionType(restoredFitb, "single_choice");
+  assert.equal(toChoiceAgain.prompt, "Choose the correct form: She ___ to school every day.");
+});
+
 test("changing question response formats preserves inactive option, short-answer, and blank configurations", () => {
   const choice = {
     ...createQuestionDraft("multiple_select"),
