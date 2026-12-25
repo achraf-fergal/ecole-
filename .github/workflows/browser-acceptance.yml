@@ -259,6 +259,8 @@ jobs:
             frontend/playwright-placement-test-directory-mobile.png
             frontend/playwright-placement-lifecycle-admin-builder-desktop.png
             frontend/playwright-placement-lifecycle-admin-builder-mobile.png
+            frontend/playwright-placement-lifecycle-skill-authoring-desktop.png
+            frontend/playwright-placement-lifecycle-skill-authoring-mobile.png
             frontend/e2e-server.log
             backend/storage/logs/e2e-server.log
             backend/storage/logs/laravel.log
