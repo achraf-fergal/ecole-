@@ -320,6 +320,44 @@ async function main() {
       await questionAuthoring.getByLabel("Prompt").fill(prompts[index]);
       await questionAuthoring.getByLabel("Question 1 option 1").fill("Correct answer");
       await questionAuthoring.getByLabel("Question 1 option 2").fill("Distractor");
+      if (skills[index] === "reading") {
+        let cancelledStimulusChangeMessage = "";
+        admin.once("dialog", async dialog => {
+          cancelledStimulusChangeMessage = dialog.message();
+          await dialog.dismiss();
+        });
+        await category.selectOption("grammar");
+        assert.match(cancelledStimulusChangeMessage, /Reading passage.*removed from this question/i,
+          "Changing a Reading question to Grammar warns before detaching its shared passage.");
+        assert.equal(await category.inputValue(), "reading",
+          "Dismissing the skill-change warning keeps the question in Reading.");
+        assert.equal(await questionAuthoring.getByLabel("Question 1 shared stimulus").inputValue(), String(readingStimulusId),
+          "Dismissing the warning preserves the shared Reading passage link.");
+
+        let acceptedStimulusChangeMessage = "";
+        admin.once("dialog", async dialog => {
+          acceptedStimulusChangeMessage = dialog.message();
+          await dialog.accept();
+        });
+        await category.selectOption("grammar");
+        assert.match(acceptedStimulusChangeMessage, /next saved revision/i);
+        await admin.locator('[data-placement-active-skill="grammar"]').waitFor();
+        const movedQuestionCategory = questionAuthoring.getByLabel("Question 2 assessment category");
+        assert.equal(await movedQuestionCategory.inputValue(), "grammar",
+          "Accepting the change moves the question into the Grammar workspace.");
+        assert.equal(await questionAuthoring.getByLabel("Prompt").inputValue(), prompts[index],
+          "Changing the skill preserves the authored question prompt.");
+        await movedQuestionCategory.selectOption("reading");
+        await admin.locator('[data-placement-active-skill="reading"]').waitFor();
+        const restoredQuestionCategory = questionAuthoring.getByLabel("Question 1 assessment category");
+        assert.equal(await restoredQuestionCategory.inputValue(), "reading");
+        const restoredStimulusSelect = questionAuthoring.getByLabel("Question 1 shared stimulus");
+        assert.equal(await restoredStimulusSelect.inputValue(), "",
+          "A detached stimulus is not silently reattached when the skill changes back.");
+        await restoredStimulusSelect.selectOption(String(readingStimulusId));
+        assert.equal(await restoredStimulusSelect.inputValue(), String(readingStimulusId),
+          "The author can explicitly relink the compatible shared Reading passage.");
+      }
       if (index === 0) {
         let cancelledChangeMessage = "";
         admin.once("dialog", async dialog => {
