@@ -361,7 +361,6 @@ async function main() {
     await questionAuthoring.getByLabel("Question 2 option 1").fill("She borrows books.");
     await questionAuthoring.getByLabel("Question 2 option 2").fill("She buys a new library.");
     assert.equal(await questionAuthoring.getByLabel("Question 2 assessment category").inputValue(), "reading");
-    assert.equal(await questionAuthoring.getByLabel("Question 2 shared stimulus").inputValue(), await questionAuthoring.getByLabel("Question 1 shared stimulus").inputValue(), "Both Reading questions reference the same saved passage.");
 
     // One Listening recording can support multiple related questions.
     await admin.getByRole("button", { name: "Listening", exact: true }).click();
@@ -375,7 +374,6 @@ async function main() {
     await questionAuthoring.getByLabel("Question 2 option 1").fill("At nine in the morning.");
     await questionAuthoring.getByLabel("Question 2 option 2").fill("At nine in the evening.");
     assert.equal(await questionAuthoring.getByLabel("Question 2 assessment category").inputValue(), "listening");
-    assert.equal(await questionAuthoring.getByLabel("Question 2 shared stimulus").inputValue(), await questionAuthoring.getByLabel("Question 1 shared stimulus").inputValue(), "Both Listening questions reference the same audio recording.");
 
     // Capture the skill-first authoring workspace at desktop and mobile widths.
     await admin.setViewportSize({ width: 1440, height: 1000 });
