@@ -111,9 +111,9 @@ class CenterAdminPlacementItemBankController extends Controller
     public function audioPreview(Request $request, string $centerSlug, string $entry, string $revision): JsonResponse
     {
         $center = $this->center($request);
-        $this->assertReviewer($center, $request->user());
         $record = PlacementItemBankRevision::query()->forCenter((int) $center->id)
             ->where('entry_id', (int) $entry)->whereKey((int) $revision)->firstOrFail();
+        $this->assertAudioPreviewAccess($center, $request->user(), $record);
         $asset = $record->content_snapshot['stimulus']['audio_asset'] ?? null;
         abort_unless(is_array($asset), 404, 'This Listening revision has no audio asset.');
         $disk = (string) ($asset['storage_disk'] ?? '');
@@ -248,6 +248,17 @@ class CenterAdminPlacementItemBankController extends Controller
         $slug = is_string($center) ? $center : (string) $request->route('centerSlug');
 
         return Center::query()->where('slug', $slug)->firstOrFail();
+    }
+
+    private function assertAudioPreviewAccess(Center $center, ?User $user, PlacementItemBankRevision $revision): void
+    {
+        $isCenterAdmin = $user instanceof User && $user->isActive()
+            && $user->hasRoleInCenter($center, 'center_admin');
+        $isRevisionAuthor = $isCenterAdmin && (int) $revision->created_by_user_id === (int) $user->id;
+        $isAssessmentReviewer = $isCenterAdmin && $user->hasRoleInCenter($center, 'assessment_reviewer');
+
+        abort_unless($isRevisionAuthor || $isAssessmentReviewer,
+            403, 'Active revision author or center assessment reviewer role required in this center.');
     }
 
     private function assertReviewer(Center $center, ?User $user): void
