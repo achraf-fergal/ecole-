@@ -216,6 +216,23 @@ test("response format change guard distinguishes populated answers from untouche
   assert.equal(hasAuthoredResponseDataBeforeTypeChange(authoredChoice, "multiple_select"), false,
     "Single-choice to multiple-select retains the same option rows in the current authoring model.");
 
+  const multiWithTwoCorrect = {
+    ...createQuestionDraft("multiple_select"),
+    options: [
+      { option_text: "First", is_correct: true, sort_order: 0 },
+      { option_text: "Second", is_correct: true, sort_order: 1 },
+      { option_text: "Third", is_correct: false, sort_order: 2 },
+    ],
+  };
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(multiWithTwoCorrect, "single_choice"), true,
+    "Multiple-select to single-choice warns when the second correct answer would be removed.");
+  const multiWithOneCorrect = {
+    ...multiWithTwoCorrect,
+    options: multiWithTwoCorrect.options.map((option, index) => ({ ...option, is_correct: index === 0 })),
+  };
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(multiWithOneCorrect, "single_choice"), false,
+    "Multiple-select to single-choice needs no warning when exactly one answer is already correct.");
+
   const authoredShort = {
     ...createQuestionDraft("short_answer"),
     answer_config: {
