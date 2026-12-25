@@ -58,8 +58,13 @@ function confirmPlacementResponseFormatChange(question: DraftQuestion, nextType:
   if (!hasAuthoredResponseDataBeforeTypeChange(question, nextType)) return true;
   const currentLabel = question.question_type.replaceAll("_", " ");
   const nextLabel = nextType.replaceAll("_", " ");
+  const reducesMultipleAnswers = question.question_type === "multiple_select" && nextType === "single_choice"
+    && ((question as DraftQuestion).options ?? []).filter(option => Boolean(option.is_correct)).length > 1;
+  const additionalNote = reducesMultipleAnswers
+    ? " Only the first correct option will remain selected in Single choice."
+    : "";
   return window.confirm(
-    `Change response format from ${currentLabel} to ${nextLabel}? The next saved revision stores only the selected response format. The current answers and settings will not be available after you save and reopen this revision. Continue?`
+    `Change response format from ${currentLabel} to ${nextLabel}? The next saved revision stores only the selected response format. The current answers and settings will not be available after you save and reopen this revision.${additionalNote} Continue?`
   );
 }
 
