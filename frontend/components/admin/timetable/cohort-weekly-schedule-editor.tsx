@@ -664,7 +664,7 @@ export default function CohortWeeklyScheduleEditor({
                         </select>
                       </label>
                       {entry.delivery_mode === "in_person" && <label className="grid gap-1.5 text-xs font-bold text-slate-700 sm:col-span-2"><span>{text.room}</span>
-                        <input value={entry.location_label ?? ""} disabled={locked}
+                        <input data-testid="cohort-lesson-room" value={entry.location_label ?? ""} disabled={locked}
                           onChange={(event) => update(index, { location_label: event.target.value || null })}
                           className="min-h-11 w-full rounded-lg border border-slate-200 px-3 text-sm font-normal disabled:bg-slate-100" placeholder={text.roomPlaceholder} />
                       </label>}

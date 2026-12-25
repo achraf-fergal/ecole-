@@ -348,12 +348,13 @@ async function main() {
     const reopenedStartInputs = reopenedPlan.getByTestId("cohort-lesson-start-time");
     const reopenedEndInputs = reopenedPlan.getByTestId("cohort-lesson-end-time");
     await reopenedStartInputs.first().waitFor({ state: "visible" });
+    const reopenedRoomInputs = reopenedPlan.getByTestId("cohort-lesson-room");
     assert.equal(await reopenedStartInputs.nth(0).inputValue(), "09:00");
     assert.equal(await reopenedEndInputs.nth(0).inputValue(), "10:00");
-    assert.equal(await reopenedPlan.getByLabel("Room").nth(0).inputValue(), "Room 101");
+    assert.equal(await reopenedRoomInputs.nth(0).inputValue(), "Room 101");
     assert.equal(await reopenedStartInputs.nth(1).inputValue(), "14:00");
     assert.equal(await reopenedEndInputs.nth(1).inputValue(), "15:00");
-    assert.equal(await reopenedPlan.getByLabel("Room").nth(1).inputValue(), "Room 102");
+    assert.equal(await reopenedRoomInputs.nth(1).inputValue(), "Room 102");
 
     await reopenedStartInputs.first().fill("09:15");
     await page.route("**" + schedulesPath, async (route) => {
