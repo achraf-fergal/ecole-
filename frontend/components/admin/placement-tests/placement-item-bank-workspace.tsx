@@ -390,9 +390,12 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
   }
 
   function applyResponseFormatChange(nextType: QuestionType) {
+    if (form.question_type === "true_false" && (nextType === "single_choice" || nextType === "multiple_select")) {
+      updateForm("options_text", "True\nFalse");
+    }
     if (form.question_type === "multiple_select" && nextType === "single_choice") {
-      const firstCorrect = String(form.correct_indexes ?? "").split(",").map(value => value.trim()).filter(Boolean)[0] ?? "";
-      updateForm("correct_indexes", firstCorrect);
+      const firstCorrect = selectedCorrectOptionIndexes(form.correct_indexes)[0];
+      updateForm("correct_indexes", firstCorrect === undefined ? "" : String(firstCorrect));
     }
     updateForm("question_type", nextType);
   }
