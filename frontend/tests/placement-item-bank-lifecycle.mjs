@@ -216,6 +216,44 @@ async function main() {
     await bankSkill.selectOption("grammar");
     await bankTask.selectOption("selected_response");
     assert.equal(await responseFormatSelect.inputValue(), "single_choice", "Returning to the default category/task restores a compatible response format.");
+
+    // Changing the skill must not silently detach a Reading stimulus from the next revision.
+    await bankSkill.selectOption("reading");
+    await authorForm.getByRole("button", { name: "Add heading", exact: true }).click();
+    await authorForm.getByLabel("Heading 1").fill("The reading passage heading");
+    await authorForm.getByLabel("Stimulus title").fill("Reading material retained during skill changes");
+    let cancelledStimulusChangeMessage = "";
+    admin.once("dialog", async dialog => {
+      cancelledStimulusChangeMessage = dialog.message();
+      await dialog.dismiss();
+    });
+    await bankSkill.selectOption("grammar");
+    assert.match(cancelledStimulusChangeMessage, /Reading passage.*not be attached/i,
+      "Changing away from Reading explains that the shared passage will not be part of the next revision.");
+    assert.equal(await bankSkill.inputValue(), "reading", "Dismissing the stimulus warning leaves the Reading skill selected.");
+    assert.equal(await authorForm.getByLabel("Heading 1").inputValue(), "The reading passage heading",
+      "Dismissing the warning preserves the authored passage content.");
+    await authorForm.getByLabel("Stimulus title").fill("Reading material retained during skill changes");
+
+    let acceptedStimulusChangeMessage = "";
+    admin.once("dialog", async dialog => {
+      acceptedStimulusChangeMessage = dialog.message();
+      await dialog.accept();
+    });
+    await bankSkill.selectOption("grammar");
+    assert.match(acceptedStimulusChangeMessage, /not be available after saving and reopening/i);
+    assert.equal(await bankSkill.inputValue(), "grammar", "The administrator can explicitly accept the skill change.");
+    await bankSkill.selectOption("reading");
+    assert.equal(await bankSkill.inputValue(), "reading");
+    assert.equal(await authorForm.getByLabel("Heading 1").inputValue(), "The reading passage heading",
+      "Switching back to Reading restores the still-unsaved stimulus draft.");
+    await authorForm.getByRole("button", { name: "Clear form", exact: true }).click();
+    await authorForm.getByLabel("Item title").fill(title);
+    await authorForm.getByLabel("Language").selectOption(String(fixture.languageId));
+    await bankSkill.selectOption("grammar");
+    await bankTask.selectOption("selected_response");
+    assert.equal(await responseFormatSelect.inputValue(), "single_choice");
+
     const bankAuthoringOrder = await authorForm.evaluate(form => {
       const label = (prefix) => Array.from(form.querySelectorAll("label")).find(item => item.textContent?.trim().startsWith(prefix));
       const ordered = ["Skill", "Task type", "Response format", "Target CEFR level", "Learning objective", "CEFR descriptor", "Question prompt"].map(label);
@@ -230,10 +268,11 @@ async function main() {
     );
     await authorForm.getByLabel("Question prompt").fill('Choose the correct word: "I am Ben. This is ___ school bag."');
     await authorForm.getByLabel("Options (one per line)").fill("my\nmine\nme\nI");
-    await authorForm.getByLabel(/Correct option indexes/).fill("0");
+    assert.equal(await authorForm.getByLabel("Mark option 1 as correct").isChecked(), true,
+      "The first option is shown as the current correct answer.");
 
     await responseFormatSelect.selectOption("multiple_select");
-    await authorForm.getByLabel(/Correct option indexes/).fill("0,1");
+    await authorForm.getByLabel("Mark option 2 as correct").check();
     let cancelledMultipleToSingleMessage = "";
     admin.once("dialog", async dialog => {
       cancelledMultipleToSingleMessage = dialog.message();
@@ -243,13 +282,15 @@ async function main() {
     assert.match(cancelledMultipleToSingleMessage, /first selected correct option/i,
       "Multi-select to single-choice explains that an additional correct answer would be removed.");
     assert.equal(await responseFormatSelect.inputValue(), "multiple_select");
-    assert.equal(await authorForm.getByLabel(/Correct option indexes/).inputValue(), "0,1",
+    assert.equal(await authorForm.getByLabel("Mark option 1 as correct").isChecked(), true);
+    assert.equal(await authorForm.getByLabel("Mark option 2 as correct").isChecked(), true,
       "Dismissing the warning keeps both correct options selected.");
 
     admin.once("dialog", async dialog => dialog.accept());
     await responseFormatSelect.selectOption("single_choice");
     assert.equal(await responseFormatSelect.inputValue(), "single_choice");
-    assert.equal(await authorForm.getByLabel(/Correct option indexes/).inputValue(), "0",
+    assert.equal(await authorForm.getByLabel("Mark option 1 as correct").isChecked(), true);
+    assert.equal(await authorForm.getByLabel("Mark option 2 as correct").isChecked(), false,
       "Accepting the change retains exactly one correct option for the single-choice contract.");
 
     let cancelledBankChangeMessage = "";
