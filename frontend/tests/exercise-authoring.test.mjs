@@ -98,6 +98,8 @@ test("true-false converts to choice formats without losing labels or answer sele
   ]);
   assert.equal(hasAuthoredResponseDataBeforeTypeChange(source, "short_answer"), true,
     "Moving a True/False answer key to free text still requires explicit confirmation.");
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(createQuestionDraft("true_false"), "short_answer"), true,
+    "The default True answer is still an answer key and must not be silently discarded.");
 });
 
 test("option duplicate checks normalize Unicode and whitespace without folding case or accents", () => {
