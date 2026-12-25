@@ -290,14 +290,16 @@ test("switching back to a cached FITB response syncs the latest authored prompt 
   // Later the task changes back to Open gap-fill. The cached FITB config must
   // be synchronized with the shared prompt rather than restoring its empty starter.
   const restoredFitb = switchDraftQuestionType(authoredChoice, "fill_in_the_blanks");
-  assert.equal(restoredFitb.prompt, "Choose the correct form: She ___ to school every day. [blank_1]");
+  assert.equal(restoredFitb.prompt, "Choose the correct form: She [blank_1] to school every day.",
+    "An underscore gap is converted to a placeholder in place rather than appending a blank at the end.");
   assert.deepEqual(restoredFitb.answer_config.blanks.map(blank => blank.id), ["blank_1"]);
   assert.deepEqual(restoredFitb.answer_config.blanks[0].accepted_answers, [""]);
   assert.equal(restoredFitb.blankClientIds.length, 1);
   assert.equal(restoredFitb.blankAnswerClientIds[0].length, 1);
 
   const toChoiceAgain = switchDraftQuestionType(restoredFitb, "single_choice");
-  assert.equal(toChoiceAgain.prompt, "Choose the correct form: She ___ to school every day.");
+  assert.equal(toChoiceAgain.prompt, "Choose the correct form: She _____ to school every day.",
+    "Switching away restores a readable student-facing gap at the same prompt position.");
 });
 
 test("changing question response formats preserves inactive option, short-answer, and blank configurations", () => {
