@@ -222,6 +222,49 @@ async function main() {
     await authorForm.getByLabel("Question prompt").fill('Choose the correct word: "I am Ben. This is ___ school bag."');
     await authorForm.getByLabel("Options (one per line)").fill("my\nmine\nme\nI");
     await authorForm.getByLabel(/Correct option indexes/).fill("0");
+
+    let cancelledBankChangeMessage = "";
+    admin.once("dialog", async dialog => {
+      cancelledBankChangeMessage = dialog.message();
+      await dialog.dismiss();
+    });
+    await bankTask.selectOption("short_answer");
+    assert.match(cancelledBankChangeMessage, /only the selected response format/i,
+      "Changing from populated choice options to short answer explains the persistence boundary.");
+    assert.equal(await bankTask.inputValue(), "selected_response",
+      "Dismissing the Item Bank warning leaves the current task unchanged.");
+    assert.equal(await responseFormatSelect.inputValue(), "single_choice");
+    assert.equal(await authorForm.getByLabel("Options (one per line)").inputValue(), "my\nmine\nme\nI");
+
+    let acceptedBankChangeMessage = "";
+    admin.once("dialog", async dialog => {
+      acceptedBankChangeMessage = dialog.message();
+      await dialog.accept();
+    });
+    await bankTask.selectOption("short_answer");
+    assert.match(acceptedBankChangeMessage, /save and reopen/i);
+    assert.equal(await bankTask.inputValue(), "short_answer");
+    assert.equal(await responseFormatSelect.inputValue(), "short_answer");
+    await authorForm.getByLabel("Accepted answers (one per line)").fill("my");
+
+    let cancelledBankReturnMessage = "";
+    admin.once("dialog", async dialog => {
+      cancelledBankReturnMessage = dialog.message();
+      await dialog.dismiss();
+    });
+    await bankTask.selectOption("selected_response");
+    assert.match(cancelledBankReturnMessage, /answers and settings/i);
+    assert.equal(await bankTask.inputValue(), "short_answer",
+      "Dismissing a return-to-choice warning preserves the entered short answer.");
+    assert.equal(await authorForm.getByLabel("Accepted answers (one per line)").inputValue(), "my");
+
+    admin.once("dialog", async dialog => dialog.accept());
+    await bankTask.selectOption("selected_response");
+    assert.equal(await bankTask.inputValue(), "selected_response");
+    assert.equal(await responseFormatSelect.inputValue(), "single_choice");
+    assert.equal(await authorForm.getByLabel("Options (one per line)").inputValue(), "my\nmine\nme\nI",
+      "Returning to the choice format in the current session restores the cached option data.");
+
     await authorForm.getByLabel("Points").fill("1");
     await authorForm.getByLabel(/Explanation/).fill(
       '"My" is the possessive determiner used before a noun. "Mine" is used without a following noun.',
