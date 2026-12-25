@@ -339,6 +339,20 @@ async function main() {
         assert.match(acceptedChangeMessage, /save and reopen/i);
         assert.equal(await questionTask.inputValue(), "open_gap_fill");
         assert.equal(await responseFormats.getByRole("radio").filter({ hasText: "Fill in the Blanks" }).getAttribute("aria-checked"), "true");
+        const fitbEditorDiagnostics = await questionAuthoring.evaluate(root => ({
+          text: (root.textContent ?? "").replace(/\\s+/g, " ").slice(0, 1800),
+          blanksGroups: Array.from(root.querySelectorAll('[role="group"][aria-label*="blanks configuration"]')).map(group => ({
+            label: group.getAttribute("aria-label"),
+            text: (group.textContent ?? "").replace(/\\s+/g, " ").slice(0, 500),
+          })),
+          inputs: Array.from(root.querySelectorAll("input,textarea")).map(input => ({
+            ariaLabel: input.getAttribute("aria-label"),
+            label: input.labels?.[0]?.textContent?.trim(),
+            value: "value" in input ? input.value : undefined,
+          })).slice(-20),
+          prompt: root.querySelector('textarea[aria-label="Prompt"]')?.value ?? null,
+        }));
+        console.log("Placement FITB response editor diagnostics:", JSON.stringify(fitbEditorDiagnostics));
         await questionAuthoring.getByLabel("Blank 1 accepted answer 1").fill("goes");
 
         let cancelledReturnMessage = "";
