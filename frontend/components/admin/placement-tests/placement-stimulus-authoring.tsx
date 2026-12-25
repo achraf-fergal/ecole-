@@ -30,7 +30,7 @@ function isOptionalHttpsUrl(value: string): boolean {
   }
 }
 
-export default function PlacementStimulusAuthoring({ centerSlug, testId, disabled, allowedKind, onChanged }: { centerSlug: string; testId: number; disabled?: boolean; allowedKind?: PlacementStimulus["kind"]; onChanged: () => void }) {
+export default function PlacementStimulusAuthoring({ centerSlug, testId, disabled, allowedKind, onChanged, linkedQuestionCounts, onAddQuestionForStimulus }: { centerSlug: string; testId: number; disabled?: boolean; allowedKind?: PlacementStimulus["kind"]; onChanged: () => void; linkedQuestionCounts?: Record<number, number>; onAddQuestionForStimulus?: (stimulusId: number) => void }) {
   const headingId = useId();
   const [items, setItems] = useState<PlacementStimulus[]>([]);
   const [editor, setEditor] = useState<StimulusEditorState>(() => emptyEditorState(allowedKind ?? "reading_passage"));
@@ -124,7 +124,23 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
   return <section data-placement-stimulus-kind={allowedKind ?? "all"} className="space-y-3 rounded-xl border border-slate-200 p-4" aria-labelledby={headingId}>
     {loadError && <p role="alert" className="text-sm text-rose-800">{loadError}</p>}
     <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 id={headingId} className="font-black text-[#102b4c]">{allowedKind === "reading_passage" ? "Shared Reading passages" : allowedKind === "listening_audio" ? "Shared Listening audio" : "Shared Reading and Listening materials"}</h3><p className="text-xs text-slate-600">Materials can be reused by related questions and are pinned into each immutable test revision.</p></div><div className="flex gap-2">{(!allowedKind || allowedKind === "reading_passage") && <button type="button" disabled={disabled} onClick={() => beginNew("reading_passage")} className="min-h-9 rounded-lg border px-3 text-xs font-bold disabled:opacity-50">Add Reading passage</button>}{(!allowedKind || allowedKind === "listening_audio") && <button type="button" disabled={disabled} onClick={() => beginNew("listening_audio")} className="min-h-9 rounded-lg border px-3 text-xs font-bold disabled:opacity-50">Add Listening audio</button>}</div></div>
-    {visibleItems.length > 0 && <ul className="grid gap-2 sm:grid-cols-2">{visibleItems.map(item => <li key={item.id} className="rounded-lg bg-slate-50 p-3"><div className="flex items-start justify-between gap-2"><div><p className="text-xs font-bold uppercase text-teal-800">{item.kind === "reading_passage" ? "Reading" : "Listening"}</p><p className="font-semibold">{item.title}</p><p className="mt-1 text-xs text-slate-600">{item.kind === "reading_passage" ? `${item.reading_content?.blocks.length ?? 0} content blocks` : item.media_asset?.original_filename ?? "Audio not uploaded"}</p></div><button type="button" disabled={disabled} onClick={() => beginEdit(item)} className="min-h-8 rounded border px-2 text-xs font-bold">Edit</button></div></li>)}</ul>}
+    {visibleItems.length > 0 && <ul className="grid gap-2 sm:grid-cols-2">{visibleItems.map(item => {
+      const linkedQuestionCount = linkedQuestionCounts?.[item.id] ?? 0;
+      return <li key={item.id} className="rounded-lg bg-slate-50 p-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase text-teal-800">{item.kind === "reading_passage" ? "Reading passage" : "Listening audio"}</p>
+            <p className="break-words font-semibold">{item.title}</p>
+            <p className="mt-1 text-xs text-slate-600">{item.kind === "reading_passage" ? `${item.reading_content?.blocks.length ?? 0} content blocks` : item.media_asset?.original_filename ?? "Audio not uploaded"}</p>
+          </div>
+          <button type="button" disabled={disabled} onClick={() => beginEdit(item)} className="min-h-8 shrink-0 rounded border px-2 text-xs font-bold">Edit</button>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+          <p className="text-xs font-semibold text-slate-600">{linkedQuestionCount === 0 ? "No questions linked yet" : `${linkedQuestionCount} linked question${linkedQuestionCount === 1 ? "" : "s"}`}</p>
+          <button type="button" disabled={disabled || !onAddQuestionForStimulus} aria-label={`Add question for ${item.title}`} onClick={() => onAddQuestionForStimulus?.(item.id)} className="min-h-9 rounded-lg border border-teal-700 bg-white px-3 text-xs font-bold text-teal-900 disabled:opacity-50">Add question for this {item.kind === "reading_passage" ? "passage" : "audio"}</button>
+        </div>
+      </li>;
+    })}</ul>}
     {visibleItems.length === 0 && editing === null && <p className="rounded-lg border border-dashed p-3 text-xs text-slate-600">No {allowedKind === "reading_passage" ? "Reading passages" : allowedKind === "listening_audio" ? "Listening audio files" : "shared materials"} yet. Add one here to attach it to related questions.</p>}
     {editing !== null && <div className="space-y-3 rounded-xl border border-teal-200 bg-teal-50/40 p-3">
       <p className="text-sm font-black">{editing === "new-reading" ? "New Reading passage" : editing === "new-listening" ? "New Listening stimulus" : "Edit stimulus"}</p>

@@ -311,7 +311,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     }),
   });
 
-  const addPlacementQuestion = () => {
+  const addPlacementQuestion = (stimulusId: number | null = null) => {
     const task = newQuestionTaskBySkill[activeSkill];
     const responseType = placementResponsesForTask(task)[0] ?? "single_choice";
     const draft = newAssessmentQuestion(responseType);
@@ -319,7 +319,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
       assessment_skill: activeSkill,
       placement_task_type: task,
       target_cefr_level_template_id: null,
-      placement_stimulus_id: null,
+      placement_stimulus_id: stimulusId,
     });
     setQuestions(previous => {
       const combined = [...previous, question];
@@ -387,11 +387,12 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
             {levelTemplates.map(level => <option key={level.id} value={level.id}>{level.code}</option>)}
           </select>
         </label>
-        {allowedStimulusKind && <label className="block text-xs font-semibold">Shared {skill === "reading" ? "Reading passage" : "Listening audio"}
+        {allowedStimulusKind && <label className="block text-xs font-semibold">{skill === "reading" ? "Passage for this question" : "Audio for this question"}
           <select aria-label={`Question ${index + 1} shared stimulus`} value={item.placement_stimulus_id ?? ""} disabled={busy} onChange={event => updateQuestionMetadata(globalIndex, { placement_stimulus_id: event.target.value ? Number(event.target.value) : null })} className="mt-1 min-h-10 w-full rounded border bg-white px-2">
-            <option value="">Select shared material</option>
+            <option value="">{skill === "reading" ? "Select reading passage" : "Select listening audio"}</option>
             {allowedStimuli.map(stimulus => <option key={stimulus.id} value={stimulus.id}>{stimulus.title}</option>)}
           </select>
+          <span className="mt-1 block text-[11px] font-normal leading-4 text-slate-600">Several questions can use the same {skill === "reading" ? "passage" : "audio clip"}. Add a separate {skill === "reading" ? "passage" : "audio clip"} above when a different set of questions needs its own material.</span>
         </label>}
       </div>
     </section>;
@@ -504,7 +505,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
               </label>
               <p className="mt-2 text-xs leading-5 text-slate-600">{taskTypeDescriptions[newQuestionTaskBySkill[activeSkill]]} New questions in this skill will start with this task. You can still change the task on an individual question.</p>
             </section>
-            {(activeSkill === "reading" || activeSkill === "listening") && selected && <PlacementStimulusAuthoring centerSlug={centerSlug} testId={selected.id} allowedKind={activeSkill === "reading" ? "reading_passage" : "listening_audio"} disabled={busy} onChanged={() => { setServerApprovalAccepted(false); setNotice("Shared material updated. Review and approve the new draft revision before publishing."); void Promise.all([getPlacementTest(centerSlug, selected.id), listPlacementStimuli(centerSlug, selected.id)]).then(([fresh, items]) => { setSelected(fresh); setStimuli(items); }).catch(error => setErrors(errorLines(error))); }} />}
+            {(activeSkill === "reading" || activeSkill === "listening") && selected && <PlacementStimulusAuthoring centerSlug={centerSlug} testId={selected.id} allowedKind={activeSkill === "reading" ? "reading_passage" : "listening_audio"} disabled={busy} linkedQuestionCounts={Object.fromEntries(stimuli.map(stimulus => [stimulus.id, questions.filter(question => (question as SkillQuestion).placement_stimulus_id === stimulus.id).length]))} onAddQuestionForStimulus={stimulusId => { const questionId = addPlacementQuestion(stimulusId); setSelectedSkillQuestionId(questionId); }} onChanged={() => { setServerApprovalAccepted(false); setNotice("Shared material updated. Review and approve the new draft revision before publishing."); void Promise.all([getPlacementTest(centerSlug, selected.id), listPlacementStimuli(centerSlug, selected.id)]).then(([fresh, items]) => { setSelected(fresh); setStimuli(items); }).catch(error => setErrors(errorLines(error))); }} />}
             {activeSkill === "reading" && !stimuli.some(item => item.kind === "reading_passage") && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Add a Reading passage above before saving questions for this skill.</p>}
             {activeSkill === "listening" && !stimuli.some(item => item.kind === "listening_audio" && item.media_asset?.status === "active") && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Upload a valid Listening audio file above before saving questions for this skill.</p>}
             <ExerciseQuestionAuthoring

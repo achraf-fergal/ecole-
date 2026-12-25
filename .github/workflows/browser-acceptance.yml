@@ -5,6 +5,7 @@ on:
     branches:
       - feat/ops-integration-ci-stabilization
       - feat/placement-assessment-integrated
+      - feat/shared-placement-item-bank
   pull_request:
     branches:
       - main

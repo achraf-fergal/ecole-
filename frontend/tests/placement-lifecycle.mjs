@@ -283,7 +283,14 @@ async function main() {
       const skill = ["Grammar", "Vocabulary", "Reading", "Listening"][index];
       await admin.getByRole("button", { name: skill, exact: true }).click();
       await admin.getByLabel("New question task type").selectOption(taskTypes[index]);
-      await questionAuthoring.getByRole("button", { name: "+ Add question", exact: true }).click();
+      if (skill === "Reading" || skill === "Listening") {
+        const stimulusKind = skill === "Reading" ? "reading_passage" : "listening_audio";
+        const action = skill === "Reading" ? "Add question for E2E Reading Passage Revised" : "Add question for E2E Listening Audio";
+        await admin.locator(`[data-placement-active-skill="${skill.toLowerCase()}"] [data-placement-stimulus-kind="${stimulusKind}"]`)
+          .getByRole("button", { name: action, exact: true }).first().click();
+      } else {
+        await questionAuthoring.getByRole("button", { name: "+ Add question", exact: true }).click();
+      }
 
       const questionTask = questionAuthoring.getByLabel("Question 1 task type");
       assert.equal(await questionTask.inputValue(), taskTypes[index], "A new question inherits the task chosen before it was added.");
@@ -313,52 +320,15 @@ async function main() {
 
       await questionAuthoring.getByLabel("Question 1 CEFR target").selectOption(String(a1.id));
       if (skills[index] === "reading") {
-        await questionAuthoring.getByLabel("Question 1 shared stimulus").selectOption({ label: "E2E Reading Passage Revised" });
+        assert.equal(await questionAuthoring.getByLabel("Question 1 shared stimulus").inputValue(), String(readingStimulusId),
+          "Adding a question from a Reading passage card links that question to the selected passage.");
       } else if (skills[index] === "listening") {
-        await questionAuthoring.getByLabel("Question 1 shared stimulus").selectOption({ label: "E2E Listening Audio" });
+        assert.equal(await questionAuthoring.getByLabel("Question 1 shared stimulus").inputValue(), String(listeningStimulusId),
+          "Adding a question from a Listening audio card links that question to the selected recording.");
       }
       await questionAuthoring.getByLabel("Prompt").fill(prompts[index]);
       await questionAuthoring.getByLabel("Question 1 option 1").fill("Correct answer");
       await questionAuthoring.getByLabel("Question 1 option 2").fill("Distractor");
-      const category = questionAuthoring.getByLabel("Question 1 assessment category");
-      if (skills[index] === "reading") {
-        let cancelledStimulusChangeMessage = "";
-        admin.once("dialog", async dialog => {
-          cancelledStimulusChangeMessage = dialog.message();
-          await dialog.dismiss();
-        });
-        await category.selectOption("grammar");
-        assert.match(cancelledStimulusChangeMessage, /Reading passage.*removed from this question/i,
-          "Changing a Reading question to Grammar warns before detaching its shared passage.");
-        assert.equal(await category.inputValue(), "reading",
-          "Dismissing the skill-change warning keeps the question in Reading.");
-        assert.equal(await questionAuthoring.getByLabel("Question 1 shared stimulus").inputValue(), String(readingStimulusId),
-          "Dismissing the warning preserves the shared Reading passage link.");
-
-        let acceptedStimulusChangeMessage = "";
-        admin.once("dialog", async dialog => {
-          acceptedStimulusChangeMessage = dialog.message();
-          await dialog.accept();
-        });
-        await category.selectOption("grammar");
-        assert.match(acceptedStimulusChangeMessage, /next saved revision/i);
-        await admin.locator('[data-placement-active-skill="grammar"]').waitFor();
-        const movedQuestionCategory = questionAuthoring.getByLabel("Question 2 assessment category");
-        assert.equal(await movedQuestionCategory.inputValue(), "grammar",
-          "Accepting the change moves the question into the Grammar workspace.");
-        assert.equal(await questionAuthoring.getByLabel("Prompt").inputValue(), prompts[index],
-          "Changing the skill preserves the authored question prompt.");
-        await movedQuestionCategory.selectOption("reading");
-        await admin.locator('[data-placement-active-skill="reading"]').waitFor();
-        const restoredQuestionCategory = questionAuthoring.getByLabel("Question 1 assessment category");
-        assert.equal(await restoredQuestionCategory.inputValue(), "reading");
-        const restoredStimulusSelect = questionAuthoring.getByLabel("Question 1 shared stimulus");
-        assert.equal(await restoredStimulusSelect.inputValue(), "",
-          "A detached stimulus is not silently reattached when the skill changes back.");
-        await restoredStimulusSelect.selectOption(String(readingStimulusId));
-        assert.equal(await restoredStimulusSelect.inputValue(), String(readingStimulusId),
-          "The author can explicitly relink the compatible shared Reading passage.");
-      }
       if (index === 0) {
         let cancelledChangeMessage = "";
         admin.once("dialog", async dialog => {
@@ -431,46 +401,62 @@ async function main() {
         await questionAuthoring.getByLabel("Points").fill("0.5");
         assert.equal(await questionAuthoring.getByLabel("Points").inputValue(), "0.5", "Reading and Listening share equal skill weight across two questions.");
       }
-      assert.equal(await category.inputValue(), skills[index], "Every question exposes its own explicit skill classification.");
-      if (index === 0) {
-        await category.selectOption("vocabulary");
-        await admin.locator('[data-placement-active-skill="vocabulary"]').waitFor();
-        const movedToVocabulary = questionAuthoring.getByLabel("Question 1 assessment category");
-        assert.equal(await movedToVocabulary.inputValue(), "vocabulary", "Changing the category moves the question into the Vocabulary workspace.");
-        assert.equal(await questionAuthoring.getByLabel("Prompt").inputValue(), prompts[index], "Changing away from FITB restores the original prompt without its generated blank placeholder.");
-        await movedToVocabulary.selectOption("grammar");
-        await admin.locator('[data-placement-active-skill="grammar"]').waitFor();
-        const movedBackToGrammar = questionAuthoring.getByLabel("Question 1 assessment category");
-        assert.equal(await movedBackToGrammar.inputValue(), "grammar", "The question can be reassigned to its original category.");
-        assert.equal(await questionAuthoring.getByLabel("Prompt").inputValue(), prompts[index], "Moving the question back restores the authored prompt without the generated FITB placeholder.");
-      }
+      assert.equal(await admin.locator(`[data-placement-active-skill="${skills[index]}"]`).count(), 1,
+        "The selected skill tab is the question's authoritative assessment category.");
+      assert.equal(await questionAuthoring.locator('select[aria-label*="assessment category"]').count(), 0,
+        "Question metadata does not duplicate the active skill selector.");
     }
 
     // A single Reading passage can support multiple related questions.
     await admin.getByRole("button", { name: "Reading", exact: true }).click();
-    await admin.getByLabel("New question task type").selectOption("read_and_select");
-    await questionAuthoring.getByRole("button", { name: "+ Add question", exact: true }).click();
+    await readingWorkspace.getByRole("button", { name: "Add question for E2E Reading Passage Revised", exact: true }).click();
     await questionAuthoring.getByLabel("Question 2 task type").selectOption("read_and_select");
     await questionAuthoring.getByLabel("Question 2 CEFR target").selectOption(String(a1.id));
-    await questionAuthoring.getByLabel("Question 2 shared stimulus").selectOption({ label: "E2E Reading Passage Revised" });
+    assert.equal(await questionAuthoring.getByLabel("Question 2 shared stimulus").inputValue(), String(readingStimulusId),
+      "The passage card creates a second question already linked to the same shared passage.");
     await questionAuthoring.getByLabel("Points").fill("0.5");
     await questionAuthoring.getByLabel("Prompt").fill("Which action does Mina take at the library?");
     await questionAuthoring.getByLabel("Question 2 option 1").fill("She borrows books.");
     await questionAuthoring.getByLabel("Question 2 option 2").fill("She buys a new library.");
-    assert.equal(await questionAuthoring.getByLabel("Question 2 assessment category").inputValue(), "reading");
-
-    // One Listening recording can support multiple related questions.
+    // Two distinct Listening clips may serve two independent question groups.
     await admin.getByRole("button", { name: "Listening", exact: true }).click();
-    await admin.getByLabel("New question task type").selectOption("listen_and_select");
-    await questionAuthoring.getByRole("button", { name: "+ Add question", exact: true }).click();
+    assert.equal(await listeningWorkspace.getByText("1 linked question", { exact: true }).count(), 1,
+      "The first audio card reports the question already attached to it.");
+    await listeningWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).click();
+    await listeningWorkspace.getByLabel("Title").fill("E2E Listening Audio 2");
+    await listeningWorkspace.getByLabel("Private transcript for authorized staff").fill("The museum closes at five in the afternoon.");
+    await listeningWorkspace.locator('input[type="file"]').setInputFiles({
+      name: "placement-e2e-2.wav", mimeType: "audio/wav", buffer: wavFixture(),
+    });
+    await listeningWorkspace.getByLabel("Attribution").fill("Synthetic second E2E audio");
+    await listeningWorkspace.getByLabel("Content license").fill("Created for isolated automated testing");
+    const createSecondAudioPromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/admin/placement-tests/${testId}/stimuli`)
+      && response.request().method() === "POST", { timeout: 15000 });
+    const uploadSecondAudioPromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.includes(`/admin/placement-tests/${testId}/stimuli/`)
+      && new URL(response.url()).pathname.endsWith("/audio")
+      && response.request().method() === "POST", { timeout: 15000 });
+    await listeningWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true }).click();
+    const secondAudioResponse = await createSecondAudioPromise;
+    assert.equal(secondAudioResponse.status(), 201, "A second independent Listening audio stimulus can be added to the same test.");
+    const secondAudioBody = await secondAudioResponse.json();
+    const secondListeningStimulusId = Number((secondAudioBody.data ?? secondAudioBody).id);
+    assert.ok(secondListeningStimulusId > 0 && secondListeningStimulusId !== listeningStimulusId,
+      "The second audio has its own stimulus identity.");
+    assert.equal((await uploadSecondAudioPromise).status(), 201, "The second audio file is stored as private media.");
+    await listeningWorkspace.getByText("E2E Listening Audio 2", { exact: true }).waitFor();
+    assert.equal(await listeningWorkspace.getByText("No questions linked yet", { exact: true }).count(), 1,
+      "A newly created audio card starts with no linked questions.");
+    await listeningWorkspace.getByRole("button", { name: "Add question for E2E Listening Audio 2", exact: true }).click();
     await questionAuthoring.getByLabel("Question 2 task type").selectOption("listen_and_select");
     await questionAuthoring.getByLabel("Question 2 CEFR target").selectOption(String(a1.id));
-    await questionAuthoring.getByLabel("Question 2 shared stimulus").selectOption({ label: "E2E Listening Audio" });
+    assert.equal(await questionAuthoring.getByLabel("Question 2 shared stimulus").inputValue(), String(secondListeningStimulusId),
+      "A question created from the second audio card links to that second recording, not the first.");
     await questionAuthoring.getByLabel("Points").fill("0.5");
     await questionAuthoring.getByLabel("Prompt").fill("When does the library open?");
     await questionAuthoring.getByLabel("Question 2 option 1").fill("At nine in the morning.");
     await questionAuthoring.getByLabel("Question 2 option 2").fill("At nine in the evening.");
-    assert.equal(await questionAuthoring.getByLabel("Question 2 assessment category").inputValue(), "listening");
 
     // Capture the skill-first authoring workspace at desktop and mobile widths.
     await admin.setViewportSize({ width: 1440, height: 1000 });
@@ -515,8 +501,9 @@ async function main() {
     assert.equal(refreshedTest.questions.reduce((total, question) => total + Number(question.points), 0), 4, "The six-question form preserves the original four equally weighted skill points.");
     const readingStimulusIds = refreshedTest.questions.slice(2, 4).map(question => question.placement_stimulus_id);
     assert.ok(readingStimulusIds.every(id => Number(id) > 0) && readingStimulusIds[0] === readingStimulusIds[1], "Both Reading questions reference the same saved passage.");
-    const listeningStimulusIds = refreshedTest.questions.slice(4, 6).map(question => question.placement_stimulus_id);
-    assert.ok(listeningStimulusIds.every(id => Number(id) > 0) && listeningStimulusIds[0] === listeningStimulusIds[1], "Both Listening questions reference the same uploaded audio.");
+    const listeningStimulusIds = refreshedTest.questions.slice(4, 6).map(question => Number(question.placement_stimulus_id));
+    assert.deepEqual(listeningStimulusIds, [listeningStimulusId, secondListeningStimulusId],
+      "The two Listening questions persist distinct audio stimulus references.");
     assert.deepEqual(refreshedTest.blueprint.cells.map(cell => cell.skill), skills, "Blueprint cells retain one grouped distribution cell per skill.");
     assert.equal(refreshedTest.scoring_rules?.bands?.length, 2, `Both score bands persist after the admin saves the draft: ${JSON.stringify(refreshedTest.scoring_rules)}`);
     const revisionId = Number(refreshedTest.draft_revision.id);
@@ -735,6 +722,15 @@ async function main() {
       && attemptStartPayload.stimuli?.some(stimulus => stimulus.id === readingStimulusIds[0] && stimulus.kind === "reading_passage" && stimulus.title === "E2E Reading Passage Revised" && stimulus.reading_content?.blocks?.length === 3),
       "A student's published attempt includes the pinned shared Reading title and complete passage snapshot.",
     );
+    const attemptListeningQuestions = attemptStartPayload.questions?.slice(4, 6) ?? [];
+    const attemptListeningStimuli = (attemptStartPayload.stimuli ?? []).filter(stimulus => stimulus.kind === "listening_audio");
+    assert.deepEqual(attemptListeningQuestions.map(question => Number(question.placement_stimulus_id)), [listeningStimulusId, secondListeningStimulusId],
+      "The student attempt keeps each Listening question linked to its own selected audio stimulus.");
+    assert.deepEqual(attemptListeningStimuli.map(stimulus => Number(stimulus.id)).sort((a, b) => a - b),
+      [listeningStimulusId, secondListeningStimulusId].sort((a, b) => a - b),
+      "The published revision snapshot includes both distinct Listening audio assets.");
+    assert.ok(attemptListeningStimuli.every(stimulus => typeof stimulus.access_route === "string" && stimulus.access_route.length > 0),
+      "Each Listening audio asset receives its own authorized student access route.");
     const firstResponse = student.locator('input[type="radio"][data-option-id]').first();
     await firstResponse.waitFor({ state: "visible" });
     await firstResponse.focus();
