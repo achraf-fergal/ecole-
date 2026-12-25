@@ -313,6 +313,52 @@ async function main() {
       await questionAuthoring.getByLabel("Prompt").fill(prompts[index]);
       await questionAuthoring.getByLabel("Question 1 option 1").fill("Correct answer");
       await questionAuthoring.getByLabel("Question 1 option 2").fill("Distractor");
+      if (index === 0) {
+        let cancelledChangeMessage = "";
+        admin.once("dialog", async dialog => {
+          cancelledChangeMessage = dialog.message();
+          await dialog.dismiss();
+        });
+        await questionTask.selectOption("open_gap_fill");
+        assert.match(cancelledChangeMessage, /only the selected response format/i,
+          "Changing away from an authored choice item explains that only the selected format is saved.");
+        assert.equal(await questionTask.inputValue(), "selected_response",
+          "Dismissing the warning cancels the task and response-format change.");
+        assert.equal(await responseFormats.getByRole("radio").filter({ hasText: "Single choice" }).getAttribute("aria-checked"), "true",
+          "The original response format remains selected after cancellation.");
+        assert.equal(await questionAuthoring.getByLabel("Question 1 option 1").inputValue(), "Correct answer",
+          "The original option text remains intact after cancellation.");
+        assert.equal(await questionAuthoring.getByLabel("Question 1 option 2").inputValue(), "Distractor");
+
+        let acceptedChangeMessage = "";
+        admin.once("dialog", async dialog => {
+          acceptedChangeMessage = dialog.message();
+          await dialog.accept();
+        });
+        await questionTask.selectOption("open_gap_fill");
+        assert.match(acceptedChangeMessage, /save and reopen/i);
+        assert.equal(await questionTask.inputValue(), "open_gap_fill");
+        assert.equal(await responseFormats.getByRole("radio").filter({ hasText: "Fill in the Blanks" }).getAttribute("aria-checked"), "true");
+
+        let cancelledReturnMessage = "";
+        admin.once("dialog", async dialog => {
+          cancelledReturnMessage = dialog.message();
+          await dialog.dismiss();
+        });
+        await questionTask.selectOption("selected_response");
+        assert.match(cancelledReturnMessage, /answers and settings/i,
+          "Returning from a populated blank-response setup also warns before replacing it.");
+        assert.equal(await questionTask.inputValue(), "open_gap_fill",
+          "Dismissing the second warning leaves the blank-response task intact.");
+
+        admin.once("dialog", async dialog => dialog.accept());
+        await questionTask.selectOption("selected_response");
+        assert.equal(await questionTask.inputValue(), "selected_response");
+        assert.equal(await responseFormats.getByRole("radio").filter({ hasText: "Single choice" }).getAttribute("aria-checked"), "true");
+        assert.equal(await questionAuthoring.getByLabel("Question 1 option 1").inputValue(), "Correct answer",
+          "Returning to the original format within the same authoring session restores its option data.");
+        assert.equal(await questionAuthoring.getByLabel("Question 1 option 2").inputValue(), "Distractor");
+      }
       if (skills[index] === "reading" || skills[index] === "listening") {
         await questionAuthoring.getByLabel("Points").fill("0.5");
         assert.equal(await questionAuthoring.getByLabel("Points").inputValue(), "0.5", "Reading and Listening share equal skill weight across two questions.");
