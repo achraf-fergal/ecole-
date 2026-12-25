@@ -718,7 +718,7 @@ async function main() {
     student.on("response", response => {
       try {
         const responsePath = new URL(response.url()).pathname;
-        if (responsePath.endsWith(`/stimuli/${listeningStimulusIds[0]}/access`)) audioAccessResponses.push(response);
+        if (listeningStimulusIds.some(stimulusId => responsePath.endsWith(`/stimuli/${stimulusId}/access`))) audioAccessResponses.push(response);
       } catch {
         // Ignore non-URL or browser-internal response entries.
       }
@@ -799,21 +799,23 @@ async function main() {
         assert.equal(await student.getByText("The library opens at nine in the morning.", { exact: true }).count(), 0, "The private Listening transcript is never shown to the student.");
       }
       if (index === 4 || index === 5) {
-        const audio = student.locator('audio[aria-label="E2E Listening Audio"]');
+        const expectedStimulusId = listeningStimulusIds[index - 4];
+        const expectedAudioTitle = index === 4 ? "E2E Listening Audio" : "E2E Listening Audio 2";
+        const audio = student.locator(`audio[aria-label="${expectedAudioTitle}"]`);
         await audio.waitFor({ state: "visible", timeout: 10000 });
         await audio.evaluate(element => element.load());
-        await student.waitForFunction(() => {
-          const element = document.querySelector('audio[aria-label="E2E Listening Audio"]');
+        await student.waitForFunction(title => {
+          const element = document.querySelector(`audio[aria-label="${title}"]`);
           return Boolean(element && element.readyState >= 1 && Number.isFinite(element.duration) && element.duration > 0);
-        }, null, { timeout: 10000 });
+        }, expectedAudioTitle, { timeout: 10000 });
         const playbackState = await audio.evaluate(element => ({
           paused: element.paused,
           autoplay: element.hasAttribute("autoplay"),
           source: element.currentSrc,
         }));
-        assert.equal(playbackState.paused, true, "A shared Listening recording never starts automatically when the student changes questions.");
+        assert.equal(playbackState.paused, true, `${expectedAudioTitle} never starts automatically when the student changes questions.`);
         assert.equal(playbackState.autoplay, false, "Listening playback requires an explicit student action.");
-        assert.ok(playbackState.source, "The shared Listening audio has a playable source on each related question.");
+        assert.ok(playbackState.source, `${expectedAudioTitle} has a playable source for stimulus ${expectedStimulusId}.`);
       }
       if (index < 5) {
         await student.getByRole("button", { name: "Next" }).click();
@@ -822,29 +824,36 @@ async function main() {
     }
     await student.getByRole("button", { name: "Previous" }).click();
     await student.getByText("Question 5 of 6", { exact: true }).waitFor({ state: "visible" });
-    const sharedAudioOnPreviousQuestion = student.locator('audio[aria-label="E2E Listening Audio"]');
-    await sharedAudioOnPreviousQuestion.waitFor({ state: "visible" });
-    assert.equal(await sharedAudioOnPreviousQuestion.evaluate(element => element.paused), true, "Navigating back to the first Listening question does not autoplay the shared recording.");
+    const firstAudioOnPreviousQuestion = student.locator('audio[aria-label="E2E Listening Audio"]');
+    await firstAudioOnPreviousQuestion.waitFor({ state: "visible" });
+    assert.equal(await firstAudioOnPreviousQuestion.evaluate(element => element.paused), true, "Navigating back to the first Listening question does not autoplay its recording.");
     assert.equal(await student.locator('input[type="radio"][data-option-id]').first().isChecked(), true, "The saved answer remains selected when navigating back to a question sharing the same audio.");
     const returnAudioAccess = student.waitForResponse(response =>
-      new URL(response.url()).pathname.endsWith(`/stimuli/${listeningStimulusIds[0]}/access`),
+      new URL(response.url()).pathname.endsWith(`/stimuli/${listeningStimulusIds[1]}/access`),
     { timeout: 10000 });
     await student.getByRole("button", { name: "Next" }).click();
     await student.getByText("Question 6 of 6", { exact: true }).waitFor({ state: "visible" });
     const returnAudioResponse = await returnAudioAccess;
-    assert.equal(returnAudioResponse.status(), 200, "Returning to the second shared Listening question obtains a fresh authorized audio URL.");
-
-    assert.ok(audioAccessResponses.length >= 4, `Student navigation obtains a fresh authorized access response for both questions using the shared audio. Requests observed: ${audioAccessResponses.length}`);
+    assert.equal(returnAudioResponse.status(), 200, "Navigating to the second Listening question obtains a fresh authorized URL for its distinct recording.");
+    const secondAudioOnNextQuestion = student.locator('audio[aria-label="E2E Listening Audio 2"]');
+    await secondAudioOnNextQuestion.waitFor({ state: "visible" });
+    assert.equal(await secondAudioOnNextQuestion.evaluate(element => element.paused), true, "Navigating to the second audio question does not autoplay its distinct recording.");
+    const accessCountsByStimulus = Object.fromEntries(listeningStimulusIds.map(stimulusId => [
+      stimulusId,
+      audioAccessResponses.filter(response => new URL(response.url()).pathname.endsWith(`/stimuli/${stimulusId}/access`)).length,
+    ]));
+    assert.ok(listeningStimulusIds.every(stimulusId => accessCountsByStimulus[stimulusId] >= 2),
+      `Student navigation obtains fresh authorized access responses for both distinct audio recordings: ${JSON.stringify(accessCountsByStimulus)}.`);
     const audioAccessPayloads = await Promise.all(audioAccessResponses.map(async response => ({
       status: response.status(),
       body: await response.json(),
     })));
-    assert.ok(audioAccessPayloads.every(item => item.status === 200), "Every shared Listening question receives a successful authorized audio-access response.");
+    assert.ok(audioAccessPayloads.every(item => item.status === 200), "Every Listening question receives a successful authorized audio-access response for its assigned recording.");
     assert.ok(audioAccessPayloads.every(item => {
       const payload = item.body.data ?? item.body;
       return typeof payload.url === "string" && payload.url.length > 0
         && typeof payload.expires_at === "string" && Number.isFinite(Date.parse(payload.expires_at));
-    }), "Audio access returns only a playable URL and an expiry timestamp.");
+    }), "Each independent audio asset returns only a playable URL and an expiry timestamp.");
     assert.ok(audioAccessPayloads.every(item => !JSON.stringify(item.body).includes("storage_key")), "Private storage keys are never returned in audio access payloads.");
 
     const progressName = await student.getByRole("progressbar").getAttribute("aria-label");
