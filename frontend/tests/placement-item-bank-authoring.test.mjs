@@ -12,12 +12,12 @@ test("response format guard protects authored answers but ignores untouched defa
   const emptyChoice = readPlacementItemBankAnswerDraft("single_choice", null);
   const defaultForm = {
     ...emptyChoice,
-    options_text: "Option A\\nOption B",
+    options_text: ["Option A", "Option B"].join(String.fromCharCode(10)),
     correct_indexes: "0",
   };
   assert.equal(hasPlacementItemBankResponseData("single_choice", "", defaultForm, "short_answer"), false);
 
-  const authoredChoice = { ...defaultForm, options_text: "goes\\ngo", correct_indexes: "1" };
+  const authoredChoice = { ...defaultForm, options_text: ["goes", "go"].join(String.fromCharCode(10)), correct_indexes: "1" };
   assert.equal(hasPlacementItemBankResponseData("single_choice", "Choose the right verb.", authoredChoice, "short_answer"), true);
   assert.equal(hasPlacementItemBankResponseData("single_choice", "Choose the right verb.", authoredChoice, "multiple_select"), false,
     "Choice-to-choice conversion keeps the option rows.");
