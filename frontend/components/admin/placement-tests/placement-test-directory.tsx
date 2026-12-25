@@ -360,7 +360,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
               </button>)}
             </div>
           </section>
-          <section aria-labelledby={`placement-skill-heading-${activeSkill}`} className="space-y-4 rounded-xl border border-teal-200 p-4">
+          <section data-placement-active-skill={activeSkill} aria-labelledby={`placement-skill-heading-${activeSkill}`} className="space-y-4 rounded-xl border border-teal-200 p-4">
             <div>
               <h3 id={`placement-skill-heading-${activeSkill}`} className="font-black text-[#102b4c]">{skillNames[activeSkill]} question workspace</h3>
               <p className="mt-1 text-sm text-slate-600">{activeSkill === "grammar" ? "Assess grammatical forms and structures with compatible selection, true/false, gap-fill or short-answer tasks." : activeSkill === "vocabulary" ? "Assess meaning, word use in context and collocations with compatible response formats." : activeSkill === "reading" ? "Create or reuse a passage first, then attach one passage to each related question." : "Upload or reuse an audio recording first, then attach it to related listening questions. Staff transcripts remain private."}</p>
