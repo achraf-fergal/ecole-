@@ -13,14 +13,28 @@ const normalizationKeys = [
   "diacritic_sensitive",
 ];
 
+/**
+ * @typedef {{
+ *   case_sensitive: boolean;
+ *   trim_whitespace: boolean;
+ *   collapse_internal_whitespace: boolean;
+ *   punctuation_sensitive: boolean;
+ *   diacritic_sensitive: boolean;
+ * }} AnswerNormalization
+ */
+
+/**
+ * @param {Partial<AnswerNormalization> | null | undefined} value
+ * @returns {AnswerNormalization}
+ */
 function normalization(value) {
-  const result = {};
-  for (const key of normalizationKeys) {
-    result[key] = typeof value?.[key] === "boolean"
-      ? value[key]
-      : DEFAULT_SHORT_ANSWER_NORMALIZATION[key];
-  }
-  return result;
+  return {
+    case_sensitive: typeof value?.case_sensitive === "boolean" ? value.case_sensitive : DEFAULT_SHORT_ANSWER_NORMALIZATION.case_sensitive,
+    trim_whitespace: typeof value?.trim_whitespace === "boolean" ? value.trim_whitespace : DEFAULT_SHORT_ANSWER_NORMALIZATION.trim_whitespace,
+    collapse_internal_whitespace: typeof value?.collapse_internal_whitespace === "boolean" ? value.collapse_internal_whitespace : DEFAULT_SHORT_ANSWER_NORMALIZATION.collapse_internal_whitespace,
+    punctuation_sensitive: typeof value?.punctuation_sensitive === "boolean" ? value.punctuation_sensitive : DEFAULT_SHORT_ANSWER_NORMALIZATION.punctuation_sensitive,
+    diacritic_sensitive: typeof value?.diacritic_sensitive === "boolean" ? value.diacritic_sensitive : DEFAULT_SHORT_ANSWER_NORMALIZATION.diacritic_sensitive,
+  };
 }
 
 function answersFromText(value) {
@@ -33,6 +47,13 @@ export function getPlacementItemBankBlankIds(prompt) {
 
 export function readPlacementItemBankAnswerDraft(questionType, answerConfig) {
   const config = answerConfig && typeof answerConfig === "object" ? answerConfig : {};
+  /** @type {{
+   * short_answer_answers_text: string;
+   * short_answer_normalization: AnswerNormalization;
+   * blank_answers_by_id: Record<string, string>;
+   * blank_points_by_id: Record<string, string>;
+   * blank_normalization_by_id: Record<string, AnswerNormalization>;
+   * }} */
   const state = {
     short_answer_answers_text: "",
     short_answer_normalization: normalization(null),
