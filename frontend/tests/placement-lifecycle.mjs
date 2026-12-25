@@ -171,7 +171,7 @@ async function main() {
     const policies = ["none", "none", "reading_passage", "listening_audio"];
 
     // Skill selection precedes stimulus authoring. Each skill shows only its own materials.
-    await admin.getByRole("tab", { name: "Reading", exact: true }).click();
+    await admin.getByRole("button", { name: "Reading", exact: true }).click();
     const readingWorkspace = admin.locator('section[aria-labelledby="placement-stimuli-title"]');
     assert.equal(await readingWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).count(), 0, "Reading authoring does not show Listening-only controls.");
     await readingWorkspace.getByRole("button", { name: "Add Reading passage", exact: true }).click();
@@ -182,7 +182,7 @@ async function main() {
     await readingWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true }).click();
     await readingWorkspace.getByText("E2E Reading Passage", { exact: true }).waitFor();
 
-    await admin.getByRole("tab", { name: "Listening", exact: true }).click();
+    await admin.getByRole("button", { name: "Listening", exact: true }).click();
     const listeningWorkspace = admin.locator('section[aria-labelledby="placement-stimuli-title"]');
     assert.equal(await listeningWorkspace.getByRole("button", { name: "Add Reading passage", exact: true }).count(), 0, "Listening authoring does not show Reading-only controls.");
     await listeningWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).click();
@@ -239,7 +239,7 @@ async function main() {
     ];
     for (let index = 0; index < skills.length; index += 1) {
       const skill = ["Grammar", "Vocabulary", "Reading", "Listening"][index];
-      await admin.getByRole("tab", { name: skill, exact: true }).click();
+      await admin.getByRole("button", { name: skill, exact: true }).click();
       await questionAuthoring.getByRole("button", { name: "+ Add question", exact: true }).click();
       await questionAuthoring.getByLabel("Prompt").fill(prompts[index]);
       await questionAuthoring.getByLabel("Question 1 option 1").fill("Correct answer");
