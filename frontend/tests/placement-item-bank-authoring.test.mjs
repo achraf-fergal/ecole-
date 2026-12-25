@@ -23,7 +23,7 @@ test("response format guard protects authored answers but ignores untouched defa
     "Choice-to-choice conversion keeps the option rows.");
 
   const shortAnswer = {
-    short_answer_answers_text: "children\\nChildren",
+    short_answer_answers_text: ["children", "Children"].join(String.fromCharCode(10)),
     short_answer_normalization: { case_sensitive: false, trim_whitespace: true, collapse_internal_whitespace: true, punctuation_sensitive: true, diacritic_sensitive: true },
   };
   assert.equal(hasPlacementItemBankResponseData("short_answer", "Type the plural.", shortAnswer, "single_choice"), true);
