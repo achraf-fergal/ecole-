@@ -168,7 +168,7 @@ async function main() {
     await admin.getByRole("heading", { name: "Build skill content", exact: true }).waitFor();
     await admin.getByRole("button", { name: "1. Details", exact: true }).click();
     const existingDraftUpdate = admin.waitForResponse(response =>
-      new URL(response.url()).pathname.endsWith(`/admin/placement-tests/${testId}`) && response.request().method() === "PATCH",
+      new URL(response.url()).pathname.endsWith(`/admin/placement-tests/${testId}`) && response.request().method() === "PUT",
     { timeout: 15000 });
     await admin.getByRole("button", { name: "Save draft and continue", exact: true }).click();
     const updateResponse = await existingDraftUpdate;
