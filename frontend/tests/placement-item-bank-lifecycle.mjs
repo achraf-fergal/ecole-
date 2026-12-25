@@ -160,21 +160,21 @@ async function main() {
     await authorForm.getByLabel("Language").selectOption(String(fixture.languageId));
     await authorForm.getByLabel("Skill").selectOption("grammar");
     const bankTask = authorForm.getByLabel("Task type");
-    const bankResponse = authorForm.getByLabel("Response format");
+    const responseFormatSelect = authorForm.getByLabel("Response format");
     await bankTask.selectOption("selected_response");
     assert.deepEqual(
-      await bankResponse.locator("option").evaluateAll(options => options.map(option => option.value)),
+      await responseFormatSelect.locator("option").evaluateAll(options => options.map(option => option.value)),
       ["single_choice", "multiple_select"],
       "Selected response exposes only single-choice and multiple-select response formats.",
     );
     await bankTask.selectOption("true_false");
     assert.deepEqual(
-      await bankResponse.locator("option").evaluateAll(options => options.map(option => option.value)),
+      await responseFormatSelect.locator("option").evaluateAll(options => options.map(option => option.value)),
       ["true_false"],
       "True/False task exposes only its matching response format.",
     );
     await bankTask.selectOption("selected_response");
-    assert.equal(await bankResponse.inputValue(), "single_choice", "Returning to selected response chooses a compatible response format.");
+    assert.equal(await responseFormatSelect.inputValue(), "single_choice", "Returning to selected response chooses a compatible response format.");
     const bankAuthoringOrder = await authorForm.evaluate(form => {
       const label = (prefix) => Array.from(form.querySelectorAll("label")).find(item => item.textContent?.trim().startsWith(prefix));
       const ordered = ["Skill", "Task type", "Response format", "Target CEFR level", "Learning objective", "CEFR descriptor", "Question prompt"].map(label);
