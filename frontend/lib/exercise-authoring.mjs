@@ -17,7 +17,6 @@ export function createClientId(prefix = "cid") {
   return `${prefix}_${Date.now().toString(36)}_${clientIdCounter}`;
 }
 
-/** @param {"single_choice"|"true_false"|"multiple_select"|"short_answer"|"fill_in_the_blanks"} [type] */
 const CHOICE_RESPONSE_TYPES = new Set(["single_choice", "multiple_select"]);
 
 function hasNonDefaultShortAnswerNormalization(config) {
@@ -72,6 +71,7 @@ export function hasAuthoredResponseDataBeforeTypeChange(question, nextType) {
   });
 }
 
+/** @param {"single_choice"|"true_false"|"multiple_select"|"short_answer"|"fill_in_the_blanks"} [type] */
 export function createQuestionDraft(type = "single_choice") {
   const question = {
     prompt: "",
