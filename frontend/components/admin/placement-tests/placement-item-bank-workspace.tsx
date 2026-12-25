@@ -282,7 +282,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
     setBankMeta(list.meta);
     // Reloading a filtered/paginated list must not replace the detail currently being authored.
     // Keep selection independent from list filters; explicit select/save/review actions own detail state.
-  }, [centerSlug, debouncedFilterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType, filterStatus, selected, bankPage]);
+  }, [centerSlug, debouncedFilterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType, filterStatus, bankPage]);
 
   useEffect(() => {
     apiGetMe().then(setUser).catch(error => setError(errorMessage(error)));
