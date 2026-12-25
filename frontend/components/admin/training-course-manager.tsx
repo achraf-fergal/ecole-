@@ -24,6 +24,20 @@ interface TrainingCourseManagerProps {
   locale?: "en" | "fr" | "ar";
 }
 
+function normalizeScheduleClock(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const time = value.slice(0, 5);
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : null;
+}
+
+function oneHourAfter(startTime: string): string {
+  const [hours, minutes] = startTime.split(":").map(Number);
+  const start = hours * 60 + minutes;
+  const end = Math.min(start + 60, 23 * 60 + 59);
+  if (end <= start) return "10:00";
+  return `${String(Math.floor(end / 60)).padStart(2, "0")}:${String(end % 60).padStart(2, "0")}`;
+}
+
 export default function TrainingCourseManager({ centerSlug, courseSlug, initialTab = "students", scheduleOnly = false, locale = "en" }: TrainingCourseManagerProps) {
   const [course, setCourse] = useState<TrainingAssignmentCourse | null>(null);
   const [centerTimezone, setCenterTimezone] = useState<string>("Africa/Casablanca");
@@ -167,14 +181,36 @@ export default function TrainingCourseManager({ centerSlug, courseSlug, initialT
 
   function openGroupSchedule(group: TrainingAssignmentCourse["cohorts"][number]) {
     setError("");
-    setNotice("");
+    let repairedInvalidTimes = false;
+    const rows = group.schedules.map((slot) => {
+      const normalizedStartTime = normalizeScheduleClock(slot.start_time);
+      const startTime = normalizedStartTime && normalizedStartTime < "23:59"
+        ? normalizedStartTime
+        : "09:00";
+      const savedEndTime = normalizeScheduleClock(slot.end_time);
+      const endTime = savedEndTime && savedEndTime > startTime
+        ? savedEndTime
+        : oneHourAfter(startTime);
+      if (!normalizedStartTime || normalizedStartTime === "23:59" || !savedEndTime || savedEndTime <= startTime) {
+        repairedInvalidTimes = true;
+      }
+
+      return {
+        ...slot,
+        delivery_mode: course?.study_format === "online" ? "online" as const : slot.delivery_mode,
+        start_time: startTime,
+        end_time: endTime,
+      };
+    });
     setScheduleCohortId(group.id);
-    setScheduleRows(group.schedules.map((slot) => ({
-      ...slot,
-      delivery_mode: course?.study_format === "online" ? "online" as const : slot.delivery_mode,
-      start_time: slot.start_time.slice(0, 5),
-      end_time: slot.end_time.slice(0, 5),
-    })));
+    setScheduleRows(rows);
+    setNotice(repairedInvalidTimes
+      ? locale === "fr"
+        ? "Un horaire enregistré était invalide. Une fin provisoire a été proposée ; vérifiez-la et enregistrez pour appliquer la correction."
+        : locale === "ar"
+          ? "كان وقت نهاية حصة محفوظة غير صالح. تم اقتراح نهاية مؤقتة؛ راجعها واحفظ الجدول لتطبيق التصحيح."
+          : "A saved lesson had an invalid time range. A temporary end time was suggested; review it and save to apply the correction."
+      : "");
   }
 
   return <section className="space-y-4">

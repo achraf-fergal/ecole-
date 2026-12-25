@@ -224,6 +224,10 @@ function formatCalendarDate(value: string, locale: Locale): string {
 }
 
 function minutesForTime(value: string): number {
+  if (typeof value !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value)) {
+    return Number.NaN;
+  }
+
   const [hours, minutes] = value.slice(0, 5).split(":").map(Number);
   return hours * 60 + minutes;
 }
@@ -316,11 +320,16 @@ export default function CohortWeeklyScheduleEditor({
       delivery_mode: event.delivery_mode,
       label: event.cohort_name,
     }));
-  const earliestMinute = calendarEvents.length
-    ? Math.min(...calendarEvents.map((event) => minutesForTime(event.start_time)))
+  const validCalendarEvents = calendarEvents.filter((event) => {
+    const start = minutesForTime(event.start_time);
+    const end = minutesForTime(event.end_time);
+    return Number.isFinite(start) && Number.isFinite(end) && end > start;
+  });
+  const earliestMinute = validCalendarEvents.length
+    ? Math.min(...validCalendarEvents.map((event) => minutesForTime(event.start_time)))
     : 9 * 60;
-  const latestMinute = calendarEvents.length
-    ? Math.max(...calendarEvents.map((event) => minutesForTime(event.end_time)))
+  const latestMinute = validCalendarEvents.length
+    ? Math.max(...validCalendarEvents.map((event) => minutesForTime(event.end_time)))
     : 17 * 60;
   const calendarStartHour = Math.max(0, Math.floor(earliestMinute / 60) - 1);
   const calendarEndHour = Math.min(24, Math.max(calendarStartHour + 2, Math.ceil(latestMinute / 60) + 1));
@@ -515,7 +524,7 @@ export default function CohortWeeklyScheduleEditor({
               </p>
             )}
 
-            {!isCurrentWeek && !historyLoading && !historyError && calendarEvents.length === 0 && (
+            {!isCurrentWeek && !historyLoading && !historyError && validCalendarEvents.length === 0 && (
               <p role="status" className="mb-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
                 {cohortStatus === "draft" ? text.noPublishedHistory : text.noWeekEvents}
               </p>
@@ -543,7 +552,7 @@ export default function CohortWeeklyScheduleEditor({
                       height: calendarHeight,
                       backgroundImage: "repeating-linear-gradient(to bottom, #e2e8f0 0px, #e2e8f0 1px, transparent 1px, transparent " + pixelsPerHour + "px)",
                     }}>
-                    {calendarEvents.filter((event) => event.date === day.date).map((event) => {
+                    {validCalendarEvents.filter((event) => event.date === day.date).map((event) => {
                       const start = minutesForTime(event.start_time);
                       const end = minutesForTime(event.end_time);
                       const top = Math.max(0, ((start - calendarStartHour * 60) / 60) * pixelsPerHour);
@@ -582,7 +591,7 @@ export default function CohortWeeklyScheduleEditor({
                   height: calendarHeight,
                   backgroundImage: "repeating-linear-gradient(to bottom, #e2e8f0 0px, #e2e8f0 1px, transparent 1px, transparent " + pixelsPerHour + "px)",
                 }}>
-                {calendarEvents.filter((event) => event.date === selectedCalendarDay.date).map((event) => {
+                {validCalendarEvents.filter((event) => event.date === selectedCalendarDay.date).map((event) => {
                   const start = minutesForTime(event.start_time);
                   const end = minutesForTime(event.end_time);
                   const top = Math.max(0, ((start - calendarStartHour * 60) / 60) * pixelsPerHour);
