@@ -27,6 +27,12 @@ import {
   type PlacementItemBankPayload,
   type PlacementItemBankRevision,
 } from "@/lib/placement-item-bank";
+import {
+  buildPlacementItemBankAnswerConfig,
+  getPlacementItemBankBlankIds,
+  getPlacementItemBankBlankPoints,
+  readPlacementItemBankAnswerDraft,
+} from "@/lib/placement-item-bank-answer-authoring.mjs";
 
 const skills: BankSkill[] = ["grammar", "vocabulary", "reading", "listening"];
 const skillLabels: Record<BankSkill, string> = { grammar: "Grammar", vocabulary: "Vocabulary", reading: "Reading", listening: "Listening" };
@@ -66,7 +72,11 @@ type BankForm = {
   points: string;
   options_text: string;
   correct_indexes: string;
-  answer_config_text: string;
+  short_answer_answers_text: string;
+  short_answer_normalization: { case_sensitive: boolean; trim_whitespace: boolean; collapse_internal_whitespace: boolean; punctuation_sensitive: boolean; diacritic_sensitive: boolean };
+  blank_answers_by_id: Record<string, string>;
+  blank_points_by_id: Record<string, string>;
+  blank_normalization_by_id: Record<string, { case_sensitive: boolean; trim_whitespace: boolean; collapse_internal_whitespace: boolean; punctuation_sensitive: boolean; diacritic_sensitive: boolean }>;
   stimulus_title: string;
   reading_passage: string;
   listening_transcript: string;
@@ -82,7 +92,10 @@ const emptyForm = (languageId = "", levelId = ""): BankForm => ({
   target_cefr_level_template_id: levelId, question_type: "single_choice",
   task_type: "selected_response", learning_objective: "", cefr_descriptor: "",
   prompt: "", explanation: "", points: "1",
-  options_text: "Option A\nOption B", correct_indexes: "0", answer_config_text: "",
+  options_text: "Option A\nOption B", correct_indexes: "0",
+  short_answer_answers_text: "",
+  short_answer_normalization: { case_sensitive: false, trim_whitespace: true, collapse_internal_whitespace: true, punctuation_sensitive: true, diacritic_sensitive: true },
+  blank_answers_by_id: {}, blank_points_by_id: {}, blank_normalization_by_id: {},
   stimulus_title: "", reading_passage: "", listening_transcript: "",
   source_title: "Original item authoring", source_url: "",
   attribution: "Created by this language center.",
@@ -103,14 +116,10 @@ function toPayload(form: BankForm): PlacementItemBankPayload {
           option_text, sort_order,
           is_correct: form.correct_indexes.split(",").map(v => Number(v.trim())).includes(sort_order),
         }));
-  let answerConfig: Record<string, unknown> | null = null;
-  if (form.question_type === "short_answer" || form.question_type === "fill_in_the_blanks") {
-    try {
-      answerConfig = JSON.parse(form.answer_config_text) as Record<string, unknown>;
-    } catch {
-      throw new Error("Answer configuration must be valid JSON for Short answer and Fill in the blanks.");
-    }
-  }
+  const answerConfig = buildPlacementItemBankAnswerConfig(form.question_type, form.prompt, form);
+  const points = form.question_type === "fill_in_the_blanks"
+    ? getPlacementItemBankBlankPoints(form.prompt, form)
+    : Number(form.points);
   let stimulus: PlacementItemBankPayload["stimulus"] = null;
   if (form.assessment_skill === "reading") {
     stimulus = {
@@ -144,7 +153,7 @@ function toPayload(form: BankForm): PlacementItemBankPayload {
     prompt: form.prompt.trim(),
     explanation: form.explanation.trim() || null,
     answer_config: answerConfig,
-    points: Number(form.points),
+    points,
     options,
     stimulus,
     source_title: form.source_title.trim(),
@@ -173,7 +182,7 @@ function formFromEntry(entry: PlacementItemBankEntry): BankForm {
     points: String(content?.points ?? 1),
     options_text: options.map(option => option.option_text).join("\n"),
     correct_indexes: options.map((option, index) => option.is_correct ? String(index) : "").filter(Boolean).join(","),
-    answer_config_text: content?.answer_config ? JSON.stringify(content.answer_config, null, 2) : "",
+    ...readPlacementItemBankAnswerDraft(revision?.question_type ?? "single_choice", content?.answer_config ?? null),
     stimulus_title: stimulus?.title ?? "",
     reading_passage: stimulus?.reading_content?.blocks?.map(block => "text" in block ? block.text : block.items.join("\n")).join("\n") ?? "",
     listening_transcript: stimulus?.transcript ?? "",
@@ -183,6 +192,31 @@ function formFromEntry(entry: PlacementItemBankEntry): BankForm {
     content_license: content?.content_license ?? stimulus?.content_license ?? "",
     accessibility_notes: content?.accessibility_notes ?? "",
   };
+}
+
+
+type AnswerNormalization = BankForm["short_answer_normalization"];
+const normalizationOptions: { key: keyof AnswerNormalization; label: string; description: string }[] = [
+  { key: "case_sensitive", label: "Case sensitive", description: "Uppercase and lowercase letters must match." },
+  { key: "trim_whitespace", label: "Trim outer spaces", description: "Ignore spaces at the beginning and end." },
+  { key: "collapse_internal_whitespace", label: "Collapse repeated spaces", description: "Treat repeated spaces and tabs as one." },
+  { key: "punctuation_sensitive", label: "Punctuation matters", description: "Require punctuation to match." },
+  { key: "diacritic_sensitive", label: "Accents matter", description: "Require accented characters to match." },
+];
+
+function AnswerNormalizationEditor({ value, onChange }: {
+  value: AnswerNormalization;
+  onChange: (key: keyof AnswerNormalization, next: boolean) => void;
+}) {
+  return <fieldset className="space-y-2 border-t border-slate-200 pt-3">
+    <legend className="text-xs font-bold text-slate-700">Answer matching rules</legend>
+    <div className="grid gap-2 sm:grid-cols-2">
+      {normalizationOptions.map(option => <label key={option.key} className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-2 text-[11px] text-slate-700">
+        <input type="checkbox" checked={value[option.key]} onChange={event => onChange(option.key, event.target.checked)} className="mt-0.5" />
+        <span><span className="block font-semibold text-slate-800">{option.label}</span><span className="block text-[10px] text-slate-500">{option.description}</span></span>
+      </label>)}
+    </div>
+  </fieldset>;
 }
 
 function errorMessage(error: unknown): string {
@@ -487,9 +521,38 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
                   {form.question_type !== "true_false" && <label className="block text-xs font-semibold text-slate-700">Options (one per line)<textarea value={form.options_text} onChange={event => updateForm("options_text", event.target.value)} rows={4} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>}
                   <label className="block text-xs font-semibold text-slate-700">Correct option indexes (zero-based; comma-separated for multiple select)<input value={form.correct_indexes} onChange={event => updateForm("correct_indexes", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/><span className="mt-1 block font-normal text-slate-500">Example: 0 for the first option, or 0,2 for two correct responses.</span></label>
                 </>}
-                {(form.question_type === "short_answer" || form.question_type === "fill_in_the_blanks") && <label className="block text-xs font-semibold text-slate-700">Answer configuration JSON<textarea required value={form.answer_config_text} onChange={event => updateForm("answer_config_text", event.target.value)} rows={7} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 font-mono text-xs font-normal" placeholder={form.question_type === "short_answer" ? '{"accepted_answers":["example"]}' : '{"blanks":[{"id":"blank_1","points":1,"accepted_answers":["go"]}]}'}/><span className="mt-1 block font-normal text-slate-500">Use the same answer schema as the shared Exercise grader. The server validates it before saving.</span></label>}
+                {form.question_type === "short_answer" && <section className="space-y-3 rounded-xl border border-slate-200 p-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Accepted answers</h3>
+                    <p className="mt-1 text-xs text-slate-500">Enter every answer that should be accepted, one per line.</p>
+                    <textarea required aria-label="Accepted answers (one per line)" value={form.short_answer_answers_text} onChange={event => updateForm("short_answer_answers_text", event.target.value)} rows={4} className="mt-2 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal" placeholder={"children\nChildren"} />
+                  </div>
+                  <AnswerNormalizationEditor value={form.short_answer_normalization} onChange={(key, value) => updateForm("short_answer_normalization", { ...form.short_answer_normalization, [key]: value })} />
+                </section>}
+                {form.question_type === "fill_in_the_blanks" && <section className="space-y-3 rounded-xl border border-slate-200 p-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Blank answers</h3>
+                    <p className="mt-1 text-xs text-slate-500">Add placeholders to the prompt, for example [blank_1]. Each placeholder below gets its own accepted answers and points.</p>
+                  </div>
+                  {getPlacementItemBankBlankIds(form.prompt).map((blankId, index) => {
+                    const normalization = form.blank_normalization_by_id[blankId] ?? { case_sensitive: false, trim_whitespace: true, collapse_internal_whitespace: true, punctuation_sensitive: true, diacritic_sensitive: true };
+                    return <section key={blankId} className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <h4 className="text-xs font-bold text-slate-800">Blank {index + 1}: [{blankId}]</h4>
+                      <label className="block text-xs font-semibold text-slate-700">Accepted answers (one per line)
+                        <textarea required aria-label={"Accepted answers for " + blankId} value={form.blank_answers_by_id[blankId] ?? ""} onChange={event => updateForm("blank_answers_by_id", { ...form.blank_answers_by_id, [blankId]: event.target.value })} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal" />
+                      </label>
+                      <label className="block text-xs font-semibold text-slate-700">Points for this blank
+                        <input required type="number" min="0.01" step="0.01" value={form.blank_points_by_id[blankId] ?? "1"} onChange={event => updateForm("blank_points_by_id", { ...form.blank_points_by_id, [blankId]: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal" />
+                      </label>
+                      <AnswerNormalizationEditor value={normalization} onChange={(key, value) => updateForm("blank_normalization_by_id", { ...form.blank_normalization_by_id, [blankId]: { ...normalization, [key]: value } })} />
+                    </section>;
+                  })}
+                  {getPlacementItemBankBlankIds(form.prompt).length === 0 && <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">Add at least one [blank_id] placeholder to the prompt to define its answer and score.</p>}
+                </section>}
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="text-xs font-semibold text-slate-700">Points<input required type="number" min="0.01" step="0.01" value={form.points} onChange={event => updateForm("points", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
+                  {form.question_type !== "fill_in_the_blanks"
+                    ? <label className="text-xs font-semibold text-slate-700">Points<input required type="number" min="0.01" step="0.01" value={form.points} onChange={event => updateForm("points", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
+                    : <div className="text-xs font-semibold text-slate-700"><span className="block">Total points from blanks</span><span className="mt-1 block rounded-lg border border-slate-300 bg-slate-50 p-2.5 text-sm font-bold">{getPlacementItemBankBlankPoints(form.prompt, form).toFixed(2)}</span></div>}
                   <label className="text-xs font-semibold text-slate-700">Explanation (private to students until the test policy allows it)<textarea value={form.explanation} onChange={event => updateForm("explanation", event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
                 </div>
 
