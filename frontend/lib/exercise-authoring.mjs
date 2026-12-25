@@ -734,6 +734,94 @@ function captureQuestionTypeConfigurationForSwitch(question) {
  * @param {DraftQuestion["question_type"]} type
  * @returns {DraftQuestion}
  */
+/**
+ * Synchronize shared prompt text and cached FITB placeholders when restoring a
+ * response-format editor after task exploration.
+ *
+ * @param {DraftQuestion} question
+ * @param {DraftQuestion["question_type"]} type
+ * @param {DraftQuestionTypeConfiguration} configuration
+ * @returns {DraftQuestionTypeConfiguration}
+ */
+function synchronizeQuestionTypeConfiguration(question, type, configuration) {
+  if (type === "fill_in_the_blanks") {
+    const sourcePrompt = String(question.prompt ?? "").trim();
+    const cachedPrompt = String(configuration.prompt ?? "").trim();
+    const cachedBlanks = configuration.answer_config && "blanks" in configuration.answer_config
+      ? configuration.answer_config.blanks
+      : [];
+    let prompt = sourcePrompt || (
+      cachedPrompt && extractPromptPlaceholders(cachedPrompt).ids.length > 0
+        ? cachedPrompt
+        : createQuestionDraft("fill_in_the_blanks").prompt
+    );
+
+    let blankIds = [...new Set(extractPromptPlaceholders(prompt).ids)];
+    if (blankIds.length === 0) {
+      const cachedIds = cachedBlanks.map(blank => String(blank.id ?? "")).filter(Boolean);
+      blankIds = cachedIds.length > 0 ? cachedIds : ["blank_1"];
+      prompt = `${prompt.trim()} ${blankIds.map(id => `[${id}]`).join(" ")}`.trim();
+    }
+
+    const existingById = new Map(cachedBlanks.map(blank => [String(blank.id ?? ""), blank]));
+    const totalPoints = Number(question.points ?? configuration.points ?? 1);
+    const defaultPoints = totalPoints / Math.max(blankIds.length, 1);
+    const blanks = blankIds.map((id, index) => {
+      const existing = existingById.get(id) ?? cachedBlanks[index];
+      return existing
+        ? {
+            ...existing,
+            id,
+            points: Number(existing.points ?? defaultPoints),
+            accepted_answers: [...(existing.accepted_answers ?? [""])],
+            normalization: {
+              ...DEFAULT_SHORT_ANSWER_NORMALIZATION,
+              ...(existing.normalization ?? {}),
+            },
+          }
+        : {
+            id,
+            points: defaultPoints,
+            accepted_answers: [""],
+            normalization: { ...DEFAULT_SHORT_ANSWER_NORMALIZATION },
+          };
+    });
+
+    const priorAnswerIds = configuration.blankAnswerClientIds ?? {};
+    const blankClientIds = blanks.map((_, index) =>
+      configuration.blankClientIds?.[index] ?? createClientId("blk")
+    );
+    const blankAnswerClientIds = Object.fromEntries(
+      blanks.map((blank, index) => [
+        index,
+        (blank.accepted_answers ?? [""]).map((_, answerIndex) =>
+          priorAnswerIds[index]?.[answerIndex] ?? createClientId("ans")
+        ),
+      ])
+    );
+
+    return {
+      ...configuration,
+      prompt,
+      answer_config: { blanks },
+      points: blanks.reduce((sum, blank) => sum + Number(blank.points ?? 0), 0),
+      blankClientIds,
+      blankAnswerClientIds,
+    };
+  }
+
+  const currentPrompt = String(question.prompt ?? "");
+  const prompt = question.question_type === "fill_in_the_blanks"
+    ? currentPrompt.replace(/\\s*\\[([a-zA-Z0-9_-]+)\\]/g, " _____").replace(/\\s+/g, " ").trim()
+    : currentPrompt;
+
+  return {
+    ...configuration,
+    ...(prompt.trim() ? { prompt } : {}),
+    points: question.points ?? configuration.points,
+  };
+}
+
 export function switchDraftQuestionType(question, type) {
   if (question.question_type === type) return question;
 
@@ -750,8 +838,8 @@ export function switchDraftQuestionType(question, type) {
   let targetConfiguration = configurations[type];
   if (!targetConfiguration) {
     const replacement = createQuestionDraft(type);
-    replacement.prompt = question.prompt ?? "";
     if (type !== "fill_in_the_blanks") {
+      replacement.prompt = question.prompt ?? "";
       replacement.points = question.points ?? replacement.points;
     }
 
@@ -827,6 +915,7 @@ export function switchDraftQuestionType(question, type) {
     targetConfiguration = freshConfiguration;
   }
 
+  targetConfiguration = synchronizeQuestionTypeConfiguration(question, type, targetConfiguration);
   const restored = cloneQuestionTypeConfigurationForSwitch(targetConfiguration);
   configurations[type] = cloneQuestionTypeConfigurationForSwitch(restored);
   const blankPoints = restored.answer_config && "blanks" in restored.answer_config
