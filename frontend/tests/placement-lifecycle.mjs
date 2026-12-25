@@ -353,7 +353,7 @@ async function main() {
           prompt: root.querySelector('textarea[aria-label="Prompt"]')?.value ?? null,
         }));
         console.log("Placement FITB response editor diagnostics:", JSON.stringify(fitbEditorDiagnostics));
-        assert.match(fitbEditorDiagnostics.prompt, /^Choose the correct form: She ___ to school every day\\. \\[blank_1\\]$/,
+        assert.equal(fitbEditorDiagnostics.prompt, `${prompts[index]} [blank_1]`,
           "Switching back to FITB keeps the latest authored prompt and adds its blank placeholder.");
         assert.equal(fitbEditorDiagnostics.blanksGroups.length, 1,
           "The restored FITB editor contains one configured blank.");
