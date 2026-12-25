@@ -4,8 +4,41 @@ import {
   buildPlacementItemBankAnswerConfig,
   getPlacementItemBankBlankIds,
   getPlacementItemBankBlankPoints,
+  hasPlacementItemBankResponseData,
   readPlacementItemBankAnswerDraft,
 } from "../lib/placement-item-bank-answer-authoring.mjs";
+
+test("response format guard protects authored answers but ignores untouched defaults", () => {
+  const emptyChoice = readPlacementItemBankAnswerDraft("single_choice", null);
+  const defaultForm = {
+    ...emptyChoice,
+    options_text: "Option A\\nOption B",
+    correct_indexes: "0",
+  };
+  assert.equal(hasPlacementItemBankResponseData("single_choice", "", defaultForm, "short_answer"), false);
+
+  const authoredChoice = { ...defaultForm, options_text: "goes\\ngo", correct_indexes: "1" };
+  assert.equal(hasPlacementItemBankResponseData("single_choice", "Choose the right verb.", authoredChoice, "short_answer"), true);
+  assert.equal(hasPlacementItemBankResponseData("single_choice", "Choose the right verb.", authoredChoice, "multiple_select"), false,
+    "Choice-to-choice conversion keeps the option rows.");
+
+  const shortAnswer = {
+    short_answer_answers_text: "children\\nChildren",
+    short_answer_normalization: { case_sensitive: false, trim_whitespace: true, collapse_internal_whitespace: true, punctuation_sensitive: true, diacritic_sensitive: true },
+  };
+  assert.equal(hasPlacementItemBankResponseData("short_answer", "Type the plural.", shortAnswer, "single_choice"), true);
+
+  const blankDraft = {
+    blank_answers_by_id: { blank_1: "walk" },
+    blank_points_by_id: { blank_1: "1" },
+    blank_normalization_by_id: {},
+  };
+  assert.equal(hasPlacementItemBankResponseData("fill_in_the_blanks", "", blankDraft, "short_answer"), false);
+  assert.equal(hasPlacementItemBankResponseData("fill_in_the_blanks", "We [blank_1] every day.", blankDraft, "short_answer"), true);
+
+  assert.equal(hasPlacementItemBankResponseData("true_false", "The statement is true.", { correct_indexes: "0" }, "single_choice"), false);
+  assert.equal(hasPlacementItemBankResponseData("true_false", "The statement is true.", { correct_indexes: "1" }, "single_choice"), true);
+});
 
 test("short-answer authoring round-trips accepted answers and normalization without JSON editing", () => {
   const existing = {
