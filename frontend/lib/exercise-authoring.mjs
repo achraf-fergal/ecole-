@@ -735,6 +735,38 @@ function captureQuestionTypeConfigurationForSwitch(question) {
  * @returns {DraftQuestion}
  */
 /**
+ * Ensure a FITB prompt contains stable placeholders while preserving an author's
+ * visual underscore markers at their original positions.
+ *
+ * @param {string} sourcePrompt
+ * @param {string} fallbackPrompt
+ * @param {Array<{id?: string}>} cachedBlanks
+ * @returns {{prompt: string, blankIds: string[]}}
+ */
+function buildSynchronizedFitbPrompt(sourcePrompt, fallbackPrompt, cachedBlanks) {
+  let prompt = String(sourcePrompt ?? "").trim()
+    || String(fallbackPrompt ?? "").trim()
+    || createQuestionDraft("fill_in_the_blanks").prompt;
+  let blankIds = extractPromptPlaceholders(prompt).ids;
+  if (blankIds.length === 0) {
+    const cachedIds = cachedBlanks.map(blank => String(blank.id ?? "")).filter(Boolean);
+    if (/_{3,}/.test(prompt)) {
+      let index = 0;
+      prompt = prompt.replace(/_{3,}/g, () => {
+        const id = cachedIds[index] ?? `blank_${index + 1}`;
+        index += 1;
+        return `[${id}]`;
+      });
+    } else {
+      const idsToAppend = cachedIds.length > 0 ? cachedIds : ["blank_1"];
+      prompt = `${prompt} ${idsToAppend.map(id => `[${id}]`).join(" ")}`.trim();
+    }
+    blankIds = extractPromptPlaceholders(prompt).ids;
+  }
+  return { prompt, blankIds: [...new Set(blankIds)] };
+}
+
+/**
  * Synchronize shared prompt text and cached FITB placeholders when restoring a
  * response-format editor after task exploration.
  *
@@ -750,18 +782,7 @@ function synchronizeQuestionTypeConfiguration(question, type, configuration) {
     const cachedBlanks = configuration.answer_config && "blanks" in configuration.answer_config
       ? configuration.answer_config.blanks
       : [];
-    let prompt = sourcePrompt || (
-      cachedPrompt && extractPromptPlaceholders(cachedPrompt).ids.length > 0
-        ? cachedPrompt
-        : createQuestionDraft("fill_in_the_blanks").prompt
-    );
-
-    let blankIds = [...new Set(extractPromptPlaceholders(prompt).ids)];
-    if (blankIds.length === 0) {
-      const cachedIds = cachedBlanks.map(blank => String(blank.id ?? "")).filter(Boolean);
-      blankIds = cachedIds.length > 0 ? cachedIds : ["blank_1"];
-      prompt = `${prompt.trim()} ${blankIds.map(id => `[${id}]`).join(" ")}`.trim();
-    }
+    const { prompt, blankIds } = buildSynchronizedFitbPrompt(sourcePrompt, cachedPrompt, cachedBlanks);
 
     const existingById = new Map(cachedBlanks.map(blank => [String(blank.id ?? ""), blank]));
     const totalPoints = Number(question.points ?? configuration.points ?? 1);
@@ -844,13 +865,7 @@ export function switchDraftQuestionType(question, type) {
     }
 
     if (type === "fill_in_the_blanks") {
-      const existingBlankIds = [...new Set(extractPromptPlaceholders(question.prompt ?? "").ids)];
-      const prompt = question.prompt?.trim()
-        ? existingBlankIds.length > 0
-          ? question.prompt
-          : question.prompt.trim() + " [blank_1]"
-        : replacement.prompt;
-      const blankIds = [...new Set(extractPromptPlaceholders(prompt).ids)];
+      const { prompt, blankIds } = buildSynchronizedFitbPrompt(question.prompt ?? "", replacement.prompt, []);
       const pointsPerBlank = blankIds.length > 0
         ? Number(question.points ?? 1) / blankIds.length
         : Number(question.points ?? 1);
