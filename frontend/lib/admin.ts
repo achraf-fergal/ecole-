@@ -30,6 +30,35 @@ export interface ScheduleTimeline {
   historical: ScheduleVersion[];
 }
 
+export interface CohortTimetableEvent {
+  id: string;
+  center_id: number;
+  course_id: number;
+  course_title: string;
+  cohort_id: number;
+  cohort_name: string;
+  cohort_code: string | null;
+  schedule_version_id: number;
+  schedule_slot_id: number;
+  date: string;
+  day_of_week: number;
+  start_time: string;
+  end_time: string;
+  starts_at: string;
+  ends_at: string;
+  timezone: string;
+  location: string | null;
+  delivery_mode: ScheduleDeliveryMode;
+  teachers: Array<{ id: number; name: string | null; role: string }>;
+}
+
+export interface CohortTimetableWeek {
+  center: { id: number; name: string; slug: string; timezone: string };
+  week_start: string;
+  week_end: string;
+  events: CohortTimetableEvent[];
+}
+
 export interface CenterTimetableAvailability {
   version: 1;
   timezone: string;
@@ -225,6 +254,29 @@ export async function apiGetTrainingAssignments(centerSlug: string): Promise<Tra
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(data?.message || "Failed to load training assignments.");
   return data as TrainingAssignmentData;
+}
+
+export async function apiGetCohortTimetableWeek(
+  centerSlug: string,
+  cohortId: number,
+  weekDate: string,
+): Promise<CohortTimetableWeek> {
+  const query = new URLSearchParams({
+    week_date: weekDate,
+    cohort_id: String(cohortId),
+  });
+  const response = await authFetch(
+    `/api/centers/${encodeURIComponent(centerSlug)}/admin/timetable?${query.toString()}`,
+    { cache: "no-store" },
+  );
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(data?.message || "Could not load this week's timetable.");
+  }
+  if (!data?.data || !Array.isArray(data.data.events)) {
+    throw new Error("The selected week's timetable response is invalid.");
+  }
+  return data.data as CohortTimetableWeek;
 }
 
 export interface CourseEnrollmentRow {

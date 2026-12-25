@@ -141,16 +141,16 @@ export default function ScheduleManagementPage() {
         </div>
         <Link href={`/admin/timetable${centerSlug ? `?center=${encodeURIComponent(centerSlug)}` : ""}`} className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-3 text-sm font-bold text-[#092443] hover:bg-slate-50">{text.calendar}</Link>
       </header>
-
+      {centerSlug && canManageCenter && (
+        <CenterTimetableAvailabilityEditor key={centerSlug} centerSlug={centerSlug} locale={locale} />
+      )}
       <section className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4">
         {user.is_platform_admin && <label className="grid min-w-52 gap-1 text-xs font-bold text-slate-700"><span>{text.center}</span><select value={centerSlug} onChange={(event) => changeCenter(event.target.value)} className="min-h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm"><option value="">{text.chooseCenter}</option>{centerOptions.map((center) => <option key={center.id} value={center.slug}>{center.name}</option>)}</select></label>}
         <label className="grid min-w-64 flex-1 gap-1 text-xs font-bold text-slate-700"><span>{text.course}</span><select value={courseSlug} onChange={(event) => selectCourse(event.target.value)} disabled={!canManageCenter || loadingCourses} className="min-h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-50"><option value="">{loadingCourses ? text.loading : text.chooseCourse}</option>{courses.map((course) => <option key={course.id} value={course.slug}>{course.title} · {course.study_format === "hybrid" ? "Hybrid" : "In person"}</option>)}</select></label>
         <p className="text-xs text-slate-500">{text.groupsOnly}</p>
       </section>
 
-      {centerSlug && canManageCenter && (
-        <CenterTimetableAvailabilityEditor key={centerSlug} centerSlug={centerSlug} locale={locale} />
-      )}
+
 
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{error}</p>}
       {!centerSlug || !canManageCenter ? <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">{text.chooseCenter}</p>
