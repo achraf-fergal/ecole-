@@ -16,6 +16,7 @@ use App\Models\User;
 use Database\Seeders\LevelTemplateSeeder;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -292,6 +293,80 @@ class PlacementItemBankTest extends TestCase
         $this->assertSame(1, $exitCode, 'Non-admin actors must not even receive a writable import path.');
         $this->assertStringContainsString('active center administrator', strtolower(Artisan::output()));
         $this->assertSame(0, PlacementItemBankEntry::query()->forCenter((int) $center->id)->count());
+    }
+
+    public function test_listening_bank_revision_uploads_private_audio_and_exposes_only_a_temporary_preview(): void
+    {
+        [$center, $author, $language] = $this->context();
+        $reviewerOne = $this->userWithRoles($center, ['center_admin', 'assessment_reviewer']);
+        $reviewerTwo = $this->userWithRoles($center, ['center_admin', 'assessment_reviewer']);
+        $base = "/api/centers/{$center->slug}";
+        $authorToken = $this->tokenFor($author);
+
+        $payload = $this->bankPayload($language, 'listening');
+        $payload['task_type'] = 'listen_and_select';
+        $payload['stimulus'] = [
+            'kind' => 'listening_audio',
+            'title' => 'Private Listening recording',
+            'transcript' => 'A staff-only transcript for the isolated upload test.',
+            'attribution' => 'Original test fixture.',
+            'content_license' => 'Internal automated test only.',
+        ];
+
+        $created = $this->withHeader('Authorization', "Bearer {$authorToken}")
+            ->postJson("{$base}/admin/placement-item-bank", $payload)
+            ->assertCreated()
+            ->assertJsonPath('data.latest_revision.status', 'draft');
+        $entryId = (int) $created->json('data.id');
+        $revisionId = (int) $created->json('data.latest_revision.id');
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($reviewerOne))
+            ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/publish", [])
+            ->assertUnprocessable();
+
+        $audioData = str_repeat("\\x01", 512);
+        $waveBytes = 'RIFF'.pack('V', 36 + strlen($audioData)).'WAVEfmt '.pack('VvvVVvv', 16, 1, 1, 8000, 16000, 2, 16).'data'.pack('V', strlen($audioData)).$audioData;
+        $upload = UploadedFile::fake()->createWithContent('listening-sample.wav', $waveBytes);
+        $uploaded = $this->withHeader('Authorization', "Bearer {$authorToken}")
+            ->post("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/audio", ['audio' => $upload])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'draft')
+            ->assertJsonPath('data.content.stimulus.audio_asset.available', true)
+            ->assertJsonPath('data.content.stimulus.audio_asset.original_filename', 'listening-sample.wav');
+
+        $publicAudio = $uploaded->json('data.content.stimulus.audio_asset');
+        $this->assertArrayNotHasKey('storage_key', $publicAudio);
+        $this->assertArrayNotHasKey('checksum_sha256', $publicAudio);
+
+        $revision = PlacementItemBankRevision::query()->findOrFail($revisionId);
+        $storedAudio = $revision->content_snapshot['stimulus']['audio_asset'];
+        $this->assertSame('private', $storedAudio['storage_disk']);
+        $this->assertSame(hash('sha256', $waveBytes), $storedAudio['checksum_sha256']);
+        $this->assertSame(strlen($waveBytes), $storedAudio['size_bytes']);
+        Storage::disk('private')->assertExists($storedAudio['storage_key']);
+
+        foreach ([$reviewerOne, $reviewerTwo] as $reviewer) {
+            $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($reviewer))
+                ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/reviews", $this->reviewPayload())
+                ->assertCreated();
+        }
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($reviewerOne))
+            ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/publish", [])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'approved');
+
+        $preview = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($reviewerTwo))
+            ->getJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/audio-preview")
+            ->assertOk()
+            ->assertJsonPath('data.mime_type', 'audio/x-wav')
+            ->json('data');
+        $this->assertNotEmpty($preview['url']);
+        $this->assertStringContainsString('signature=', $preview['url']);
+
+        $this->get($preview['url'])
+            ->assertOk()
+            ->assertHeader('Content-Type', 'audio/x-wav');
     }
 
     public function test_item_bank_rejects_task_and_response_type_mismatch(): void
