@@ -144,9 +144,9 @@ export default function ScheduleManagementPage() {
       {centerSlug && canManageCenter && (
         <CenterTimetableAvailabilityEditor key={centerSlug} centerSlug={centerSlug} locale={locale} />
       )}
-      <section className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+      <section className="flex min-w-0 flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4">
         {user.is_platform_admin && <label className="grid min-w-52 gap-1 text-xs font-bold text-slate-700"><span>{text.center}</span><select value={centerSlug} onChange={(event) => changeCenter(event.target.value)} className="min-h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm"><option value="">{text.chooseCenter}</option>{centerOptions.map((center) => <option key={center.id} value={center.slug}>{center.name}</option>)}</select></label>}
-        <label className="grid min-w-64 flex-1 gap-1 text-xs font-bold text-slate-700"><span>{text.course}</span><select value={courseSlug} onChange={(event) => selectCourse(event.target.value)} disabled={!canManageCenter || loadingCourses} className="min-h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-50"><option value="">{loadingCourses ? text.loading : text.chooseCourse}</option>{courses.map((course) => <option key={course.id} value={course.slug}>{course.title} · {course.study_format === "hybrid" ? "Hybrid" : "In person"}</option>)}</select></label>
+        <label className="grid min-w-0 w-full flex-1 gap-1 text-xs font-bold text-slate-700"><span>{text.course}</span><select value={courseSlug} onChange={(event) => selectCourse(event.target.value)} disabled={!canManageCenter || loadingCourses} className="min-h-10 w-full min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-50"><option value="">{loadingCourses ? text.loading : text.chooseCourse}</option>{courses.map((course) => <option key={course.id} value={course.slug}>{course.title} · {course.study_format === "hybrid" ? "Hybrid" : "In person"}</option>)}</select></label>
         <p className="text-xs text-slate-500">{text.groupsOnly}</p>
       </section>
 
