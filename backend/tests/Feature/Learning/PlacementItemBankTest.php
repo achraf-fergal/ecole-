@@ -46,6 +46,7 @@ class PlacementItemBankTest extends TestCase
         $base = "/api/centers/{$center->slug}";
         $authorToken = $this->tokenFor($author);
         $payload = $this->bankPayload($language, 'reading');
+        $payload['task_type'] = 'read_and_select';
         $payload['stimulus'] = [
             'kind' => 'reading_passage', 'title' => 'Shared passage',
             'reading_content' => ['blocks' => [['type' => 'paragraph', 'text' => 'A short passage shared by two related questions.']]],
