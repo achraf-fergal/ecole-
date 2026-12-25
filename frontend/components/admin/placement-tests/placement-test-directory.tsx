@@ -77,6 +77,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
   const [builderStep, setBuilderStep] = useState<BuilderStep>("details");
   const [activeSkill, setActiveSkill] = useState<PlacementSkill>("grammar");
   const [selectedSkillQuestionId, setSelectedSkillQuestionId] = useState<string | null | undefined>(undefined);
+  const [questionToFocusId, setQuestionToFocusId] = useState<string | null>(null);
   const [newQuestionTaskBySkill, setNewQuestionTaskBySkill] = useState<Record<PlacementSkill, PlacementTaskType>>(defaultTaskBySkill);
   const [courses, setCourses] = useState<{ language_options: { id: number; name: string; code: string }[]; level_options: { id: number; name: string; code: string }[] }>({ language_options: [], level_options: [] });
   const [levelTemplates, setLevelTemplates] = useState<{ id: number; name: string; code: string }[]>([]);
@@ -262,13 +263,13 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
   const publishReady = readinessIssues.length === 0 && serverApprovalAccepted;
 
   const clearEditor = () => {
-    setSelected(null); setIsCreating(false); setShowQuestionValidation(false); setBuilderStep("details"); setActiveSkill("grammar"); setSelectedSkillQuestionId(undefined); setTitle(""); setInstructions(""); setLanguageId(""); setMaxAttempts("1");
+    setSelected(null); setIsCreating(false); setShowQuestionValidation(false); setQuestionToFocusId(null); setBuilderStep("details"); setActiveSkill("grammar"); setSelectedSkillQuestionId(undefined); setTitle(""); setInstructions(""); setLanguageId(""); setMaxAttempts("1");
     setServerApprovalAccepted(false); setRequirements({}); setBlueprintCells([]); setNewQuestionTaskBySkill(defaultTaskBySkill);
     setBands([{ min_score: "", max_score: "", level_template_id: "" }]); setQuestions([]); setStimuli([]); setResults([]); setErrors([]); setNotice("");
   };
 
   const begin = async (test: PlacementTest) => {
-    setIsCreating(false); setShowQuestionValidation(false); setSelected(test); setBuilderStep("skills"); setActiveSkill("grammar"); setSelectedSkillQuestionId(undefined); setTitle(test.title); setErrors([]); setNotice("Loading test details…");
+    setIsCreating(false); setShowQuestionValidation(false); setQuestionToFocusId(null); setSelected(test); setBuilderStep("skills"); setActiveSkill("grammar"); setSelectedSkillQuestionId(undefined); setTitle(test.title); setErrors([]); setNotice("Loading test details…");
     try {
       const [full, resultList, stimulusList] = await Promise.all([getPlacementTest(centerSlug, test.id), getPlacementResults(centerSlug, test.id), listPlacementStimuli(centerSlug, test.id)]);
       setSelected(full); setTitle(full.title); setInstructions(full.instructions ?? ""); setLanguageId(String(full.language_id));
@@ -485,7 +486,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
           <section aria-labelledby="assessment-skills-heading" className="space-y-3">
             <div><h3 id="assessment-skills-heading" className="font-black text-[#102b4c]">Choose a skill before adding questions</h3><p className="mt-1 text-sm text-slate-600">All four skills are required for this diagnostic test. Each skill has its own task options and (where needed) shared reading or audio material.</p></div>
             <div role="group" aria-label="Assessment skills" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {skills.map(skill => <button key={skill} type="button" aria-label={skillNames[skill]} aria-pressed={activeSkill === skill} onClick={() => { setSelectedSkillQuestionId(undefined); setActiveSkill(skill); }} className={`min-h-20 rounded-xl border p-3 text-start ${activeSkill === skill ? "border-teal-700 bg-teal-50 ring-1 ring-teal-700" : "border-slate-200 bg-white"}`}>
+              {skills.map(skill => <button key={skill} type="button" aria-label={skillNames[skill]} aria-pressed={activeSkill === skill} onClick={() => { setSelectedSkillQuestionId(undefined); setQuestionToFocusId(null); setActiveSkill(skill); }} className={`min-h-20 rounded-xl border p-3 text-start ${activeSkill === skill ? "border-teal-700 bg-teal-50 ring-1 ring-teal-700" : "border-slate-200 bg-white"}`}>
                 <span className="block text-sm font-black text-[#102b4c]">{skillNames[skill]}</span>
                 <span className="mt-1 block text-xs text-slate-600">{skillCounts[skill] ?? 0} questions · required</span>
                 <span className="mt-1 block text-[11px] text-slate-500">Minimum {requirements[skill]?.min_questions ?? 1}</span>
@@ -505,7 +506,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
               </label>
               <p className="mt-2 text-xs leading-5 text-slate-600">{taskTypeDescriptions[newQuestionTaskBySkill[activeSkill]]} New questions in this skill will start with this task. You can still change the task on an individual question.</p>
             </section>
-            {(activeSkill === "reading" || activeSkill === "listening") && selected && <PlacementStimulusAuthoring centerSlug={centerSlug} testId={selected.id} allowedKind={activeSkill === "reading" ? "reading_passage" : "listening_audio"} disabled={busy} linkedQuestionCounts={Object.fromEntries(stimuli.map(stimulus => [stimulus.id, questions.filter(question => (question as SkillQuestion).placement_stimulus_id === stimulus.id).length]))} onAddQuestionForStimulus={stimulusId => { const questionId = addPlacementQuestion(stimulusId); setSelectedSkillQuestionId(questionId); }} onChanged={() => { setServerApprovalAccepted(false); setNotice("Shared material updated. Review and approve the new draft revision before publishing."); void Promise.all([getPlacementTest(centerSlug, selected.id), listPlacementStimuli(centerSlug, selected.id)]).then(([fresh, items]) => { setSelected(fresh); setStimuli(items); }).catch(error => setErrors(errorLines(error))); }} />}
+            {(activeSkill === "reading" || activeSkill === "listening") && selected && <PlacementStimulusAuthoring centerSlug={centerSlug} testId={selected.id} allowedKind={activeSkill === "reading" ? "reading_passage" : "listening_audio"} disabled={busy} linkedQuestionCounts={Object.fromEntries(stimuli.map(stimulus => [stimulus.id, questions.filter(question => (question as SkillQuestion).placement_stimulus_id === stimulus.id).length]))} onAddQuestionForStimulus={stimulusId => { const questionId = addPlacementQuestion(stimulusId); setSelectedSkillQuestionId(questionId); setQuestionToFocusId(questionId); }} onChanged={() => { setServerApprovalAccepted(false); setNotice("Shared material updated. Review and approve the new draft revision before publishing."); void Promise.all([getPlacementTest(centerSlug, selected.id), listPlacementStimuli(centerSlug, selected.id)]).then(([fresh, items]) => { setSelected(fresh); setStimuli(items); }).catch(error => setErrors(errorLines(error))); }} />}
             {activeSkill === "reading" && !stimuli.some(item => item.kind === "reading_passage") && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Add a Reading passage above before saving questions for this skill.</p>}
             {activeSkill === "listening" && !stimuli.some(item => item.kind === "listening_audio" && item.media_asset?.status === "active") && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Upload a valid Listening audio file above before saving questions for this skill.</p>}
             <ExerciseQuestionAuthoring
@@ -527,7 +528,8 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
               }}
               onAddQuestion={addPlacementQuestion}
               selectedQuestionId={selectedSkillQuestionId}
-              onSelectQuestion={setSelectedSkillQuestionId}
+              focusQuestionId={questionToFocusId}
+              onSelectQuestion={questionId => { setSelectedSkillQuestionId(questionId); if (questionId !== questionToFocusId) setQuestionToFocusId(null); }}
               questionTypeOptions={question => {
                 const item = question as SkillQuestion;
                 return placementResponsesForTask(item.placement_task_type ?? newQuestionTaskBySkill[item.assessment_skill ?? activeSkill]);

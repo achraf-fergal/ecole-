@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { QuestionType } from "@/lib/learning";
 import { createQuestionDraft, sumBlankPoints, validateExerciseDraft } from "@/lib/exercise-authoring.mjs";
@@ -14,7 +14,7 @@ export function newAssessmentQuestion(type: QuestionType = "single_choice"): Dra
   return createClientQuestionDraft(type, createQuestionDraft);
 }
 
-export function ExerciseQuestionAuthoring({ questions, onChange, disabled = false, previewTitle, previewInstructions, passingScore, showPreview = true, onAddQuestion, onMoveQuestion, onDuplicateQuestion, onDeleteQuestion, onChangeQuestionType, selectedQuestionId, onSelectQuestion, renderQuestionMetadata, questionTypeOptions, questionTypeLabel = "Question type", showValidationErrors = true }: {
+export function ExerciseQuestionAuthoring({ questions, onChange, disabled = false, previewTitle, previewInstructions, passingScore, showPreview = true, onAddQuestion, onMoveQuestion, onDuplicateQuestion, onDeleteQuestion, onChangeQuestionType, selectedQuestionId, onSelectQuestion, focusQuestionId = null, renderQuestionMetadata, questionTypeOptions, questionTypeLabel = "Question type", showValidationErrors = true }: {
   questions: DraftQuestion[];
   onChange: (questions: DraftQuestion[]) => void;
   renderQuestionMetadata?: (question: DraftQuestion, index: number) => ReactNode;
@@ -32,11 +32,20 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
   onDeleteQuestion?: (index: number) => void;
   onChangeQuestionType?: (index: number, type: QuestionType) => void;
   selectedQuestionId?: string | null;
+  focusQuestionId?: string | null;
   onSelectQuestion?: (clientId: string | null) => void;
 }) {
   const [innerSelectedId, setInnerSelectedId] = useState<string | null>(questions[0]?.clientId ?? null);
   const selectedId = selectedQuestionId === undefined ? innerSelectedId : selectedQuestionId;
   const select = (id: string | null) => { setInnerSelectedId(id); onSelectQuestion?.(id); };
+  const selectedQuestionEditorRef = useRef<HTMLFieldSetElement | null>(null);
+  useEffect(() => {
+    if (!focusQuestionId || selectedId !== focusQuestionId) return;
+    const editor = selectedQuestionEditorRef.current;
+    if (!editor) return;
+    editor.scrollIntoView({ block: "center", behavior: "smooth" });
+    editor.querySelector<HTMLTextAreaElement>("[data-question-prompt]")?.focus({ preventScroll: true });
+  }, [focusQuestionId, selectedId]);
   const [previewOpen, setPreviewOpen] = useState(false);
 
   const draft: ExerciseDraft = {
@@ -82,7 +91,7 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
     <div className="flex items-center justify-between border-t border-slate-100 pt-3"><h2 className="text-sm font-black text-[#102b4c]">Questions ({questions.length})</h2><button type="button" disabled={disabled} onClick={add} className="rounded-lg bg-[#092443] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">+ Add question</button></div>
     {questions.length === 0 ? <div className="rounded-xl border border-dashed p-8 text-center text-sm text-slate-500">Add a question to build the final assessment.</div> : <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(150px,0.28fr)_minmax(0,1fr)] 2xl:grid-cols-[190px_minmax(0,1fr)]">
       <nav aria-label="Question list" className="min-w-0 space-y-2">{questions.map((q, i) => { const type = QUESTION_TYPE_OPTIONS.find((t) => t.value === q.question_type); const hasError = showValidationErrors && Boolean(validation.questionErrors?.[i]); return <button key={q.clientId} type="button" aria-current={q.clientId === selectedId ? "step" : undefined} onClick={() => select(q.clientId)} className={`w-full rounded-xl border p-3 text-left ${q.clientId === selectedId ? "border-[#0e8988] bg-teal-50" : "border-slate-200 bg-white"}`}><div className="flex justify-between text-xs font-bold"><span>Q{i + 1} Â· {type?.shortLabel ?? q.question_type}</span><span>{q.points} pts</span></div><p className="mt-1 truncate text-xs text-slate-600">{q.prompt || "Empty prompt"}</p><span className={`text-[10px] ${hasError ? "text-amber-700" : "text-emerald-700"}`}>{hasError ? "Needs attention" : showValidationErrors ? "Ready" : "Draft"}</span></button>; })}</nav>
-      {selected && <fieldset key={selected.clientId} className="min-w-0 rounded-xl border border-slate-200 p-3 sm:p-4"><legend className="px-1 text-xs font-bold text-slate-700">Question {selectedIndex + 1}</legend><div className="space-y-3">
+      {selected && <fieldset key={selected.clientId} ref={selectedQuestionEditorRef} className="min-w-0 rounded-xl border border-slate-200 p-3 sm:p-4"><legend className="px-1 text-xs font-bold text-slate-700">Question {selectedIndex + 1}</legend><div className="space-y-3">
         {renderQuestionMetadata?.(selected, selectedIndex)}
         <div>
           <span className="text-xs font-semibold text-slate-700">{questionTypeLabel}</span>
@@ -100,7 +109,7 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
           {availableQuestionTypes.length === 0 && <p role="alert" className="mt-2 text-xs text-rose-700">No response format is compatible with this task. Select another task.</p>}
         </div>
         {selected.question_type !== "fill_in_the_blanks" && <label className="block max-w-[200px] text-xs font-semibold">Points<input type="number" min={0} step={0.01} value={selected.points ?? 1} disabled={disabled} onChange={(e) => patch(selectedIndex, { points: Number(e.target.value) })} className="mt-1 w-full rounded-lg border border-slate-300 p-2"/>{readError(`questions.${selectedIndex}.points`) && <span role="alert" className="text-rose-700">{readError(`questions.${selectedIndex}.points`)}</span>}</label>}
-        {selected.question_type !== "fill_in_the_blanks" && <label className="block text-xs font-semibold">Prompt<textarea rows={2} value={selected.prompt} disabled={disabled} onChange={(e) => patch(selectedIndex, { prompt: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2"/>{readError(`questions.${selectedIndex}.prompt`) && <span role="alert" className="text-rose-700">{readError(`questions.${selectedIndex}.prompt`)}</span>}</label>}
+        {selected.question_type !== "fill_in_the_blanks" && <label className="block text-xs font-semibold">Prompt<textarea data-question-prompt rows={2} value={selected.prompt} disabled={disabled} onChange={(e) => patch(selectedIndex, { prompt: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 p-2"/>{readError(`questions.${selectedIndex}.prompt`) && <span role="alert" className="text-rose-700">{readError(`questions.${selectedIndex}.prompt`)}</span>}</label>}
       </div>
       {selected.question_type === "single_choice" && <SingleChoiceEditor question={selected} questionIndex={selectedIndex} readError={readError} onUpdateQuestion={(p) => patch(selectedIndex, p)}/>}
       {selected.question_type === "true_false" && <TrueFalseEditor question={selected} questionIndex={selectedIndex} readError={readError} onUpdateQuestion={(p) => patch(selectedIndex, p)}/>}

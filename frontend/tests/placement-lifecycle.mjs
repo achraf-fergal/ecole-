@@ -56,6 +56,19 @@ async function api(page, path, method = "GET", body = undefined) {
   }, { path, method, body });
 }
 
+async function assertQuestionPromptFocused(page, label) {
+  const prompt = page.locator("[data-question-prompt]");
+  await prompt.waitFor({ state: "visible" });
+  await page.waitForFunction(() => {
+    const element = document.querySelector("[data-question-prompt]");
+    if (!(element instanceof HTMLTextAreaElement)) return false;
+    const rect = element.getBoundingClientRect();
+    return document.activeElement === element && rect.top >= 0 && rect.bottom <= window.innerHeight;
+  }, null, { timeout: 10000 });
+  assert.equal(await prompt.evaluate(element => document.activeElement === element), true,
+    `${label}: the newly added question prompt receives focus.`);
+}
+
 function relativeLuminance(color) {
   const [red, green, blue] = [color.r, color.g, color.b].map(channel => {
     const value = channel / 255;
@@ -292,6 +305,7 @@ async function main() {
         const action = skill === "Reading" ? "Add question for E2E Reading Passage Revised" : "Add question for E2E Listening Audio";
         await admin.locator(`[data-placement-active-skill="${skill.toLowerCase()}"] [data-placement-stimulus-kind="${stimulusKind}"]`)
           .getByRole("button", { name: action, exact: true }).first().click();
+        await assertQuestionPromptFocused(admin, `${skill} material card`);
       } else {
         await questionAuthoring.getByRole("button", { name: "+ Add question", exact: true }).click();
       }
@@ -432,6 +446,7 @@ async function main() {
     // A single Reading passage can support multiple related questions.
     await admin.getByRole("button", { name: "Reading", exact: true }).click();
     await readingWorkspace.getByRole("button", { name: "Add question for E2E Reading Passage Revised", exact: true }).click();
+    await assertQuestionPromptFocused(admin, "Second Reading question for the same passage");
     await questionAuthoring.getByLabel("Question 2 task type").selectOption("read_and_select");
     await questionAuthoring.getByLabel("Question 2 CEFR target").selectOption(String(a1.id));
     assert.equal(await questionAuthoring.getByLabel("Question 2 shared stimulus").inputValue(), String(readingStimulusId),
@@ -471,6 +486,7 @@ async function main() {
     assert.equal(await listeningWorkspace.getByText("No questions linked yet", { exact: true }).count(), 1,
       "A newly created audio card starts with no linked questions.");
     await listeningWorkspace.getByRole("button", { name: "Add question for E2E Listening Audio 2", exact: true }).click();
+    await assertQuestionPromptFocused(admin, "Question linked to the second Listening recording");
     await questionAuthoring.getByLabel("Question 2 task type").selectOption("listen_and_select");
     await questionAuthoring.getByLabel("Question 2 CEFR target").selectOption(String(a1.id));
     assert.equal(await questionAuthoring.getByLabel("Question 2 shared stimulus").inputValue(), String(secondListeningStimulusId),
