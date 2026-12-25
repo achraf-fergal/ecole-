@@ -401,6 +401,7 @@ async function main() {
     await admin.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
     const publishButton = admin.getByRole("button", { name: "Publish test", exact: true });
     await admin.getByText("Approved by authorized reviewer", { exact: false }).waitFor();
+    await admin.getByRole("button", { name: "Blueprint & placement outcome", exact: true }).click();
     await admin.waitForFunction(() => {
       const button = Array.from(document.querySelectorAll("button")).find(candidate => candidate.textContent?.trim() === "Publish test");
       return Boolean(button && !button.disabled);
