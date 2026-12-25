@@ -175,7 +175,7 @@ class CohortScheduleVersioningApiTest extends TestCase
             $cohort = Cohort::factory()->forCenter($center)->forCourse($course)->create([
                 'status' => Cohort::STATUS_OPEN,
                 'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
-                'ends_at' => Carbon::parse('2027-03-01 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2100-03-01 00:00:00', 'UTC'),
             ]);
 
             $token = auth('api')->login($admin);
@@ -1366,7 +1366,7 @@ class CohortScheduleVersioningApiTest extends TestCase
             $cohortA = Cohort::factory()->forCenter($center)->forCourse($course)->create([
                 'status' => Cohort::STATUS_OPEN,
                 'starts_at' => Carbon::parse('2026-12-10 00:00:00', 'UTC'),
-                'ends_at' => Carbon::parse('2027-03-01 00:00:00', 'UTC'),
+                'ends_at' => Carbon::parse('2100-03-01 00:00:00', 'UTC'),
             ]);
             TeachingAssignment::query()->create([
                 'center_id' => $center->id,
