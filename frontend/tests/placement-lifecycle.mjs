@@ -356,7 +356,7 @@ async function main() {
     await questionAuthoring.getByLabel("Question 2 task type").selectOption("read_and_select");
     await questionAuthoring.getByLabel("Question 2 CEFR target").selectOption(String(a1.id));
     await questionAuthoring.getByLabel("Question 2 shared stimulus").selectOption({ label: "E2E Reading Passage Revised" });
-    await questionAuthoring.getByLabel("Question 2 points").fill("0.5");
+    await questionAuthoring.getByLabel("Points").fill("0.5");
     await questionAuthoring.getByLabel("Prompt").fill("Which action does Mina take at the library?");
     await questionAuthoring.getByLabel("Question 2 option 1").fill("She borrows books.");
     await questionAuthoring.getByLabel("Question 2 option 2").fill("She buys a new library.");
@@ -370,7 +370,7 @@ async function main() {
     await questionAuthoring.getByLabel("Question 2 task type").selectOption("listen_and_select");
     await questionAuthoring.getByLabel("Question 2 CEFR target").selectOption(String(a1.id));
     await questionAuthoring.getByLabel("Question 2 shared stimulus").selectOption({ label: "E2E Listening Audio" });
-    await questionAuthoring.getByLabel("Question 2 points").fill("0.5");
+    await questionAuthoring.getByLabel("Points").fill("0.5");
     await questionAuthoring.getByLabel("Prompt").fill("When does the library open?");
     await questionAuthoring.getByLabel("Question 2 option 1").fill("At nine in the morning.");
     await questionAuthoring.getByLabel("Question 2 option 2").fill("At nine in the evening.");
