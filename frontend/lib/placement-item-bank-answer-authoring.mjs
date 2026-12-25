@@ -76,6 +76,58 @@ export function readPlacementItemBankAnswerDraft(questionType, answerConfig) {
   return state;
 }
 
+const CHOICE_RESPONSE_TYPES = new Set(["single_choice", "multiple_select"]);
+
+function hasNonDefaultNormalization(value) {
+  const settings = normalization(value);
+  return Object.keys(DEFAULT_SHORT_ANSWER_NORMALIZATION).some(key =>
+    settings[key] !== DEFAULT_SHORT_ANSWER_NORMALIZATION[key]
+  );
+}
+
+/**
+ * Detect whether switching to a different response format would leave authored
+ * response-specific data out of the next saved Item Bank revision.
+ *
+ * @param {string} questionType
+ * @param {string} prompt
+ * @param {any} draft
+ * @param {string} nextType
+ */
+export function hasPlacementItemBankResponseData(questionType, prompt, draft, nextType) {
+  if (!questionType || !nextType || questionType === nextType) return false;
+  if (CHOICE_RESPONSE_TYPES.has(questionType) && CHOICE_RESPONSE_TYPES.has(nextType)) return false;
+
+  if (questionType === "short_answer") {
+    return answersFromText(draft?.short_answer_answers_text).length > 0
+      || hasNonDefaultNormalization(draft?.short_answer_normalization);
+  }
+
+  if (questionType === "fill_in_the_blanks") {
+    const ids = getPlacementItemBankBlankIds(prompt);
+    return ids.length > 0 || ids.some(id =>
+      answersFromText(draft?.blank_answers_by_id?.[id]).length > 0
+      || Number(draft?.blank_points_by_id?.[id] ?? 1) !== 1
+      || hasNonDefaultNormalization(draft?.blank_normalization_by_id?.[id])
+    );
+  }
+
+  if (questionType === "true_false") {
+    return String(draft?.correct_indexes ?? "0").split(",").map(value => value.trim()).join(",") !== "0";
+  }
+
+  if (questionType === "single_choice" || questionType === "multiple_select") {
+    const optionLines = String(draft?.options_text ?? "").split(/\\r?\\n/).map(value => value.trim()).filter(Boolean);
+    const hasCustomOptions = optionLines.length !== 2
+      || optionLines[0] !== "Option A"
+      || optionLines[1] !== "Option B";
+    const correctIndexes = String(draft?.correct_indexes ?? "0").split(",").map(value => value.trim()).filter(Boolean).join(",");
+    return hasCustomOptions || correctIndexes !== "0";
+  }
+
+  return false;
+}
+
 export function buildPlacementItemBankAnswerConfig(questionType, prompt, draft) {
   if (questionType === "short_answer") {
     const acceptedAnswers = answersFromText(draft.short_answer_answers_text);
