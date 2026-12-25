@@ -8,6 +8,7 @@ use App\Models\Course;
 use App\Models\Lesson;
 use App\Models\LessonAsset;
 use App\Models\LessonBlock;
+use App\Models\LessonRevisionStep;
 use App\Models\StudentProfile;
 use App\Services\Learning\LearningAccessService;
 use App\Services\Learning\LearningProgressionService;
@@ -43,11 +44,46 @@ class LessonAssetAccessController extends Controller
             abort_unless($center instanceof Center, 404, 'Center not found.');
 
             // Administrative previews do not represent a student playback session.
-            // Only enrolled students receive tracking tokens for video progress.
+            // A student session must be tied to the exact media step being rendered.
             if (! $this->learningAccess->isAdministrativeViewer($request->user(), $center)) {
                 $student = $this->learningAccess->findActiveStudentProfile($request->user(), $center);
                 abort_unless($student instanceof StudentProfile, 403, 'Active student profile required.');
-                $access['tracking_token'] = $this->progression->issueVideoTrackingSession($asset, $student);
+
+                if ($request->filled('step_id')) {
+                    $stepId = filter_var($request->query('step_id'), FILTER_VALIDATE_INT);
+                    abort_unless($stepId !== false && $stepId > 0, 422, 'A valid learning step is required.');
+
+                    $lesson = Lesson::query()
+                        ->forCenter($center->id)
+                        ->whereKey($asset->lesson_id)
+                        ->firstOrFail();
+                    $step = LessonRevisionStep::query()
+                        ->where('center_id', $center->id)
+                        ->where('lesson_id', $lesson->id)
+                        ->where('lesson_revision_id', $lesson->published_revision_id)
+                        ->whereKey($stepId)
+                        ->with('block')
+                        ->firstOrFail();
+
+                    abort_unless(
+                        $step->step_type === 'media'
+                            && (int) $step->block?->lesson_asset_id === (int) $asset->id,
+                        404,
+                        'The video does not belong to this published learning step.'
+                    );
+
+                    $courseParam = (string) $request->route('course');
+                    $courseQuery = Course::query()->forCenter($center->id);
+                    if (ctype_digit($courseParam)) {
+                        $courseQuery->whereKey((int) $courseParam);
+                    } else {
+                        $courseQuery->where('slug', $courseParam);
+                    }
+                    $course = $courseQuery->firstOrFail();
+
+                    $this->progression->assertStepUnlocked($course, $lesson, $step, $student);
+                    $access['tracking_token'] = $this->progression->issueVideoTrackingSession($asset, $student, $lesson, $step);
+                }
             }
         }
 
@@ -193,14 +229,33 @@ class LessonAssetAccessController extends Controller
         if (! $isTeacherRoute && ! $isAdminPreview && $this->progression->isSequential($course)) {
             $student = $this->learningAccess->findActiveStudentProfile($request->user(), $center);
             abort_unless($student instanceof StudentProfile, 403, 'Active student profile required.');
-            $block = LessonBlock::query()
-                ->where('center_id', $center->id)
-                ->where('lesson_id', $lesson->id)
-                ->where('lesson_revision_id', $lesson->published_revision_id)
-                ->where('block_type', LessonBlock::TYPE_MEDIA)
-                ->where('lesson_asset_id', $asset->id)
-                ->firstOrFail();
-            $this->progression->assertBlockUnlocked($course, $lesson, $block, $student);
+
+            if ($request->filled('step_id')) {
+                $stepId = filter_var($request->query('step_id'), FILTER_VALIDATE_INT);
+                abort_unless($stepId !== false && $stepId > 0, 422, 'A valid learning step is required.');
+                $step = LessonRevisionStep::query()
+                    ->where('center_id', $center->id)
+                    ->where('lesson_id', $lesson->id)
+                    ->where('lesson_revision_id', $lesson->published_revision_id)
+                    ->whereKey($stepId)
+                    ->with('block')
+                    ->firstOrFail();
+                abort_unless(
+                    $step->step_type === 'media' && (int) $step->block?->lesson_asset_id === (int) $asset->id,
+                    404,
+                    'The video does not belong to this published learning step.'
+                );
+                $this->progression->assertStepUnlocked($course, $lesson, $step, $student);
+            } else {
+                $block = LessonBlock::query()
+                    ->where('center_id', $center->id)
+                    ->where('lesson_id', $lesson->id)
+                    ->where('lesson_revision_id', $lesson->published_revision_id)
+                    ->where('block_type', LessonBlock::TYPE_MEDIA)
+                    ->where('lesson_asset_id', $asset->id)
+                    ->firstOrFail();
+                $this->progression->assertBlockUnlocked($course, $lesson, $block, $student);
+            }
         }
 
         return $asset;

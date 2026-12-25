@@ -722,6 +722,66 @@ async function main() {
     console.log("✓ Center admin authenticated successfully. Landed at:", adminPage.url());
 
     // -----------------------------------------------------------------------
+    // ASSERTION 2: Placement assessment admin workspaces (desktop + mobile)
+    // -----------------------------------------------------------------------
+    console.log("\\n[Assertion 2] Placement assessment admin workspaces...");
+    const placementBankUrl = `${BASE_URL}/admin/centers/${encodeURIComponent(fixture.centerSlug)}/placement-item-bank`;
+    const bankResponse = await adminPage.goto(placementBankUrl, { waitUntil: "networkidle" });
+    assert.equal(bankResponse.status(), 200, "Placement item bank route returns HTTP 200.");
+    await adminPage.getByRole("heading", { name: "Placement item bank", level: 1 }).waitFor({ state: "visible" });
+    await adminPage.getByRole("heading", { name: "Search and filters", level: 2 }).waitFor({ state: "visible" });
+    await adminPage.getByRole("heading", { name: "Bank items", level: 2 }).waitFor({ state: "visible" });
+    await adminPage.getByRole("heading", { name: "Author a bank item", level: 2 }).waitFor({ state: "visible" });
+    await adminPage.screenshot({ path: "playwright-placement-item-bank-desktop.png", fullPage: true });
+
+    const bankDesktopLayout = await adminPage.evaluate(() => ({
+      viewportWidth: document.documentElement.clientWidth,
+      documentWidth: document.documentElement.scrollWidth,
+      horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    }));
+    assert.equal(bankDesktopLayout.horizontalOverflow, false, "Placement item bank has no desktop horizontal overflow.");
+
+    await adminPage.setViewportSize({ width: 390, height: 844 });
+    await adminPage.reload({ waitUntil: "networkidle" });
+    await adminPage.getByRole("heading", { name: "Placement item bank", level: 1 }).waitFor({ state: "visible" });
+    await adminPage.getByRole("heading", { name: "Search and filters", level: 2 }).waitFor({ state: "visible" });
+    await adminPage.screenshot({ path: "playwright-placement-item-bank-mobile.png", fullPage: true });
+    const bankMobileLayout = await adminPage.evaluate(() => ({
+      viewportWidth: document.documentElement.clientWidth,
+      documentWidth: document.documentElement.scrollWidth,
+      horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    }));
+    assert.equal(bankMobileLayout.horizontalOverflow, false, "Placement item bank has no mobile horizontal overflow.");
+
+    await adminPage.setViewportSize({ width: 1440, height: 1000 });
+    const placementTestsUrl = `${BASE_URL}/admin/centers/${encodeURIComponent(fixture.centerSlug)}/placement-tests`;
+    const placementTestsResponse = await adminPage.goto(placementTestsUrl, { waitUntil: "networkidle" });
+    assert.equal(placementTestsResponse.status(), 200, "Placement test directory route returns HTTP 200.");
+    await adminPage.getByRole("heading", { name: "Placement tests", level: 1 }).waitFor({ state: "visible" });
+    await adminPage.getByRole("heading", { name: "New placement test", level: 2 }).waitFor({ state: "visible" });
+    const placementDesktopLayout = await adminPage.evaluate(() => ({
+      viewportWidth: document.documentElement.clientWidth,
+      documentWidth: document.documentElement.scrollWidth,
+      horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    }));
+    assert.ok(placementDesktopLayout.viewportWidth >= 1200, "Placement directory desktop evidence uses a desktop viewport.");
+    assert.equal(placementDesktopLayout.horizontalOverflow, false, "Placement test directory has no desktop horizontal overflow.");
+    await adminPage.screenshot({ path: "playwright-placement-test-directory-desktop.png", fullPage: true });
+    await adminPage.setViewportSize({ width: 390, height: 844 });
+    await adminPage.reload({ waitUntil: "networkidle" });
+    await adminPage.getByRole("heading", { name: "Placement tests", level: 1 }).waitFor({ state: "visible" });
+    const placementMobileLayout = await adminPage.evaluate(() => ({
+      viewportWidth: document.documentElement.clientWidth,
+      documentWidth: document.documentElement.scrollWidth,
+      horizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    }));
+    assert.equal(placementMobileLayout.viewportWidth, 390, "Placement directory mobile evidence uses a 390px viewport.");
+    assert.equal(placementMobileLayout.horizontalOverflow, false, "Placement test directory has no mobile horizontal overflow.");
+    await adminPage.screenshot({ path: "playwright-placement-test-directory-mobile.png", fullPage: true });
+    await adminPage.setViewportSize({ width: 1440, height: 1000 });
+    console.log("✓ Placement admin workspaces rendered and passed responsive overflow checks.");
+
+    // -----------------------------------------------------------------------
     // ASSERTION 2: Opening Lesson Editor
     // -----------------------------------------------------------------------
     console.log("\n[Assertion 2] Opening Lesson Editor for Isolated Lesson...");

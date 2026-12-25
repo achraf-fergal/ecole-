@@ -345,15 +345,18 @@ async function main() {
     await cohortRow.getByRole("button", { name: "Edit schedule", exact: true }).click();
     const reopenedPlan = page.locator('section[aria-labelledby="cohort-weekly-schedule-title"]');
     await reopenedPlan.getByRole("tab", { name: /Monday/ }).click();
-    await reopenedPlan.getByLabel("Start").first().waitFor({ state: "visible" });
-    assert.equal(await reopenedPlan.getByLabel("Start").nth(0).inputValue(), "09:00");
-    assert.equal(await reopenedPlan.getByLabel("End").nth(0).inputValue(), "10:00");
-    assert.equal(await reopenedPlan.getByLabel("Room").nth(0).inputValue(), "Room 101");
-    assert.equal(await reopenedPlan.getByLabel("Start").nth(1).inputValue(), "14:00");
-    assert.equal(await reopenedPlan.getByLabel("End").nth(1).inputValue(), "15:00");
-    assert.equal(await reopenedPlan.getByLabel("Room").nth(1).inputValue(), "Room 102");
+    const reopenedStartInputs = reopenedPlan.getByTestId("cohort-lesson-start-time");
+    const reopenedEndInputs = reopenedPlan.getByTestId("cohort-lesson-end-time");
+    await reopenedStartInputs.first().waitFor({ state: "visible" });
+    const reopenedRoomInputs = reopenedPlan.getByTestId("cohort-lesson-room");
+    assert.equal(await reopenedStartInputs.nth(0).inputValue(), "09:00");
+    assert.equal(await reopenedEndInputs.nth(0).inputValue(), "10:00");
+    assert.equal(await reopenedRoomInputs.nth(0).inputValue(), "Room 101");
+    assert.equal(await reopenedStartInputs.nth(1).inputValue(), "14:00");
+    assert.equal(await reopenedEndInputs.nth(1).inputValue(), "15:00");
+    assert.equal(await reopenedRoomInputs.nth(1).inputValue(), "Room 102");
 
-    await reopenedPlan.getByLabel("Start").first().fill("09:15");
+    await reopenedStartInputs.first().fill("09:15");
     await page.route("**" + schedulesPath, async (route) => {
       if (route.request().method() === "PUT") {
         await route.fulfill({
@@ -383,7 +386,7 @@ async function main() {
     await reopenedPlan.getByRole("button", { name: "Stay here", exact: true }).click();
     assert.equal(await reopenedPlan.getByLabel("Start").first().inputValue(), "09:15",
       "Choosing to stay must preserve the unsaved input.");
-    await reopenedPlan.getByLabel("Start").first().fill("09:00");
+    await reopenedPlan.getByTestId("cohort-lesson-start-time").first().fill("09:00");
     await reopenedPlan.getByText("Close editor", { exact: true }).click();
     await reopenedPlan.waitFor({ state: "detached" });
 

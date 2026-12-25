@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
+  DEFAULT_SHORT_ANSWER_NORMALIZATION,
   areAllBlanksAnswered,
   convertPromptSelectionToBlank,
   createQuestionDraft,
@@ -10,12 +11,14 @@ import {
   findDuplicateOptionIndexes,
   generateUniqueBlankId,
   getBlankCompletionState,
+  hasAuthoredResponseDataBeforeTypeChange,
   isQuestionAnswered,
   normalizeOptionLabel,
   normalizeShortAnswer,
   removeBlankFromPrompt,
   sumBlankPoints,
   sumExercisePoints,
+  switchDraftQuestionType,
   syncBlankIdRenameInPrompt,
   toAttemptAnswerPayload,
   validateExerciseDraft,
@@ -31,6 +34,72 @@ test("creates an editor shape for each supported question type", () => {
   assert.equal(createQuestionDraft("true_false").options.length, 2);
   assert.equal(createQuestionDraft("multiple_select").options.filter((row) => row.is_correct).length, 2);
   assert.deepEqual(createQuestionDraft("short_answer").answer_config.accepted_answers, [""]);
+});
+
+test("true-false switches to choice formats without losing its labels or correct answer", () => {
+  const source = createQuestionDraft("true_false");
+  source.prompt = "The library opens at nine.";
+  source.options = [
+    { option_text: "True", is_correct: false, sort_order: 0 },
+    { option_text: "False", is_correct: true, sort_order: 1 },
+  ];
+
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(source, "single_choice"), false,
+    "True/False to single choice is lossless because the two labels and selected answer are preserved.");
+  const singleChoice = switchDraftQuestionType(source, "single_choice");
+  assert.equal(singleChoice.question_type, "single_choice");
+  assert.deepEqual(singleChoice.options.map(option => ({
+    option_text: option.option_text,
+    is_correct: option.is_correct,
+  })), [
+    { option_text: "True", is_correct: false },
+    { option_text: "False", is_correct: true },
+  ]);
+
+  const multipleSelect = switchDraftQuestionType(source, "multiple_select");
+  assert.equal(multipleSelect.question_type, "multiple_select");
+  assert.deepEqual(multipleSelect.options.map(option => ({
+    option_text: option.option_text,
+    is_correct: option.is_correct,
+  })), [
+    { option_text: "True", is_correct: false },
+    { option_text: "False", is_correct: true },
+  ]);
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(source, "short_answer"), true,
+    "Moving the True/False answer key to a free-text format still requires confirmation.");
+});
+
+test("true-false converts to choice formats without losing labels or answer selection", () => {
+  const source = createQuestionDraft("true_false");
+  source.prompt = "The library opens at nine.";
+  source.options = [
+    { option_text: "True", is_correct: false, sort_order: 0 },
+    { option_text: "False", is_correct: true, sort_order: 1 },
+  ];
+
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(source, "single_choice"), false,
+    "True/False to single choice is lossless because the labels and answer selection are retained.");
+  const singleChoice = switchDraftQuestionType(source, "single_choice");
+  assert.deepEqual(singleChoice.options.map(option => ({
+    option_text: option.option_text,
+    is_correct: option.is_correct,
+  })), [
+    { option_text: "True", is_correct: false },
+    { option_text: "False", is_correct: true },
+  ]);
+
+  const multipleSelect = switchDraftQuestionType(source, "multiple_select");
+  assert.deepEqual(multipleSelect.options.map(option => ({
+    option_text: option.option_text,
+    is_correct: option.is_correct,
+  })), [
+    { option_text: "True", is_correct: false },
+    { option_text: "False", is_correct: true },
+  ]);
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(source, "short_answer"), true,
+    "Moving a True/False answer key to free text still requires explicit confirmation.");
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(createQuestionDraft("true_false"), "short_answer"), true,
+    "The default True answer is still an answer key and must not be silently discarded.");
 });
 
 test("option duplicate checks normalize Unicode and whitespace without folding case or accents", () => {
@@ -192,4 +261,215 @@ test("FITB inline blank conversion, rename sync, delete sync, and centralized dr
   assert.equal(validation.valid, false);
   assert.equal(validation.firstInvalidQuestionIndex, 1);
   assert.equal(extractFirstErrorQuestionIndex(validation.errors), 1);
+});
+
+
+test("response format change guard distinguishes populated answers from untouched editor defaults", () => {
+  const emptyChoice = createQuestionDraft("single_choice");
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(emptyChoice, "short_answer"), false,
+    "An untouched option editor must not trigger a destructive-change warning.");
+
+  const authoredChoice = {
+    ...emptyChoice,
+    prompt: "Choose the correct form.",
+    options: [
+      { option_text: "goes", is_correct: true, sort_order: 0 },
+      { option_text: "go", is_correct: false, sort_order: 1 },
+    ],
+  };
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(authoredChoice, "short_answer"), true,
+    "Populated option text and answer key must be protected before switching to a text response.");
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(authoredChoice, "multiple_select"), false,
+    "Single-choice to multiple-select retains the same option rows in the current authoring model.");
+
+  const multiWithTwoCorrect = {
+    ...createQuestionDraft("multiple_select"),
+    options: [
+      { option_text: "First", is_correct: true, sort_order: 0 },
+      { option_text: "Second", is_correct: true, sort_order: 1 },
+      { option_text: "Third", is_correct: false, sort_order: 2 },
+    ],
+  };
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(multiWithTwoCorrect, "single_choice"), true,
+    "Multiple-select to single-choice warns when the second correct answer would be removed.");
+  const multiWithOneCorrect = {
+    ...multiWithTwoCorrect,
+    options: multiWithTwoCorrect.options.map((option, index) => ({ ...option, is_correct: index === 0 })),
+  };
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(multiWithOneCorrect, "single_choice"), false,
+    "Multiple-select to single-choice needs no warning when exactly one answer is already correct.");
+
+  const authoredShort = {
+    ...createQuestionDraft("short_answer"),
+    answer_config: {
+      accepted_answers: ["children"],
+      normalization: { ...DEFAULT_SHORT_ANSWER_NORMALIZATION },
+    },
+  };
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(authoredShort, "single_choice"), true);
+
+  const customNormalization = {
+    ...createQuestionDraft("short_answer"),
+    answer_config: {
+      accepted_answers: [""],
+      normalization: { ...DEFAULT_SHORT_ANSWER_NORMALIZATION, case_sensitive: true },
+    },
+  };
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(customNormalization, "single_choice"), true,
+    "Custom normalization is authored response configuration even before an accepted answer is filled in.");
+
+  const untouchedBlanks = createQuestionDraft("fill_in_the_blanks");
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(untouchedBlanks, "single_choice"), false,
+    "The untouched starter placeholder is not treated as authored content.");
+  const authoredBlanks = {
+    ...untouchedBlanks,
+    prompt: "We [blank_1] to [blank_2] every day.",
+    answer_config: {
+      blanks: [
+        { id: "blank_1", points: 1, accepted_answers: ["walk"], normalization: { ...DEFAULT_SHORT_ANSWER_NORMALIZATION } },
+        { id: "blank_2", points: 1, accepted_answers: [""], normalization: { ...DEFAULT_SHORT_ANSWER_NORMALIZATION } },
+      ],
+    },
+  };
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(authoredBlanks, "single_choice"), true,
+    "Authored blank placeholders and accepted answers must be protected.");
+});
+
+test("switching back to a cached FITB response syncs the latest authored prompt and creates its blank", () => {
+  const original = {
+    ...createQuestionDraft("single_choice"),
+    prompt: "",
+    options: [
+      { option_text: "goes", is_correct: true, sort_order: 0 },
+      { option_text: "go", is_correct: false, sort_order: 1 },
+    ],
+  };
+
+  // The author inspects task families before writing the question prompt.
+  const initialFitb = switchDraftQuestionType(original, "fill_in_the_blanks");
+  const backToChoice = switchDraftQuestionType(initialFitb, "single_choice");
+  const authoredChoice = {
+    ...backToChoice,
+    prompt: "Choose the correct form: She ___ to school every day.",
+  };
+
+  // Later the task changes back to Open gap-fill. The cached FITB config must
+  // be synchronized with the shared prompt rather than restoring its empty starter.
+  const restoredFitb = switchDraftQuestionType(authoredChoice, "fill_in_the_blanks");
+  assert.equal(restoredFitb.prompt, "Choose the correct form: She [blank_1] to school every day.",
+    "An underscore gap is converted to a placeholder in place rather than appending a blank at the end.");
+  assert.deepEqual(restoredFitb.answer_config.blanks.map(blank => blank.id), ["blank_1"]);
+  assert.deepEqual(restoredFitb.answer_config.blanks[0].accepted_answers, [""]);
+  assert.equal(restoredFitb.blankClientIds.length, 1);
+  assert.equal(restoredFitb.blankAnswerClientIds[0].length, 1);
+
+  const toChoiceAgain = switchDraftQuestionType(restoredFitb, "single_choice");
+  assert.equal(toChoiceAgain.prompt, "Choose the correct form: She _____ to school every day.",
+    "Switching away restores a readable student-facing gap at the same prompt position.");
+});
+
+test("restoring a generated FITB placeholder does not discard extra prompt text", () => {
+  const sourcePrompt = "Choose the correct form of the verb.";
+  const sourceQuestion = {
+    ...createQuestionDraft("single_choice"),
+    prompt: sourcePrompt,
+  };
+
+  const fitb = switchDraftQuestionType(sourceQuestion, "fill_in_the_blanks");
+  assert.equal(fitb.prompt, `${sourcePrompt} [blank_1]`);
+
+  const restored = switchDraftQuestionType(fitb, "single_choice");
+  assert.equal(restored.prompt, sourcePrompt,
+    "Switching back removes only the placeholder automatically appended for FITB.");
+
+  const editedFitb = {
+    ...fitb,
+    prompt: `${sourcePrompt} [blank_1] Add a supporting instruction.`,
+  };
+  const restoredWithEdit = switchDraftQuestionType(editedFitb, "single_choice");
+  assert.equal(restoredWithEdit.prompt, `${sourcePrompt} _____ Add a supporting instruction.`,
+    "Text added after the generated placeholder is preserved when changing response format.");
+});
+
+test("changing question response formats preserves inactive option, short-answer, and blank configurations", () => {
+  const choice = {
+    ...createQuestionDraft("multiple_select"),
+    clientId: "question-choice",
+    prompt: "Select every correct form.",
+    explanation: "Two forms are acceptable.",
+    points: 3,
+    options: [
+      { option_text: "has", is_correct: true, sort_order: 0, clientId: "choice-opt-1" },
+      { option_text: "have", is_correct: true, sort_order: 1, clientId: "choice-opt-2" },
+      { option_text: "having", is_correct: false, sort_order: 2, clientId: "choice-opt-3" },
+    ],
+  };
+
+  const shortAnswer = switchDraftQuestionType(choice, "short_answer");
+  assert.equal(shortAnswer.prompt, choice.prompt);
+  assert.equal(shortAnswer.explanation, choice.explanation);
+  assert.equal(shortAnswer.points, choice.points);
+  assert.deepEqual(shortAnswer.answer_config.accepted_answers, [""]);
+  const restoredChoice = switchDraftQuestionType(shortAnswer, "multiple_select");
+  assert.deepEqual(
+    restoredChoice.options.map(({ option_text, is_correct }) => ({ option_text, is_correct })),
+    choice.options.map(({ option_text, is_correct }) => ({ option_text, is_correct })),
+  );
+  assert.equal(restoredChoice.points, 3);
+  assert.deepEqual(restoredChoice.answer_config, choice.answer_config ?? null);
+
+  const authoredShortAnswer = {
+    ...createQuestionDraft("short_answer"),
+    clientId: "question-short",
+    prompt: "Type the plural of child.",
+    explanation: "Irregular plural form.",
+    points: 2,
+    answer_config: {
+      accepted_answers: ["children", "Children"],
+      normalization: {
+        case_sensitive: false,
+        trim_whitespace: true,
+        collapse_internal_whitespace: true,
+        punctuation_sensitive: true,
+        diacritic_sensitive: true,
+      },
+    },
+    acceptedAnswerClientIds: ["short-answer-1", "short-answer-2"],
+  };
+  const changedToChoice = switchDraftQuestionType(authoredShortAnswer, "single_choice");
+  const restoredShortAnswer = switchDraftQuestionType(changedToChoice, "short_answer");
+  assert.deepEqual(restoredShortAnswer.answer_config, authoredShortAnswer.answer_config);
+  assert.deepEqual(restoredShortAnswer.acceptedAnswerClientIds, authoredShortAnswer.acceptedAnswerClientIds);
+  assert.equal(restoredShortAnswer.prompt, authoredShortAnswer.prompt);
+  assert.equal(restoredShortAnswer.explanation, authoredShortAnswer.explanation);
+
+  const authoredBlanks = {
+    ...createQuestionDraft("fill_in_the_blanks"),
+    clientId: "question-blanks",
+    prompt: "We [blank_1] to school every day.",
+    points: 4,
+    answer_config: {
+      blanks: [{
+        id: "blank_1",
+        points: 4,
+        accepted_answers: ["walk", "walked"],
+        normalization: {
+          case_sensitive: false,
+          trim_whitespace: true,
+          collapse_internal_whitespace: true,
+          punctuation_sensitive: true,
+          diacritic_sensitive: true,
+        },
+      }],
+    },
+    blankClientIds: ["blank-client-1"],
+    blankAnswerClientIds: { 0: ["blank-answer-1", "blank-answer-2"] },
+  };
+  const changedFromBlanks = switchDraftQuestionType(authoredBlanks, "true_false");
+  const restoredBlanks = switchDraftQuestionType(changedFromBlanks, "fill_in_the_blanks");
+  assert.deepEqual(restoredBlanks.answer_config, authoredBlanks.answer_config);
+  assert.deepEqual(restoredBlanks.blankClientIds, authoredBlanks.blankClientIds);
+  assert.deepEqual(restoredBlanks.blankAnswerClientIds, authoredBlanks.blankAnswerClientIds);
+  assert.equal(restoredBlanks.prompt, authoredBlanks.prompt);
+  assert.equal(restoredBlanks.points, 4);
 });

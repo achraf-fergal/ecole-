@@ -328,7 +328,76 @@ class E2EFixtureManagerTest extends TestCase
         $imageKey = $fixture['imageStorageKey'];
         $pdfKey = $fixture['pdfStorageKey'];
 
+        // The generic fixture intentionally has no published lesson content.
+        // Create the minimal revision/block/step needed to exercise the new FK.
+        $now = now();
+        $revisionId = DB::table('lesson_revisions')->insertGetId([
+            'center_id' => $centerId,
+            'lesson_id' => $lessonId,
+            'version_number' => 1,
+            'status' => 'draft',
+            'title' => 'E2E teardown revision',
+            'description' => null,
+            'content_locale' => 'en',
+            'duration_minutes' => 1,
+            'created_by_user_id' => null,
+            'published_by_user_id' => null,
+            'published_at' => null,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        DB::table('lessons')->where('center_id', $centerId)->where('id', $lessonId)
+            ->update(['draft_revision_id' => $revisionId]);
+        $blockId = DB::table('lesson_blocks')->insertGetId([
+            'center_id' => $centerId,
+            'lesson_id' => $lessonId,
+            'lesson_revision_id' => $revisionId,
+            'block_type' => 'media',
+            'sort_order' => 0,
+            'content_json' => null,
+            'lesson_asset_id' => $fixture['imageAssetId'],
+            'exercise_id' => null,
+            'settings' => null,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $stepId = DB::table('lesson_revision_steps')->insertGetId([
+            'center_id' => $centerId,
+            'course_id' => $fixture['courseId'],
+            'lesson_id' => $lessonId,
+            'lesson_revision_id' => $revisionId,
+            'lesson_block_id' => $blockId,
+            'step_type' => 'media',
+            'node_index' => null,
+            'sort_order' => 0,
+            'is_required' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        DB::table('video_playback_sessions')->insert([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'center_id' => $centerId,
+            'student_profile_id' => $fixture['studentProfileId'],
+            'lesson_id' => $lessonId,
+            'lesson_revision_id' => $revisionId,
+            'lesson_revision_step_id' => $stepId,
+            'lesson_asset_id' => $fixture['imageAssetId'],
+            'provider' => 'youtube',
+            'duration_seconds' => 120,
+            'required_watch_seconds' => 60,
+            'accumulated_watched_seconds' => 0,
+            'last_position_seconds' => 0,
+            'watched_ranges' => json_encode([]),
+            'last_playback_state' => false,
+            'last_heartbeat_at' => now(),
+            'expires_at' => now()->addHours(2),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
         E2EFixtureManager::teardown($centerId);
+
+        $this->assertDatabaseMissing('video_playback_sessions', ['center_id' => $centerId]);
 
         $this->assertDatabaseMissing('centers', ['id' => $centerId]);
         $this->assertDatabaseMissing('users', ['id' => $adminId]);
@@ -341,6 +410,125 @@ class E2EFixtureManagerTest extends TestCase
         // Physical storage files deleted during teardown
         $privateDisk->assertMissing($imageKey);
         $privateDisk->assertMissing($pdfKey);
+    }
+
+    /**
+     * Item Bank rows add restrictive foreign keys to languages, memberships and
+     * Questions, while Listening audio paths live inside a private center root.
+     * Teardown must remove those records safely and restore immutable-delete guards.
+     */
+    public function test_teardown_removes_item_bank_records_questions_and_private_audio(): void
+    {
+        $privateDisk = Storage::fake('private');
+        LevelTemplate::query()->firstOrCreate(
+            ['code' => 'A1'],
+            ['name' => 'A1', 'sort_order' => 1, 'is_active' => true]
+        );
+        $fixture = E2EFixtureManager::setup();
+        $centerId = (int) $fixture['centerId'];
+        $now = now();
+        $levelTemplateId = (int) LevelTemplate::query()->where('code', 'A1')->value('id');
+
+        $this->assertGreaterThan(0, $levelTemplateId, 'The global A1 CEFR template exists.');
+
+        $entryId = (int) DB::table('placement_item_bank_entries')->insertGetId([
+            'center_id' => $centerId,
+            'language_id' => (int) $fixture['languageId'],
+            'created_by_user_id' => (int) $fixture['adminUserId'],
+            'title' => 'Fixture Listening item',
+            'status' => 'active',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $audioContents = 'synthetic private audio used only by the teardown test';
+        $audioKey = "placement-bank/{$centerId}/{$entryId}/fixture-listening.wav";
+        $privateDisk->put($audioKey, $audioContents);
+
+        $revisionId = (int) DB::table('placement_item_bank_revisions')->insertGetId([
+            'center_id' => $centerId,
+            'entry_id' => $entryId,
+            'version_number' => 1,
+            'status' => 'approved',
+            'assessment_skill' => 'listening',
+            'target_cefr_level_template_id' => $levelTemplateId,
+            'question_type' => 'single_choice',
+            'task_type' => 'listen_and_select',
+            'learning_objective' => 'Identify one clearly stated detail in a short announcement.',
+            'cefr_descriptor' => 'Working A1 descriptor for an isolated fixture; not a live assessment claim.',
+            'content_snapshot' => json_encode([
+                'prompt' => 'What time does the lesson start?',
+                'options' => [
+                    ['option_text' => 'Nine o’clock', 'is_correct' => true, 'sort_order' => 0],
+                    ['option_text' => 'Ten o’clock', 'is_correct' => false, 'sort_order' => 1],
+                ],
+                'stimulus' => [
+                    'kind' => 'listening_audio',
+                    'title' => 'Fixture audio',
+                    'transcript' => 'The lesson starts at nine o’clock.',
+                    'audio_asset' => [
+                        'storage_disk' => 'private',
+                        'storage_key' => $audioKey,
+                        'original_filename' => 'fixture-listening.wav',
+                        'mime_type' => 'audio/wav',
+                        'size_bytes' => strlen($audioContents),
+                        'checksum_sha256' => hash('sha256', $audioContents),
+                        'uploaded_by_user_id' => (int) $fixture['adminUserId'],
+                    ],
+                ],
+                'source_title' => 'E2E fixture only',
+                'attribution' => 'Synthetic test material.',
+                'content_license' => 'Internal automated test only.',
+            ], JSON_THROW_ON_ERROR),
+            'created_by_user_id' => (int) $fixture['adminUserId'],
+            'approved_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        DB::table('placement_item_bank_reviews')->insert([
+            'center_id' => $centerId,
+            'placement_item_bank_revision_id' => $revisionId,
+            'reviewer_user_id' => (int) $fixture['reviewerUserId'],
+            'round' => 1,
+            'checklist' => json_encode(array_fill_keys([
+                'content_accuracy', 'cefr_alignment', 'task_validity', 'answer_key',
+                'distractors', 'language_quality', 'fairness_accessibility', 'source_rights',
+            ], 'satisfied'), JSON_THROW_ON_ERROR),
+            'decision' => 'approve',
+            'note' => 'Synthetic reviewer record used only to verify fixture cleanup.',
+            'reviewed_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        DB::table('questions')
+            ->where('id', (int) $fixture['questionId'])
+            ->update(['source_placement_item_bank_revision_id' => $revisionId]);
+
+        $this->assertDatabaseHas('placement_item_bank_entries', ['id' => $entryId, 'center_id' => $centerId]);
+        $this->assertDatabaseHas('placement_item_bank_revisions', ['id' => $revisionId, 'status' => 'approved']);
+        $this->assertDatabaseHas('placement_item_bank_reviews', [
+            'placement_item_bank_revision_id' => $revisionId,
+            'reviewer_user_id' => (int) $fixture['reviewerUserId'],
+        ]);
+        $this->assertSame(
+            $revisionId,
+            (int) DB::table('questions')->where('id', (int) $fixture['questionId'])->value('source_placement_item_bank_revision_id')
+        );
+        $privateDisk->assertExists($audioKey);
+
+        E2EFixtureManager::teardown($centerId);
+
+        $this->assertDatabaseMissing('centers', ['id' => $centerId]);
+        $this->assertDatabaseMissing('questions', ['id' => (int) $fixture['questionId']]);
+        $this->assertDatabaseMissing('placement_item_bank_reviews', ['placement_item_bank_revision_id' => $revisionId]);
+        $this->assertDatabaseMissing('placement_item_bank_revisions', ['id' => $revisionId]);
+        $this->assertDatabaseMissing('placement_item_bank_entries', ['id' => $entryId]);
+        $privateDisk->assertMissing($audioKey);
+
+        $this->assertPlacementFixtureTriggerExists('placement_item_bank_reviews_immutable_delete');
+        $this->assertPlacementFixtureTriggerExists('placement_item_bank_revisions_immutable_delete');
     }
 
     /**
@@ -431,20 +619,24 @@ class E2EFixtureManagerTest extends TestCase
             ['name' => 'Template B1', 'sort_order' => 2, 'is_active' => true]
         );
 
-        $initialTemplateIds = LevelTemplate::query()->orderBy('id')->pluck('id')->all();
-        $this->assertNotEmpty($initialTemplateIds);
+        $beforeSetupTemplateIds = LevelTemplate::query()->orderBy('id')->pluck('id')->all();
+        $this->assertNotEmpty($beforeSetupTemplateIds);
 
-        // Run fixture setup and teardown
+        // Fixture setup ensures the global CEFR reference catalogue exists.
+        // Snapshot after setup so teardown is tested independently of that seeding.
         $fixture = E2EFixtureManager::setup();
         $this->assertDatabaseHas('centers', ['id' => $fixture['centerId']]);
+        $templateIdsBeforeTeardown = LevelTemplate::query()->orderBy('id')->pluck('id')->all();
+        $this->assertContains((int) LevelTemplate::query()->where('code', 'A1')->value('id'), $templateIdsBeforeTeardown);
+        $this->assertContains((int) LevelTemplate::query()->where('code', 'C2')->value('id'), $templateIdsBeforeTeardown);
 
         E2EFixtureManager::teardown($fixture['centerId']);
         $this->assertDatabaseMissing('centers', ['id' => $fixture['centerId']]);
 
-        // Verify that global level templates are 100% unchanged
+        // Teardown must preserve every global reference row created before it began.
         $afterTemplateIds = LevelTemplate::query()->orderBy('id')->pluck('id')->all();
         $this->assertSame(
-            $initialTemplateIds,
+            $templateIdsBeforeTeardown,
             $afterTemplateIds,
             'Global level_templates reference records must remain completely intact after fixture teardown.'
         );
@@ -540,5 +732,22 @@ class E2EFixtureManagerTest extends TestCase
             'center_id' => $unrelatedCenter->id,
             'user_id' => $unrelatedUser->id,
         ]);
+    }
+
+    private function assertPlacementFixtureTriggerExists(string $triggerName): void
+    {
+        if (DB::getDriverName() === 'sqlite') {
+            $exists = DB::table('sqlite_master')
+                ->where('type', 'trigger')
+                ->where('name', $triggerName)
+                ->exists();
+        } else {
+            $exists = DB::selectOne(
+                'SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME = ?',
+                [$triggerName]
+            ) !== null;
+        }
+
+        $this->assertTrue($exists, "Expected teardown to restore database trigger {$triggerName}.");
     }
 }

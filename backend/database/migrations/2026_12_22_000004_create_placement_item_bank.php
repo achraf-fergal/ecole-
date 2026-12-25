@@ -91,8 +91,10 @@ return new class extends Migration
         if (DB::table('questions')->whereNotNull('source_placement_item_bank_revision_id')->exists()) {
             throw new RuntimeException('Placement item bank provenance is referenced by assessment questions and cannot be dropped.');
         }
-        if (DB::table('placement_item_bank_revisions')->whereIn('status', ['approved', 'superseded'])->exists()) {
-            throw new RuntimeException('Approved placement item bank revisions are historical assessment records and cannot be dropped.');
+        if (DB::table('placement_item_bank_reviews')->exists()
+            || DB::table('placement_item_bank_revisions')->exists()
+            || DB::table('placement_item_bank_entries')->exists()) {
+            throw new RuntimeException('Placement item bank contains historical or draft records; its schema cannot be rolled back destructively.');
         }
 
         $this->dropTriggers();

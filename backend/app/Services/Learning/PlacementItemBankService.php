@@ -16,6 +16,7 @@ use App\Models\Question;
 use App\Models\QuestionOption;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -25,12 +26,6 @@ use Throwable;
 
 class PlacementItemBankService
 {
-    private const TASK_TYPES = [
-        'selected_response', 'true_false', 'gap_fill', 'open_gap_fill',
-        'extended_reading', 'short_listening', 'extended_listening',
-        'short_answer', 'other',
-    ];
-
     private const REVIEW_CHECKLIST = [
         'content_accuracy', 'cefr_alignment', 'task_validity', 'answer_key',
         'distractors', 'language_quality', 'fairness_accessibility', 'source_rights',
@@ -53,7 +48,7 @@ class PlacementItemBankService
 
     public static function taskTypes(): array
     {
-        return self::TASK_TYPES;
+        return PlacementAssessmentTaxonomy::taskTypes();
     }
 
     private function storageChecksum(string $diskName, string $key): ?string
@@ -74,8 +69,8 @@ class PlacementItemBankService
         }
     }
 
-    /** @return Collection<int, PlacementItemBankEntry> */
-    public function list(Center $center, array $filters = []): Collection
+    /** @return LengthAwarePaginator<PlacementItemBankEntry> */
+    public function list(Center $center, array $filters = []): LengthAwarePaginator
     {
         $query = PlacementItemBankEntry::query()->forCenter((int) $center->id)
             ->with([
@@ -115,7 +110,12 @@ class PlacementItemBankService
             $query->whereHas('latestRevision', fn ($revision) => $revision->whereHas('targetCefrLevel', fn ($level) => $level->where('code', $filters['cefr_code'])));
         }
 
-        return $query->limit(200)->get();
+        return $query->paginate(
+            max(1, min(100, (int) ($filters['per_page'] ?? 25))),
+            ['*'],
+            'page',
+            max(1, (int) ($filters['page'] ?? 1)),
+        );
     }
 
     public function find(Center $center, int $entryId): PlacementItemBankEntry
@@ -363,6 +363,7 @@ class PlacementItemBankService
                         'prompt' => $question->prompt,
                         'question_type' => $question->question_type,
                         'assessment_skill' => $question->assessment_skill,
+                        'placement_task_type' => $question->placement_task_type,
                         'target_cefr_level_template_id' => $question->target_cefr_level_template_id,
                         'placement_stimulus_id' => $question->placement_stimulus_id,
                         'answer_config' => $question->answer_config,
@@ -375,16 +376,46 @@ class PlacementItemBankService
                         ])->values()->all(),
                     ])->values()->all();
 
+                $stimulusIdsByFingerprint = [];
+                $existingStimuli = PlacementStimulus::query()->forCenter((int) $center->id)
+                    ->where('exercise_id', $exercise->id)->with('mediaAsset')->get();
+                foreach ($existingStimuli as $existingStimulus) {
+                    if ($existingStimulus->kind === PlacementStimulus::LISTENING) {
+                        $asset = $existingStimulus->mediaAsset;
+                        $diskName = (string) ($asset?->storage_disk ?? '');
+                        $key = (string) ($asset?->storage_key ?? '');
+                        $allowedDisks = config('learning.media.allowed_disks', []);
+                        if ($asset === null || $asset->status !== PlacementMediaAsset::STATUS_ACTIVE
+                            || ! is_array($allowedDisks) || ! in_array($diskName, $allowedDisks, true)
+                            || ! in_array($diskName, ['private', 's3'], true)
+                            || ! Storage::disk($diskName)->exists($key)) {
+                            continue;
+                        }
+                        $actualChecksum = $this->storageChecksum($diskName, $key);
+                        if (! is_string($actualChecksum) || ! hash_equals((string) $asset->checksum_sha256, $actualChecksum)) {
+                            continue;
+                        }
+                    }
+                    $fingerprint = $this->runtimeStimulusFingerprint($existingStimulus);
+                    $stimulusIdsByFingerprint[$fingerprint] = (int) $existingStimulus->id;
+                }
                 foreach ($ordered as $revision) {
                     $snapshot = $revision->content_snapshot;
                     $stimulusId = null;
                     if (is_array($snapshot['stimulus'] ?? null)) {
-                        $stimulusId = $this->cloneStimulusForExercise($center, $lockedTest, $exercise, $revision, $actor, $copiedFiles);
+                        $fingerprint = $this->bankStimulusFingerprint($snapshot['stimulus']);
+                        if (isset($stimulusIdsByFingerprint[$fingerprint])) {
+                            $stimulusId = $stimulusIdsByFingerprint[$fingerprint];
+                        } else {
+                            $stimulusId = $this->cloneStimulusForExercise($center, $lockedTest, $exercise, $revision, $actor, $copiedFiles);
+                            $stimulusIdsByFingerprint[$fingerprint] = $stimulusId;
+                        }
                     }
                     $payload[] = [
                         'prompt' => $snapshot['prompt'],
                         'question_type' => $revision->question_type,
                         'assessment_skill' => $revision->assessment_skill,
+                        'placement_task_type' => $revision->task_type,
                         'target_cefr_level_template_id' => $revision->target_cefr_level_template_id,
                         'placement_stimulus_id' => $stimulusId,
                         'source_placement_item_bank_revision_id' => $revision->id,
@@ -399,7 +430,7 @@ class PlacementItemBankService
                 $this->exerciseAuthoring->syncQuestionsAndOptions($exercise, $payload);
                 $newQuestions = $exercise->questions()->whereNotIn('id', $beforeIds)->orderBy('id')->get(['id']);
                 abort_unless($newQuestions->count() === count($ordered), 500, 'Imported item questions could not be reconciled.');
-                $draft = $this->placements->contentChanged($center, $lockedTest->fresh());
+                $draft = $this->placements->contentChanged($center, $lockedTest->fresh(), $actor);
 
                 return [
                     'imported_count' => $newQuestions->count(),
@@ -413,6 +444,47 @@ class PlacementItemBankService
             }
             throw $exception;
         }
+    }
+
+    private function bankStimulusFingerprint(array $stimulus): string
+    {
+        $audio = $stimulus['audio_asset'] ?? null;
+        $canonical = [
+            'kind' => $stimulus['kind'] ?? null,
+            'title' => $stimulus['title'] ?? null,
+            'reading_content' => $stimulus['reading_content'] ?? null,
+            'transcript' => $stimulus['transcript'] ?? null,
+            'source_url' => $stimulus['source_url'] ?? null,
+            'attribution' => $stimulus['attribution'] ?? null,
+            'content_license' => $stimulus['content_license'] ?? null,
+            'audio_asset' => is_array($audio) ? [
+                'checksum_sha256' => strtolower((string) ($audio['checksum_sha256'] ?? '')),
+                'mime_type' => strtolower((string) ($audio['mime_type'] ?? '')),
+                'size_bytes' => (int) ($audio['size_bytes'] ?? 0),
+            ] : null,
+        ];
+
+        return hash('sha256', json_encode($canonical, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    private function runtimeStimulusFingerprint(PlacementStimulus $stimulus): string
+    {
+        $asset = $stimulus->mediaAsset;
+
+        return $this->bankStimulusFingerprint([
+            'kind' => $stimulus->kind,
+            'title' => $stimulus->title,
+            'reading_content' => $stimulus->reading_content,
+            'transcript' => $stimulus->transcript,
+            'source_url' => $stimulus->source_url,
+            'attribution' => $stimulus->attribution,
+            'content_license' => $stimulus->content_license,
+            'audio_asset' => $asset === null ? null : [
+                'checksum_sha256' => $asset->checksum_sha256,
+                'mime_type' => $asset->mime_type,
+                'size_bytes' => $asset->size_bytes,
+            ],
+        ]);
     }
 
     private function cloneStimulusForExercise(

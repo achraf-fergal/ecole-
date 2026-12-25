@@ -644,12 +644,12 @@ export default function CohortWeeklyScheduleEditor({
                     </header>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <label className="grid gap-1.5 text-xs font-bold text-slate-700"><span>{text.start}</span>
-                        <input type="time" step={900} dir="ltr" disabled={locked} value={entry.start_time.slice(0, 5)}
+                        <input data-testid="cohort-lesson-start-time" type="time" step={900} dir="ltr" disabled={locked} value={entry.start_time.slice(0, 5)}
                           onChange={(event) => update(index, { start_time: event.target.value })}
                           className="min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold tabular-nums text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-100" />
                       </label>
                       <label className="grid gap-1.5 text-xs font-bold text-slate-700"><span>{text.end}</span>
-                        <input type="time" step={900} dir="ltr" disabled={locked} value={entry.end_time.slice(0, 5)}
+                        <input data-testid="cohort-lesson-end-time" type="time" step={900} dir="ltr" disabled={locked} value={entry.end_time.slice(0, 5)}
                           onChange={(event) => update(index, { end_time: event.target.value })}
                           className="min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold tabular-nums text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100 disabled:bg-slate-100" />
                       </label>
@@ -664,7 +664,7 @@ export default function CohortWeeklyScheduleEditor({
                         </select>
                       </label>
                       {entry.delivery_mode === "in_person" && <label className="grid gap-1.5 text-xs font-bold text-slate-700 sm:col-span-2"><span>{text.room}</span>
-                        <input value={entry.location_label ?? ""} disabled={locked}
+                        <input data-testid="cohort-lesson-room" value={entry.location_label ?? ""} disabled={locked}
                           onChange={(event) => update(index, { location_label: event.target.value || null })}
                           className="min-h-11 w-full rounded-lg border border-slate-200 px-3 text-sm font-normal disabled:bg-slate-100" placeholder={text.roomPlaceholder} />
                       </label>}

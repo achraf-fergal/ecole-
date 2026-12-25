@@ -16,6 +16,7 @@ use App\Models\Question;
 use App\Models\StudentProfile;
 use App\Models\User;
 use App\Services\Learning\ExerciseAttemptService;
+use App\Services\Learning\PlacementItemBankService;
 use App\Services\Learning\PlacementTestService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -63,7 +64,7 @@ class CenterAdminPlacementTestController extends Controller
         $center = $this->center($request);
         $test = $this->findTest($center, (int) $placementTest);
         $data = $this->validateDefinition($request, $center, false);
-        $updated = $placements->update($center, $test, $data);
+        $updated = $placements->update($center, $test, $data, $request->user());
 
         return response()->json(['data' => $this->testPayload($updated, true)]);
     }
@@ -271,17 +272,27 @@ class CenterAdminPlacementTestController extends Controller
             'scoring_rules.bands.*.min_score' => ['required', 'numeric', 'min:0', 'max:100'],
             'scoring_rules.bands.*.max_score' => ['required', 'numeric', 'min:0', 'max:100'],
             'scoring_rules.bands.*.level_template_id' => ['required', 'integer', 'exists:level_templates,id'],
-            'blueprint' => [$create ? 'required' : 'sometimes', 'array:skills'],
+            'blueprint' => [$create ? 'required' : 'sometimes', 'array:version,skills,cells'],
             'blueprint.skills' => ['required_with:blueprint', 'array'],
             'blueprint.skills.*' => ['required', 'array:required,min_questions'],
             'blueprint.skills.*.required' => ['required', 'accepted'],
             'blueprint.skills.*.min_questions' => ['required', 'integer', 'min:1', 'max:100'],
+            'blueprint.version' => ['sometimes', 'integer', Rule::in([1, 2])],
+            'blueprint.cells' => ['sometimes', 'array', 'max:100'],
+            'blueprint.cells.*' => ['required', 'array:skill,cefr_code,task_type,question_type,stimulus_policy,target_count'],
+            'blueprint.cells.*.skill' => ['required', Rule::in(Question::ASSESSMENT_SKILLS)],
+            'blueprint.cells.*.cefr_code' => ['required', 'string', 'max:16'],
+            'blueprint.cells.*.task_type' => ['required', Rule::in(PlacementItemBankService::taskTypes())],
+            'blueprint.cells.*.question_type' => ['required', Rule::in(Question::TYPES)],
+            'blueprint.cells.*.stimulus_policy' => ['required', Rule::in(["none", PlacementStimulus::READING, PlacementStimulus::LISTENING])],
+            'blueprint.cells.*.target_count' => ['required', 'integer', 'min:1', 'max:100'],
             'questions' => ['sometimes', 'array', 'max:100'],
-            'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,target_cefr_level_template_id,placement_stimulus_id,answer_config,explanation,points,sort_order,options'],
+            'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,placement_task_type,target_cefr_level_template_id,placement_stimulus_id,answer_config,explanation,points,sort_order,options'],
             'questions.*.id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'questions.*.prompt' => ['required', 'string', 'max:10000'],
             'questions.*.question_type' => ['required', Rule::in(Question::TYPES)],
             'questions.*.assessment_skill' => ['required', Rule::in(Question::ASSESSMENT_SKILLS)],
+            'questions.*.placement_task_type' => ['sometimes', 'nullable', Rule::in(PlacementItemBankService::taskTypes())],
             'questions.*.target_cefr_level_template_id' => ['sometimes', 'nullable', 'integer', 'exists:level_templates,id'],
             'questions.*.placement_stimulus_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'questions.*.answer_config' => ['sometimes', 'nullable', 'array:accepted_answers,normalization,blanks'],
@@ -369,6 +380,7 @@ class CenterAdminPlacementTestController extends Controller
             $payload['questions'] = is_array($revisionQuestions) ? collect($revisionQuestions)->map(fn ($question): array => [
                 'id' => $question['id'], 'question_type' => $question['question_type'],
                 'assessment_skill' => $question['assessment_skill'],
+                'placement_task_type' => $question['placement_task_type'] ?? null,
                 'placement_stimulus_id' => $question['placement_stimulus_id'] ?? null,
                 ...($includeKeys ? ['target_cefr_level_template_id' => $question['target_cefr_level_template_id'] ?? null, 'target_cefr_level' => $question['target_cefr_code'] ?? null] : []),
                 'prompt' => $question['prompt'],
@@ -462,6 +474,7 @@ class CenterAdminPlacementTestController extends Controller
             'total_score' => (float) $result->total_score,
             'overall_percentage' => $result->overall_percentage === null ? null : (float) $result->overall_percentage,
             'skill_scores' => $result->skill_scores,
+            'skill_score_spread_percentage_points' => $this->skillScoreSpread($result->skill_scores),
             'scoring_version' => $result->scoring_version,
             'blueprint_version' => $result->blueprint_version,
             'recommended_level' => $result->recommendedCefrLevel?->only(['id', 'code', 'name'])
@@ -477,21 +490,73 @@ class CenterAdminPlacementTestController extends Controller
         ];
     }
 
+    private function skillScoreSpread(?array $skillScores): ?float
+    {
+        $percentages = collect($skillScores ?? [])->pluck('percentage')
+            ->filter(fn ($value): bool => $value !== null)->map(fn ($value): float => (float) $value)->values();
+
+        if ($percentages->count() !== count(Question::ASSESSMENT_SKILLS)) {
+            return null;
+        }
+
+        return round((float) $percentages->max() - (float) $percentages->min(), 2);
+    }
+
     /** @return array<string, mixed> */
     private function studentResultSummary(PlacementTestResult $result): array
     {
+        $confirmedLevel = $result->reviewed_at !== null
+            ? ($result->confirmedCefrLevel?->only(['id', 'code', 'name'])
+                ?? $result->confirmedLevel?->template?->only(['id', 'code', 'name']))
+            : null;
+        $performanceSummary = null;
+
+        // Candidate-facing performance is withheld until an authorised centre
+        // reviewer has confirmed a placement level. Never expose staff scoring
+        // weights, score bands, recommendations, answer keys or review notes.
+        if ($confirmedLevel !== null) {
+            $skillScores = is_array($result->skill_scores) ? $result->skill_scores : [];
+            $skills = [];
+
+            foreach (Question::ASSESSMENT_SKILLS as $skill) {
+                $score = $skillScores[$skill] ?? null;
+                $maxScore = is_array($score) && is_numeric($score['max_score'] ?? null)
+                    ? (float) $score['max_score']
+                    : 0.0;
+
+                if (! is_array($score) || $maxScore <= 0) {
+                    $skills[$skill] = null;
+
+                    continue;
+                }
+
+                $skills[$skill] = [
+                    'points_earned' => round((float) ($score['score'] ?? 0), 2),
+                    'points_available' => round($maxScore, 2),
+                    'percentage' => is_numeric($score['percentage'] ?? null)
+                        ? round((float) $score['percentage'], 2)
+                        : null,
+                ];
+            }
+
+            $performanceSummary = [
+                'overall_percentage' => $result->overall_percentage !== null
+                    ? (float) $result->overall_percentage
+                    : null,
+                'skills' => $skills,
+            ];
+        }
+
         return [
             'id' => $result->id,
             'exercise_attempt_id' => $result->exercise_attempt_id,
             'submitted_at' => $result->exerciseAttempt?->submitted_at?->toIso8601String(),
             'review_status' => $result->review_status,
-            'confirmed_level' => $result->reviewed_at !== null
-                ? ($result->confirmedCefrLevel?->only(['id', 'code', 'name'])
-                    ?? $result->confirmedLevel?->template?->only(['id', 'code', 'name']))
-                : null,
+            'confirmed_level' => $confirmedLevel,
             'confirmed_center_level' => $result->reviewed_at !== null
                 ? $result->confirmedCenterLevel?->only(['id', 'code', 'name'])
                 : null,
+            'performance_summary' => $performanceSummary,
         ];
     }
 

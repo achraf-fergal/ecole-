@@ -9,12 +9,14 @@ use App\Models\PlacementItemBankRevision;
 use App\Models\PlacementTest;
 use App\Models\Question;
 use App\Models\User;
+use App\Services\Learning\PlacementAssessmentTaxonomy;
 use App\Services\Learning\PlacementItemBankService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class CenterAdminPlacementItemBankController extends Controller
 {
@@ -29,10 +31,23 @@ class CenterAdminPlacementItemBankController extends Controller
             'task_type' => ['sometimes', 'nullable', Rule::in(PlacementItemBankService::taskTypes())],
             'cefr_code' => ['sometimes', 'nullable', 'string', 'max:16'],
             'status' => ['sometimes', Rule::in(['active', 'retired', 'all'])],
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
-        $entries = $bank->list($center, $filters)->map(fn (PlacementItemBankEntry $entry): array => $this->entryPayload($entry));
+        $entries = $bank->list($center, $filters);
+        $items = $entries->getCollection()->map(fn (PlacementItemBankEntry $entry): array => $this->entryPayload($entry))->values();
 
-        return response()->json(['data' => $entries]);
+        return response()->json(['data' => [
+            'items' => $items,
+            'meta' => [
+                'current_page' => $entries->currentPage(),
+                'last_page' => $entries->lastPage(),
+                'per_page' => $entries->perPage(),
+                'total' => $entries->total(),
+                'from' => $entries->firstItem(),
+                'to' => $entries->lastItem(),
+            ],
+        ]]);
     }
 
     public function store(Request $request, string $centerSlug, PlacementItemBankService $bank): JsonResponse
@@ -96,9 +111,9 @@ class CenterAdminPlacementItemBankController extends Controller
     public function audioPreview(Request $request, string $centerSlug, string $entry, string $revision): JsonResponse
     {
         $center = $this->center($request);
-        $this->assertReviewer($center, $request->user());
         $record = PlacementItemBankRevision::query()->forCenter((int) $center->id)
             ->where('entry_id', (int) $entry)->whereKey((int) $revision)->firstOrFail();
+        $this->assertAudioPreviewAccess($center, $request->user(), $record);
         $asset = $record->content_snapshot['stimulus']['audio_asset'] ?? null;
         abort_unless(is_array($asset), 404, 'This Listening revision has no audio asset.');
         $disk = (string) ($asset['storage_disk'] ?? '');
@@ -182,7 +197,7 @@ class CenterAdminPlacementItemBankController extends Controller
 
     private function validatedItem(Request $request): array
     {
-        return $request->validate([
+        $data = $request->validate([
             'title' => ['required', 'string', 'min:2', 'max:255'],
             'language_id' => ['required', 'integer', 'min:1'],
             'assessment_skill' => ['required', Rule::in(Question::ASSESSMENT_SKILLS)],
@@ -214,6 +229,14 @@ class CenterAdminPlacementItemBankController extends Controller
             'content_license' => ['required', 'string', 'max:255'],
             'accessibility_notes' => ['sometimes', 'nullable', 'string', 'max:5000'],
         ]);
+        if (! PlacementAssessmentTaxonomy::isTaskAllowedForSkill($data['assessment_skill'], $data['task_type'])) {
+            throw ValidationException::withMessages([
+                'task_type' => ["Task type '{$data['task_type']}' is not allowed for skill '{$data['assessment_skill']}'."],
+            ]);
+        }
+        PlacementAssessmentTaxonomy::assertCompatible($data['task_type'], $data['question_type']);
+
+        return $data;
     }
 
     private function center(Request $request): Center
@@ -225,6 +248,17 @@ class CenterAdminPlacementItemBankController extends Controller
         $slug = is_string($center) ? $center : (string) $request->route('centerSlug');
 
         return Center::query()->where('slug', $slug)->firstOrFail();
+    }
+
+    private function assertAudioPreviewAccess(Center $center, ?User $user, PlacementItemBankRevision $revision): void
+    {
+        $isCenterAdmin = $user instanceof User && $user->isActive()
+            && $user->hasRoleInCenter($center, 'center_admin');
+        $isRevisionAuthor = $isCenterAdmin && (int) $revision->created_by_user_id === (int) $user->id;
+        $isAssessmentReviewer = $isCenterAdmin && $user->hasRoleInCenter($center, 'assessment_reviewer');
+
+        abort_unless($isRevisionAuthor || $isAssessmentReviewer,
+            403, 'Active revision author or center assessment reviewer role required in this center.');
     }
 
     private function assertReviewer(Center $center, ?User $user): void

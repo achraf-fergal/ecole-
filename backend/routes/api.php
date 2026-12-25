@@ -931,6 +931,15 @@ Route::prefix('centers/{center}')
                 ->whereNumber('step')
                 ->name('api.centers.courses.learn.lessons.steps.complete');
 
+            Route::post('/lessons/{lesson}/steps/{step}/video-heartbeats', [
+                LearningLessonController::class,
+                'videoHeartbeat',
+            ])
+                ->middleware(['role:student', 'enrollment', 'csrf.api', 'throttle:60,1'])
+                ->whereNumber('step')
+                ->name('api.centers.courses.learn.lessons.steps.video-heartbeats');
+
+
             // Student exercise assessment lifecycle.
             Route::prefix('lessons/{lesson}/exercises/{exercise}/attempts')
                 ->middleware([
