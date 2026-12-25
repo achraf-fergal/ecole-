@@ -101,6 +101,31 @@ async function reviewExactRevision(page, title, reviewerName) {
   await page.getByText("Review recorded in the append-only history.", { exact: true }).waitFor();
 }
 
+function createSyntheticWavBuffer() {
+  const sampleRate = 8000;
+  const sampleCount = 1600;
+  const samples = Buffer.alloc(sampleCount * 2);
+  for (let index = 0; index < sampleCount; index += 1) {
+    const value = Math.round(Math.sin(2 * Math.PI * 440 * index / sampleRate) * 10000);
+    samples.writeInt16LE(value, index * 2);
+  }
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + samples.length, 4);
+  header.write("WAVE", 8, "ascii");
+  header.write("fmt ", 12, "ascii");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(samples.length, 40);
+  return Buffer.concat([header, samples]);
+}
+
 async function assertNoHorizontalOverflow(page, label) {
   const diagnostics = await page.evaluate(() => ({
     viewport: document.documentElement.clientWidth,
@@ -382,6 +407,73 @@ async function main() {
     const revisedEntry = readingRevisionBody.data ?? readingRevisionBody;
     assert.deepEqual(revisedEntry.latest_revision.content.stimulus.reading_content.blocks, expectedReadingBlocks,
       "Metadata-only edits retain the exact Reading block structure and order.");
+
+    await admin.getByRole("button", { name: "New bank item", exact: true }).click();
+    const listeningForm = admin.locator("form");
+    const listeningTitle = "E2E Item Bank A1 Listening — morning announcement";
+    await listeningForm.getByLabel("Item title").fill(listeningTitle);
+    await listeningForm.getByLabel("Language").selectOption(String(fixture.languageId));
+    await listeningForm.getByLabel("Skill").selectOption("listening");
+    await listeningForm.getByLabel("Task type").selectOption("listen_and_select");
+    await listeningForm.getByLabel("Response format").selectOption("single_choice");
+    await listeningForm.getByLabel("Target CEFR level").selectOption(String(a1.id));
+    await listeningForm.getByLabel("Learning objective").fill("Identify one explicit detail in a short spoken announcement.");
+    await listeningForm.getByLabel(/CEFR descriptor/).fill(
+      "CEFR A1 listening working hypothesis: understand familiar words and very basic phrases about immediate concrete needs. Independent expert confirmation is required.",
+    );
+    await listeningForm.getByLabel("Question prompt").fill("Listen to the announcement. When does the library open?");
+    await listeningForm.getByLabel("Options (one per line)").fill("At nine in the morning.\\nAt nine in the evening.");
+    await listeningForm.getByLabel(/Correct option indexes/).fill("0");
+    await listeningForm.getByLabel("Points").fill("1");
+    await listeningForm.getByLabel(/Explanation/).fill("The announcement states that the library opens at nine in the morning.");
+    await listeningForm.getByLabel("Stimulus title").fill("Morning library announcement");
+    await listeningForm.getByLabel(/Transcript/).fill("Good morning. The library opens at nine in the morning today.");
+    await listeningForm.getByLabel("Audio file (MP3, M4A, OGG, WAV or WebM)").setInputFiles({
+      name: "e2e-listening-announcement.wav",
+      mimeType: "audio/wav",
+      buffer: createSyntheticWavBuffer(),
+    });
+    await listeningForm.getByLabel("Source title").fill("Original E2E Listening fixture");
+    await listeningForm.getByLabel("Attribution").fill("Original synthetic test audio generated for this isolated browser workflow.");
+    await listeningForm.getByLabel("Content license / usage rights").fill("Internal E2E-only content; not for external distribution.");
+    await listeningForm.getByLabel("Accessibility notes").fill("Audio has a staff transcript; the student task requires listening rather than reading the transcript.");
+
+    const listeningCreatePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname === `${center}/admin/placement-item-bank`
+      && response.request().method() === "POST",
+    { timeout: 15000 });
+    const listeningUploadPromise = admin.waitForResponse(response => {
+      const pathname = new URL(response.url()).pathname;
+      return pathname.startsWith(`${center}/admin/placement-item-bank/`)
+        && /\\/revisions\\/\\d+\\/audio$/.test(pathname)
+        && response.request().method() === "POST";
+    }, { timeout: 20000 });
+    await listeningForm.getByRole("button", { name: "Save draft item", exact: true }).click();
+    const listeningCreateResponse = await listeningCreatePromise;
+    assert.equal(listeningCreateResponse.status(), 201, `Listening draft item is saved: ${await listeningCreateResponse.text()}`);
+    const listeningCreateBody = await listeningCreateResponse.json();
+    const listeningEntry = listeningCreateBody.data ?? listeningCreateBody;
+    const listeningUploadResponse = await listeningUploadPromise;
+    assert.equal(listeningUploadResponse.status(), 200, `Listening audio uploads through the author UI: ${await listeningUploadResponse.text()}`);
+    const listeningUploadBody = await listeningUploadResponse.json();
+    assert.equal(listeningUploadBody.data.content.stimulus.audio_asset.available, true);
+    assert.equal(listeningUploadBody.data.content.stimulus.audio_asset.original_filename, "e2e-listening-announcement.wav");
+    await admin.getByText("Stored audio: e2e-listening-announcement.wav.", { exact: true }).waitFor({ state: "visible" });
+    const authorPreviewPromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname === `${center}/admin/placement-item-bank/${listeningEntry.id}/revisions/${listeningEntry.latest_revision.id}/audio-preview`
+      && response.request().method() === "GET",
+    { timeout: 15000 });
+    const previewButton = admin.getByRole("button", { name: "Preview listening audio", exact: true });
+    await previewButton.waitFor({ state: "visible" });
+    assert.equal(await previewButton.isEnabled(), true, "The author can preview the audio on their own revision without reviewer role.");
+    await previewButton.click();
+    const authorPreviewResponse = await authorPreviewPromise;
+    assert.equal(authorPreviewResponse.status(), 200, `The item author receives a short-lived audio preview URL: ${await authorPreviewResponse.text()}`);
+    const authorPreviewBody = await authorPreviewResponse.json();
+    assert.ok(authorPreviewBody.data.url.includes("signature="), "The author preview uses a signed temporary URL.");
+    const audioPlayer = admin.locator("audio").last();
+    await audioPlayer.waitFor({ state: "visible" });
+    assert.equal(await audioPlayer.getAttribute("src"), authorPreviewBody.data.url, "The private audio preview is attached to the author audio player.");
 
     await admin.goto(itemBankUrl, { waitUntil: "networkidle" });
     await admin.getByRole("button").filter({ hasText: title }).click();
