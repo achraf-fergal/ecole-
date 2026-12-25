@@ -298,7 +298,7 @@ class E2EFixtureManager
                     ->create([
                         'center_id' => $center->id,
                         'name' => 'Cohort '.$uniq,
-                        'starts_at' => now()->subDays(2),
+                        'starts_at' => $draftCohort ? now()->startOfWeek(1) : now()->subDays(2),
                         'ends_at' => now()->addMonths(2),
                         'status' => $draftCohort ? Cohort::STATUS_DRAFT : Cohort::STATUS_OPEN,
                     ]);
