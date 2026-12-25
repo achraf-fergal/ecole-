@@ -317,6 +317,71 @@ async function main() {
       && question.prompt === 'Choose the correct word: "I am Ben. This is ___ school bag."'),
     "The imported question is present in the draft test.");
 
+    // Exercise structured Reading authoring: create, reorder, reload and revise
+    // headings, paragraphs and lists without flattening their persisted types.
+    await admin.goto(itemBankUrl, { waitUntil: "networkidle" });
+    await admin.getByRole("button", { name: "New bank item", exact: true }).click();
+    const readingForm = admin.locator("form");
+    const readingTitle = "E2E Item Bank A1 Reading — structured passage";
+    await readingForm.getByLabel("Item title").fill(readingTitle);
+    await readingForm.getByLabel("Language").selectOption(String(fixture.languageId));
+    await readingForm.getByLabel("Skill").selectOption("reading");
+    await readingForm.getByLabel("Task type").selectOption("extended_reading");
+    await readingForm.getByLabel("Response format").selectOption("single_choice");
+    await readingForm.getByLabel("Target CEFR level").selectOption(String(a1.id));
+    await readingForm.getByLabel("Learning objective").fill("Identify explicit information in a short structured passage.");
+    await readingForm.getByLabel(/CEFR descriptor/).fill("A1 working hypothesis: understand very short, simple texts with familiar concrete content.");
+    await readingForm.getByLabel("Question prompt").fill("Where does Mina travel every morning?");
+    await readingForm.getByLabel("Options (one per line)").fill("By bus\nBy train\nOn foot\nBy bicycle");
+    await readingForm.getByLabel(/Correct option indexes/).fill("0");
+    await readingForm.getByLabel("Points").fill("1");
+    await readingForm.getByLabel(/Explanation/).fill("The passage states that Mina travels by bus.");
+    await readingForm.getByLabel("Stimulus title").fill("A morning journey");
+    await readingForm.getByRole("button", { name: "Add heading" }).click();
+    await readingForm.getByLabel("Heading 1").fill("A morning journey");
+    await readingForm.getByRole("button", { name: "Add paragraph" }).click();
+    await readingForm.getByLabel("Paragraph 2").fill("Mina travels by bus every morning.");
+    await readingForm.getByRole("button", { name: "Add list" }).click();
+    await readingForm.getByLabel("List items 3").fill("She buys a ticket.\nShe reads on the journey.");
+    await readingForm.getByLabel("Move block 3 up").click();
+    await readingForm.getByLabel("Source title").fill("Original E2E structured Reading fixture");
+    await readingForm.getByLabel("Attribution").fill("Original synthetic text created only for the isolated automated test.");
+    await readingForm.getByLabel("Content license / usage rights").fill("Internal E2E-only content; not for external distribution.");
+    await readingForm.getByLabel("Accessibility notes").fill("Heading, paragraph and list are available as semantic text.");
+    const readingCreatePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname === `${center}/admin/placement-item-bank`
+      && response.request().method() === "POST",
+    { timeout: 15000 });
+    await readingForm.getByRole("button", { name: "Save draft item", exact: true }).click();
+    const readingCreateResponse = await readingCreatePromise;
+    assert.equal(readingCreateResponse.status(), 201, `Structured Reading item is saved: ${await readingCreateResponse.text()}`);
+    const readingCreateBody = await readingCreateResponse.json();
+    const readingEntry = readingCreateBody.data ?? readingCreateBody;
+    const readingEntryId = Number(readingEntry.id);
+    const expectedReadingBlocks = [
+      { type: "heading", text: "A morning journey" },
+      { type: "list", items: ["She buys a ticket.", "She reads on the journey."] },
+      { type: "paragraph", text: "Mina travels by bus every morning." },
+    ];
+    assert.deepEqual(readingEntry.latest_revision.content.stimulus.reading_content.blocks, expectedReadingBlocks,
+      "Saving Reading blocks preserves the selected type and reordered sequence.");
+    await admin.getByRole("button", { name: "Edit as new revision", exact: true }).click();
+    assert.equal(await admin.getByLabel("Heading 1").inputValue(), "A morning journey");
+    assert.equal(await admin.getByLabel("List items 2").inputValue(), "She buys a ticket.\nShe reads on the journey.");
+    assert.equal(await admin.getByLabel("Paragraph 3").inputValue(), "Mina travels by bus every morning.");
+    await admin.getByLabel("Learning objective").fill("Find a specific detail in the passage while retaining its structured layout.");
+    const readingRevisionPromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/admin/placement-item-bank/${readingEntryId}/revisions`)
+      && response.request().method() === "POST",
+    { timeout: 15000 });
+    await readingForm.getByRole("button", { name: "Save draft item", exact: true }).click();
+    const readingRevisionResponse = await readingRevisionPromise;
+    assert.equal(readingRevisionResponse.status(), 201, `Updated Reading draft revision is saved: ${await readingRevisionResponse.text()}`);
+    const readingRevisionBody = await readingRevisionResponse.json();
+    const revisedEntry = readingRevisionBody.data ?? readingRevisionBody;
+    assert.deepEqual(revisedEntry.latest_revision.content.stimulus.reading_content.blocks, expectedReadingBlocks,
+      "Metadata-only edits retain the exact Reading block structure and order.");
+
     await admin.goto(itemBankUrl, { waitUntil: "networkidle" });
     await admin.getByRole("button").filter({ hasText: title }).click();
     await admin.setViewportSize({ width: 1440, height: 1000 });

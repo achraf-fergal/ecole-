@@ -33,6 +33,11 @@ import {
   getPlacementItemBankBlankPoints,
   readPlacementItemBankAnswerDraft,
 } from "@/lib/placement-item-bank-answer-authoring.mjs";
+import {
+  buildPlacementItemBankReadingContent,
+  createPlacementItemBankReadingBlock,
+  readPlacementItemBankReadingBlocks,
+} from "@/lib/placement-item-bank-reading-authoring.mjs";
 
 const skills: BankSkill[] = ["grammar", "vocabulary", "reading", "listening"];
 const skillLabels: Record<BankSkill, string> = { grammar: "Grammar", vocabulary: "Vocabulary", reading: "Reading", listening: "Listening" };
@@ -58,6 +63,10 @@ const checklistLabels: [string, string][] = [
   ["source_rights", "Source rights and licensing"],
 ];
 
+type BankReadingBlockDraft =
+  | { client_id: string; type: "heading" | "paragraph"; text: string }
+  | { client_id: string; type: "list"; items_text: string };
+
 type BankForm = {
   title: string;
   language_id: string;
@@ -78,7 +87,7 @@ type BankForm = {
   blank_points_by_id: Record<string, string>;
   blank_normalization_by_id: Record<string, { case_sensitive: boolean; trim_whitespace: boolean; collapse_internal_whitespace: boolean; punctuation_sensitive: boolean; diacritic_sensitive: boolean }>;
   stimulus_title: string;
-  reading_passage: string;
+  reading_blocks: BankReadingBlockDraft[];
   listening_transcript: string;
   source_title: string;
   source_url: string;
@@ -96,7 +105,7 @@ const emptyForm = (languageId = "", levelId = ""): BankForm => ({
   short_answer_answers_text: "",
   short_answer_normalization: { case_sensitive: false, trim_whitespace: true, collapse_internal_whitespace: true, punctuation_sensitive: true, diacritic_sensitive: true },
   blank_answers_by_id: {}, blank_points_by_id: {}, blank_normalization_by_id: {},
-  stimulus_title: "", reading_passage: "", listening_transcript: "",
+  stimulus_title: "", reading_blocks: [], listening_transcript: "",
   source_title: "Original item authoring", source_url: "",
   attribution: "Created by this language center.",
   content_license: "Original content owned by this language center.",
@@ -125,7 +134,7 @@ function toPayload(form: BankForm): PlacementItemBankPayload {
     stimulus = {
       kind: "reading_passage",
       title: form.stimulus_title,
-      reading_content: { blocks: [{ type: "paragraph", text: form.reading_passage }] },
+      reading_content: buildPlacementItemBankReadingContent(form.reading_blocks),
       attribution: form.attribution,
       content_license: form.content_license,
       source_url: form.source_url || null,
@@ -184,7 +193,7 @@ function formFromEntry(entry: PlacementItemBankEntry): BankForm {
     correct_indexes: options.map((option, index) => option.is_correct ? String(index) : "").filter(Boolean).join(","),
     ...readPlacementItemBankAnswerDraft(revision?.question_type ?? "single_choice", content?.answer_config ?? null),
     stimulus_title: stimulus?.title ?? "",
-    reading_passage: stimulus?.reading_content?.blocks?.map(block => "text" in block ? block.text : block.items.join("\n")).join("\n") ?? "",
+    reading_blocks: readPlacementItemBankReadingBlocks(stimulus?.reading_content),
     listening_transcript: stimulus?.transcript ?? "",
     source_title: content?.source_title ?? "",
     source_url: content?.source_url ?? stimulus?.source_url ?? "",
@@ -324,6 +333,37 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
 
   function updateForm<K extends keyof BankForm>(key: K, value: BankForm[K]) {
     setForm(current => ({ ...current, [key]: value }));
+  }
+
+  function addReadingBlock(type: "heading" | "paragraph" | "list") {
+    const block = createPlacementItemBankReadingBlock(type);
+    setForm(current => ({ ...current, reading_blocks: [...current.reading_blocks, block] }));
+  }
+
+  function updateReadingBlock(clientId: string, value: string) {
+    setForm(current => ({
+      ...current,
+      reading_blocks: current.reading_blocks.map(block => block.client_id !== clientId
+        ? block
+        : block.type === "list" ? { ...block, items_text: value } : { ...block, text: value }),
+    }));
+  }
+
+  function moveReadingBlock(index: number, direction: -1 | 1) {
+    setForm(current => {
+      const target = index + direction;
+      if (target < 0 || target >= current.reading_blocks.length) return current;
+      const reading_blocks = [...current.reading_blocks];
+      [reading_blocks[index], reading_blocks[target]] = [reading_blocks[target], reading_blocks[index]];
+      return { ...current, reading_blocks };
+    });
+  }
+
+  function removeReadingBlock(clientId: string) {
+    setForm(current => ({
+      ...current,
+      reading_blocks: current.reading_blocks.filter(block => block.client_id !== clientId),
+    }));
   }
 
   async function selectEntry(item: PlacementItemBankEntry) {
@@ -559,7 +599,30 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
                 {(form.assessment_skill === "reading" || form.assessment_skill === "listening") && <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-3">
                   <h3 className="text-sm font-bold text-slate-900">{form.assessment_skill === "reading" ? "Reading passage" : "Listening stimulus"}</h3>
                   <label className="block text-xs font-semibold text-slate-700">Stimulus title<input required value={form.stimulus_title} onChange={event => updateForm("stimulus_title", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"/></label>
-                  {form.assessment_skill === "reading" ? <label className="block text-xs font-semibold text-slate-700">Passage text<textarea required value={form.reading_passage} onChange={event => updateForm("reading_passage", event.target.value)} rows={6} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"/></label> : <>
+                  {form.assessment_skill === "reading" ? <section aria-label="Reading content blocks" className="space-y-3 rounded-lg border border-slate-200 bg-white p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-slate-800">Reading content blocks</p>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" onClick={() => addReadingBlock("heading")} className="min-h-8 rounded border px-2 text-xs font-bold">Add heading</button>
+                        <button type="button" onClick={() => addReadingBlock("paragraph")} className="min-h-8 rounded border px-2 text-xs font-bold">Add paragraph</button>
+                        <button type="button" onClick={() => addReadingBlock("list")} className="min-h-8 rounded border px-2 text-xs font-bold">Add list</button>
+                      </div>
+                    </div>
+                    {form.reading_blocks.length === 0 && <p className="rounded border border-dashed p-3 text-xs text-slate-500">Add a heading, paragraph or list to build the Reading passage.</p>}
+                    {form.reading_blocks.map((block, index) => <section key={block.client_id} className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-xs font-bold text-slate-800">{block.type === "heading" ? "Heading" : block.type === "paragraph" ? "Paragraph" : "List"} · block {index + 1}</h4>
+                        <div className="flex gap-1">
+                          <button type="button" aria-label={`Move block ${index + 1} up`} onClick={() => moveReadingBlock(index, -1)} disabled={index === 0} className="min-h-8 rounded border px-2 text-xs font-bold disabled:opacity-40">Up</button>
+                          <button type="button" aria-label={`Move block ${index + 1} down`} onClick={() => moveReadingBlock(index, 1)} disabled={index === form.reading_blocks.length - 1} className="min-h-8 rounded border px-2 text-xs font-bold disabled:opacity-40">Down</button>
+                          <button type="button" aria-label={`Remove block ${index + 1}`} onClick={() => removeReadingBlock(block.client_id)} className="min-h-8 rounded border px-2 text-xs font-bold">Remove</button>
+                        </div>
+                      </div>
+                      {block.type === "list"
+                        ? <label className="block text-xs font-semibold text-slate-700">List items (one per line)<textarea aria-label={`List items ${index + 1}`} value={block.items_text} onChange={event => updateReadingBlock(block.client_id, event.target.value)} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
+                        : <label className="block text-xs font-semibold text-slate-700">{block.type === "heading" ? "Heading text" : "Paragraph text"}<textarea aria-label={`${block.type === "heading" ? "Heading" : "Paragraph"} ${index + 1}`} value={block.text} onChange={event => updateReadingBlock(block.client_id, event.target.value)} rows={block.type === "heading" ? 2 : 4} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>}
+                    </section>)}
+                  </section> : <>
                     <label className="block text-xs font-semibold text-slate-700">Transcript (hidden from students during the attempt)<textarea value={form.listening_transcript} onChange={event => updateForm("listening_transcript", event.target.value)} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm font-normal"/></label>
                     <label className="block text-xs font-semibold text-slate-700">Audio file (MP3, M4A, OGG, WAV or WebM)<input type="file" accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/webm,.mp3,.m4a,.ogg,.oga,.wav,.webm" onChange={event => setAudioFile(event.target.files?.[0] ?? null)} className="mt-1 block w-full text-sm font-normal"/></label>
                     {selectedRevision?.content.stimulus?.audio_asset?.available && <p className="text-xs text-emerald-700">Stored audio: {selectedRevision.content.stimulus.audio_asset.original_filename}. Upload a new file to replace it in the next draft revision.</p>}
