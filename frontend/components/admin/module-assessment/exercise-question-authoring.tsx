@@ -25,7 +25,7 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
   previewInstructions: string;
   passingScore: number;
   showPreview?: boolean;
-  onAddQuestion?: () => void;
+  onAddQuestion?: () => string | void;
   onMoveQuestion?: (index: number, direction: -1 | 1) => void;
   onDuplicateQuestion?: (index: number) => void;
   onDeleteQuestion?: (index: number) => void;
