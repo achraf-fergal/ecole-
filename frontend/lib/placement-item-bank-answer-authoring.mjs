@@ -5,14 +5,6 @@ import {
   sumBlankPoints,
 } from "./exercise-authoring.mjs";
 
-const normalizationKeys = [
-  "case_sensitive",
-  "trim_whitespace",
-  "collapse_internal_whitespace",
-  "punctuation_sensitive",
-  "diacritic_sensitive",
-];
-
 /**
  * @typedef {{
  *   case_sensitive: boolean;
