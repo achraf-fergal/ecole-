@@ -223,6 +223,26 @@ async function main() {
     await authorForm.getByLabel("Options (one per line)").fill("my\nmine\nme\nI");
     await authorForm.getByLabel(/Correct option indexes/).fill("0");
 
+    await responseFormatSelect.selectOption("multiple_select");
+    await authorForm.getByLabel(/Correct option indexes/).fill("0,1");
+    let cancelledMultipleToSingleMessage = "";
+    admin.once("dialog", async dialog => {
+      cancelledMultipleToSingleMessage = dialog.message();
+      await dialog.dismiss();
+    });
+    await responseFormatSelect.selectOption("single_choice");
+    assert.match(cancelledMultipleToSingleMessage, /first selected correct option/i,
+      "Multi-select to single-choice explains that an additional correct answer would be removed.");
+    assert.equal(await responseFormatSelect.inputValue(), "multiple_select");
+    assert.equal(await authorForm.getByLabel(/Correct option indexes/).inputValue(), "0,1",
+      "Dismissing the warning keeps both correct options selected.");
+
+    admin.once("dialog", async dialog => dialog.accept());
+    await responseFormatSelect.selectOption("single_choice");
+    assert.equal(await responseFormatSelect.inputValue(), "single_choice");
+    assert.equal(await authorForm.getByLabel(/Correct option indexes/).inputValue(), "0",
+      "Accepting the change retains exactly one correct option for the single-choice contract.");
+
     let cancelledBankChangeMessage = "";
     admin.once("dialog", async dialog => {
       cancelledBankChangeMessage = dialog.message();
