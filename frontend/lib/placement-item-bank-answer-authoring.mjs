@@ -122,9 +122,13 @@ export function hasPlacementItemBankResponseData(questionType, prompt, draft, ne
 
   if (questionType === "true_false") {
     if (CHOICE_RESPONSE_TYPES.has(nextType)) return false;
-    // True/False always has a selected answer; any non-choice conversion would
-    // remove that answer key from the next immutable revision.
-    return true;
+    // A new, untouched form starts with the first True/False option selected.
+    // That placeholder is not authored response data until the prompt is written
+    // or the author selects a non-default answer.
+    const correctIndexes = String(draft?.correct_indexes ?? "0")
+      .split(",").map(value => value.trim()).filter(Boolean);
+    const hasNonDefaultAnswer = correctIndexes.some(value => value !== "0");
+    return Boolean(String(prompt ?? "").trim()) || hasNonDefaultAnswer;
   }
 
   if (questionType === "single_choice" || questionType === "multiple_select") {
