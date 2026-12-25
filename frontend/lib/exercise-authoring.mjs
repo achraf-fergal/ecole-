@@ -690,6 +690,9 @@ export function switchDraftQuestionType(question, type) {
   if (!targetConfiguration) {
     const replacement = createQuestionDraft(type);
     replacement.prompt = question.prompt ?? "";
+    if (type !== "fill_in_the_blanks") {
+      replacement.points = question.points ?? replacement.points;
+    }
 
     if (type === "fill_in_the_blanks") {
       const existingBlankIds = [...new Set(extractPromptPlaceholders(question.prompt ?? "").ids)];
@@ -699,9 +702,12 @@ export function switchDraftQuestionType(question, type) {
           : question.prompt.trim() + " [blank_1]"
         : replacement.prompt;
       const blankIds = [...new Set(extractPromptPlaceholders(prompt).ids)];
+      const pointsPerBlank = blankIds.length > 0
+        ? Number(question.points ?? 1) / blankIds.length
+        : Number(question.points ?? 1);
       const blanks = blankIds.map((id) => ({
         id,
-        points: 1,
+        points: pointsPerBlank,
         accepted_answers: [""],
         normalization: { ...DEFAULT_SHORT_ANSWER_NORMALIZATION },
       }));
