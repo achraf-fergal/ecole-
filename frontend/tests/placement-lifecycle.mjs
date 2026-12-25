@@ -397,7 +397,7 @@ async function main() {
         await admin.locator('[data-placement-active-skill="grammar"]').waitFor();
         const movedBackToGrammar = questionAuthoring.getByLabel("Question 1 assessment category");
         assert.equal(await movedBackToGrammar.inputValue(), "grammar", "The question can be reassigned to its original category.");
-        assert.equal(await questionAuthoring.getByLabel("Prompt").inputValue(), `${prompts[index]} _____`, "Moving the question back preserves the authored prompt and visible gap.");
+        assert.equal(await questionAuthoring.getByLabel("Prompt").inputValue(), prompts[index], "Moving the question back restores the authored prompt without the generated FITB placeholder.");
       }
     }
 
