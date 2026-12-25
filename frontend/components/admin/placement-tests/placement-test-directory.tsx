@@ -380,7 +380,8 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
                 });
                 setQuestions(previous => {
                   const merged = [...previous.filter(question => ((question as SkillQuestion).assessment_skill ?? "grammar") !== activeSkill), ...normalized];
-                  return skills.flatMap(skill => merged.filter(question => ((question as SkillQuestion).assessment_skill ?? "grammar") === skill));
+                  const ordered = skills.flatMap(skill => merged.filter(question => ((question as SkillQuestion).assessment_skill ?? "grammar") === skill));
+                  return ordered.map((question, sort_order) => ({ ...question, sort_order }));
                 });
                 setServerApprovalAccepted(false);
               }}
