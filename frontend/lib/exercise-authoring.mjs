@@ -38,7 +38,14 @@ export function hasAuthoredResponseDataBeforeTypeChange(question, nextType) {
   if (!question || !nextType || question.question_type === nextType) return false;
 
   const currentType = question.question_type;
-  if (CHOICE_RESPONSE_TYPES.has(currentType) && CHOICE_RESPONSE_TYPES.has(nextType)) return false;
+  if (CHOICE_RESPONSE_TYPES.has(currentType) && CHOICE_RESPONSE_TYPES.has(nextType)) {
+    if (currentType === "multiple_select" && nextType === "single_choice") {
+      const options = Array.isArray(question.options) ? question.options : [];
+      const correctCount = options.filter(option => Boolean(option.is_correct)).length;
+      return options.length > 0 && correctCount !== 1;
+    }
+    return false;
+  }
 
   if (currentType === "short_answer") {
     const config = question.answer_config ?? {};
