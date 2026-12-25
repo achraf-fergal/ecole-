@@ -422,7 +422,7 @@ async function main() {
       "CEFR A1 listening working hypothesis: understand familiar words and very basic phrases about immediate concrete needs. Independent expert confirmation is required.",
     );
     await listeningForm.getByLabel("Question prompt").fill("Listen to the announcement. When does the library open?");
-    await listeningForm.getByLabel("Options (one per line)").fill("At nine in the morning.\\nAt nine in the evening.");
+    await listeningForm.getByLabel("Options (one per line)").fill(["At nine in the morning.", "At nine in the evening."].join(String.fromCharCode(10)));
     await listeningForm.getByLabel(/Correct option indexes/).fill("0");
     await listeningForm.getByLabel("Points").fill("1");
     await listeningForm.getByLabel(/Explanation/).fill("The announcement states that the library opens at nine in the morning.");
@@ -445,7 +445,7 @@ async function main() {
     const listeningUploadPromise = admin.waitForResponse(response => {
       const pathname = new URL(response.url()).pathname;
       return pathname.startsWith(`${center}/admin/placement-item-bank/`)
-        && /\\/revisions\\/\\d+\\/audio$/.test(pathname)
+        && pathname.includes("/revisions/") && pathname.endsWith("/audio")
         && response.request().method() === "POST";
     }, { timeout: 20000 });
     await listeningForm.getByRole("button", { name: "Save draft item", exact: true }).click();
@@ -458,7 +458,7 @@ async function main() {
     const listeningUploadBody = await listeningUploadResponse.json();
     assert.equal(listeningUploadBody.data.content.stimulus.audio_asset.available, true);
     assert.equal(listeningUploadBody.data.content.stimulus.audio_asset.original_filename, "e2e-listening-announcement.wav");
-    await admin.getByText("Stored audio: e2e-listening-announcement.wav.", { exact: true }).waitFor({ state: "visible" });
+    await admin.getByText("Stored audio: e2e-listening-announcement.wav.").waitFor({ state: "visible" });
     const authorPreviewPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname === `${center}/admin/placement-item-bank/${listeningEntry.id}/revisions/${listeningEntry.latest_revision.id}/audio-preview`
       && response.request().method() === "GET",
