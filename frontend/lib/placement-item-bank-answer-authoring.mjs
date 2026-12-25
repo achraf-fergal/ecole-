@@ -105,11 +105,13 @@ export function hasPlacementItemBankResponseData(questionType, prompt, draft, ne
 
   if (questionType === "fill_in_the_blanks") {
     const ids = getPlacementItemBankBlankIds(prompt);
-    return ids.length > 0 || ids.some(id =>
-      answersFromText(draft?.blank_answers_by_id?.[id]).length > 0
-      || Number(draft?.blank_points_by_id?.[id] ?? 1) !== 1
-      || hasNonDefaultNormalization(draft?.blank_normalization_by_id?.[id])
-    );
+    const hasAuthoredBlankAnswers = Object.values(draft?.blank_answers_by_id ?? {})
+      .some(value => answersFromText(value).length > 0);
+    const hasCustomBlankPoints = Object.values(draft?.blank_points_by_id ?? {})
+      .some(value => Number(value ?? 1) !== 1);
+    const hasCustomBlankNormalization = Object.values(draft?.blank_normalization_by_id ?? {})
+      .some(value => hasNonDefaultNormalization(value));
+    return ids.length > 0 || hasAuthoredBlankAnswers || hasCustomBlankPoints || hasCustomBlankNormalization;
   }
 
   if (questionType === "true_false") {
@@ -117,7 +119,7 @@ export function hasPlacementItemBankResponseData(questionType, prompt, draft, ne
   }
 
   if (questionType === "single_choice" || questionType === "multiple_select") {
-    const optionLines = String(draft?.options_text ?? "").split(/\\r?\\n/).map(value => value.trim()).filter(Boolean);
+    const optionLines = answersFromText(draft?.options_text);
     const hasCustomOptions = optionLines.length !== 2
       || optionLines[0] !== "Option A"
       || optionLines[1] !== "Option B";
