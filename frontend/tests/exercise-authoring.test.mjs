@@ -16,6 +16,7 @@ import {
   removeBlankFromPrompt,
   sumBlankPoints,
   sumExercisePoints,
+  switchDraftQuestionType,
   syncBlankIdRenameInPrompt,
   toAttemptAnswerPayload,
   validateExerciseDraft,
@@ -192,4 +193,88 @@ test("FITB inline blank conversion, rename sync, delete sync, and centralized dr
   assert.equal(validation.valid, false);
   assert.equal(validation.firstInvalidQuestionIndex, 1);
   assert.equal(extractFirstErrorQuestionIndex(validation.errors), 1);
+});
+
+
+test("changing question response formats preserves inactive option, short-answer, and blank configurations", () => {
+  const choice = {
+    ...createQuestionDraft("multiple_select"),
+    clientId: "question-choice",
+    prompt: "Select every correct form.",
+    explanation: "Two forms are acceptable.",
+    points: 3,
+    options: [
+      { option_text: "has", is_correct: true, sort_order: 0, clientId: "choice-opt-1" },
+      { option_text: "have", is_correct: true, sort_order: 1, clientId: "choice-opt-2" },
+      { option_text: "having", is_correct: false, sort_order: 2, clientId: "choice-opt-3" },
+    ],
+  };
+
+  const shortAnswer = switchDraftQuestionType(choice, "short_answer");
+  assert.equal(shortAnswer.prompt, choice.prompt);
+  assert.equal(shortAnswer.explanation, choice.explanation);
+  assert.equal(shortAnswer.points, choice.points);
+  assert.deepEqual(shortAnswer.answer_config.accepted_answers, [""]);
+  const restoredChoice = switchDraftQuestionType(shortAnswer, "multiple_select");
+  assert.deepEqual(
+    restoredChoice.options.map(({ option_text, is_correct }) => ({ option_text, is_correct })),
+    choice.options.map(({ option_text, is_correct }) => ({ option_text, is_correct })),
+  );
+  assert.equal(restoredChoice.points, 3);
+  assert.deepEqual(restoredChoice.answer_config, choice.answer_config);
+
+  const authoredShortAnswer = {
+    ...createQuestionDraft("short_answer"),
+    clientId: "question-short",
+    prompt: "Type the plural of child.",
+    explanation: "Irregular plural form.",
+    points: 2,
+    answer_config: {
+      accepted_answers: ["children", "Children"],
+      normalization: {
+        case_sensitive: false,
+        trim_whitespace: true,
+        collapse_internal_whitespace: true,
+        punctuation_sensitive: true,
+        diacritic_sensitive: true,
+      },
+    },
+    acceptedAnswerClientIds: ["short-answer-1", "short-answer-2"],
+  };
+  const changedToChoice = switchDraftQuestionType(authoredShortAnswer, "single_choice");
+  const restoredShortAnswer = switchDraftQuestionType(changedToChoice, "short_answer");
+  assert.deepEqual(restoredShortAnswer.answer_config, authoredShortAnswer.answer_config);
+  assert.deepEqual(restoredShortAnswer.acceptedAnswerClientIds, authoredShortAnswer.acceptedAnswerClientIds);
+  assert.equal(restoredShortAnswer.prompt, authoredShortAnswer.prompt);
+  assert.equal(restoredShortAnswer.explanation, authoredShortAnswer.explanation);
+
+  const authoredBlanks = {
+    ...createQuestionDraft("fill_in_the_blanks"),
+    clientId: "question-blanks",
+    prompt: "We [blank_1] to school every day.",
+    points: 4,
+    answer_config: {
+      blanks: [{
+        id: "blank_1",
+        points: 4,
+        accepted_answers: ["walk", "walked"],
+        normalization: {
+          case_sensitive: false,
+          trim_whitespace: true,
+          collapse_internal_whitespace: true,
+          punctuation_sensitive: true,
+          diacritic_sensitive: true,
+        },
+      }],
+    },
+    blankClientIds: ["blank-client-1"],
+    blankAnswerClientIds: { 0: ["blank-answer-1", "blank-answer-2"] },
+  };
+  const changedFromBlanks = switchDraftQuestionType(authoredBlanks, "true_false");
+  const restoredBlanks = switchDraftQuestionType(changedFromBlanks, "fill_in_the_blanks");
+  assert.deepEqual(restoredBlanks.answer_config, authoredBlanks.answer_config);
+  assert.deepEqual(restoredBlanks.blankClientIds, authoredBlanks.blankClientIds);
+  assert.deepEqual(restoredBlanks.blankAnswerClientIds, authoredBlanks.blankAnswerClientIds);
+  assert.equal(restoredBlanks.prompt, authoredBlanks.prompt);
+  assert.equal(restoredBlanks.points, 4);
 });
