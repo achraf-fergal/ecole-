@@ -659,7 +659,7 @@ async function main() {
       const labelledControls = await student.locator('input[type="radio"][data-option-id]').evaluateAll(nodes => nodes.length > 0 && nodes.every(node => Boolean(node.getAttribute("aria-label")?.trim())));
       assert.equal(labelledControls, true, "Student response controls expose accessible names.");
       if (index === 2 || index === 3) {
-        const reading = student.locator('section[aria-label="Reading"]');
+        const reading = student.locator('section[aria-label="Reading passage"]');
         await reading.getByRole("heading", { name: "E2E Reading Passage Revised", level: 2 }).waitFor({ state: "visible" });
         await reading.getByRole("heading", { name: "The library", level: 3 }).waitFor({ state: "visible" });
         assert.equal(await reading.getByText("Mina visits the library every Saturday to borrow books.", { exact: true }).count(), 1, "The same Reading passage appears for each related question.");
