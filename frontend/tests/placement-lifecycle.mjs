@@ -143,6 +143,8 @@ async function main() {
     const directoryResponse = await admin.goto(directoryUrl, { waitUntil: "networkidle" });
     assert.equal(directoryResponse.status(), 200, "Admin placement test directory loads.");
     await admin.getByRole("button", { name: "Create test", exact: true }).click();
+    await admin.getByRole("heading", { name: "Save a draft before adding audio or reading materials", exact: true }).waitFor();
+    await admin.getByText(/After the first save, you can add Reading passages and upload Listening audio files/i).waitFor();
     await admin.getByLabel("Title").fill("E2E Four-Skill Placement Lifecycle");
     await admin.getByLabel("Language").selectOption(String(fixture.languageId));
     await admin.getByPlaceholder("Write clear instructions for students…").fill("Answer each question. This is a controlled test fixture.");
@@ -183,12 +185,16 @@ async function main() {
     await stimulusWorkspace.getByLabel("Title").fill("E2E Listening Audio");
     await stimulusWorkspace.getByLabel("Private transcript for authorized staff").fill("The library opens at nine in the morning.");
     const audioInput = stimulusWorkspace.locator('input[type="file"]');
+    const listeningSaveButton = stimulusWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true });
+    assert.equal(await listeningSaveButton.isEnabled(), false, "A new Listening stimulus cannot be saved without its audio file.");
     await audioInput.setInputFiles({
       name: "placement-e2e.wav",
       mimeType: "audio/wav",
       buffer: wavFixture(),
     });
     assert.equal(await audioInput.evaluate(input => input.files?.length ?? 0), 1, "Listening audio file is attached to the admin form.");
+    await stimulusWorkspace.getByText("Selected audio: placement-e2e.wav", { exact: true }).waitFor();
+    assert.equal(await listeningSaveButton.isEnabled(), true, "Listening stimulus can be saved after the audio file is attached.");
     await stimulusWorkspace.getByLabel("Attribution").fill("Synthetic E2E audio");
     await stimulusWorkspace.getByLabel("Content license").fill("Created for isolated automated testing");
     const createListeningResponsePromise = admin.waitForResponse(response =>
@@ -239,20 +245,20 @@ async function main() {
       await questionAuthoring.getByLabel(`Question ${questionNumber} option 2`).fill("Distractor");
     }
 
-    // Questions are regrouped by skill after each classification. Locate each
-    // card by its stable Q-number rather than an index in the changing DOM.
+    // Classification lives with the selected question, so authors set the
+    // assessment domain, task family, CEFR target and stimulus in one place.
     for (let index = 0; index < skills.length; index += 1) {
       const questionNumber = index + 1;
-      const questionCard = questionsBySkill.locator("li").filter({ hasText: `Q${questionNumber}:` });
-      await questionCard.getByLabel("Classify as").selectOption(skills[index]);
-      const taskTypeSelect = questionCard.getByLabel(`Question ${questionNumber} task type`);
+      await questionAuthoring.locator('nav[aria-label="Question list"] button').nth(index).click();
+      await questionAuthoring.getByLabel(`Question ${questionNumber} assessment skill`).selectOption(skills[index]);
+      const taskTypeSelect = questionAuthoring.getByLabel(`Question ${questionNumber} task type`);
       await taskTypeSelect.locator(`option[value="${taskTypes[index]}"]`).waitFor({ state: "attached" });
       await taskTypeSelect.selectOption(taskTypes[index]);
-      await questionCard.getByLabel("Target CEFR reference").selectOption(String(a1.id));
+      await questionAuthoring.getByLabel(`Question ${questionNumber} CEFR target`).selectOption(String(a1.id));
       if (skills[index] === "reading") {
-        await questionCard.getByLabel("Shared stimulus").selectOption({ label: "E2E Reading Passage" });
+        await questionAuthoring.getByLabel(`Question ${questionNumber} shared stimulus`).selectOption({ label: "E2E Reading Passage" });
       } else if (skills[index] === "listening") {
-        await questionCard.getByLabel("Shared stimulus").selectOption({ label: "E2E Listening Audio" });
+        await questionAuthoring.getByLabel(`Question ${questionNumber} shared stimulus`).selectOption({ label: "E2E Listening Audio" });
       }
     }
 
@@ -279,6 +285,10 @@ async function main() {
     const refreshedTest = refreshed.body.data ?? refreshed.body;
     assert.equal(refreshedTest.questions.length, 4, "Four authored questions are persisted.");
     assert.deepEqual(refreshedTest.questions.map(question => question.assessment_skill), skills, "All four required skills are persisted in the intended order.");
+    assert.deepEqual(refreshedTest.questions.map(question => question.placement_task_type), taskTypes, "Each question's exact task family is persisted.");
+    assert.deepEqual(refreshedTest.questions.map(question => question.target_cefr_level_template_id), skills.map(() => a1.id), "Each question's CEFR target is persisted.");
+    assert.ok(refreshedTest.questions[2].placement_stimulus_id > 0, "Reading question references the saved passage.");
+    assert.ok(refreshedTest.questions[3].placement_stimulus_id > 0, "Listening question references the uploaded audio.");
     assert.deepEqual(refreshedTest.blueprint.cells.map(cell => cell.skill), skills, "Blueprint cells persist the same four-skill distribution.");
     assert.equal(refreshedTest.scoring_rules?.bands?.length, 2, `Both score bands persist after the admin saves the draft: ${JSON.stringify(refreshedTest.scoring_rules)}`);
     const revisionId = Number(refreshedTest.draft_revision.id);
