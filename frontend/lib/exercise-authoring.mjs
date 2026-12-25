@@ -38,7 +38,7 @@ export function hasAuthoredResponseDataBeforeTypeChange(question, nextType) {
   if (!question || !nextType || question.question_type === nextType) return false;
 
   const currentType = question.question_type;
-  if (currentType === "true_false" && CHOICE_RESPONSE_TYPES.has(nextType)) return false;
+  if (currentType === "true_false") return !CHOICE_RESPONSE_TYPES.has(nextType);
   if (CHOICE_RESPONSE_TYPES.has(currentType) && CHOICE_RESPONSE_TYPES.has(nextType)) {
     if (currentType === "multiple_select" && nextType === "single_choice") {
       const options = Array.isArray(question.options) ? question.options : [];
