@@ -164,6 +164,9 @@ async function main() {
     await admin.getByRole("heading", { name: "Placement item bank", level: 1 }).waitFor();
     await admin.getByRole("button", { name: "New bank item", exact: true }).click();
     const authorForm = admin.locator("form");
+    assert.equal(await authorForm.getByLabel("Source title").inputValue(), "", "Source title must not claim an unverified default source.");
+    assert.equal(await authorForm.getByLabel("Attribution").inputValue(), "", "Attribution must be supplied rather than assumed to belong to the centre.");
+    assert.equal(await authorForm.getByLabel("Content license / usage rights").inputValue(), "", "Usage rights must be explicitly documented by the author.");
 
     await admin.setViewportSize({ width: 1440, height: 1000 });
     const bankDesktopLayout = await admin.evaluate(() => ({
