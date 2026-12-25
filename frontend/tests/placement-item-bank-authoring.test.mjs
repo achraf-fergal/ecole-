@@ -58,8 +58,12 @@ test("response format guard protects authored answers but ignores untouched defa
     "True/False to Single choice can preserve both labels and the correct answer.");
   assert.equal(hasPlacementItemBankResponseData("true_false", "The statement is true.", { correct_indexes: "1" }, "multiple_select"), false,
     "True/False to Multiple select can preserve both labels and the correct answer.");
+  assert.equal(hasPlacementItemBankResponseData("true_false", "", { correct_indexes: "0" }, "fill_in_the_blanks"), false,
+    "The untouched default True/False answer on an empty new form does not block changing its task.");
+  assert.equal(hasPlacementItemBankResponseData("true_false", "", { correct_indexes: "1" }, "fill_in_the_blanks"), true,
+    "A deliberately changed False answer is protected even before the prompt is written.");
   assert.equal(hasPlacementItemBankResponseData("true_false", "The statement is true.", { correct_indexes: "0" }, "short_answer"), true,
-    "Moving a True/False answer key to free text requires explicit confirmation.");
+    "Moving an authored True/False item to free text requires explicit confirmation.");
 });
 
 
