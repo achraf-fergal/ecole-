@@ -33,7 +33,14 @@ test("response format guard protects authored answers but ignores untouched defa
     blank_points_by_id: { blank_1: "1" },
     blank_normalization_by_id: {},
   };
-  assert.equal(hasPlacementItemBankResponseData("fill_in_the_blanks", "", blankDraft, "short_answer"), false);
+  const emptyBlankDraft = {
+    blank_answers_by_id: {},
+    blank_points_by_id: {},
+    blank_normalization_by_id: {},
+  };
+  assert.equal(hasPlacementItemBankResponseData("fill_in_the_blanks", "", emptyBlankDraft, "short_answer"), false);
+  assert.equal(hasPlacementItemBankResponseData("fill_in_the_blanks", "", blankDraft, "short_answer"), true,
+    "Orphaned accepted answers are still protected even if the prompt placeholder was removed.");
   assert.equal(hasPlacementItemBankResponseData("fill_in_the_blanks", "We [blank_1] every day.", blankDraft, "short_answer"), true);
 
   assert.equal(hasPlacementItemBankResponseData("true_false", "The statement is true.", { correct_indexes: "0" }, "single_choice"), false);
