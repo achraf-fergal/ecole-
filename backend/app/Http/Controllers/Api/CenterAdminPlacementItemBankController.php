@@ -16,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class CenterAdminPlacementItemBankController extends Controller
 {
@@ -228,6 +229,11 @@ class CenterAdminPlacementItemBankController extends Controller
             'content_license' => ['required', 'string', 'max:255'],
             'accessibility_notes' => ['sometimes', 'nullable', 'string', 'max:5000'],
         ]);
+        if (! PlacementAssessmentTaxonomy::isTaskAllowedForSkill($data['assessment_skill'], $data['task_type'])) {
+            throw ValidationException::withMessages([
+                'task_type' => ["Task type '{$data['task_type']}' is not allowed for skill '{$data['assessment_skill']}'."],
+            ]);
+        }
         PlacementAssessmentTaxonomy::assertCompatible($data['task_type'], $data['question_type']);
 
         return $data;

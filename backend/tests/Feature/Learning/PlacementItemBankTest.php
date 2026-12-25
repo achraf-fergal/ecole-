@@ -369,6 +369,19 @@ class PlacementItemBankTest extends TestCase
             ->assertHeader('Content-Type', 'audio/x-wav');
     }
 
+    public function test_item_bank_rejects_task_types_that_do_not_belong_to_the_selected_skill(): void
+    {
+        [$center, $author, $language] = $this->context();
+        $payload = $this->bankPayload($language, 'grammar');
+        $payload['task_type'] = 'extended_reading';
+        $payload['question_type'] = 'single_choice';
+
+        $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($author))
+            ->postJson("/api/centers/{$center->slug}/admin/placement-item-bank", $payload)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['task_type']);
+    }
+
     public function test_item_bank_rejects_task_and_response_type_mismatch(): void
     {
         [$center, $author, $language] = $this->context();
