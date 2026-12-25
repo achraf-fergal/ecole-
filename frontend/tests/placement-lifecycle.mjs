@@ -194,9 +194,10 @@ async function main() {
     });
     assert.equal(await audioInput.evaluate(input => input.files?.length ?? 0), 1, "Listening audio file is attached to the admin form.");
     await stimulusWorkspace.getByText("Selected audio: placement-e2e.wav", { exact: true }).waitFor();
-    assert.equal(await listeningSaveButton.isEnabled(), true, "Listening stimulus can be saved after the audio file is attached.");
+    assert.equal(await listeningSaveButton.isEnabled(), false, "Audio alone is insufficient without source attribution and content license.");
     await stimulusWorkspace.getByLabel("Attribution").fill("Synthetic E2E audio");
     await stimulusWorkspace.getByLabel("Content license").fill("Created for isolated automated testing");
+    assert.equal(await listeningSaveButton.isEnabled(), true, "Listening stimulus can be saved after audio and required provenance metadata are provided.");
     const createListeningResponsePromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/admin/placement-tests/${testId}/stimuli`) && response.request().method() === "POST",
     { timeout: 15000 }).then(response => ({ response })).catch(error => ({ error }));
