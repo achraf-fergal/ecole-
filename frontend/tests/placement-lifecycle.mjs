@@ -184,6 +184,7 @@ async function main() {
 
     await admin.getByRole("button", { name: "Listening", exact: true }).click();
     const listeningWorkspace = admin.locator('section[aria-labelledby="placement-stimuli-title"]');
+    assert.equal(await listeningWorkspace.getAttribute("data-placement-stimulus-kind"), "listening_audio", `Listening skill must mount the audio-only stimulus workspace; actual kind: ${await listeningWorkspace.getAttribute("data-placement-stimulus-kind")}`);
     assert.equal(await listeningWorkspace.getByRole("button", { name: "Add Reading passage", exact: true }).count(), 0, "Listening authoring does not show Reading-only controls.");
     await listeningWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).click();
     await listeningWorkspace.getByLabel("Title").fill("E2E Listening Audio");
