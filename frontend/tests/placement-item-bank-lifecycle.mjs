@@ -371,8 +371,8 @@ async function main() {
     assert.equal(await admin.getByLabel("Paragraph 3").inputValue(), "Mina travels by bus every morning.");
     await admin.getByLabel("Learning objective").fill("Find a specific detail in the passage while retaining its structured layout.");
     const readingRevisionPromise = admin.waitForResponse(response =>
-      new URL(response.url()).pathname.endsWith(`/admin/placement-item-bank/${readingEntryId}/revisions`)
-      && response.request().method() === "POST",
+      new URL(response.url()).pathname === `${center}/admin/placement-item-bank/${readingEntryId}`
+      && response.request().method() === "PUT",
     { timeout: 15000 });
     await readingForm.getByRole("button", { name: "Save draft item", exact: true }).click();
     const readingRevisionResponse = await readingRevisionPromise;
