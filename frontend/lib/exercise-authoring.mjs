@@ -812,7 +812,7 @@ function synchronizeQuestionTypeConfiguration(question, type, configuration) {
 
   const currentPrompt = String(question.prompt ?? "");
   const prompt = question.question_type === "fill_in_the_blanks"
-    ? currentPrompt.replace(/\\s*\\[([a-zA-Z0-9_-]+)\\]/g, " _____").replace(/\\s+/g, " ").trim()
+    ? currentPrompt.replace(/\s*\[([a-zA-Z0-9_-]+)\]/g, " _____").replace(/\s+/g, " ").trim()
     : currentPrompt;
 
   return {
