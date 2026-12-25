@@ -308,12 +308,13 @@ async function main() {
           && !expectedLabels.includes(expectedResponseLabelsByType.true_false);
         if (switchingAwayFromTrueFalse) {
           const confirmationPromise = admin.waitForEvent("dialog");
-          await questionTask.selectOption(task);
+          const selectionPromise = questionTask.selectOption(task);
           const confirmation = await confirmationPromise;
           assert.equal(confirmation.type(), "confirm", "Changing away from True/False uses a data-loss confirmation.");
           assert.match(confirmation.message(), /Change response format from true false to fill in the blanks/,
             "The confirmation explains that the existing True/False answer key will be replaced.");
           await confirmation.accept();
+          await selectionPromise;
         } else {
           await questionTask.selectOption(task);
         }
