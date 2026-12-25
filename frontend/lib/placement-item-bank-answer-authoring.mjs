@@ -121,7 +121,10 @@ export function hasPlacementItemBankResponseData(questionType, prompt, draft, ne
   }
 
   if (questionType === "true_false") {
-    return String(draft?.correct_indexes ?? "0").split(",").map(value => value.trim()).join(",") !== "0";
+    if (CHOICE_RESPONSE_TYPES.has(nextType)) return false;
+    // True/False always has a selected answer; any non-choice conversion would
+    // remove that answer key from the next immutable revision.
+    return true;
   }
 
   if (questionType === "single_choice" || questionType === "multiple_select") {
