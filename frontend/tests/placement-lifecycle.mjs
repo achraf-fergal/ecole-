@@ -266,7 +266,7 @@ async function main() {
     assert.equal(skillBuilderMobile.overflow, false, `Skill-first builder has no mobile horizontal overflow: ${JSON.stringify(skillBuilderMobile)}`);
     await admin.screenshot({ path: "playwright-placement-lifecycle-skill-authoring-mobile.png", fullPage: true });
     await admin.setViewportSize({ width: 1440, height: 1000 });
-        await admin.getByRole("button", { name: "Blueprint & placement outcome", exact: true }).click();
+    await admin.getByRole("button", { name: "Blueprint & placement outcome", exact: true }).click();
     // Define exact Blueprint v2 distribution cells in the admin workspace.
     const blueprint = admin.locator('section[aria-labelledby="blueprint-heading"]');
     for (let index = 0; index < skills.length; index += 1) {
@@ -277,15 +277,6 @@ async function main() {
       await blueprint.getByLabel("Response type").nth(index).selectOption("single_choice");
       await blueprint.getByLabel("Exact count").nth(index).fill("1");
     }
-
-    // Define score bands only after the author has assembled questions by skill.
-    await admin.getByLabel("Minimum %").nth(0).fill("0");
-    await admin.getByLabel("Maximum %").nth(0).fill("20");
-    await admin.getByLabel("Recommended level").nth(0).selectOption(String(a1.id));
-    await admin.getByRole("button", { name: "Add score band", exact: true }).click();
-    await admin.getByLabel("Minimum %").nth(1).fill("50");
-    await admin.getByLabel("Maximum %").nth(1).fill("100");
-    await admin.getByLabel("Recommended level").nth(1).selectOption(String(b1.id));
 
     const saveRevisionPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/admin/placement-tests/${testId}`) && response.request().method() === "PUT",
