@@ -385,7 +385,7 @@ async function main() {
     // second persisted band rather than treating the initial one-row state as loaded.
     await reviewerBandSection.getByLabel("Minimum %").nth(1).waitFor({ state: "visible" });
     assert.equal(await reviewerBandSection.getByLabel("Minimum %").count(), 2, "Reviewer editor renders both persisted score bands.");
-    await reviewer.getByRole("button", { name: "3. Blueprint", exact: true }).click();
+    await reviewer.getByRole("button", { name: "Blueprint & placement outcome", exact: true }).click();
     const approveButton = reviewer.getByRole("button", { name: "Approve this draft revision", exact: true });
     const readinessText = await reviewer.locator("aside").filter({ hasText: "Publication readiness" }).innerText();
     assert.equal(await approveButton.isEnabled(), true, `Approval must be enabled only after all readiness checks pass. Current readiness:\n${readinessText}`);
