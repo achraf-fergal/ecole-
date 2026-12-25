@@ -351,7 +351,7 @@ async function main() {
 
     // A single Reading passage can support multiple related questions.
     await admin.getByRole("button", { name: "Reading", exact: true }).click();
-    await questionAuthoring.getByLabel("New question task type").selectOption("read_and_select");
+    await admin.getByLabel("New question task type").selectOption("read_and_select");
     await questionAuthoring.getByRole("button", { name: "+ Add question", exact: true }).click();
     await questionAuthoring.getByLabel("Question 2 task type").selectOption("read_and_select");
     await questionAuthoring.getByLabel("Question 2 CEFR target").selectOption(String(a1.id));
@@ -365,7 +365,7 @@ async function main() {
 
     // One Listening recording can support multiple related questions.
     await admin.getByRole("button", { name: "Listening", exact: true }).click();
-    await questionAuthoring.getByLabel("New question task type").selectOption("listen_and_select");
+    await admin.getByLabel("New question task type").selectOption("listen_and_select");
     await questionAuthoring.getByRole("button", { name: "+ Add question", exact: true }).click();
     await questionAuthoring.getByLabel("Question 2 task type").selectOption("listen_and_select");
     await questionAuthoring.getByLabel("Question 2 CEFR target").selectOption(String(a1.id));
