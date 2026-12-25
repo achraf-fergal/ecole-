@@ -379,6 +379,7 @@ async function main() {
 
     await reviewer.goto(directoryUrl, { waitUntil: "networkidle" });
     await reviewer.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
+    await reviewer.getByRole("button", { name: "1. Details", exact: true }).click();
     const reviewerBandSection = reviewer.locator('section[aria-labelledby="score-band-heading"]');
     // The editor is selected before its detail request resolves. Wait for the
     // second persisted band rather than treating the initial one-row state as loaded.
