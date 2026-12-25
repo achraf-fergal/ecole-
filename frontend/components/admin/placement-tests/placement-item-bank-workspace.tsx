@@ -327,6 +327,8 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
   }, [selectedRevision]);
   const reviewerCanAct = Boolean(canReview && user && selectedRevision
     && selectedRevision.status === "draft" && selectedRevision.created_by_user_id !== user.id);
+  const canPreviewAudio = Boolean(allowed && user && selectedRevision
+    && (selectedRevision.created_by_user_id === user.id || canReview));
   const canPublish = Boolean(selected && selectedRevision?.status === "draft"
     && approvals.filter(review => review.decision === "approve").length >= 2
     && approvals.every(review => review.decision === "approve"));
@@ -457,7 +459,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
   }
 
   async function playAudio() {
-    if (!selected || !selectedRevision) return;
+    if (!selected || !selectedRevision || !canPreviewAudio) return;
     setBusy(true); setError("");
     try {
       const preview = await getPlacementItemBankAudioPreview(centerSlug, selected.id, selectedRevision.id);
@@ -659,7 +661,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
                 <div className="rounded-xl bg-slate-50 p-3"><p className="text-[10px] font-bold uppercase text-slate-500">CEFR descriptor</p><p className="mt-1 text-sm text-slate-800">{selectedRevision.cefr_descriptor}</p></div>
               </div>
               <div className="mt-3 rounded-xl border border-slate-200 p-3"><p className="text-xs font-bold text-slate-500">ITEM CONTENT</p><p className="mt-2 whitespace-pre-wrap text-sm text-slate-900">{selectedRevision.content.prompt}</p><ul className="mt-2 space-y-1 text-sm text-slate-700">{selectedRevision.content.options.map((option, index) => <li key={index}>{option.is_correct ? "✓ " : "○ "}{option.option_text}</li>)}</ul></div>
-              {selectedRevision.content.stimulus && <div className="mt-3 rounded-xl border border-slate-200 p-3"><p className="text-xs font-bold text-slate-700">{selectedRevision.content.stimulus.title}</p>{selectedRevision.content.stimulus.reading_content?.blocks.map((block, i) => <p key={i} className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{"text" in block ? block.text : block.items.join(" · ")}</p>)}{selectedRevision.content.stimulus.audio_asset?.available && <div className="mt-3"><button type="button" onClick={() => void playAudio()} disabled={busy || !canReview} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">Preview listening audio</button>{audioPreviewUrl && <audio className="mt-2 w-full" controls src={audioPreviewUrl}>Audio preview is not supported in this browser.</audio>}</div>}</div>}
+              {selectedRevision.content.stimulus && <div className="mt-3 rounded-xl border border-slate-200 p-3"><p className="text-xs font-bold text-slate-700">{selectedRevision.content.stimulus.title}</p>{selectedRevision.content.stimulus.reading_content?.blocks.map((block, i) => <p key={i} className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{"text" in block ? block.text : block.items.join(" · ")}</p>)}{selectedRevision.content.stimulus.audio_asset?.available && <div className="mt-3"><button type="button" onClick={() => void playAudio()} disabled={busy || !canPreviewAudio} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">Preview listening audio</button>{audioPreviewUrl && <audio className="mt-2 w-full" controls src={audioPreviewUrl}>Audio preview is not supported in this browser.</audio>}</div>}</div>}
               <div className="mt-4">
                 <h3 className="text-sm font-bold text-slate-900">Independent reviews ({approvals.length}/2 required)</h3>
                 {approvals.length === 0 ? <p className="mt-2 text-xs text-slate-500">No review recorded for this revision.</p> : <div className="mt-2 grid gap-2 md:grid-cols-2">{approvals.map(review => <div key={review.id} className="rounded-xl border border-slate-200 p-3 text-xs"><div className="flex justify-between gap-2 font-bold"><span>{review.reviewer_name ?? "Reviewer"} · round {review.round}</span><span>{review.decision}</span></div><p className="mt-1 text-slate-600">{review.note}</p></div>)}</div>}
