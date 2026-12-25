@@ -36,6 +36,39 @@ test("creates an editor shape for each supported question type", () => {
   assert.deepEqual(createQuestionDraft("short_answer").answer_config.accepted_answers, [""]);
 });
 
+test("true-false switches to choice formats without losing its labels or correct answer", () => {
+  const source = createQuestionDraft("true_false");
+  source.prompt = "The library opens at nine.";
+  source.options = [
+    { option_text: "True", is_correct: false, sort_order: 0 },
+    { option_text: "False", is_correct: true, sort_order: 1 },
+  ];
+
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(source, "single_choice"), false,
+    "True/False to single choice is lossless because the two labels and selected answer are preserved.");
+  const singleChoice = switchDraftQuestionType(source, "single_choice");
+  assert.equal(singleChoice.question_type, "single_choice");
+  assert.deepEqual(singleChoice.options.map(option => ({
+    option_text: option.option_text,
+    is_correct: option.is_correct,
+  })), [
+    { option_text: "True", is_correct: false },
+    { option_text: "False", is_correct: true },
+  ]);
+
+  const multipleSelect = switchDraftQuestionType(source, "multiple_select");
+  assert.equal(multipleSelect.question_type, "multiple_select");
+  assert.deepEqual(multipleSelect.options.map(option => ({
+    option_text: option.option_text,
+    is_correct: option.is_correct,
+  })), [
+    { option_text: "True", is_correct: false },
+    { option_text: "False", is_correct: true },
+  ]);
+  assert.equal(hasAuthoredResponseDataBeforeTypeChange(source, "short_answer"), true,
+    "Moving the True/False answer key to a free-text format still requires confirmation.");
+});
+
 test("option duplicate checks normalize Unicode and whitespace without folding case or accents", () => {
   assert.deepEqual(findDuplicateOptionIndexes([" café ", "cafe\u0301", "cafe", "Café"]), [1]);
   assert.deepEqual(findDuplicateOptionIndexes(["New   York", "New York"]), [1]);
