@@ -339,6 +339,7 @@ async function main() {
         assert.match(acceptedChangeMessage, /save and reopen/i);
         assert.equal(await questionTask.inputValue(), "open_gap_fill");
         assert.equal(await responseFormats.getByRole("radio").filter({ hasText: "Fill in the Blanks" }).getAttribute("aria-checked"), "true");
+        await questionAuthoring.getByLabel("Blank 1 accepted answer 1").fill("goes");
 
         let cancelledReturnMessage = "";
         admin.once("dialog", async dialog => {
@@ -350,6 +351,8 @@ async function main() {
           "Returning from a populated blank-response setup also warns before replacing it.");
         assert.equal(await questionTask.inputValue(), "open_gap_fill",
           "Dismissing the second warning leaves the blank-response task intact.");
+        assert.equal(await questionAuthoring.getByLabel("Blank 1 accepted answer 1").inputValue(), "goes",
+          "The authored blank answer remains intact after cancelling the switch.");
 
         admin.once("dialog", async dialog => dialog.accept());
         await questionTask.selectOption("selected_response");
