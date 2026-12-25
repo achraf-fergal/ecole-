@@ -54,8 +54,12 @@ test("response format guard protects authored answers but ignores untouched defa
     "Orphaned accepted answers are still protected even if the prompt placeholder was removed.");
   assert.equal(hasPlacementItemBankResponseData("fill_in_the_blanks", "We [blank_1] every day.", blankDraft, "short_answer"), true);
 
-  assert.equal(hasPlacementItemBankResponseData("true_false", "The statement is true.", { correct_indexes: "0" }, "single_choice"), false);
-  assert.equal(hasPlacementItemBankResponseData("true_false", "The statement is true.", { correct_indexes: "1" }, "single_choice"), true);
+  assert.equal(hasPlacementItemBankResponseData("true_false", "The statement is true.", { correct_indexes: "0" }, "single_choice"), false,
+    "True/False to Single choice can preserve both labels and the correct answer.");
+  assert.equal(hasPlacementItemBankResponseData("true_false", "The statement is true.", { correct_indexes: "1" }, "multiple_select"), false,
+    "True/False to Multiple select can preserve both labels and the correct answer.");
+  assert.equal(hasPlacementItemBankResponseData("true_false", "The statement is true.", { correct_indexes: "0" }, "short_answer"), true,
+    "Moving a True/False answer key to free text requires explicit confirmation.");
 });
 
 
