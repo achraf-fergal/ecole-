@@ -475,11 +475,29 @@ async function main() {
     assert.equal(Number(listeningDetail.latest_revision.created_by_user_id), Number(authorProfile.id),
       "The previewed immutable revision belongs to the currently authenticated author.");
 
-    const previewButton = admin.getByRole("button", { name: "Preview listening audio", exact: true });
+    const audioAuthoringPanel = admin.getByTestId("placement-item-bank-audio-authoring");
+    await audioAuthoringPanel.waitFor({ state: "visible" });
+    const audioPanelState = await audioAuthoringPanel.evaluate(element => ({
+      audioAvailable: element.getAttribute("data-audio-available"),
+      previewAuthorized: element.getAttribute("data-preview-authorized"),
+      entryId: element.getAttribute("data-selected-entry-id"),
+      revisionId: element.getAttribute("data-selected-revision-id"),
+      revisionAuthorId: element.getAttribute("data-revision-author-id"),
+      currentUserId: element.getAttribute("data-current-user-id"),
+    }));
+    assert.equal(audioPanelState.audioAvailable, "true");
+    assert.equal(Number(audioPanelState.entryId), Number(listeningEntry.id));
+    assert.equal(Number(audioPanelState.revisionId), Number(listeningEntry.latest_revision.id));
+    assert.equal(Number(audioPanelState.revisionAuthorId), Number(authorProfile.id));
+    assert.equal(Number(audioPanelState.currentUserId), Number(authorProfile.id));
+    assert.equal(audioPanelState.previewAuthorized, "true",
+      `The current author must be authorized to preview this revision: ${JSON.stringify(audioPanelState)}`);
+
+    const previewButton = audioAuthoringPanel.getByRole("button", { name: "Preview listening audio", exact: true });
     await previewButton.waitFor({ state: "visible" });
     const previewEnabled = await previewButton.isEnabled();
     assert.equal(previewEnabled, true,
-      `The revision author can preview their own audio without reviewer role (user=${authorProfile.id}, revisionAuthor=${listeningDetail.latest_revision.created_by_user_id}, roles=${authorMembership.roles.map(role => role.key).join(",")}).`);
+      `The revision author can preview their own audio without reviewer role (user=${authorProfile.id}, revisionAuthor=${listeningDetail.latest_revision.created_by_user_id}, roles=${authorMembership.roles.map(role => role.key).join(",")}, panel=${JSON.stringify(audioPanelState)}).`);
 
     const authorPreviewPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname === `${center}/admin/placement-item-bank/${listeningEntry.id}/revisions/${listeningEntry.latest_revision.id}/audio-preview`
