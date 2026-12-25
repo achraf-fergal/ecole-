@@ -280,15 +280,8 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
     });
     setItems(list.items);
     setBankMeta(list.meta);
-    if (selected) {
-      const refreshed = list.items.find(item => item.id === selected.id);
-      if (refreshed) {
-        const detail = await getPlacementItemBankEntry(centerSlug, refreshed.id);
-        setSelected(detail);
-      } else {
-        setSelected(null);
-      }
-    }
+    // Reloading a filtered/paginated list must not replace the detail currently being authored.
+    // Keep selection independent from list filters; explicit select/save/review actions own detail state.
   }, [centerSlug, debouncedFilterQuery, filterLanguage, filterSkill, filterCefr, filterQuestionType, filterTaskType, filterStatus, selected, bankPage]);
 
   useEffect(() => {
