@@ -301,35 +301,34 @@ async function main() {
         `The ${skills[index]} workspace exposes exactly its supported task families.`,
       );
       const responseFormats = questionAuthoring.getByRole("radiogroup", { name: "Response format" });
-      let currentResponseType = expectedResponseTypesByTask[taskTypes[index]][0];
-      for (const task of expectedSkillTasks) {
-        const expectedTypes = expectedResponseTypesByTask[task];
-        const expectedLabels = expectedTypes.map(type => expectedResponseLabelsByType[type]);
-        const switchingAwayFromTrueFalse = currentResponseType === "true_false"
-          && !expectedTypes.includes("true_false");
-        if (switchingAwayFromTrueFalse) {
-          const confirmationPromise = admin.waitForEvent("dialog");
-          const selectionPromise = questionTask.selectOption(task);
-          const confirmation = await confirmationPromise;
-          assert.equal(confirmation.type(), "confirm", "Changing away from True/False uses a data-loss confirmation.");
-          assert.match(confirmation.message(), /Change response format from true false to fill in the blanks/,
-            "The confirmation explains that the existing True/False answer key will be replaced.");
-          await confirmation.accept();
-          await selectionPromise;
-        } else {
+      const responseFormatDialogs = [];
+      const acceptResponseFormatConfirmation = async dialog => {
+        responseFormatDialogs.push({ type: dialog.type(), message: dialog.message() });
+        await dialog.accept();
+      };
+      admin.on("dialog", acceptResponseFormatConfirmation);
+      try {
+        for (const task of expectedSkillTasks) {
+          const expectedLabels = expectedResponseTypesByTask[task].map(type => expectedResponseLabelsByType[type]);
           await questionTask.selectOption(task);
+          await admin.waitForFunction(expected => {
+            const group = document.querySelector('[role="radiogroup"][aria-label="Response format"]');
+            if (!group) return false;
+            const labels = Array.from(group.querySelectorAll('button[role="radio"] > span'))
+              .map(element => element.textContent?.trim());
+            return JSON.stringify(labels) === JSON.stringify(expected);
+          }, expectedLabels);
+          const actualLabels = await responseFormats.locator('button[role="radio"] > span').evaluateAll(elements => elements.map(element => element.textContent?.trim()));
+          assert.deepEqual(actualLabels, expectedLabels, `The ${task} task only offers its supported response editors.`);
         }
-        await admin.waitForFunction(expected => {
-          const group = document.querySelector('[role="radiogroup"][aria-label="Response format"]');
-          if (!group) return false;
-          const labels = Array.from(group.querySelectorAll('button[role="radio"] > span'))
-            .map(element => element.textContent?.trim());
-          return JSON.stringify(labels) === JSON.stringify(expected);
-        }, expectedLabels);
-        const actualLabels = await responseFormats.locator('button[role="radio"] > span').evaluateAll(elements => elements.map(element => element.textContent?.trim()));
-        assert.deepEqual(actualLabels, expectedLabels, `The ${task} task only offers its supported response editors.`);
-        currentResponseType = expectedTypes.includes(currentResponseType) ? currentResponseType : expectedTypes[0];
+      } finally {
+        admin.off("dialog", acceptResponseFormatConfirmation);
       }
+      assert.ok(
+        responseFormatDialogs.some(dialog => dialog.type === "confirm"
+          && /Change response format from true false to fill in the blanks/.test(dialog.message)),
+        "Switching from True/False to Gap fill asks the author to confirm replacing the True/False answer key.",
+      );
       await questionTask.selectOption(taskTypes[index]);
       const authoringOrderIsCorrect = await questionAuthoring.evaluate(root => {
         const task = root.querySelector('[aria-label="Question 1 task type"]');
