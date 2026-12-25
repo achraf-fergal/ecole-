@@ -85,7 +85,10 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
         {renderQuestionMetadata?.(selected, selectedIndex)}
         <div>
           <span className="text-xs font-semibold text-slate-700">{questionTypeLabel}</span>
-          {questionTypeOptions && <p className="mt-1 text-[11px] text-slate-500">Available response formats are filtered by the selected task type.</p>}
+          {questionTypeOptions && <>
+            <p className="mt-1 text-[11px] text-slate-500">Available response formats are filtered by the selected task type.</p>
+            <p className="mt-1 text-[11px] leading-4 text-slate-500">Only the active response format is saved in a revision. When entered answers would be replaced, you will be asked to confirm first.</p>
+          </>}
           <div role="radiogroup" aria-label={questionTypeLabel} className="mt-1.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {availableQuestionTypeOptions.map((type) => <button key={type.value} type="button" role="radio" aria-checked={selected.question_type === type.value} disabled={disabled} onClick={() => changeType(type.value)} className={`rounded-xl border p-2.5 text-left ${selected.question_type === type.value ? "border-[#0e8988] bg-teal-50 ring-1 ring-[#0e8988]" : "border-slate-200"}`}>
               <span className="text-xs font-bold">{type.label}</span>
