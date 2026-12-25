@@ -640,7 +640,9 @@ async function main() {
     await admin.goto(directoryUrl, { waitUntil: "networkidle" });
     await admin.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
     const publishButton = admin.getByRole("button", { name: "Publish test", exact: true });
-    await admin.getByText("Approved by authorized reviewer", { exact: false }).waitFor();
+    const publicationReadinessPanel = admin.locator("aside details").filter({ hasText: "Publication readiness" });
+    await publicationReadinessPanel.locator("summary").click();
+    await admin.getByText("Approved by authorized reviewer", { exact: false }).waitFor({ state: "visible" });
     await admin.getByRole("button", { name: "Blueprint & placement outcome", exact: true }).click();
     await admin.waitForFunction(() => {
       const button = Array.from(document.querySelectorAll("button")).find(candidate => candidate.textContent?.trim() === "Publish test");
