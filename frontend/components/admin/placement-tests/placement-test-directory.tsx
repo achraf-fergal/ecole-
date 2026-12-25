@@ -68,43 +68,12 @@ function confirmPlacementResponseFormatChange(question: DraftQuestion, nextType:
   );
 }
 
-function confirmPlacementQuestionSkillChange(
-  question: DraftQuestion,
-  nextSkill: PlacementSkill,
-  nextResponse: DraftQuestion["question_type"],
-  existingStimulus: PlacementStimulus | undefined,
-): boolean {
-  const skillQuestion = question as SkillQuestion;
-  const currentSkill = skillQuestion.assessment_skill ?? "grammar";
-  const losesResponseData = hasAuthoredResponseDataBeforeTypeChange(question, nextResponse);
-  const requiredStimulusKind = nextSkill === "reading"
-    ? "reading_passage"
-    : nextSkill === "listening" ? "listening_audio" : null;
-  const losesStimulusLink = Boolean(
-    skillQuestion.placement_stimulus_id
-    && (existingStimulus?.kind ?? null) !== requiredStimulusKind
-  );
-  if (!losesResponseData && !losesStimulusLink) return true;
-
-  const details: string[] = [];
-  if (losesResponseData) {
-    const reducesMultipleAnswers = question.question_type === "multiple_select" && nextResponse === "single_choice"
-      && question.options.filter(option => Boolean(option.is_correct)).length > 1;
-    details.push(`The current ${question.question_type.replaceAll("_", " ")} answers/settings will not be included in the next saved revision because it will use ${nextResponse.replaceAll("_", " ")}.${reducesMultipleAnswers ? " Only the first correct option will remain selected." : ""}`);
-  }
-  if (losesStimulusLink) {
-    const label = existingStimulus?.kind === "reading_passage" ? "Reading passage" : "Listening audio";
-    details.push(`The link to the shared ${label} will be removed from this question in the next saved revision. The shared material itself remains in this test, and you can link a compatible material if you return to ${skillNames[existingStimulus?.kind === "reading_passage" ? "reading" : "listening"]}.`);
-  }
-  return window.confirm(
-    `Change question category from ${skillNames[currentSkill]} to ${skillNames[nextSkill]}? ${details.join(" ")} Continue?`
-  );
-}
-
 export default function PlacementTestDirectory({ centerSlug, studentId }: { centerSlug: string; studentId?: number }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [tests, setTests] = useState<PlacementTest[]>([]);
   const [selected, setSelected] = useState<PlacementTest | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
+  const [showQuestionValidation, setShowQuestionValidation] = useState(false);
   const [builderStep, setBuilderStep] = useState<BuilderStep>("details");
   const [activeSkill, setActiveSkill] = useState<PlacementSkill>("grammar");
   const [selectedSkillQuestionId, setSelectedSkillQuestionId] = useState<string | null | undefined>(undefined);
@@ -293,13 +262,13 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
   const publishReady = readinessIssues.length === 0 && serverApprovalAccepted;
 
   const clearEditor = () => {
-    setSelected(null); setBuilderStep("details"); setActiveSkill("grammar"); setSelectedSkillQuestionId(undefined); setTitle(""); setInstructions(""); setLanguageId(""); setMaxAttempts("1");
+    setSelected(null); setIsCreating(false); setShowQuestionValidation(false); setBuilderStep("details"); setActiveSkill("grammar"); setSelectedSkillQuestionId(undefined); setTitle(""); setInstructions(""); setLanguageId(""); setMaxAttempts("1");
     setServerApprovalAccepted(false); setRequirements({}); setBlueprintCells([]); setNewQuestionTaskBySkill(defaultTaskBySkill);
     setBands([{ min_score: "", max_score: "", level_template_id: "" }]); setQuestions([]); setStimuli([]); setResults([]); setErrors([]); setNotice("");
   };
 
   const begin = async (test: PlacementTest) => {
-    setSelected(test); setBuilderStep("skills"); setActiveSkill("grammar"); setSelectedSkillQuestionId(undefined); setTitle(test.title); setErrors([]); setNotice("Loading test details…");
+    setIsCreating(false); setShowQuestionValidation(false); setSelected(test); setBuilderStep("skills"); setActiveSkill("grammar"); setSelectedSkillQuestionId(undefined); setTitle(test.title); setErrors([]); setNotice("Loading test details…");
     try {
       const [full, resultList, stimulusList] = await Promise.all([getPlacementTest(centerSlug, test.id), getPlacementResults(centerSlug, test.id), listPlacementStimuli(centerSlug, test.id)]);
       setSelected(full); setTitle(full.title); setInstructions(full.instructions ?? ""); setLanguageId(String(full.language_id));
@@ -389,55 +358,6 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     setServerApprovalAccepted(false);
   };
 
-  const updateQuestionSkill = (index: number, nextSkill: PlacementSkill) => {
-    const currentQuestion = questions[index];
-    if (!currentQuestion) return;
-    const current = currentQuestion as SkillQuestion;
-    const currentTask = current.placement_task_type;
-    const keepsCurrentTask = Boolean(currentTask
-      && taskTypesBySkill[nextSkill].includes(currentTask)
-      && placementResponsesForTask(currentTask).includes(currentQuestion.question_type));
-    const nextTask = keepsCurrentTask
-      ? currentTask as PlacementTaskType
-      : taskTypesBySkill[nextSkill].find(task =>
-          task === defaultTaskBySkill[nextSkill] && placementResponsesForTask(task).includes(currentQuestion.question_type))
-        ?? taskTypesBySkill[nextSkill].find(task => placementResponsesForTask(task).includes(currentQuestion.question_type))
-        ?? defaultTaskBySkill[nextSkill];
-    const availableResponses = placementResponsesForTask(nextTask);
-    const nextResponse = availableResponses.includes(currentQuestion.question_type)
-      ? currentQuestion.question_type
-      : availableResponses[0] ?? "single_choice";
-    const existingStimulus = stimuli.find(stimulus => stimulus.id === current.placement_stimulus_id);
-    const requiredStimulusKind = nextSkill === "reading"
-      ? "reading_passage"
-      : nextSkill === "listening" ? "listening_audio" : null;
-    const retainedStimulusId = existingStimulus?.kind === requiredStimulusKind
-      ? current.placement_stimulus_id ?? null
-      : null;
-
-    if (!confirmPlacementQuestionSkillChange(currentQuestion, nextSkill, nextResponse, existingStimulus)) return;
-
-    setQuestions(previous => {
-      const updated = previous.map((question, questionIndex) => {
-        if (questionIndex !== index) return question;
-        const changed = question.question_type === nextResponse
-          ? question
-          : switchDraftQuestionType(question, nextResponse);
-        return Object.assign({}, changed, {
-          assessment_skill: nextSkill,
-          placement_task_type: nextTask,
-          placement_stimulus_id: retainedStimulusId,
-        });
-      });
-      return skills.flatMap(skill => updated.filter(question =>
-        ((question as SkillQuestion).assessment_skill ?? "grammar") === skill
-      )).map((question, sort_order) => ({ ...question, sort_order }));
-    });
-    setActiveSkill(nextSkill);
-    setSelectedSkillQuestionId(currentQuestion.clientId);
-    setNewQuestionTaskBySkill(previous => ({ ...previous, [nextSkill]: nextTask }));
-    setServerApprovalAccepted(false);
-  };
 
   const renderQuestionMetadata = (question: DraftQuestion, index: number) => {
     const globalIndex = questions.findIndex(entry => entry.clientId === question.clientId);
@@ -456,13 +376,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
         <h3 className="text-sm font-black text-[#102b4c]">{skillNames[skill]} question settings</h3>
         <p className="mt-1 text-xs text-slate-600">Choose the task first. Its compatible response formats appear next; then set the CEFR target{allowedStimulusKind ? " and attach the shared material" : ""}.</p>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block text-xs font-semibold">Assessment category
-          <select aria-label={`Question ${index + 1} assessment category`} value={skill} disabled={busy} onChange={event => updateQuestionSkill(globalIndex, event.target.value as PlacementSkill)} className="mt-1 min-h-10 w-full rounded border bg-white px-2">
-            {skills.map(option => <option key={option} value={option}>{skillNames[option]}</option>)}
-          </select>
-        </label>
-        <label className="block text-xs font-semibold">Task type
+      <div className="grid gap-3 sm:grid-cols-2">        <label className="block text-xs font-semibold">Task for this question
           <select aria-label={`Question ${index + 1} task type`} value={task} disabled={busy} onChange={event => updateQuestionMetadata(globalIndex, { placement_task_type: event.target.value as PlacementTaskType })} className="mt-1 min-h-10 w-full rounded border bg-white px-2">
             {skillTasks.map(option => <option key={option} value={option}>{taskTypeLabels[option]}</option>)}
           </select>
@@ -485,10 +399,11 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
 
   const save = async (nextStep?: BuilderStep) => {
     const isFirstSave = !selected;
+    setShowQuestionValidation(builderStep === "skills" || builderStep === "blueprint");
     setBusy(true); setErrors([]); setNotice("");
     try {
       const saved = selected ? await updatePlacementTest(centerSlug, selected.id, payload()) : await createPlacementTest(centerSlug, payload());
-      setSelected(saved);
+      setSelected(saved); setIsCreating(false);
       if (isFirstSave) setBuilderStep("skills");
       else if (nextStep) setBuilderStep(nextStep);
       setServerApprovalAccepted(Boolean(saved.draft_revision?.approved_at));
@@ -500,6 +415,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
 
   const publish = async () => {
     if (!selected) return;
+    setShowQuestionValidation(true);
     setBusy(true); setErrors([]); setNotice("");
     try {
       const updated = await publishPlacementTest(centerSlug, selected.id);
@@ -525,15 +441,15 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
   if (!allowed) return <main className="p-8">Center administrator access required.</main>;
 
   return <DashboardLayout user={user} activeCenterSlug={centerSlug}><div className="mx-auto w-full min-w-0 max-w-7xl space-y-6 p-4 sm:p-8">
-    <header className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-extrabold uppercase tracking-widest text-teal-800">Assessment</p><h1 className="mt-1 text-3xl font-black text-[#102b4c]">Placement tests</h1><p className="mt-2 text-sm text-slate-600">Create diagnostic assessments for existing students.</p><Link href={`/admin/centers/${encodeURIComponent(centerSlug)}/placement-item-bank`} className="mt-2 inline-flex rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Open shared item bank →</Link></div>{!studentId && <button onClick={clearEditor} className="min-h-11 rounded-lg bg-[#092443] px-4 font-bold text-white">Create test</button>}</header>
+    <header className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-extrabold uppercase tracking-widest text-teal-800">Assessment</p><h1 className="mt-1 text-3xl font-black text-[#102b4c]">Placement tests</h1><p className="mt-2 text-sm text-slate-600">Create diagnostic assessments for existing students.</p><Link href={`/admin/centers/${encodeURIComponent(centerSlug)}/placement-item-bank`} className="mt-2 inline-flex rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Open shared item bank →</Link></div>{!studentId && !selected && !isCreating && <button onClick={() => { clearEditor(); setIsCreating(true); }} className="min-h-11 rounded-lg bg-[#092443] px-4 font-bold text-white">Create test</button>}</header>
     {errors.length > 0 && <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-900"><h2 className="font-black">Please review these issues</h2><ul className="mt-2 list-inside list-disc space-y-1 text-sm">{errors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}</ul></section>}
     {notice && <p role="status" className="rounded-xl bg-teal-50 p-4 text-sm text-teal-900">{notice}</p>}
 
     {studentId && <section className="rounded-2xl border bg-white p-5"><h2 className="text-lg font-black">Assign a published test to student #{studentId}</h2><div className="mt-3 flex flex-wrap gap-2">{tests.filter(test => test.status === "published").map(test => <button key={test.id} disabled={busy} onClick={async () => { try { await assignPlacementTest(centerSlug, test.id, studentId); setNotice(`${test.title} assigned.`); } catch (error) { setErrors(errorLines(error)); } }} className="rounded-lg border px-4 py-2 text-sm font-bold">Assign {test.title}</button>)}</div>{tests.every(test => test.status !== "published") && <p className="mt-2 text-sm text-slate-500">Publish a test before it can be assigned.</p>}</section>}
 
-    {!studentId && !selected && <div className="grid gap-3 md:grid-cols-2">{tests.map(test => <button key={test.id} onClick={() => void begin(test)} className="rounded-2xl border bg-white p-5 text-start"><div className="flex justify-between gap-3"><span className="font-black text-[#102b4c]">{test.title}</span><span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-bold">{test.status}</span></div><p className="mt-2 text-sm text-slate-600">{test.language?.name ?? `Language ${test.language_id}`} · Blueprint v{test.blueprint_version} · {test.blueprint_approved ? "Approval attested" : "Approval not recorded"}</p></button>)}</div>}
+    {!studentId && !selected && !isCreating && (tests.length > 0 ? <div className="grid gap-3 md:grid-cols-2">{tests.map(test => <button key={test.id} onClick={() => void begin(test)} className="rounded-2xl border bg-white p-5 text-start transition hover:border-teal-400 hover:shadow-sm"><div className="flex justify-between gap-3"><span className="font-black text-[#102b4c]">{test.title}</span><span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-bold">{test.status}</span></div><p className="mt-2 text-sm text-slate-600">{test.language?.name ?? "Language " + test.language_id} · Blueprint v{test.blueprint_version} · {test.blueprint_approved ? "Approval attested" : "Approval not recorded"}</p></button>)}</div> : <section className="rounded-2xl border border-dashed bg-white px-6 py-12 text-center"><h2 className="text-lg font-black text-[#102b4c]">No placement tests yet</h2><p className="mt-2 text-sm text-slate-600">Create the first diagnostic test for this centre.</p><button onClick={() => { clearEditor(); setIsCreating(true); }} className="mt-4 min-h-11 rounded-lg bg-[#092443] px-4 font-bold text-white">Create first test</button></section>)}
 
-    {!studentId && <>{selected && <button onClick={clearEditor} className="text-sm font-bold text-teal-800 underline">← Test directory</button>}<div className="grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+    {!studentId && (selected || isCreating) && <><button onClick={clearEditor} className="text-sm font-bold text-teal-800 underline">← Test directory</button><div className="grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_300px]">
       <section className="min-w-0 space-y-6 rounded-2xl border bg-white p-5 sm:p-7">
 
         <div>
@@ -581,12 +497,12 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
               <p className="mt-1 text-sm text-slate-600">{activeSkill === "grammar" ? "Assess grammatical forms and structures with compatible selection, true/false, gap-fill or short-answer tasks." : activeSkill === "vocabulary" ? "Assess meaning, word use in context and collocations with compatible response formats." : activeSkill === "reading" ? "Create or reuse a passage first, then attach one passage to each related question." : "Upload or reuse an audio recording first, then attach it to related listening questions. Staff transcripts remain private."}</p>
             </div>
             <section className="rounded-lg border border-teal-200 bg-teal-50/40 p-3" aria-label="Choose task for new questions">
-              <label className="block text-sm font-bold text-[#102b4c]">Task type for new questions
+              <label className="block text-sm font-bold text-[#102b4c]">Default for next question
                 <select aria-label="New question task type" value={newQuestionTaskBySkill[activeSkill]} disabled={busy} onChange={event => setNewQuestionTaskBySkill(previous => ({ ...previous, [activeSkill]: event.target.value as PlacementTaskType }))} className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
                   {taskTypesBySkill[activeSkill].map(task => <option key={task} value={task}>{taskTypeLabels[task]}</option>)}
                 </select>
               </label>
-              <p className="mt-2 text-xs leading-5 text-slate-600">{taskTypeDescriptions[newQuestionTaskBySkill[activeSkill]]} The next question will inherit this task and show only compatible response formats.</p>
+              <p className="mt-2 text-xs leading-5 text-slate-600">{taskTypeDescriptions[newQuestionTaskBySkill[activeSkill]]} New questions in this skill will start with this task. You can still change the task on an individual question.</p>
             </section>
             {(activeSkill === "reading" || activeSkill === "listening") && selected && <PlacementStimulusAuthoring centerSlug={centerSlug} testId={selected.id} allowedKind={activeSkill === "reading" ? "reading_passage" : "listening_audio"} disabled={busy} onChanged={() => { setServerApprovalAccepted(false); setNotice("Shared material updated. Review and approve the new draft revision before publishing."); void Promise.all([getPlacementTest(centerSlug, selected.id), listPlacementStimuli(centerSlug, selected.id)]).then(([fresh, items]) => { setSelected(fresh); setStimuli(items); }).catch(error => setErrors(errorLines(error))); }} />}
             {activeSkill === "reading" && !stimuli.some(item => item.kind === "reading_passage") && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Add a Reading passage above before saving questions for this skill.</p>}
@@ -616,6 +532,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
                 return placementResponsesForTask(item.placement_task_type ?? newQuestionTaskBySkill[item.assessment_skill ?? activeSkill]);
               }}
               questionTypeLabel="Response format"
+              showValidationErrors={showQuestionValidation}
               onChangeQuestionType={(index, type) => {
                 const localQuestion = activeSkillQuestions[index];
                 const globalIndex = localQuestion ? questions.findIndex(question => question.clientId === localQuestion.clientId) : -1;
@@ -643,9 +560,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
               passingScore={0}
               showPreview={false}
             />
-            <div className="grid gap-2 sm:grid-cols-4">
-              {skills.map(skill => <div key={skill} className="rounded-lg border bg-slate-50 p-2 text-xs"><span className="font-bold">{skillNames[skill]}</span><span className="float-end font-bold">{skillCounts[skill] ?? 0} / {requirements[skill]?.min_questions ?? 1}</span></div>)}
-            </div>
+
           </section>
           <PlacementTestPreviewButton questions={questions} title={title} instructions={instructions} stimuli={stimuli} centerSlug={centerSlug} testId={selected?.id} />
           <div className="flex flex-wrap justify-between gap-3 border-t pt-4">
@@ -695,10 +610,23 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
         </>}
       </section>
 
-      <aside className="min-w-0 space-y-4"><section className="rounded-2xl border bg-white p-5"><p className="text-xs font-bold uppercase tracking-widest text-teal-800">Server-validated state</p><h2 className="mt-1 font-black">Publication readiness</h2><p className="mt-2 text-sm">Status: <b>{selected?.status ?? "New draft"}</b></p><p className="mt-1 text-sm">Blueprint approval: <b>{serverApprovalAccepted ? "Approved by authorized reviewer" : "Not approved by authorized reviewer"}</b></p><p className="mt-1 text-sm">Questions: <b>{questions.length}</b></p>{readinessIssues.length ? <><h3 className="mt-4 text-sm font-bold">Items to resolve</h3><ul className="mt-2 list-inside list-disc space-y-1 text-xs text-amber-900">{readinessIssues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul></> : <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm font-semibold text-emerald-900">Local checks are complete. The server must still validate readiness before publication.</p>}<p className="mt-3 text-xs leading-5 text-slate-500">Only a successful server publish response marks this test published. Skill coverage requirements and score bands are validated independently.</p></section>
+      <aside className="min-w-0">
+        <details open={builderStep === "blueprint"} className="rounded-2xl border bg-white p-5 shadow-sm">
+          <summary className="cursor-pointer list-none">
+            <span className="text-xs font-bold uppercase tracking-widest text-teal-800">Server-validated state</span>
+            <span className="mt-1 flex items-center justify-between gap-3"><span className="font-black text-[#102b4c]">Publication readiness</span><span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-bold text-slate-700">{readinessIssues.length === 0 ? "Checks clear" : readinessIssues.length + " to resolve"}</span></span>
+            <span className="mt-2 block text-xs text-slate-500">Status: {selected?.status ?? "New draft"} · {questions.length} question(s)</span>
+            <span className="mt-2 block text-xs font-semibold text-teal-800">{builderStep === "blueprint" ? "Review the full checklist" : "Expand for details"}</span>
+          </summary>
+          <div className="mt-4 border-t border-slate-100 pt-4">
+            <p className="text-sm">Blueprint approval: <b>{serverApprovalAccepted ? "Approved by authorized reviewer" : "Not approved by authorized reviewer"}</b></p>
+            {readinessIssues.length ? <><h3 className="mt-4 text-sm font-bold">Items to resolve</h3><ul className="mt-2 list-inside list-disc space-y-1 text-xs text-amber-900">{readinessIssues.map((issue, index) => <li key={String(index) + "-" + issue}>{issue}</li>)}</ul></> : <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm font-semibold text-emerald-900">Local checks are complete. The server must still validate readiness before publication.</p>}
+            <p className="mt-3 text-xs leading-5 text-slate-500">Only a successful server publish response marks this test published. Skill coverage requirements and score bands are validated independently.</p>
+          </div>
+        </details>
       </aside>
     </div>
-    {selected && <section data-testid="placement-results-inbox" aria-labelledby="placement-results-inbox-heading" className="space-y-4 rounded-2xl border bg-white p-5 sm:p-6">
+    {selected && (selected.status === "published" || results.length > 0) && <section data-testid="placement-results-inbox" aria-labelledby="placement-results-inbox-heading" className="space-y-4 rounded-2xl border bg-white p-5 sm:p-6">
       <header className="flex flex-wrap items-end justify-between gap-2">
         <div><p className="text-xs font-bold uppercase tracking-widest text-teal-800">Student placement review</p><h2 id="placement-results-inbox-heading" className="mt-1 text-xl font-black text-[#102b4c]">Results inbox</h2><p className="mt-1 text-sm text-slate-600">Review submitted attempts, compare skill evidence and confirm the placement level. Each result remains separate from the test-authoring workflow.</p></div>
         <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-bold text-slate-700">{results.length} result(s)</span>
@@ -706,7 +634,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
       {results.length ? <div className="grid gap-4 2xl:grid-cols-2">{results.map(result => <ReviewCard key={result.id} result={result} levels={levelTemplates} onReview={async (level, note) => { try { const updated = await reviewPlacementResult(centerSlug, selected.id, result.id, { confirmed_cefr_level_template_id: level, review_note: note || undefined }); setResults(previous => previous.map(item => item.id === updated.id ? updated : item)); setErrors([]); setNotice("Result review saved. Student enrollment and cohort were not changed."); } catch (error) { setErrors(errorLines(error)); } }} />)}</div> : <p className="rounded-xl border border-dashed p-5 text-sm text-slate-500">No submitted results to review for this test yet.</p>}
     </section>}
   </>}
-    {!studentId && tests.length > 0 && <PlacementPilotWorkspace centerSlug={centerSlug} tests={tests} />}
+    {!studentId && !selected && !isCreating && tests.length > 0 && <PlacementPilotWorkspace centerSlug={centerSlug} tests={tests} />}
     <p><Link href={`/admin/centers/${encodeURIComponent(centerSlug)}/students`} className="text-sm font-bold text-teal-800 underline">Student directory</Link></p>
   </div></DashboardLayout>;
 }

@@ -14,12 +14,13 @@ export function newAssessmentQuestion(type: QuestionType = "single_choice"): Dra
   return createClientQuestionDraft(type, createQuestionDraft);
 }
 
-export function ExerciseQuestionAuthoring({ questions, onChange, disabled = false, previewTitle, previewInstructions, passingScore, showPreview = true, onAddQuestion, onMoveQuestion, onDuplicateQuestion, onDeleteQuestion, onChangeQuestionType, selectedQuestionId, onSelectQuestion, renderQuestionMetadata, questionTypeOptions, questionTypeLabel = "Question type" }: {
+export function ExerciseQuestionAuthoring({ questions, onChange, disabled = false, previewTitle, previewInstructions, passingScore, showPreview = true, onAddQuestion, onMoveQuestion, onDuplicateQuestion, onDeleteQuestion, onChangeQuestionType, selectedQuestionId, onSelectQuestion, renderQuestionMetadata, questionTypeOptions, questionTypeLabel = "Question type", showValidationErrors = true }: {
   questions: DraftQuestion[];
   onChange: (questions: DraftQuestion[]) => void;
   renderQuestionMetadata?: (question: DraftQuestion, index: number) => ReactNode;
   questionTypeOptions?: (question: DraftQuestion, index: number) => readonly QuestionType[];
   questionTypeLabel?: string;
+  showValidationErrors?: boolean;
   disabled?: boolean;
   previewTitle: string;
   previewInstructions: string;
@@ -58,7 +59,7 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
         .filter((option): option is (typeof QUESTION_TYPE_OPTIONS)[number] => option !== undefined)
       : QUESTION_TYPE_OPTIONS
     : [];
-  const readError = (path: string) => validation.errors?.[path];
+  const readError = (path: string) => showValidationErrors ? validation.errors?.[path] : undefined;
   const patch = (index: number, values: Partial<DraftQuestion>) => onChange(questions.map((q, i) => i === index ? { ...q, ...values } : q));
   const move = (index: number, by: number) => {
     if (onMoveQuestion) { onMoveQuestion(index, by as -1 | 1); return; }
@@ -79,8 +80,8 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
 
   return <section className="space-y-3" aria-label="Assessment question authoring">
     <div className="flex items-center justify-between border-t border-slate-100 pt-3"><h2 className="text-sm font-black text-[#102b4c]">Questions ({questions.length})</h2><button type="button" disabled={disabled} onClick={add} className="rounded-lg bg-[#092443] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">+ Add question</button></div>
-    {questions.length === 0 ? <div className="rounded-xl border border-dashed p-8 text-center text-sm text-slate-500">Add a question to build the final assessment.</div> : <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[230px_minmax(0,1fr)]">
-      <nav aria-label="Question list" className="min-w-0 space-y-2">{questions.map((q, i) => { const type = QUESTION_TYPE_OPTIONS.find((t) => t.value === q.question_type); const hasError = Boolean(validation.questionErrors?.[i]); return <button key={q.clientId} type="button" aria-current={q.clientId === selectedId ? "step" : undefined} onClick={() => select(q.clientId)} className={`w-full rounded-xl border p-3 text-left ${q.clientId === selectedId ? "border-[#0e8988] bg-teal-50" : "border-slate-200 bg-white"}`}><div className="flex justify-between text-xs font-bold"><span>Q{i + 1} Â· {type?.shortLabel ?? q.question_type}</span><span>{q.points} pts</span></div><p className="mt-1 truncate text-xs text-slate-600">{q.prompt || "Empty prompt"}</p><span className={`text-[10px] ${hasError ? "text-amber-700" : "text-emerald-700"}`}>{hasError ? "Needs attention" : "Ready"}</span></button>; })}</nav>
+    {questions.length === 0 ? <div className="rounded-xl border border-dashed p-8 text-center text-sm text-slate-500">Add a question to build the final assessment.</div> : <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(150px,0.28fr)_minmax(0,1fr)] 2xl:grid-cols-[190px_minmax(0,1fr)]">
+      <nav aria-label="Question list" className="min-w-0 space-y-2">{questions.map((q, i) => { const type = QUESTION_TYPE_OPTIONS.find((t) => t.value === q.question_type); const hasError = showValidationErrors && Boolean(validation.questionErrors?.[i]); return <button key={q.clientId} type="button" aria-current={q.clientId === selectedId ? "step" : undefined} onClick={() => select(q.clientId)} className={`w-full rounded-xl border p-3 text-left ${q.clientId === selectedId ? "border-[#0e8988] bg-teal-50" : "border-slate-200 bg-white"}`}><div className="flex justify-between text-xs font-bold"><span>Q{i + 1} Â· {type?.shortLabel ?? q.question_type}</span><span>{q.points} pts</span></div><p className="mt-1 truncate text-xs text-slate-600">{q.prompt || "Empty prompt"}</p><span className={`text-[10px] ${hasError ? "text-amber-700" : "text-emerald-700"}`}>{hasError ? "Needs attention" : showValidationErrors ? "Ready" : "Draft"}</span></button>; })}</nav>
       {selected && <fieldset key={selected.clientId} className="min-w-0 rounded-xl border border-slate-200 p-3 sm:p-4"><legend className="px-1 text-xs font-bold text-slate-700">Question {selectedIndex + 1}</legend><div className="space-y-3">
         {renderQuestionMetadata?.(selected, selectedIndex)}
         <div>
@@ -89,7 +90,7 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
             <p className="mt-1 text-[11px] text-slate-500">Available response formats are filtered by the selected task type.</p>
             <p className="mt-1 text-[11px] leading-4 text-slate-500">Only the active response format is saved in a revision. When entered answers would be replaced, you will be asked to confirm first.</p>
           </>}
-          <div role="radiogroup" aria-label={questionTypeLabel} className="mt-1.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div role="radiogroup" aria-label={questionTypeLabel} className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2 2xl:grid-cols-3">
             {availableQuestionTypeOptions.map((type) => <button key={type.value} type="button" role="radio" aria-checked={selected.question_type === type.value} disabled={disabled} onClick={() => changeType(type.value)} className={`rounded-xl border p-2.5 text-left ${selected.question_type === type.value ? "border-[#0e8988] bg-teal-50 ring-1 ring-[#0e8988]" : "border-slate-200"}`}>
               <span className="text-xs font-bold">{type.label}</span>
               <p className="mt-1 text-[11px] text-slate-600">{type.description}</p>
