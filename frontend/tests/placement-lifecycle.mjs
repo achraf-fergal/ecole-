@@ -320,6 +320,7 @@ async function main() {
       await questionAuthoring.getByLabel("Prompt").fill(prompts[index]);
       await questionAuthoring.getByLabel("Question 1 option 1").fill("Correct answer");
       await questionAuthoring.getByLabel("Question 1 option 2").fill("Distractor");
+      const category = questionAuthoring.getByLabel("Question 1 assessment category");
       if (skills[index] === "reading") {
         let cancelledStimulusChangeMessage = "";
         admin.once("dialog", async dialog => {
@@ -430,7 +431,6 @@ async function main() {
         await questionAuthoring.getByLabel("Points").fill("0.5");
         assert.equal(await questionAuthoring.getByLabel("Points").inputValue(), "0.5", "Reading and Listening share equal skill weight across two questions.");
       }
-      const category = questionAuthoring.getByLabel("Question 1 assessment category");
       assert.equal(await category.inputValue(), skills[index], "Every question exposes its own explicit skill classification.");
       if (index === 0) {
         await category.selectOption("vocabulary");
