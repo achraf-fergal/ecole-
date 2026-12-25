@@ -301,11 +301,12 @@ async function main() {
         `The ${skills[index]} workspace exposes exactly its supported task families.`,
       );
       const responseFormats = questionAuthoring.getByRole("radiogroup", { name: "Response format" });
+      let currentResponseType = expectedResponseTypesByTask[taskTypes[index]][0];
       for (const task of expectedSkillTasks) {
-        const expectedLabels = expectedResponseTypesByTask[task].map(type => expectedResponseLabelsByType[type]);
-        const selectedResponseLabel = await responseFormats.locator('button[role="radio"][aria-checked="true"] > span').first().textContent();
-        const switchingAwayFromTrueFalse = selectedResponseLabel?.trim() === expectedResponseLabelsByType.true_false
-          && !expectedLabels.includes(expectedResponseLabelsByType.true_false);
+        const expectedTypes = expectedResponseTypesByTask[task];
+        const expectedLabels = expectedTypes.map(type => expectedResponseLabelsByType[type]);
+        const switchingAwayFromTrueFalse = currentResponseType === "true_false"
+          && !expectedTypes.includes("true_false");
         if (switchingAwayFromTrueFalse) {
           const confirmationPromise = admin.waitForEvent("dialog");
           const selectionPromise = questionTask.selectOption(task);
@@ -327,6 +328,7 @@ async function main() {
         }, expectedLabels);
         const actualLabels = await responseFormats.locator('button[role="radio"] > span').evaluateAll(elements => elements.map(element => element.textContent?.trim()));
         assert.deepEqual(actualLabels, expectedLabels, `The ${task} task only offers its supported response editors.`);
+        currentResponseType = expectedTypes.includes(currentResponseType) ? currentResponseType : expectedTypes[0];
       }
       await questionTask.selectOption(taskTypes[index]);
       const authoringOrderIsCorrect = await questionAuthoring.evaluate(root => {
