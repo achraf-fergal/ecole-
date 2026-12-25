@@ -897,7 +897,9 @@ export function switchDraftQuestionType(question, type) {
       clientId: createClientId("opt"),
     }));
 
-    const sourceIsChoice = question.question_type === "single_choice" || question.question_type === "multiple_select";
+    const sourceIsChoice = question.question_type === "single_choice"
+      || question.question_type === "multiple_select"
+      || question.question_type === "true_false";
     const targetIsChoice = type === "single_choice" || type === "multiple_select";
     if (sourceIsChoice && targetIsChoice && question.options.length > 0) {
       let correctSeen = false;
