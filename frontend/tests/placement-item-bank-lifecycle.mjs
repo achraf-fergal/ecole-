@@ -142,9 +142,30 @@ async function main() {
     await authorForm.getByLabel("Item title").fill(title);
     await authorForm.getByLabel("Language").selectOption(String(fixture.languageId));
     await authorForm.getByLabel("Skill").selectOption("grammar");
+    const bankTask = authorForm.getByLabel("Task type");
+    const bankResponse = authorForm.getByLabel("Response format");
+    await bankTask.selectOption("selected_response");
+    assert.deepEqual(
+      await bankResponse.locator("option").evaluateAll(options => options.map(option => option.value)),
+      ["single_choice", "multiple_select"],
+      "Selected response exposes only single-choice and multiple-select response formats.",
+    );
+    await bankTask.selectOption("true_false");
+    assert.deepEqual(
+      await bankResponse.locator("option").evaluateAll(options => options.map(option => option.value)),
+      ["true_false"],
+      "True/False task exposes only its matching response format.",
+    );
+    await bankTask.selectOption("selected_response");
+    assert.equal(await bankResponse.inputValue(), "single_choice", "Returning to selected response chooses a compatible response format.");
+    const bankAuthoringOrder = await authorForm.evaluate(form => {
+      const label = (prefix) => Array.from(form.querySelectorAll("label")).find(item => item.textContent?.trim().startsWith(prefix));
+      const ordered = ["Skill", "Task type", "Response format", "Target CEFR level", "Learning objective", "CEFR descriptor", "Question prompt"].map(label);
+      return ordered.every(Boolean) && ordered.slice(1).every((item, index) =>
+        (ordered[index].compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+    });
+    assert.equal(bankAuthoringOrder, true, "Item Bank follows skill → task → response format → CEFR → question content.");
     await authorForm.getByLabel("Target CEFR level").selectOption(String(a1.id));
-    await authorForm.getByLabel("Task type").selectOption("selected_response");
-    await authorForm.getByLabel("Question type").selectOption("single_choice");
     await authorForm.getByLabel("Learning objective").fill("Select a basic possessive determiner before a familiar singular noun.");
     await authorForm.getByLabel(/CEFR descriptor/).fill(
       "CEFR Companion Volume (2020), Grammatical accuracy / General linguistic range, A1: a very basic repertoire of simple sentence patterns in familiar concrete situations. Working hypothesis only; independent expert confirmation is required.",

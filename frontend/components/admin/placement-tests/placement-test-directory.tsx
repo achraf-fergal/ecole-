@@ -269,7 +269,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
 
   const clearEditor = () => {
     setSelected(null); setBuilderStep("details"); setActiveSkill("grammar"); setTitle(""); setInstructions(""); setLanguageId(""); setMaxAttempts("1");
-    setServerApprovalAccepted(false); setRequirements({}); setBlueprintCells([]);
+    setServerApprovalAccepted(false); setRequirements({}); setBlueprintCells([]); setNewQuestionTaskBySkill(defaultTaskBySkill);
     setBands([{ min_score: "", max_score: "", level_template_id: "" }]); setQuestions([]); setStimuli([]); setResults([]); setErrors([]); setNotice("");
   };
 
@@ -282,6 +282,13 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
       setMaxAttempts(String(full.max_attempts)); setRequirements(Object.fromEntries(skills.map(skill => [skill, { required: true, min_questions: Math.max(1, Number(full.blueprint?.skills?.[skill]?.min_questions) || 1) }])));
       setBlueprintCells((full.blueprint?.cells ?? []).map(cell => ({ ...cell, target_count: String(cell.target_count) })));
       setBands((full.scoring_rules?.bands ?? []).map(band => ({ min_score: String(band.min_score), max_score: String(band.max_score), level_template_id: String(band.level_template_id) })));
+      const taskDefaults = { ...defaultTaskBySkill };
+      (full.questions ?? []).forEach(question => {
+        const skill = question.assessment_skill;
+        const task = question.placement_task_type;
+        if (skill && task && taskTypesBySkill[skill].includes(task)) taskDefaults[skill] = task;
+      });
+      setNewQuestionTaskBySkill(taskDefaults);
       setQuestions((full.questions ?? []).map((question, index) => Object.assign(toDraftQuestion({
         id: question.id, prompt: question.prompt, question_type: question.question_type,
         answer_config: question.answer_config ?? null, explanation: question.explanation ?? null,
