@@ -917,9 +917,32 @@ async function main() {
     await reviewer.getByRole("heading", { name: "Results inbox", exact: true }).waitFor();
     const resultInbox = reviewer.getByTestId("placement-results-inbox");
     await resultInbox.waitFor({ state: "visible" });
-    assert.equal(await reviewer.getByLabel("Confirm level").count(), 3, "Reviewer UI renders a review form for each completed result, including manual review.");
     await reviewer.getByText("3 result(s)", { exact: true }).waitFor({ state: "visible" });
     await reviewer.getByText(/Manual review required/).first().waitFor({ state: "visible" });
+    const resultInboxApi = await api(reviewer, `${center}/admin/placement-tests/${testId}/results`);
+    assert.equal(resultInboxApi.status, 200, "Reviewer result-inbox data can be reloaded independently of the visual test.");
+    const resultInboxRows = resultInboxApi.body.data ?? resultInboxApi.body;
+    const expectedReviewForms = resultInboxRows.filter(result => !result.confirmed_level).length;
+    const resultCardDiagnostics = await resultInbox.getByTestId("placement-result-review-card").evaluateAll(cards => cards.map(card => ({
+      id: card.getAttribute("data-result-id"),
+      status: card.getAttribute("data-review-status"),
+      confirmedLevel: card.getAttribute("data-confirmed-level"),
+      selectCount: card.querySelectorAll('select[aria-label="Confirm level"]').length,
+      labels: Array.from(card.querySelectorAll("label")).map(label => label.textContent?.trim().replace(/\\s+/g, " ")),
+      text: (card.textContent ?? "").trim().replace(/\\s+/g, " ").slice(0, 280),
+    })));
+    const reviewFormCount = await resultInbox.locator('select[aria-label="Confirm level"]').count();
+    console.log("Placement Results inbox control diagnostics:", JSON.stringify({
+      api: resultInboxRows.map(result => ({ id: result.id, status: result.review_status, confirmedLevel: result.confirmed_level?.code ?? null })),
+      cards: resultCardDiagnostics,
+      reviewFormCount,
+      expectedReviewForms,
+    }));
+    assert.equal(resultCardDiagnostics.length, 3, "The full-width inbox renders exactly three result cards.");
+    assert.equal(reviewFormCount, expectedReviewForms,
+      `Every unconfirmed result has one accessible review form. API rows: ${JSON.stringify(resultInboxRows.map(result => ({ id: result.id, review_status: result.review_status, confirmed_level: result.confirmed_level })))}; DOM: ${JSON.stringify(resultCardDiagnostics)}`);
+    assert.equal(await reviewer.getByLabel("Confirm level").count(), expectedReviewForms,
+      "Reviewers can find every level-confirmation control by its accessible name.");
     await reviewer.setViewportSize({ width: 1440, height: 1000 });
     const resultInboxDesktop = await resultInbox.boundingBox();
     assert.ok(resultInboxDesktop && resultInboxDesktop.width >= 900,
