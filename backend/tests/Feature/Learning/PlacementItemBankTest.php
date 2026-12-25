@@ -324,7 +324,7 @@ class PlacementItemBankTest extends TestCase
             ->postJson("{$base}/admin/placement-item-bank/{$entryId}/revisions/{$revisionId}/publish", [])
             ->assertUnprocessable();
 
-        $audioData = str_repeat("\\x01", 512);
+        $audioData = str_repeat(chr(1), 512);
         $waveBytes = 'RIFF'.pack('V', 36 + strlen($audioData)).'WAVEfmt '.pack('VvvVVvv', 16, 1, 1, 8000, 16000, 2, 16).'data'.pack('V', strlen($audioData)).$audioData;
         $upload = UploadedFile::fake()->createWithContent('listening-sample.wav', $waveBytes);
         $uploaded = $this->withHeader('Authorization', "Bearer {$authorToken}")
