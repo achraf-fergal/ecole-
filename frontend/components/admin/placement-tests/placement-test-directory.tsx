@@ -60,6 +60,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
   const [selected, setSelected] = useState<PlacementTest | null>(null);
   const [builderStep, setBuilderStep] = useState<BuilderStep>("details");
   const [activeSkill, setActiveSkill] = useState<PlacementSkill>("grammar");
+  const [selectedSkillQuestionId, setSelectedSkillQuestionId] = useState<string | null | undefined>(undefined);
   const [newQuestionTaskBySkill, setNewQuestionTaskBySkill] = useState<Record<PlacementSkill, PlacementTaskType>>(defaultTaskBySkill);
   const [courses, setCourses] = useState<{ language_options: { id: number; name: string; code: string }[]; level_options: { id: number; name: string; code: string }[] }>({ language_options: [], level_options: [] });
   const [levelTemplates, setLevelTemplates] = useState<{ id: number; name: string; code: string }[]>([]);
@@ -245,13 +246,13 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
   const publishReady = readinessIssues.length === 0 && serverApprovalAccepted;
 
   const clearEditor = () => {
-    setSelected(null); setBuilderStep("details"); setActiveSkill("grammar"); setTitle(""); setInstructions(""); setLanguageId(""); setMaxAttempts("1");
+    setSelected(null); setBuilderStep("details"); setActiveSkill("grammar"); setSelectedSkillQuestionId(undefined); setTitle(""); setInstructions(""); setLanguageId(""); setMaxAttempts("1");
     setServerApprovalAccepted(false); setRequirements({}); setBlueprintCells([]); setNewQuestionTaskBySkill(defaultTaskBySkill);
     setBands([{ min_score: "", max_score: "", level_template_id: "" }]); setQuestions([]); setStimuli([]); setResults([]); setErrors([]); setNotice("");
   };
 
   const begin = async (test: PlacementTest) => {
-    setSelected(test); setBuilderStep("skills"); setActiveSkill("grammar"); setTitle(test.title); setErrors([]); setNotice("Loading test details…");
+    setSelected(test); setBuilderStep("skills"); setActiveSkill("grammar"); setSelectedSkillQuestionId(undefined); setTitle(test.title); setErrors([]); setNotice("Loading test details…");
     try {
       const [full, resultList, stimulusList] = await Promise.all([getPlacementTest(centerSlug, test.id), getPlacementResults(centerSlug, test.id), listPlacementStimuli(centerSlug, test.id)]);
       setSelected(full); setTitle(full.title); setInstructions(full.instructions ?? ""); setLanguageId(String(full.language_id));
@@ -335,11 +336,59 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     setServerApprovalAccepted(false);
   };
 
+  const updateQuestionSkill = (index: number, nextSkill: PlacementSkill) => {
+    const currentQuestion = questions[index];
+    if (!currentQuestion) return;
+    const current = currentQuestion as SkillQuestion;
+    const currentTask = current.placement_task_type;
+    const keepsCurrentTask = Boolean(currentTask
+      && taskTypesBySkill[nextSkill].includes(currentTask)
+      && placementResponsesForTask(currentTask).includes(currentQuestion.question_type));
+    const nextTask = keepsCurrentTask
+      ? currentTask as PlacementTaskType
+      : taskTypesBySkill[nextSkill].find(task =>
+          task === defaultTaskBySkill[nextSkill] && placementResponsesForTask(task).includes(currentQuestion.question_type))
+        ?? taskTypesBySkill[nextSkill].find(task => placementResponsesForTask(task).includes(currentQuestion.question_type))
+        ?? defaultTaskBySkill[nextSkill];
+    const availableResponses = placementResponsesForTask(nextTask);
+    const nextResponse = availableResponses.includes(currentQuestion.question_type)
+      ? currentQuestion.question_type
+      : availableResponses[0] ?? "single_choice";
+    const existingStimulus = stimuli.find(stimulus => stimulus.id === current.placement_stimulus_id);
+    const requiredStimulusKind = nextSkill === "reading"
+      ? "reading_passage"
+      : nextSkill === "listening" ? "listening_audio" : null;
+    const retainedStimulusId = existingStimulus?.kind === requiredStimulusKind
+      ? current.placement_stimulus_id ?? null
+      : null;
+
+    setQuestions(previous => {
+      const updated = previous.map((question, questionIndex) => {
+        if (questionIndex !== index) return question;
+        const changed = question.question_type === nextResponse
+          ? question
+          : switchDraftQuestionType(question, nextResponse);
+        return Object.assign({}, changed, {
+          assessment_skill: nextSkill,
+          placement_task_type: nextTask,
+          placement_stimulus_id: retainedStimulusId,
+        });
+      });
+      return skills.flatMap(skill => updated.filter(question =>
+        ((question as SkillQuestion).assessment_skill ?? "grammar") === skill
+      )).map((question, sort_order) => ({ ...question, sort_order }));
+    });
+    setActiveSkill(nextSkill);
+    setSelectedSkillQuestionId(currentQuestion.clientId);
+    setNewQuestionTaskBySkill(previous => ({ ...previous, [nextSkill]: nextTask }));
+    setServerApprovalAccepted(false);
+  };
+
   const renderQuestionMetadata = (question: DraftQuestion, index: number) => {
     const globalIndex = questions.findIndex(entry => entry.clientId === question.clientId);
     if (globalIndex < 0) return null;
     const item = question as SkillQuestion;
-    const skill = activeSkill;
+    const skill = item.assessment_skill ?? activeSkill;
     const skillTasks = taskTypesBySkill[skill];
     const task = item.placement_task_type && skillTasks.includes(item.placement_task_type)
       ? item.placement_task_type
@@ -353,6 +402,11 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
         <p className="mt-1 text-xs text-slate-600">Choose the task first. Its compatible response formats appear next; then set the CEFR target{allowedStimulusKind ? " and attach the shared material" : ""}.</p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block text-xs font-semibold">Assessment category
+          <select aria-label={\`Question \${index + 1} assessment category\`} value={skill} disabled={busy} onChange={event => updateQuestionSkill(globalIndex, event.target.value as PlacementSkill)} className="mt-1 min-h-10 w-full rounded border bg-white px-2">
+            {skills.map(option => <option key={option} value={option}>{skillNames[option]}</option>)}
+          </select>
+        </label>
         <label className="block text-xs font-semibold">Task type
           <select aria-label={`Question ${index + 1} task type`} value={task} disabled={busy} onChange={event => updateQuestionMetadata(globalIndex, { placement_task_type: event.target.value as PlacementTaskType })} className="mt-1 min-h-10 w-full rounded border bg-white px-2">
             {skillTasks.map(option => <option key={option} value={option}>{taskTypeLabels[option]}</option>)}
@@ -459,7 +513,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
           <section aria-labelledby="assessment-skills-heading" className="space-y-3">
             <div><h3 id="assessment-skills-heading" className="font-black text-[#102b4c]">Choose a skill before adding questions</h3><p className="mt-1 text-sm text-slate-600">All four skills are required for this diagnostic test. Each skill has its own task options and (where needed) shared reading or audio material.</p></div>
             <div role="group" aria-label="Assessment skills" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {skills.map(skill => <button key={skill} type="button" aria-label={skillNames[skill]} aria-pressed={activeSkill === skill} onClick={() => setActiveSkill(skill)} className={`min-h-20 rounded-xl border p-3 text-start ${activeSkill === skill ? "border-teal-700 bg-teal-50 ring-1 ring-teal-700" : "border-slate-200 bg-white"}`}>
+              {skills.map(skill => <button key={skill} type="button" aria-label={skillNames[skill]} aria-pressed={activeSkill === skill} onClick={() => { setSelectedSkillQuestionId(undefined); setActiveSkill(skill); }} className={`min-h-20 rounded-xl border p-3 text-start ${activeSkill === skill ? "border-teal-700 bg-teal-50 ring-1 ring-teal-700" : "border-slate-200 bg-white"}`}>
                 <span className="block text-sm font-black text-[#102b4c]">{skillNames[skill]}</span>
                 <span className="mt-1 block text-xs text-slate-600">{skillCounts[skill] ?? 0} questions · required</span>
                 <span className="mt-1 block text-[11px] text-slate-500">Minimum {requirements[skill]?.min_questions ?? 1}</span>
@@ -500,7 +554,12 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
                 setServerApprovalAccepted(false);
               }}
               onAddQuestion={addPlacementQuestion}
-              questionTypeOptions={question => placementResponsesForTask((question as SkillQuestion).placement_task_type ?? newQuestionTaskBySkill[activeSkill])}
+              selectedQuestionId={selectedSkillQuestionId}
+              onSelectQuestion={setSelectedSkillQuestionId}
+              questionTypeOptions={question => {
+                const item = question as SkillQuestion;
+                return placementResponsesForTask(item.placement_task_type ?? newQuestionTaskBySkill[item.assessment_skill ?? activeSkill]);
+              }}
               questionTypeLabel="Response format"
               onChangeQuestionType={(index, type) => {
                 const localQuestion = activeSkillQuestions[index];
@@ -509,11 +568,12 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
                 setQuestions(previous => previous.map((question, questionIndex) => {
                   if (questionIndex !== globalIndex) return question;
                   const item = question as SkillQuestion;
-                  const compatible = taskTypesBySkill[activeSkill].filter(option => placementResponsesForTask(option).includes(type));
+                  const questionSkill = item.assessment_skill ?? activeSkill;
+                  const compatible = taskTypesBySkill[questionSkill].filter(option => placementResponsesForTask(option).includes(type));
                   const selectedTask = item.placement_task_type && compatible.includes(item.placement_task_type) ? item.placement_task_type : compatible[0] ?? "other";
                   const changed = switchDraftQuestionType(question, type);
                   return Object.assign({}, changed, {
-                    assessment_skill: activeSkill, placement_task_type: selectedTask,
+                    assessment_skill: questionSkill, placement_task_type: selectedTask,
                     target_cefr_level_template_id: item.target_cefr_level_template_id ?? null,
                     placement_stimulus_id: item.placement_stimulus_id ?? null,
                   });
