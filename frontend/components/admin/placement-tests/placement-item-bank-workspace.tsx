@@ -9,7 +9,7 @@ import { hasCenterRole, resolveActiveCenter } from "@/components/dashboard/dashb
 import { apiGetCenterAdminCourses } from "@/lib/admin";
 import { getPlacementLevelTemplates, listPlacementTests, type PlacementTest } from "@/lib/placement-tests";
 import type { QuestionType } from "@/lib/learning";
-import { placementResponsesForTask, placementTasksForSkill } from "@/lib/placement-assessment-taxonomy";
+import { placementResponsesForTask, placementTasksForSkill, placementTaskMetadata } from "@/lib/placement-assessment-taxonomy";
 import {
   createPlacementItemBankEntry,
   createPlacementItemBankRevision,
@@ -37,21 +37,10 @@ const questionTypes: { value: QuestionType; label: string }[] = [
   { value: "short_answer", label: "Short answer" },
   { value: "fill_in_the_blanks", label: "Fill in the blanks" },
 ];
-const taskTypes: { value: BankTaskType; label: string }[] = [
-  { value: "selected_response", label: "Selected response" },
-  { value: "true_false", label: "True / False" },
-  { value: "gap_fill", label: "Gap fill" },
-  { value: "open_gap_fill", label: "Open gap fill" },
-  { value: "word_in_context", label: "Word in context" },
-  { value: "collocation_choice", label: "Collocation choice" },
-  { value: "read_and_select", label: "Read and select" },
-  { value: "listen_and_select", label: "Listen and select" },
-  { value: "extended_reading", label: "Extended reading" },
-  { value: "short_listening", label: "Short listening" },
-  { value: "extended_listening", label: "Extended listening" },
-  { value: "short_answer", label: "Short answer" },
-  { value: "other", label: "Other" },
-];
+const taskTypes: { value: BankTaskType; label: string }[] = (Object.keys(placementTaskMetadata) as BankTaskType[]).map(value => ({
+  value,
+  label: placementTaskMetadata[value].label,
+}));
 const checklistLabels: [string, string][] = [
   ["content_accuracy", "Content accuracy"],
   ["cefr_alignment", "CEFR alignment"],

@@ -24,6 +24,22 @@ export const placementResponsesByTask: Record<BankTaskType, readonly QuestionTyp
   other: ["single_choice", "true_false", "multiple_select", "short_answer", "fill_in_the_blanks"],
 };
 
+export const placementTaskMetadata: Record<BankTaskType, { label: string; description: string }> = {
+  selected_response: { label: "Choose from options", description: "Learners choose one or more answer options." },
+  true_false: { label: "True or false", description: "Learners decide whether a statement is true or false." },
+  gap_fill: { label: "Gap fill", description: "Learners complete missing words using the supported gap-fill response." },
+  open_gap_fill: { label: "Open gap fill", description: "Learners supply missing words in a sentence or text." },
+  word_in_context: { label: "Word in context", description: "Learners infer the meaning or use of a word from its context." },
+  collocation_choice: { label: "Collocation choice", description: "Learners choose a word that naturally completes a common word pairing." },
+  read_and_select: { label: "Read and select", description: "Learners read a short text and select the closest matching answer." },
+  listen_and_select: { label: "Listen and select", description: "Learners listen to a short recording and choose an answer." },
+  extended_reading: { label: "Extended reading", description: "Learners read a shared passage and answer a related set of questions." },
+  short_listening: { label: "Short listening", description: "Learners listen to a short recording and respond to a focused question." },
+  extended_listening: { label: "Extended listening", description: "Learners listen to a longer recording and answer related questions." },
+  short_answer: { label: "Short answer", description: "Learners write a short response in their own words." },
+  other: { label: "Custom supported task", description: "Use a supported response format for a custom task." },
+};
+
 export function placementTasksForSkill(skill: BankSkill): readonly BankTaskType[] {
   return placementTasksBySkill[skill];
 }

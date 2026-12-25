@@ -14,7 +14,7 @@ import {
   type PlacementTest, type PlacementResult, type PlacementSkill, type PlacementStimulus, type PlacementTaskType,
 } from "@/lib/placement-tests";
 import { ExerciseQuestionAuthoring, newAssessmentQuestion } from "@/components/admin/module-assessment/exercise-question-authoring";
-import { placementResponsesForTask } from "@/lib/placement-assessment-taxonomy";
+import { placementResponsesForTask, placementTasksForSkill, placementTaskMetadata } from "@/lib/placement-assessment-taxonomy";
 import type { DraftQuestion } from "@/components/admin/lesson-editor/exercise-builder-types";
 import { toDraftQuestion } from "@/components/admin/lesson-editor/exercise-builder-types";
 import type { AdminFullExercise } from "@/lib/admin-learning";
@@ -30,10 +30,10 @@ type BlueprintCellDraft = { skill: PlacementSkill; cefr_code: string; task_type:
 type SkillQuestion = DraftQuestion & { assessment_skill?: PlacementSkill; placement_task_type?: PlacementTaskType | null; target_cefr_level_template_id?: number | null; placement_stimulus_id?: number | null };
 type BuilderStep = "details" | "skills" | "blueprint";
 const taskTypesBySkill: Record<PlacementSkill, PlacementTaskType[]> = {
-  grammar: ["selected_response", "true_false", "gap_fill", "open_gap_fill", "short_answer", "other"],
-  vocabulary: ["selected_response", "true_false", "word_in_context", "collocation_choice", "gap_fill", "open_gap_fill", "short_answer", "other"],
-  reading: ["read_and_select", "extended_reading", "gap_fill", "open_gap_fill", "short_answer", "other"],
-  listening: ["listen_and_select", "short_listening", "extended_listening", "gap_fill", "open_gap_fill", "short_answer", "other"],
+  grammar: [...placementTasksForSkill("grammar")],
+  vocabulary: [...placementTasksForSkill("vocabulary")],
+  reading: [...placementTasksForSkill("reading")],
+  listening: [...placementTasksForSkill("listening")],
 };
 const defaultTaskBySkill: Record<PlacementSkill, PlacementTaskType> = {
   grammar: "selected_response",
@@ -41,36 +41,12 @@ const defaultTaskBySkill: Record<PlacementSkill, PlacementTaskType> = {
   reading: "read_and_select",
   listening: "listen_and_select",
 };
-const taskTypeLabels: Record<PlacementTaskType, string> = {
-  selected_response: "Choose from options",
-  true_false: "True or false",
-  gap_fill: "Gap fill",
-  open_gap_fill: "Open gap fill",
-  short_answer: "Short answer",
-  other: "Custom supported task",
-  word_in_context: "Word in context",
-  collocation_choice: "Collocation choice",
-  read_and_select: "Read and select",
-  extended_reading: "Extended reading",
-  listen_and_select: "Listen and select",
-  short_listening: "Short listening",
-  extended_listening: "Extended listening",
-};
-const taskTypeDescriptions: Record<PlacementTaskType, string> = {
-  selected_response: "Learners choose one or more answer options.",
-  true_false: "Learners decide whether a statement is true or false.",
-  gap_fill: "Learners complete missing words using the supported gap-fill response.",
-  open_gap_fill: "Learners supply missing words in a sentence or text.",
-  short_answer: "Learners write a short response in their own words.",
-  other: "Use a supported response format for a custom task.",
-  word_in_context: "Learners infer the meaning or use of a word from its context.",
-  collocation_choice: "Learners choose a word that naturally completes a common word pairing.",
-  read_and_select: "Learners read a short text and select the closest matching answer.",
-  extended_reading: "Learners read a shared passage and answer a related set of questions.",
-  listen_and_select: "Learners listen to a short recording and choose an answer.",
-  short_listening: "Learners listen to a short recording and respond to a focused question.",
-  extended_listening: "Learners listen to a longer recording and answer related questions.",
-};
+const taskTypeLabels = Object.fromEntries(
+  Object.entries(placementTaskMetadata).map(([task, metadata]) => [task, metadata.label]),
+) as Record<PlacementTaskType, string>;
+const taskTypeDescriptions = Object.fromEntries(
+  Object.entries(placementTaskMetadata).map(([task, metadata]) => [task, metadata.description]),
+) as Record<PlacementTaskType, string>;
 
 function errorLines(error: unknown): string[] {
   if (!(error instanceof Error)) return ["The request failed. Please try again."];

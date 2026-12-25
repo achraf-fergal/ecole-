@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { expectedTasksBySkill, expectedResponseTypesByTask, expectedResponseLabelsByType } from "./placement-taxonomy-matrix.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "backend/tests/fixtures/E2EFixtureManager.php");
@@ -261,8 +262,20 @@ async function main() {
 
       const questionTask = questionAuthoring.getByLabel("Question 1 task type");
       assert.equal(await questionTask.inputValue(), taskTypes[index], "A new question inherits the task chosen before it was added.");
+      const expectedSkillTasks = expectedTasksBySkill[skills[index]];
+      assert.deepEqual(
+        await questionTask.locator("option").evaluateAll(options => options.map(option => option.value)),
+        expectedSkillTasks,
+        `The ${skills[index]} workspace exposes exactly its supported task families.`,
+      );
       const responseFormats = questionAuthoring.getByRole("radiogroup", { name: "Response format" });
-      assert.equal(await responseFormats.getByRole("radio").count(), 2, "Only response formats compatible with the chosen task are shown.");
+      for (const task of expectedSkillTasks) {
+        await questionTask.selectOption(task);
+        const actualLabels = await responseFormats.locator('button[role="radio"] > span').evaluateAll(elements => elements.map(element => element.textContent?.trim()));
+        const expectedLabels = expectedResponseTypesByTask[task].map(type => expectedResponseLabelsByType[type]);
+        assert.deepEqual(actualLabels, expectedLabels, `The ${task} task only offers its supported response editors.`);
+      }
+      await questionTask.selectOption(taskTypes[index]);
       const authoringOrderIsCorrect = await questionAuthoring.evaluate(root => {
         const task = root.querySelector('[aria-label="Question 1 task type"]');
         const response = root.querySelector('[role="radiogroup"][aria-label="Response format"]');
@@ -272,13 +285,6 @@ async function main() {
           && (response.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING));
       });
       assert.equal(authoringOrderIsCorrect, true, "Task and response format are chosen before the question prompt is written.");
-
-      if (index === 0) {
-        await questionTask.selectOption("true_false");
-        assert.equal(await responseFormats.getByRole("radio").count(), 1, "Changing the task to True/False hides incompatible response formats.");
-        await questionTask.selectOption(taskTypes[index]);
-        assert.equal(await responseFormats.getByRole("radio").count(), 2, "Restoring the selected-response task restores its two supported formats.");
-      }
 
       await questionAuthoring.getByLabel("Question 1 CEFR target").selectOption(String(a1.id));
       if (skills[index] === "reading") {

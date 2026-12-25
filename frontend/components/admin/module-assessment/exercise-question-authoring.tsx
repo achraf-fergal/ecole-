@@ -51,6 +51,13 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
   const availableQuestionTypes = selected
     ? questionTypeOptions?.(selected, selectedIndex) ?? QUESTION_TYPE_OPTIONS.map((option) => option.value)
     : [];
+  const availableQuestionTypeOptions = selected
+    ? questionTypeOptions
+      ? availableQuestionTypes
+        .map((value) => QUESTION_TYPE_OPTIONS.find((option) => option.value === value))
+        .filter((option): option is (typeof QUESTION_TYPE_OPTIONS)[number] => option !== undefined)
+      : QUESTION_TYPE_OPTIONS
+    : [];
   const readError = (path: string) => validation.errors?.[path];
   const patch = (index: number, values: Partial<DraftQuestion>) => onChange(questions.map((q, i) => i === index ? { ...q, ...values } : q));
   const move = (index: number, by: number) => {
@@ -80,7 +87,7 @@ export function ExerciseQuestionAuthoring({ questions, onChange, disabled = fals
           <span className="text-xs font-semibold text-slate-700">{questionTypeLabel}</span>
           {questionTypeOptions && <p className="mt-1 text-[11px] text-slate-500">Available response formats are filtered by the selected task type.</p>}
           <div role="radiogroup" aria-label={questionTypeLabel} className="mt-1.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {QUESTION_TYPE_OPTIONS.filter((type) => availableQuestionTypes.includes(type.value)).map((type) => <button key={type.value} type="button" role="radio" aria-checked={selected.question_type === type.value} disabled={disabled} onClick={() => changeType(type.value)} className={`rounded-xl border p-2.5 text-left ${selected.question_type === type.value ? "border-[#0e8988] bg-teal-50 ring-1 ring-[#0e8988]" : "border-slate-200"}`}>
+            {availableQuestionTypeOptions.map((type) => <button key={type.value} type="button" role="radio" aria-checked={selected.question_type === type.value} disabled={disabled} onClick={() => changeType(type.value)} className={`rounded-xl border p-2.5 text-left ${selected.question_type === type.value ? "border-[#0e8988] bg-teal-50 ring-1 ring-[#0e8988]" : "border-slate-200"}`}>
               <span className="text-xs font-bold">{type.label}</span>
               <p className="mt-1 text-[11px] text-slate-600">{type.description}</p>
               <p className="text-[10px] text-slate-400">Best for: {type.useCase}</p>

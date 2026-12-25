@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { expectedTasksBySkill, expectedResponseTypesByTask } from "./placement-taxonomy-matrix.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const FIXTURE = path.join(ROOT, "backend/tests/fixtures/E2EFixtureManager.php");
@@ -158,23 +159,29 @@ async function main() {
 
     await authorForm.getByLabel("Item title").fill(title);
     await authorForm.getByLabel("Language").selectOption(String(fixture.languageId));
-    await authorForm.getByLabel("Skill").selectOption("grammar");
+    const bankSkill = authorForm.getByLabel("Skill");
     const bankTask = authorForm.getByLabel("Task type");
     const responseFormatSelect = authorForm.getByLabel("Response format");
+    for (const skill of Object.keys(expectedTasksBySkill)) {
+      await bankSkill.selectOption(skill);
+      const expectedSkillTasks = expectedTasksBySkill[skill];
+      assert.deepEqual(
+        await bankTask.locator("option").evaluateAll(options => options.map(option => option.value)),
+        expectedSkillTasks,
+        `The Item Bank ${skill} category exposes exactly its supported task families.`,
+      );
+      for (const task of expectedSkillTasks) {
+        await bankTask.selectOption(task);
+        assert.deepEqual(
+          await responseFormatSelect.locator("option").evaluateAll(options => options.map(option => option.value)),
+          expectedResponseTypesByTask[task],
+          `The Item Bank ${task} task only offers its supported response formats.`,
+        );
+      }
+    }
+    await bankSkill.selectOption("grammar");
     await bankTask.selectOption("selected_response");
-    assert.deepEqual(
-      await responseFormatSelect.locator("option").evaluateAll(options => options.map(option => option.value)),
-      ["single_choice", "multiple_select"],
-      "Selected response exposes only single-choice and multiple-select response formats.",
-    );
-    await bankTask.selectOption("true_false");
-    assert.deepEqual(
-      await responseFormatSelect.locator("option").evaluateAll(options => options.map(option => option.value)),
-      ["true_false"],
-      "True/False task exposes only its matching response format.",
-    );
-    await bankTask.selectOption("selected_response");
-    assert.equal(await responseFormatSelect.inputValue(), "single_choice", "Returning to selected response chooses a compatible response format.");
+    assert.equal(await responseFormatSelect.inputValue(), "single_choice", "Returning to the default category/task restores a compatible response format.");
     const bankAuthoringOrder = await authorForm.evaluate(form => {
       const label = (prefix) => Array.from(form.querySelectorAll("label")).find(item => item.textContent?.trim().startsWith(prefix));
       const ordered = ["Skill", "Task type", "Response format", "Target CEFR level", "Learning objective", "CEFR descriptor", "Question prompt"].map(label);
