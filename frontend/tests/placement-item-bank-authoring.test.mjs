@@ -21,6 +21,16 @@ test("response format guard protects authored answers but ignores untouched defa
   assert.equal(hasPlacementItemBankResponseData("single_choice", "Choose the right verb.", authoredChoice, "short_answer"), true);
   assert.equal(hasPlacementItemBankResponseData("single_choice", "Choose the right verb.", authoredChoice, "multiple_select"), false,
     "Choice-to-choice conversion keeps the option rows.");
+  assert.equal(hasPlacementItemBankResponseData("multiple_select", "Select all correct words.", {
+    options_text: ["one", "two", "three"].join(String.fromCharCode(10)),
+    correct_indexes: "0,1",
+  }, "single_choice"), true,
+  "Multiple-select to single-choice warns before dropping an additional correct answer.");
+  assert.equal(hasPlacementItemBankResponseData("multiple_select", "Select the correct word.", {
+    options_text: ["one", "two", "three"].join(String.fromCharCode(10)),
+    correct_indexes: "0",
+  }, "single_choice"), false,
+  "Multiple-select to single-choice is safe when only one answer is selected.");
 
   const shortAnswer = {
     short_answer_answers_text: ["children", "Children"].join(String.fromCharCode(10)),
