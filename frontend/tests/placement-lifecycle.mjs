@@ -914,10 +914,16 @@ async function main() {
 
     await reviewer.goto(directoryUrl, { waitUntil: "networkidle" });
     await reviewer.getByText("E2E Four-Skill Placement Lifecycle", { exact: true }).click();
-    await reviewer.getByRole("heading", { name: /Results inbox \(3\)/ }).waitFor();
+    await reviewer.getByRole("heading", { name: "Results inbox", exact: true }).waitFor();
+    const resultInbox = reviewer.getByTestId("placement-results-inbox");
+    await resultInbox.waitFor({ state: "visible" });
     assert.equal(await reviewer.getByLabel("Confirm level").count(), 3, "Reviewer UI renders a review form for each completed result, including manual review.");
+    await reviewer.getByText("3 result(s)", { exact: true }).waitFor({ state: "visible" });
     await reviewer.getByText(/Manual review required/).first().waitFor({ state: "visible" });
     await reviewer.setViewportSize({ width: 1440, height: 1000 });
+    const resultInboxDesktop = await resultInbox.boundingBox();
+    assert.ok(resultInboxDesktop && resultInboxDesktop.width >= 900,
+      `Results inbox uses a readable full-width desktop workspace, not the 340px publication sidebar: ${JSON.stringify(resultInboxDesktop)}`);
     await reviewer.screenshot({ path: "playwright-placement-lifecycle-review-inbox-desktop.png", fullPage: true });
     await reviewer.setViewportSize({ width: 390, height: 844 });
     const reviewMobileLayout = await reviewer.evaluate(() => ({
