@@ -302,8 +302,21 @@ async function main() {
       );
       const responseFormats = questionAuthoring.getByRole("radiogroup", { name: "Response format" });
       for (const task of expectedSkillTasks) {
-        await questionTask.selectOption(task);
         const expectedLabels = expectedResponseTypesByTask[task].map(type => expectedResponseLabelsByType[type]);
+        const selectedResponseLabel = await responseFormats.locator('button[role="radio"][aria-checked="true"] > span').first().textContent();
+        const switchingAwayFromTrueFalse = selectedResponseLabel?.trim() === expectedResponseLabelsByType.true_false
+          && !expectedLabels.includes(expectedResponseLabelsByType.true_false);
+        if (switchingAwayFromTrueFalse) {
+          const confirmationPromise = admin.waitForEvent("dialog");
+          await questionTask.selectOption(task);
+          const confirmation = await confirmationPromise;
+          assert.equal(confirmation.type(), "confirm", "Changing away from True/False uses a data-loss confirmation.");
+          assert.match(confirmation.message(), /Change response format from true false to fill in the blanks/,
+            "The confirmation explains that the existing True/False answer key will be replaced.");
+          await confirmation.accept();
+        } else {
+          await questionTask.selectOption(task);
+        }
         await admin.waitForFunction(expected => {
           const group = document.querySelector('[role="radiogroup"][aria-label="Response format"]');
           if (!group) return false;
