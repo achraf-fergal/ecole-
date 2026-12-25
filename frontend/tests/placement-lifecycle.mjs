@@ -143,49 +143,43 @@ async function main() {
     const directoryResponse = await admin.goto(directoryUrl, { waitUntil: "networkidle" });
     assert.equal(directoryResponse.status(), 200, "Admin placement test directory loads.");
     await admin.getByRole("button", { name: "Create test", exact: true }).click();
-    await admin.getByRole("heading", { name: "Save a draft before adding audio or reading materials", exact: true }).waitFor();
-    await admin.getByText(/After the first save, you can add Reading passages and upload Listening audio files/i).waitFor();
+    await admin.getByRole("heading", { name: "New placement test", exact: true }).waitFor();
     await admin.getByLabel("Title").fill("E2E Four-Skill Placement Lifecycle");
     await admin.getByLabel("Language").selectOption(String(fixture.languageId));
     await admin.getByPlaceholder("Write clear instructions for students…").fill("Answer each question. This is a controlled test fixture.");
     await admin.getByLabel("Maximum attempts").fill("3");
-    await admin.getByLabel("Minimum %").nth(0).fill("0");
-    await admin.getByLabel("Maximum %").nth(0).fill("20");
-    await admin.getByLabel("Recommended level").nth(0).selectOption(String(a1.id));
-    await admin.getByRole("button", { name: "Add score band", exact: true }).click();
-    await admin.getByLabel("Minimum %").nth(1).fill("50");
-    await admin.getByLabel("Maximum %").nth(1).fill("100");
-    await admin.getByLabel("Recommended level").nth(1).selectOption(String(b1.id));
     const createPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith("/admin/placement-tests") && response.request().method() === "POST",
     { timeout: 15000 });
-    await admin.getByRole("button", { name: "Save draft", exact: true }).click();
+    await admin.getByRole("button", { name: "Save draft and continue", exact: true }).click();
     const createResponse = await createPromise;
-    assert.equal(createResponse.status(), 201, `Admin UI creates a draft: ${await createResponse.text()}`);
+    assert.equal(createResponse.status(), 201, `Admin UI creates an empty draft before skill authoring: ${await createResponse.text()}`);
     const createBody = await createResponse.json();
     const testId = Number((createBody.data ?? createBody).id);
     assert.ok(testId > 0, "Admin UI created a persistent placement test.");
-
+    await admin.getByRole("heading", { name: "Build skill content", exact: true }).waitFor();
     const skills = ["grammar", "vocabulary", "reading", "listening"];
     const taskTypes = ["selected_response", "word_in_context", "read_and_select", "listen_and_select"];
     const policies = ["none", "none", "reading_passage", "listening_audio"];
 
-    // Author shared reading/listening materials through the actual admin UI.
-    const stimulusWorkspace = admin.locator('section[aria-labelledby="placement-stimuli-title"]');
-    await stimulusWorkspace.getByRole("button", { name: "Add Reading passage", exact: true }).click();
-    await stimulusWorkspace.getByLabel("Title").fill("E2E Reading Passage");
-    await stimulusWorkspace.getByLabel("Passage text").fill("Mina visits the library every Saturday to borrow books.");
-    await stimulusWorkspace.getByLabel("Attribution").fill("Synthetic E2E content");
-    await stimulusWorkspace.getByLabel("Content license").fill("Created for isolated automated testing");
-    await stimulusWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true }).click();
-    await stimulusWorkspace.getByText("E2E Reading Passage", { exact: true }).waitFor();
+    // Skill selection precedes stimulus authoring. Each skill shows only its own materials.
+    await admin.getByRole("button", { name: "Reading", exact: true }).click();
+    const readingWorkspace = admin.locator('section[aria-labelledby="placement-stimuli-title"]');
+    await readingWorkspace.getByRole("button", { name: "Add Reading passage", exact: true }).click();
+    await readingWorkspace.getByLabel("Title").fill("E2E Reading Passage");
+    await readingWorkspace.getByLabel("Passage text").fill("Mina visits the library every Saturday to borrow books.");
+    await readingWorkspace.getByLabel("Attribution").fill("Synthetic E2E content");
+    await readingWorkspace.getByLabel("Content license").fill("Created for isolated automated testing");
+    await readingWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true }).click();
+    await readingWorkspace.getByText("E2E Reading Passage", { exact: true }).waitFor();
 
-    await stimulusWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).click();
-    await stimulusWorkspace.getByText("New Listening stimulus", { exact: true }).waitFor();
-    await stimulusWorkspace.getByLabel("Title").fill("E2E Listening Audio");
-    await stimulusWorkspace.getByLabel("Private transcript for authorized staff").fill("The library opens at nine in the morning.");
-    const audioInput = stimulusWorkspace.locator('input[type="file"]');
-    const listeningSaveButton = stimulusWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true });
+    await admin.getByRole("button", { name: "Listening", exact: true }).click();
+    const listeningWorkspace = admin.locator('section[aria-labelledby="placement-stimuli-title"]');
+    await listeningWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).click();
+    await listeningWorkspace.getByLabel("Title").fill("E2E Listening Audio");
+    await listeningWorkspace.getByLabel("Private transcript for authorized staff").fill("The library opens at nine in the morning.");
+    const audioInput = listeningWorkspace.locator('input[type="file"]');
+    const listeningSaveButton = listeningWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true });
     assert.equal(await listeningSaveButton.isEnabled(), false, "A new Listening stimulus cannot be saved without its audio file.");
     await audioInput.setInputFiles({
       name: "placement-e2e.wav",
@@ -193,10 +187,10 @@ async function main() {
       buffer: wavFixture(),
     });
     assert.equal(await audioInput.evaluate(input => input.files?.length ?? 0), 1, "Listening audio file is attached to the admin form.");
-    await stimulusWorkspace.getByText("Selected audio: placement-e2e.wav", { exact: true }).waitFor();
+    await listeningWorkspace.getByText("Selected audio: placement-e2e.wav", { exact: true }).waitFor();
     assert.equal(await listeningSaveButton.isEnabled(), false, "Audio alone is insufficient without source attribution and content license.");
-    await stimulusWorkspace.getByLabel("Attribution").fill("Synthetic E2E audio");
-    await stimulusWorkspace.getByLabel("Content license").fill("Created for isolated automated testing");
+    await listeningWorkspace.getByLabel("Attribution").fill("Synthetic E2E audio");
+    await listeningWorkspace.getByLabel("Content license").fill("Created for isolated automated testing");
     assert.equal(await listeningSaveButton.isEnabled(), true, "Listening stimulus can be saved after audio and required provenance metadata are provided.");
     const createListeningResponsePromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/admin/placement-tests/${testId}/stimuli`) && response.request().method() === "POST",
@@ -204,32 +198,28 @@ async function main() {
     const uploadListeningResponsePromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.includes(`/admin/placement-tests/${testId}/stimuli/`) && new URL(response.url()).pathname.endsWith("/audio") && response.request().method() === "POST",
     { timeout: 15000 }).then(response => ({ response })).catch(error => ({ error }));
-    const saveListeningButton = stimulusWorkspace.getByRole("button", { name: "Save stimulus and create revision", exact: true });
-    assert.equal(await saveListeningButton.isEnabled(), true, "Listening stimulus save button is enabled after all required fields are filled.");
-    console.log("Listening stimulus form before save:", await stimulusWorkspace.innerText());
-    await saveListeningButton.click();
+    await listeningSaveButton.click();
     const createListeningOutcome = await createListeningResponsePromise;
     if (createListeningOutcome.error) {
-      const alert = stimulusWorkspace.getByRole("alert");
+      const alert = listeningWorkspace.getByRole("alert");
       const alertText = await alert.count() ? await alert.innerText() : "No inline validation message was rendered.";
-      throw new Error(`Listening stimulus create request was not sent. ${alertText} Form: ${await stimulusWorkspace.innerText()}. ${createListeningOutcome.error.message}`);
+      throw new Error(`Listening stimulus create request was not sent. ${alertText} Form: ${await listeningWorkspace.innerText()}. ${createListeningOutcome.error.message}`);
     }
     const createListeningResponse = createListeningOutcome.response;
     const createListeningBody = await createListeningResponse.text();
     assert.equal(createListeningResponse.status(), 201, `Listening stimulus is created through the admin UI: ${createListeningBody}`);
     const uploadListeningOutcome = await uploadListeningResponsePromise;
     if (uploadListeningOutcome.error) {
-      const alert = stimulusWorkspace.getByRole("alert");
+      const alert = listeningWorkspace.getByRole("alert");
       const alertText = await alert.count() ? await alert.innerText() : "No inline upload error was rendered.";
-      throw new Error(`Listening audio upload request was not sent. ${alertText} Form: ${await stimulusWorkspace.innerText()}. ${uploadListeningOutcome.error.message}`);
+      throw new Error(`Listening audio upload request was not sent. ${alertText} Form: ${await listeningWorkspace.innerText()}. ${uploadListeningOutcome.error.message}`);
     }
     const uploadListeningResponse = uploadListeningOutcome.response;
     const uploadListeningBody = await uploadListeningResponse.text();
     assert.equal(uploadListeningResponse.status(), 201, `Listening audio is uploaded through the admin UI: ${uploadListeningBody}`);
-    await stimulusWorkspace.getByText("E2E Listening Audio", { exact: true }).waitFor();
+    await listeningWorkspace.getByText("E2E Listening Audio", { exact: true }).waitFor();
 
-    // Author all four questions in the shared question editor, not by writing
-    // question payloads directly to the API.
+    // Select a skill first, then add a question already assigned to that skill.
     const questionAuthoring = admin.locator('section[aria-label="Assessment question authoring"]');
     const prompts = [
       "Choose the correct form of the verb.",
@@ -237,31 +227,24 @@ async function main() {
       "Read the passage and choose the correct detail.",
       "Listen to the short recording and choose the correct detail.",
     ];
-    for (let index = 0; index < prompts.length; index += 1) {
-      await questionAuthoring.getByRole("button", { name: "+ Add question", exact: true }).click();
-      const questionNumber = index + 1;
-      await questionAuthoring.getByLabel("Prompt").fill(prompts[index]);
-      await questionAuthoring.getByLabel(`Question ${questionNumber} option 1`).fill("Correct answer");
-      await questionAuthoring.getByLabel(`Question ${questionNumber} option 2`).fill("Distractor");
-    }
-
-    // Classification lives with the selected question, so authors set the
-    // assessment domain, task family, CEFR target and stimulus in one place.
     for (let index = 0; index < skills.length; index += 1) {
-      const questionNumber = index + 1;
-      await questionAuthoring.locator('nav[aria-label="Question list"] button').nth(index).click();
-      await questionAuthoring.getByLabel(`Question ${questionNumber} assessment skill`).selectOption(skills[index]);
-      const taskTypeSelect = questionAuthoring.getByLabel(`Question ${questionNumber} task type`);
-      await taskTypeSelect.locator(`option[value="${taskTypes[index]}"]`).waitFor({ state: "attached" });
-      await taskTypeSelect.selectOption(taskTypes[index]);
-      await questionAuthoring.getByLabel(`Question ${questionNumber} CEFR target`).selectOption(String(a1.id));
+      const skill = ["Grammar", "Vocabulary", "Reading", "Listening"][index];
+      await admin.getByRole("button", { name: skill, exact: true }).click();
+      await questionAuthoring.getByRole("button", { name: "+ Add question", exact: true }).click();
+      await questionAuthoring.getByLabel("Prompt").fill(prompts[index]);
+      await questionAuthoring.getByLabel("Question 1 option 1").fill("Correct answer");
+      await questionAuthoring.getByLabel("Question 1 option 2").fill("Distractor");
+      assert.equal(await questionAuthoring.getByLabel(/assessment skill/i).count(), 0, "The selected skill is inherited by a new question; there is no redundant question-level skill selector.");
+      await questionAuthoring.getByLabel("Question 1 task type").selectOption(taskTypes[index]);
+      await questionAuthoring.getByLabel("Question 1 CEFR target").selectOption(String(a1.id));
       if (skills[index] === "reading") {
-        await questionAuthoring.getByLabel(`Question ${questionNumber} shared stimulus`).selectOption({ label: "E2E Reading Passage" });
+        await questionAuthoring.getByLabel("Question 1 shared stimulus").selectOption({ label: "E2E Reading Passage" });
       } else if (skills[index] === "listening") {
-        await questionAuthoring.getByLabel(`Question ${questionNumber} shared stimulus`).selectOption({ label: "E2E Listening Audio" });
+        await questionAuthoring.getByLabel("Question 1 shared stimulus").selectOption({ label: "E2E Listening Audio" });
       }
     }
 
+    await admin.getByRole("button", { name: "Blueprint & placement outcome", exact: true }).click();
     // Define exact Blueprint v2 distribution cells in the admin workspace.
     const blueprint = admin.locator('section[aria-labelledby="blueprint-heading"]');
     for (let index = 0; index < skills.length; index += 1) {
@@ -272,6 +255,15 @@ async function main() {
       await blueprint.getByLabel("Response type").nth(index).selectOption("single_choice");
       await blueprint.getByLabel("Exact count").nth(index).fill("1");
     }
+
+    // Define score bands only after the author has assembled questions by skill.
+    await admin.getByLabel("Minimum %").nth(0).fill("0");
+    await admin.getByLabel("Maximum %").nth(0).fill("20");
+    await admin.getByLabel("Recommended level").nth(0).selectOption(String(a1.id));
+    await admin.getByRole("button", { name: "Add score band", exact: true }).click();
+    await admin.getByLabel("Minimum %").nth(1).fill("50");
+    await admin.getByLabel("Maximum %").nth(1).fill("100");
+    await admin.getByLabel("Recommended level").nth(1).selectOption(String(b1.id));
 
     const saveRevisionPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/admin/placement-tests/${testId}`) && response.request().method() === "PUT",
