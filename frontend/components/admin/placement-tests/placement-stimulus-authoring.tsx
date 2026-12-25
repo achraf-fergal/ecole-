@@ -83,14 +83,16 @@ export default function PlacementStimulusAuthoring({ centerSlug, testId, disable
     if (!canSaveStimulus) return;
     setBusy(true); setError("");
     try {
-      const blocks = readingBlocks.flatMap(block => {
+      const blocks: ReadingBlock[] = [];
+      for (const block of readingBlocks) {
         if (block.type === "list") {
           const items = block.items.map(item => item.trim()).filter(Boolean);
-          return items.length ? [{ type: "list" as const, items }] : [];
+          if (items.length) blocks.push({ type: "list", items });
+        } else {
+          const text = block.text.trim();
+          if (text) blocks.push({ type: block.type, text });
         }
-        const text = block.text.trim();
-        return text ? [{ type: block.type, text }] : [];
-      });
+      }
       const payload: Draft = { ...draft, reading_content: draft.kind === "reading_passage" ? { blocks } : null, source_url: draft.source_url || null };
       const saved = typeof editing === "number"
         ? await updatePlacementStimulus(centerSlug, testId, editing, payload)
