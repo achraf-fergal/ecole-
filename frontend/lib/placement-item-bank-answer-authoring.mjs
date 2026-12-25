@@ -96,7 +96,13 @@ function hasNonDefaultNormalization(value) {
  */
 export function hasPlacementItemBankResponseData(questionType, prompt, draft, nextType) {
   if (!questionType || !nextType || questionType === nextType) return false;
-  if (CHOICE_RESPONSE_TYPES.has(questionType) && CHOICE_RESPONSE_TYPES.has(nextType)) return false;
+  if (CHOICE_RESPONSE_TYPES.has(questionType) && CHOICE_RESPONSE_TYPES.has(nextType)) {
+    if (questionType === "multiple_select" && nextType === "single_choice") {
+      const correctIndexes = String(draft?.correct_indexes ?? "").split(",").map(value => value.trim()).filter(Boolean);
+      return correctIndexes.length > 1;
+    }
+    return false;
+  }
 
   if (questionType === "short_answer") {
     return answersFromText(draft?.short_answer_answers_text).length > 0
