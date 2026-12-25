@@ -51,7 +51,7 @@ export function hasAuthoredResponseDataBeforeTypeChange(question, nextType) {
   if (currentType === "fill_in_the_blanks") {
     const config = question.answer_config ?? {};
     const defaultPrompt = createQuestionDraft("fill_in_the_blanks").prompt;
-    const promptHasAuthoredPlaceholders = getPlaceholderIds(question.prompt ?? "").length > 0
+    const promptHasAuthoredPlaceholders = extractPromptPlaceholders(question.prompt ?? "").ids.length > 0
       && question.prompt !== defaultPrompt;
     const blanks = Array.isArray(config.blanks) ? config.blanks : [];
     const hasAuthoredBlankSettings = blanks.some(blank =>
@@ -70,11 +70,6 @@ export function hasAuthoredResponseDataBeforeTypeChange(question, nextType) {
     return String(option.option_text ?? "").trim() !== String(baseline.option_text ?? "").trim()
       || Boolean(option.is_correct) !== Boolean(baseline.is_correct);
   });
-}
-
-function getPlaceholderIds(prompt) {
-  const match = typeof prompt === "string" ? prompt.match(/\\[([a-zA-Z0-9_-]+)\\]/g) ?? [] : [];
-  return match.map(token => token.slice(1, -1));
 }
 
 export function createQuestionDraft(type = "single_choice") {
