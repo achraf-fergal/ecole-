@@ -374,9 +374,10 @@ async function main() {
       new URL(response.url()).pathname === `${center}/admin/placement-item-bank/${readingEntryId}`
       && response.request().method() === "PUT",
     { timeout: 15000 });
-    await readingForm.getByRole("button", { name: "Save draft item", exact: true }).click();
+    await readingForm.getByRole("button", { name: "Save next revision", exact: true }).click();
     const readingRevisionResponse = await readingRevisionPromise;
-    assert.equal(readingRevisionResponse.status(), 201, `Updated Reading draft revision is saved: ${await readingRevisionResponse.text()}`);
+    assert.equal(readingRevisionResponse.request().method(), "PUT", "Editing an Item Bank item creates the next immutable revision through its update endpoint.");
+    assert.equal(readingRevisionResponse.status(), 200, `Updated Reading draft revision is saved: ${await readingRevisionResponse.text()}`);
     const readingRevisionBody = await readingRevisionResponse.json();
     const revisedEntry = readingRevisionBody.data ?? readingRevisionBody;
     assert.deepEqual(revisedEntry.latest_revision.content.stimulus.reading_content.blocks, expectedReadingBlocks,
