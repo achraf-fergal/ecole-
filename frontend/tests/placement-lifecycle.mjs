@@ -303,8 +303,15 @@ async function main() {
       const responseFormats = questionAuthoring.getByRole("radiogroup", { name: "Response format" });
       for (const task of expectedSkillTasks) {
         await questionTask.selectOption(task);
-        const actualLabels = await responseFormats.locator('button[role="radio"] > span').evaluateAll(elements => elements.map(element => element.textContent?.trim()));
         const expectedLabels = expectedResponseTypesByTask[task].map(type => expectedResponseLabelsByType[type]);
+        await admin.waitForFunction(expected => {
+          const group = document.querySelector('[role="radiogroup"][aria-label="Response format"]');
+          if (!group) return false;
+          const labels = Array.from(group.querySelectorAll('button[role="radio"] > span'))
+            .map(element => element.textContent?.trim());
+          return JSON.stringify(labels) === JSON.stringify(expected);
+        }, expectedLabels);
+        const actualLabels = await responseFormats.locator('button[role="radio"] > span').evaluateAll(elements => elements.map(element => element.textContent?.trim()));
         assert.deepEqual(actualLabels, expectedLabels, `The ${task} task only offers its supported response editors.`);
       }
       await questionTask.selectOption(taskTypes[index]);
