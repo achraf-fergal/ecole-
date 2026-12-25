@@ -139,6 +139,23 @@ async function main() {
     await admin.getByRole("button", { name: "New bank item", exact: true }).click();
     const authorForm = admin.locator("form");
 
+    await admin.setViewportSize({ width: 1440, height: 1000 });
+    const bankDesktopLayout = await admin.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+    }));
+    assert.ok(bankDesktopLayout.document <= bankDesktopLayout.viewport + 1, `Item Bank desktop layout has no horizontal overflow: ${JSON.stringify(bankDesktopLayout)}`);
+    await admin.screenshot({ path: "playwright-placement-item-bank-authoring-desktop.png", fullPage: true });
+
+    await admin.setViewportSize({ width: 390, height: 844 });
+    const bankMobileLayout = await admin.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      document: document.documentElement.scrollWidth,
+    }));
+    assert.ok(bankMobileLayout.document <= bankMobileLayout.viewport + 1, `Item Bank mobile layout has no horizontal overflow: ${JSON.stringify(bankMobileLayout)}`);
+    await admin.screenshot({ path: "playwright-placement-item-bank-authoring-mobile.png", fullPage: true });
+    await admin.setViewportSize({ width: 1440, height: 1000 });
+
     await authorForm.getByLabel("Item title").fill(title);
     await authorForm.getByLabel("Language").selectOption(String(fixture.languageId));
     await authorForm.getByLabel("Skill").selectOption("grammar");
