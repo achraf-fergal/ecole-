@@ -592,6 +592,15 @@ async function main() {
 
     const studentContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     const student = await studentContext.newPage();
+    const audioAccessResponses = [];
+    student.on("response", response => {
+      try {
+        const responsePath = new URL(response.url()).pathname;
+        if (responsePath.endsWith(`/stimuli/${listeningStimulusIds[0]}/access`)) audioAccessResponses.push(response);
+      } catch {
+        // Ignore non-URL or browser-internal response entries.
+      }
+    });
     await login(student, fixture.studentEmail, fixture.studentPassword);
     const playerUrl = `${BASE_URL}/my-learning/placement-tests/${assignmentId}?center=${encodeURIComponent(fixture.centerSlug)}`;
     const playerResponse = await student.goto(playerUrl, { waitUntil: "networkidle" });
@@ -661,6 +670,19 @@ async function main() {
     assert.equal(await student.locator('input[type="radio"][data-option-id]').first().isChecked(), true, "The saved answer remains selected when navigating back to a question sharing the same audio.");
     await student.getByRole("button", { name: "Next" }).click();
     await student.getByText("Question 6 of 6", { exact: true }).waitFor({ state: "visible" });
+
+    assert.ok(audioAccessResponses.length >= 4, `Student navigation obtains a fresh authorized access response for both questions using the shared audio. Requests observed: ${audioAccessResponses.length}`);
+    const audioAccessPayloads = await Promise.all(audioAccessResponses.map(async response => ({
+      status: response.status(),
+      body: await response.json(),
+    })));
+    assert.ok(audioAccessPayloads.every(item => item.status === 200), "Every shared Listening question receives a successful authorized audio-access response.");
+    assert.ok(audioAccessPayloads.every(item => {
+      const payload = item.body.data ?? item.body;
+      return typeof payload.url === "string" && payload.url.length > 0
+        && typeof payload.expires_at === "string" && Number.isFinite(Date.parse(payload.expires_at));
+    }), "Audio access returns only a playable URL and an expiry timestamp.");
+    assert.ok(audioAccessPayloads.every(item => !JSON.stringify(item.body).includes("storage_key")), "Private storage keys are never returned in audio access payloads.");
 
     const progressName = await student.getByRole("progressbar").getAttribute("aria-label");
     assert.ok(progressName?.includes("Question 6 of 6"), "Question progress exposes a meaningful accessible label.");
