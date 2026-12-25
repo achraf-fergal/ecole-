@@ -631,7 +631,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
                       <p className="text-xs font-semibold text-emerald-800">Stored audio: {selectedRevision.content.stimulus.audio_asset.original_filename}. Upload a new file to replace it in the next draft revision.</p>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         <button type="button" aria-label="Preview listening audio" onClick={() => void playAudio()} disabled={busy || !canPreviewAudio} className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50">Preview listening audio</button>
-                        {!canPreviewAudio && <span className="text-xs text-slate-600">Preview is available to this revision's author or an assessment reviewer.</span>}
+                        {!canPreviewAudio && <span className="text-xs text-slate-600">Preview is available to this revision&apos;s author or an assessment reviewer.</span>}
                       </div>
                       {audioPreviewUrl && <audio className="mt-2 w-full" controls src={audioPreviewUrl}>Audio preview is not supported in this browser.</audio>}
                     </div>}
