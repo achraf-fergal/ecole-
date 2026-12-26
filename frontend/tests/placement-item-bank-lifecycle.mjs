@@ -205,11 +205,13 @@ async function main() {
     try {
       for (const skill of Object.keys(expectedTasksBySkill)) {
         await bankSkill.selectOption(skill);
-        const bankSkillId = await bankSkill.getAttribute("id");
-        assert.ok(bankSkillId, "The Skill control exposes a stable DOM id.");
         await admin.waitForFunction(
-          ({ id, expectedSkill }) => document.getElementById(id)?.value === expectedSkill,
-          { id: bankSkillId, expectedSkill: skill },
+          ({ expectedSkill }) => {
+            const skillLabel = Array.from(document.querySelectorAll("form label"))
+              .find(label => label.textContent?.trim().startsWith("Skill"));
+            return skillLabel?.querySelector("select")?.value === expectedSkill;
+          },
+          { expectedSkill: skill },
           { timeout: 5000 },
         );
         const expectedSkillTasks = expectedTasksBySkill[skill];
@@ -566,6 +568,12 @@ async function main() {
     const revisedEntry = readingRevisionBody.data ?? readingRevisionBody;
     assert.deepEqual(revisedEntry.latest_revision.content.stimulus.reading_content.blocks, expectedReadingBlocks,
       "Metadata-only edits retain the exact Reading block structure and order.");
+    const reopenedReadingResponse = await api(admin, `${center}/admin/placement-item-bank/${readingEntryId}`);
+    assert.equal(reopenedReadingResponse.status, 200, "The revised Reading item can be reopened from the Item Bank API.");
+    const reopenedReadingEntry = reopenedReadingResponse.body.data ?? reopenedReadingResponse.body;
+    assert.equal(Number(reopenedReadingEntry.latest_revision.id), Number(revisedEntry.latest_revision.id));
+    assert.deepEqual(reopenedReadingEntry.latest_revision.content.stimulus.reading_content.blocks, expectedReadingBlocks,
+      "Reopening the revised Reading item preserves its structured passage blocks.");
 
     await admin.getByRole("button", { name: "New bank item", exact: true }).click();
     const listeningForm = admin.locator("form");
@@ -670,6 +678,60 @@ async function main() {
     const audioPlayer = admin.locator("audio").last();
     await audioPlayer.waitFor({ state: "visible" });
     assert.equal(await audioPlayer.getAttribute("src"), authorPreviewBody.data.url, "The private audio preview is attached to the author audio player.");
+
+    // Editing Listening creates a new immutable revision and must retain the
+    // already-uploaded private audio unless the author explicitly replaces it.
+    await admin.getByRole("button", { name: "Edit as new revision", exact: true }).click();
+    const listeningEditForm = admin.locator("form");
+    await listeningEditForm.getByLabel("Learning objective").fill(
+      "Identify a specific detail in a short spoken announcement and retain its audio asset across revisions.",
+    );
+    await listeningEditForm.getByLabel(/Transcript/).fill(
+      "Good morning. The library opens at nine in the morning today. Please use the main entrance.",
+    );
+    const listeningUpdatePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname === `${center}/admin/placement-item-bank/${listeningEntry.id}`
+      && response.request().method() === "PUT",
+    { timeout: 15000 });
+    await listeningEditForm.getByRole("button", { name: "Save next revision", exact: true }).click();
+    const listeningUpdateResponse = await listeningUpdatePromise;
+    assert.equal(listeningUpdateResponse.status(), 200, `Listening revision update succeeds: ${await listeningUpdateResponse.text()}`);
+    const listeningUpdateBody = await listeningUpdateResponse.json();
+    const listeningUpdatedEntry = listeningUpdateBody.data ?? listeningUpdateBody;
+    const listeningUpdatedRevisionId = Number(listeningUpdatedEntry.latest_revision.id);
+    assert.equal(Number(listeningUpdatedEntry.latest_revision.version_number), Number(listeningEntry.latest_revision.version_number) + 1,
+      "Editing Listening creates the next immutable revision.");
+    assert.equal(listeningUpdatedEntry.latest_revision.content.stimulus.audio_asset.available, true,
+      "The existing private audio remains attached when Listening metadata is revised without uploading a replacement.");
+    assert.equal(listeningUpdatedEntry.latest_revision.content.stimulus.audio_asset.original_filename, "e2e-listening-announcement.wav");
+
+    const reopenedListeningResponse = await api(admin, `${center}/admin/placement-item-bank/${listeningEntry.id}`);
+    assert.equal(reopenedListeningResponse.status, 200, "The revised Listening item can be reopened from the Item Bank API.");
+    const reopenedListeningEntry = reopenedListeningResponse.body.data ?? reopenedListeningResponse.body;
+    assert.equal(Number(reopenedListeningEntry.latest_revision.id), listeningUpdatedRevisionId);
+    assert.equal(reopenedListeningEntry.latest_revision.content.stimulus.audio_asset.available, true,
+      "Reopening the revised Listening item retains its private audio asset.");
+
+    await admin.goto(itemBankUrl, { waitUntil: "networkidle" });
+    await admin.getByRole("button").filter({ hasText: listeningTitle }).click();
+    await admin.getByText("Stored audio: e2e-listening-announcement.wav.").waitFor({ state: "visible" });
+    const reopenedAudioPanel = admin.getByTestId("placement-item-bank-audio-authoring");
+    await reopenedAudioPanel.waitFor({ state: "visible" });
+    assert.equal(Number(await reopenedAudioPanel.getAttribute("data-selected-revision-id")), listeningUpdatedRevisionId,
+      "The editor reopens the new Listening revision with the preserved audio.");
+    const updatedPreviewPromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname === `${center}/admin/placement-item-bank/${listeningEntry.id}/revisions/${listeningUpdatedRevisionId}/audio-preview`
+      && response.request().method() === "GET",
+    { timeout: 15000 });
+    await reopenedAudioPanel.getByRole("button", { name: "Preview listening audio", exact: true }).click();
+    const updatedPreviewResponse = await updatedPreviewPromise;
+    assert.equal(updatedPreviewResponse.status(), 200, `The author can preview audio on the reopened revision: ${await updatedPreviewResponse.text()}`);
+    const updatedPreviewBody = await updatedPreviewResponse.json();
+    assert.ok(updatedPreviewBody.data.url.includes("signature="), "The reopened revision uses a signed temporary audio URL.");
+    const reopenedAudioPlayer = admin.locator("audio").last();
+    await reopenedAudioPlayer.waitFor({ state: "visible" });
+    assert.equal(await reopenedAudioPlayer.getAttribute("src"), updatedPreviewBody.data.url,
+      "The reopened Listening revision plays its retained private audio asset.");
 
     await admin.goto(itemBankUrl, { waitUntil: "networkidle" });
     await admin.getByRole("button").filter({ hasText: title }).click();
