@@ -551,7 +551,7 @@ async function main() {
     await readingForm.getByLabel(/CEFR descriptor/).fill("A1 working hypothesis: understand very short, simple texts with familiar concrete content.");
     await readingForm.getByLabel("Question prompt").fill("Where does Mina travel every morning?");
     await readingForm.getByLabel("Options (one per line)").fill("By bus\nBy train\nOn foot\nBy bicycle");
-    await readingForm.getByLabel(/Correct option indexes/).fill("0");
+    await readingForm.getByLabel("Mark option 1 as correct").check();
     await readingForm.getByLabel("Points").fill("1");
     await readingForm.getByLabel(/Explanation/).fill("The passage states that Mina travels by bus.");
     await readingForm.getByLabel("Stimulus title").fill("A morning journey");
@@ -622,7 +622,7 @@ async function main() {
     );
     await listeningForm.getByLabel("Question prompt").fill("Listen to the announcement. When does the library open?");
     await listeningForm.getByLabel("Options (one per line)").fill(["At nine in the morning.", "At nine in the evening."].join(String.fromCharCode(10)));
-    await listeningForm.getByLabel(/Correct option indexes/).fill("0");
+    await listeningForm.getByLabel("Mark option 1 as correct").check();
     await listeningForm.getByLabel("Points").fill("1");
     await listeningForm.getByLabel(/Explanation/).fill("The announcement states that the library opens at nine in the morning.");
     await listeningForm.getByLabel("Stimulus title").fill("Morning library announcement");
