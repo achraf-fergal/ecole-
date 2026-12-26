@@ -220,11 +220,11 @@ async function main() {
         await admin.waitForFunction(
           ({ expectedSkill, expectedTask, expectedFormats, expectedType }) => {
             const editorForm = document.querySelector("form[data-current-response-format]");
-            const skillLabel = Array.from(document.querySelectorAll("form label"))
+            const skillLabel = Array.from(editorForm?.querySelectorAll("label") ?? [])
               .find(label => label.textContent?.trim().startsWith("Skill"));
             const skillSelect = skillLabel?.querySelector("select");
-            const taskSelect = document.querySelector('form select[aria-label="Task type"]');
-            const formatSelect = document.querySelector('form select[aria-label="Response format"]');
+            const taskSelect = editorForm?.querySelector('select[aria-label="Task type"]');
+            const formatSelect = editorForm?.querySelector('select[aria-label="Response format"]');
             const actualFormats = Array.from(formatSelect?.options ?? []).map(option => option.value);
             return editorForm?.dataset.currentAssessmentSkill === expectedSkill
               && editorForm?.dataset.currentTaskType === expectedTask
@@ -254,8 +254,8 @@ async function main() {
           await admin.waitForFunction(
             ({ expectedTask, expectedFormats, expectedType }) => {
               const editorForm = document.querySelector("form[data-current-response-format]");
-              const taskSelect = document.querySelector('form select[aria-label="Task type"]');
-              const formatSelect = document.querySelector('form select[aria-label="Response format"]');
+              const taskSelect = editorForm?.querySelector('select[aria-label="Task type"]');
+              const formatSelect = editorForm?.querySelector('select[aria-label="Response format"]');
               const actualFormats = Array.from(formatSelect?.options ?? []).map(option => option.value);
               return editorForm?.dataset.currentTaskType === expectedTask
                 && editorForm?.dataset.currentResponseFormat === expectedType
