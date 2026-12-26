@@ -759,16 +759,23 @@ async function main() {
     assert.equal(Number(reopenedDetailBeforeEditEntry.latest_revision.id), listeningUpdatedRevisionId);
     assert.equal(reopenedDetailBeforeEditEntry.latest_revision.content.stimulus.audio_asset.available, true,
       "The selected latest Listening revision still exposes its private audio asset.");
-    const reopenedAudioPanel = admin.getByTestId("placement-item-bank-audio-authoring");
-    await reopenedAudioPanel.waitFor({ state: "visible" });
-    assert.equal(Number(await reopenedAudioPanel.getAttribute("data-selected-revision-id")), listeningUpdatedRevisionId,
-      "Selecting the Listening row displays the saved revision's audio panel before editing.");
-    assert.equal(await reopenedAudioPanel.getAttribute("data-audio-available"), "true");
+    // Selecting a bank row updates the detail card, but the authoring form
+    // remains in its default new-item state until the author explicitly opens
+    // "Edit as new revision". The stored-audio panel belongs to that edit form,
+    // so assert it only after the form has loaded the selected Listening data.
     await admin.getByRole("button", { name: "Edit as new revision", exact: true }).click();
+    await admin.waitForFunction(expectedRevisionId => {
+      const form = document.querySelector("form[data-current-assessment-skill]");
+      const panel = document.querySelector('[data-testid="placement-item-bank-audio-authoring"]');
+      return form?.dataset.currentAssessmentSkill === "listening"
+        && Number(panel?.getAttribute("data-selected-revision-id")) === expectedRevisionId
+        && panel?.getAttribute("data-audio-available") === "true";
+    }, listeningUpdatedRevisionId, { timeout: 10000 });
     await admin.getByText("Stored audio: e2e-listening-announcement.wav.").waitFor({ state: "visible" });
-    await reopenedAudioPanel.waitFor({ state: "visible" });
+    const reopenedAudioPanel = admin.getByTestId("placement-item-bank-audio-authoring");
     assert.equal(Number(await reopenedAudioPanel.getAttribute("data-selected-revision-id")), listeningUpdatedRevisionId,
-      "The edit form preserves the selected Listening revision's stored audio panel.");
+      "The edit form loads the selected Listening revision with its retained private audio.");
+    assert.equal(await reopenedAudioPanel.getAttribute("data-audio-available"), "true");
     const updatedPreviewPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname === `${center}/admin/placement-item-bank/${listeningEntry.id}/revisions/${listeningUpdatedRevisionId}/audio-preview`
       && response.request().method() === "GET",
