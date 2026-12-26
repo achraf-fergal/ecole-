@@ -222,8 +222,14 @@ async function main() {
           const dialogsBefore = taskChangeDialogs.length;
           await bankTask.selectOption(task);
           await admin.waitForFunction(
-            expectedTask => document.querySelector('form select[aria-label="Task type"]')?.value === expectedTask,
-            task,
+            ({ expectedTask, expectedFormats }) => {
+              const taskSelect = document.querySelector('form select[aria-label="Task type"]');
+              const formatSelect = document.querySelector('form select[aria-label="Response format"]');
+              const actualFormats = Array.from(formatSelect?.options ?? []).map(option => option.value);
+              return taskSelect?.value === expectedTask
+                && JSON.stringify(actualFormats) === JSON.stringify(expectedFormats);
+            },
+            { expectedTask: task, expectedFormats: expectedResponseTypesByTask[task] },
             { timeout: 5000 },
           );
           assert.equal(taskChangeDialogs.length, dialogsBefore,
