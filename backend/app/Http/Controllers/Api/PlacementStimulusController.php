@@ -36,7 +36,7 @@ class PlacementStimulusController extends Controller
     {
         $center = $this->center($request);
         $test = $this->test($center, $placementTest);
-        $item = $service->save($center, $test, $this->validatedStimulus($request));
+        $item = $service->save($center, $test, $this->validatedStimulus($request), $request->user());
 
         return response()->json(['data' => $this->payload($item->load('mediaAsset'))], 201);
     }
@@ -45,7 +45,7 @@ class PlacementStimulusController extends Controller
     {
         $center = $this->center($request);
         $test = $this->test($center, $placementTest);
-        $item = $service->save($center, $test, $this->validatedStimulus($request), (int) $stimulus);
+        $item = $service->save($center, $test, $this->validatedStimulus($request), $request->user(), (int) $stimulus);
 
         return response()->json(['data' => $this->payload($item->load('mediaAsset'))]);
     }
@@ -205,7 +205,8 @@ class PlacementStimulusController extends Controller
         return $request->validate([
             'kind' => ['required', 'in:reading_passage,listening_audio'],
             'title' => ['required', 'string', 'max:255'],
-            'reading_content' => ['sometimes', 'array:blocks'],
+            // Listening stimuli intentionally carry a null reading_content value.
+            'reading_content' => ['sometimes', 'nullable', 'array:blocks'],
             'reading_content.blocks' => ['sometimes', 'array', 'min:1', 'max:200'],
             'reading_content.blocks.*' => ['required', 'array:type,text,items'],
             'reading_content.blocks.*.type' => ['required', 'in:paragraph,heading,list'],
@@ -213,7 +214,7 @@ class PlacementStimulusController extends Controller
             'reading_content.blocks.*.items' => ['sometimes', 'array', 'min:1', 'max:100'],
             'reading_content.blocks.*.items.*' => ['string', 'max:2000'],
             'transcript' => ['sometimes', 'nullable', 'string', 'max:10000'],
-            'source_url' => ['sometimes', 'nullable', 'url', 'max:2048'],
+            'source_url' => ['sometimes', 'nullable', 'url:https', 'max:2048'],
             'attribution' => ['required', 'string', 'max:1000'],
             'content_license' => ['required', 'string', 'max:255'],
         ]);

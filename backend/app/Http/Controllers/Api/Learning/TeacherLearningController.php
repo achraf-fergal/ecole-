@@ -10,8 +10,10 @@ use App\Models\Enrollment;
 use App\Models\TeachingAssignment;
 use App\Models\User;
 use App\Services\Learning\LearningAccessService;
+use App\Services\Learning\WeeklyTimetableService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 
 class TeacherLearningController extends Controller
 {
@@ -114,6 +116,60 @@ class TeacherLearningController extends Controller
             'active_student_count' => (int) $cohort->active_student_count,
             'course' => $cohort->course,
         ])->values()]);
+    }
+
+    public function timetable(Request $request, WeeklyTimetableService $timetable): JsonResponse
+    {
+        $center = $this->currentCenter($request);
+        $user = $request->user();
+        abort_unless($user instanceof User && $user->hasRoleInCenter($center, 'teacher'), 403);
+
+        $timezone = $center->timezone ?: config('app.timezone', 'UTC');
+        $validated = $request->validate(['week_date' => ['nullable', 'date_format:Y-m-d']]);
+        $weekStart = Carbon::createFromFormat('!Y-m-d', $validated['week_date'] ?? now($timezone)->toDateString(), $timezone)->startOfWeek(Carbon::MONDAY);
+        $weekStartDate = $weekStart->toDateString();
+        $lastDate = $weekStart->copy()->addDays(6)->toDateString();
+
+        $assignmentForWeek = function ($assignments) use ($center, $user, $weekStartDate, $lastDate): void {
+            $assignments->forCenter((int) $center->id)
+                ->forTeacher((int) $user->id)
+                ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
+                ->where(function ($dates) use ($lastDate): void {
+                    $dates->whereNull('effective_from')->orWhereDate('effective_from', '<=', $lastDate);
+                })
+                ->where(function ($dates) use ($weekStartDate): void {
+                    $dates->whereNull('effective_until')->orWhereDate('effective_until', '>', $weekStartDate);
+                });
+        };
+
+        $cohorts = Cohort::query()
+            ->where('center_id', $center->id)
+            ->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS])
+            ->whereHas('course', fn ($courses) => $courses->published()->whereIn('study_format', ['in_person', 'hybrid']))
+            ->where(function ($query) use ($assignmentForWeek): void {
+                $query->whereHas('teachingAssignments', function ($assignments) use ($assignmentForWeek): void {
+                    $assignmentForWeek($assignments);
+                    $assignments->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE]);
+                });
+            })
+            ->with('course:id,title,study_format')
+            ->orderBy('id')
+            ->get();
+
+        $events = $timetable->occurrences($center, $cohorts, $weekStartDate)
+            ->filter(fn (array $event): bool => in_array((int) $user->id, $event['teacher_user_ids'], true))
+            ->map(function (array $event): array {
+                unset($event['teacher_user_ids']);
+
+                return $event;
+            })->values();
+
+        return response()->json(['data' => [
+            'center' => ['id' => (int) $center->id, 'name' => $center->name, 'slug' => $center->slug, 'timezone' => $timezone],
+            'week_start' => $weekStartDate,
+            'week_end' => $lastDate,
+            'events' => $events,
+        ]])->header('Cache-Control', 'private, no-store, max-age=0');
     }
 
     public function showCourse(Request $request): JsonResponse

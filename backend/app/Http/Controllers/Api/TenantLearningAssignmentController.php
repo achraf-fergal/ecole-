@@ -19,6 +19,7 @@ use App\Services\Learning\EffectiveCohortScheduleResolver;
 use App\Services\Learning\PublishCohortScheduleVersionService;
 use App\Services\Learning\TeachingAssignmentService;
 use App\Services\Learning\WithdrawCohortScheduleVersionService;
+use App\Services\Learning\WeeklyTimetableService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -89,7 +90,7 @@ class TenantLearningAssignmentController extends Controller
                     'pricing_mode' => $course->pricing_mode ?? Course::PRICING_UPON_REQUEST,
                     'active_student_count' => $course->active_student_count,
                     'teachers' => $courseTeachers,
-                    'cohorts' => $course->cohorts->map(function (Cohort $cohort) use ($center, $nowUtc): array {
+                    'cohorts' => $course->cohorts->map(function (Cohort $cohort) use ($center, $nowUtc, $course): array {
                         $cohortTeachers = $cohort->teachingAssignments
                             ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
                             ->filter(fn (TeachingAssignment $assignment) => $assignment->teacher !== null)
@@ -98,6 +99,17 @@ class TenantLearningAssignmentController extends Controller
                             ?? $cohortTeachers->first();
                         $timeline = $this->scheduleResolver->resolveTimeline($center, $cohort, $nowUtc);
                         $currentSlots = $timeline['current']?->schedules ?? collect();
+
+                        // Draft cohorts have no published "current" schedule yet.
+                        // Keep their draft slots visible to the admin editor after a reload.
+                        if ($currentSlots->isEmpty() && $cohort->status === Cohort::STATUS_DRAFT) {
+                            $draftVersion = $cohort->scheduleVersions()
+                                ->where('status', CohortScheduleVersion::STATUS_DRAFT)
+                                ->with('schedules')
+                                ->first();
+
+                            $currentSlots = $draftVersion?->schedules ?? collect();
+                        }
 
                         return [
                             'id' => $cohort->id,
@@ -115,6 +127,7 @@ class TenantLearningAssignmentController extends Controller
                                 'start_time' => $schedule->start_time,
                                 'end_time' => $schedule->end_time,
                                 'location_label' => $schedule->location_label,
+                                'delivery_mode' => $course->study_format === 'online' ? 'online' : $schedule->delivery_mode,
                             ])->values(),
                             'schedule_timeline' => $this->scheduleTimelinePayload($timeline),
                             'active_enrollment_count' => $cohort->active_enrollment_count,
@@ -144,6 +157,64 @@ class TenantLearningAssignmentController extends Controller
             ],
             'courses' => $courses,
         ]);
+    }
+
+    public function timetable(Request $request, WeeklyTimetableService $timetable): JsonResponse
+    {
+        /** @var Center $center */
+        $center = $request->attributes->get('current_center');
+        abort_unless($center instanceof Center, 404);
+
+        $validated = $request->validate([
+            'week_date' => ['nullable', 'date_format:Y-m-d'],
+            'course_id' => ['nullable', 'integer'],
+            'cohort_id' => ['nullable', 'integer'],
+            'teacher_id' => ['nullable', 'integer'],
+        ]);
+        $timezone = $center->timezone ?: config('app.timezone', 'UTC');
+        $weekDate = $validated['week_date'] ?? now($timezone)->toDateString();
+
+        $courses = Course::query()
+            ->forCenter((int) $center->id)
+            ->published()
+            ->whereIn('study_format', ['in_person', 'hybrid'])
+            ->with(['cohorts' => fn ($query) => $query
+                ->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS])
+                ->with('course:id,title,study_format')
+                ->orderBy('name')])
+            ->orderBy('title')
+            ->get(['id', 'center_id', 'title', 'study_format']);
+
+        $cohorts = $courses->flatMap(fn (Course $course) => $course->cohorts)
+            ->when(isset($validated['course_id']), fn ($rows) => $rows->where('course_id', (int) $validated['course_id']))
+            ->when(isset($validated['cohort_id']), fn ($rows) => $rows->where('id', (int) $validated['cohort_id']))
+            ->values();
+
+        $events = $timetable->occurrences($center, $cohorts, $weekDate);
+        if (isset($validated['teacher_id'])) {
+            $teacherId = (int) $validated['teacher_id'];
+            $events = $events->filter(fn (array $event): bool => in_array($teacherId, $event['teacher_user_ids'], true))->values();
+        }
+
+        $teacherIds = $events->flatMap(fn (array $event) => $event['teacher_user_ids'])->unique()->values();
+        $teachers = User::query()->whereIn('id', $teacherIds)->orderBy('name')->get(['id', 'name']);
+
+        return response()->json(['data' => [
+            'center' => ['id' => (int) $center->id, 'name' => $center->name, 'slug' => $center->slug, 'timezone' => $timezone],
+            'week_start' => ($weekStart = \Illuminate\Support\Carbon::createFromFormat('!Y-m-d', $weekDate, $timezone)->startOfWeek(\Illuminate\Support\Carbon::MONDAY))->toDateString(),
+            'week_end' => $weekStart->copy()->addDays(6)->toDateString(),
+            'events' => $events,
+            'filters' => [
+                'courses' => $courses->map(fn (Course $course): array => ['id' => (int) $course->id, 'title' => $course->title])->values(),
+                'cohorts' => $cohorts->map(fn (Cohort $cohort): array => [
+                    'id' => (int) $cohort->id,
+                    'course_id' => (int) $cohort->course_id,
+                    'name' => $cohort->name,
+                    'code' => $cohort->code,
+                ])->values(),
+                'teachers' => $teachers->map(fn (User $teacher): array => ['id' => (int) $teacher->id, 'name' => $teacher->name])->values(),
+            ],
+        ]])->header('Cache-Control', 'private, no-store, max-age=0');
     }
 
     public function enrollStudent(Request $request, string $center, int $cohort): JsonResponse
@@ -367,6 +438,7 @@ class TenantLearningAssignmentController extends Controller
             'schedules.*.start_time' => ['required', 'string'],
             'schedules.*.end_time' => ['required', 'string'],
             'schedules.*.location_label' => ['nullable', 'string', 'max:120'],
+            'schedules.*.delivery_mode' => ['nullable', 'string', 'in:in_person,online'],
         ]);
 
         $version = $this->scheduleCompatibilityService->saveSchedules(
@@ -968,6 +1040,7 @@ class TenantLearningAssignmentController extends Controller
             'start_time' => $slot->start_time,
             'end_time' => $slot->end_time,
             'location_label' => $slot->location_label,
+            'delivery_mode' => $slot->delivery_mode,
         ];
     }
 

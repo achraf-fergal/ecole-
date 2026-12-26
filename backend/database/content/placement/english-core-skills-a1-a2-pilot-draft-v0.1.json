@@ -1,0 +1,1241 @@
+{
+  "pack_id": "english-core-skills-a1-a2-pilot-draft-v0.1",
+  "version": "0.1.0",
+  "status": "draft_for_expert_review",
+  "created_for": "Internal content-quality and measurement development in the Ecole placement assessment project.",
+  "language": {
+    "code": "en",
+    "name": "English"
+  },
+  "intended_population": "Provisional assumption: adult and older-teen learners in a general-English language-centre setting. The centre academic lead must confirm the target population before any pilot.",
+  "scope": "A1–A2 exploratory item-bank content for Grammar, Vocabulary, Reading, and Listening only. This is not a complete language proficiency examination and does not assess productive Writing or Speaking.",
+  "intended_use": "Expert content review and qualitative try-out only. Do not use for operational placement, certification, or student-facing live testing.",
+  "assessment_claim": "No score bands, pass marks, or CEFR cut scores are supplied. Item target levels are authoring hypotheses for expert review, not calibrated item difficulty or proof of CEFR alignment.",
+  "blueprint": {
+    "levels": [
+      "A1",
+      "A2"
+    ],
+    "skills": [
+      "grammar",
+      "vocabulary",
+      "reading",
+      "listening"
+    ],
+    "items_per_skill": 4,
+    "items_per_level_per_skill": 2,
+    "total_items": 16,
+    "response_type": "single_choice",
+    "points_per_item": 1,
+    "scoring_policy": "No operational scoring or placement rule is defined by this content pack."
+  },
+  "sources": {
+    "cefr_companion_volume_2020": "https://rm.coe.int/cefr-companion-volume-with-new-descriptors-2020/16809ea0d4",
+    "cefr_descriptor_search": "https://www.coe.int/en/web/common-european-framework-reference-languages/cefr-descriptors-search",
+    "alte_manual_2026": "https://www.coe.int/en/web/common-european-framework-reference-languages/language-test-development-manual"
+  },
+  "shared_stimuli": [
+    {
+      "stimulus_code": "EN-READ-A1-01",
+      "kind": "reading_passage",
+      "title": "A1 short personal message — meeting plans",
+      "reading_content": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "Hi Lena,\n\nLet's meet at the café next to the library at 3:30 on Thursday. I have your blue notebook. Please bring the English book so we can study together.\n\nSee you,\nAnna"
+          }
+        ]
+      },
+      "transcript": null,
+      "source_url": null,
+      "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+      "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+      "review_status": "draft",
+      "note": "Shared by two item drafts; review passage and both linked questions together."
+    },
+    {
+      "stimulus_code": "EN-READ-A2-01",
+      "kind": "reading_passage",
+      "title": "A2 community-centre course notice",
+      "reading_content": {
+        "blocks": [
+          {
+            "type": "heading",
+            "text": "Riverside Community Centre — Beginner Computer Class"
+          },
+          {
+            "type": "paragraph",
+            "text": "This week's class will meet on Tuesday instead of Monday because the trainer is attending a staff meeting. It starts at 6:15 p.m. in Room 8. Please arrive ten minutes early to sign in. Computers are provided, but you should bring your own headphones. If you cannot attend, email the office before 12:00 on Tuesday."
+          }
+        ]
+      },
+      "transcript": null,
+      "source_url": null,
+      "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+      "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+      "review_status": "draft",
+      "note": "Shared by two item drafts; review passage and both linked questions together."
+    },
+    {
+      "stimulus_code": "EN-LISTEN-A1-01",
+      "kind": "listening_audio",
+      "title": "A1 short personal message — lesson room",
+      "reading_content": null,
+      "transcript": "Hello, Sam. It's Mia. Your English lesson is in Room 5 today. It starts at nine o'clock. Please bring your notebook. See you soon.",
+      "source_url": null,
+      "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+      "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+      "review_status": "draft",
+      "audio_status": "not_recorded",
+      "recording_brief": "One adult speaker; clear standard English; slow, carefully articulated A1 delivery with natural but deliberate pauses; quiet room; no music/effects; target duration approximately 15–22 seconds. Have a second reviewer verify every spoken word against the staff transcript."
+    },
+    {
+      "stimulus_code": "EN-LISTEN-A2-01",
+      "kind": "listening_audio",
+      "title": "A2 public-transport announcement — temporary bus stop",
+      "reading_content": null,
+      "transcript": "Good afternoon. This is a message for passengers on the number 12 bus. Because of road works, the bus will leave from Stop C today. It is running ten minutes late. If you are going to the town library, stay on the bus until Market Street. Thank you.",
+      "source_url": null,
+      "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+      "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+      "review_status": "draft",
+      "audio_status": "not_recorded",
+      "recording_brief": "One adult speaker using a familiar, clear variety of English; measured A2 announcement delivery; normal but unhurried pace; quiet recording; no background noise/music; target duration approximately 25–35 seconds. Do not exaggerate the delay or stress the answers. Have a second reviewer verify transcript/audio parity."
+    }
+  ],
+  "items": [
+    {
+      "item_code": "EN-G-A1-001",
+      "title": "A1 — possessive determiner",
+      "target_cefr_code": "A1",
+      "assessment_skill": "grammar",
+      "question_type": "single_choice",
+      "task_type": "selected_response",
+      "payload": {
+        "assessment_skill": "grammar",
+        "target_cefr_code": "A1",
+        "question_type": "single_choice",
+        "task_type": "selected_response",
+        "learning_objective": "Select a basic possessive determiner before a singular noun in a familiar personal context.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language competences — General linguistic range, A1, interpreted for a narrow receptive grammar item: a very basic repertoire of simple expressions and one-clause patterns in familiar concrete situations. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "Choose the correct word: “I am Ben. This is ___ school bag.”",
+        "explanation": "“My” is the possessive determiner used before the noun phrase “school bag”. “Mine” is used without a following noun; “me” and “I” cannot modify this noun.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "my",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "mine",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "me",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "I",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": null,
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A1 possessive determiner: one-clause personal sentence; distractors represent plausible form confusions.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-G-A1-002",
+      "title": "A1 — present form of be",
+      "target_cefr_code": "A1",
+      "assessment_skill": "grammar",
+      "question_type": "single_choice",
+      "task_type": "selected_response",
+      "payload": {
+        "assessment_skill": "grammar",
+        "target_cefr_code": "A1",
+        "question_type": "single_choice",
+        "task_type": "selected_response",
+        "learning_objective": "Choose the present-tense form of “be” that agrees with a plural subject.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language competences — Grammatical accuracy, A1, interpreted for control of a very small repertoire of simple sentence patterns. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "Choose the correct word: “The children ___ in the classroom now.”",
+        "explanation": "“Children” is a plural subject, so the present-tense form is “are”. “Is” is singular, “am” is used with “I”, and “be” is the base form.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "are",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "is",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "am",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "be",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": null,
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A1 present form of be: subject–verb agreement with a familiar plural noun.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-G-A2-001",
+      "title": "A2 — past simple",
+      "target_cefr_code": "A2",
+      "assessment_skill": "grammar",
+      "question_type": "single_choice",
+      "task_type": "selected_response",
+      "payload": {
+        "assessment_skill": "grammar",
+        "target_cefr_code": "A2",
+        "question_type": "single_choice",
+        "task_type": "selected_response",
+        "learning_objective": "Recognise a regular past-simple verb form in a short, familiar time reference.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language competences — Grammatical accuracy, A2, interpreted for the use of simple structures with recurring basic errors still possible. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "Choose the correct word: “Last Sunday, we ___ a museum.”",
+        "explanation": "“Last Sunday” places the event in the past. The regular past form of “visit” is “visited”. The other options are present, third-person singular, or -ing forms.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "visited",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "visit",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "visits",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "visiting",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": null,
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A2 past simple: clear past-time cue and regular verb; distractors vary tense/form.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-G-A2-002",
+      "title": "A2 — quantifier with uncountable noun",
+      "target_cefr_code": "A2",
+      "assessment_skill": "grammar",
+      "question_type": "single_choice",
+      "task_type": "selected_response",
+      "payload": {
+        "assessment_skill": "grammar",
+        "target_cefr_code": "A2",
+        "question_type": "single_choice",
+        "task_type": "selected_response",
+        "learning_objective": "Use the quantifier “much” with an uncountable noun in a routine question.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language competences — General linguistic range and Grammatical accuracy, A2, interpreted for a predictable everyday structure. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "Choose the correct word: “How ___ water do we need for the soup?”",
+        "explanation": "“Water” is uncountable in this context, so “much” is used to ask about its quantity. “Many”, “few”, and “several” are used with countable plural nouns.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "much",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "many",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "few",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "several",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": null,
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A2 quantifier: water is uncountable; distractors test countability.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-V-A1-001",
+      "title": "A1 — travel vocabulary in context",
+      "target_cefr_code": "A1",
+      "assessment_skill": "vocabulary",
+      "question_type": "single_choice",
+      "task_type": "word_in_context",
+      "payload": {
+        "assessment_skill": "vocabulary",
+        "target_cefr_code": "A1",
+        "question_type": "single_choice",
+        "task_type": "word_in_context",
+        "learning_objective": "Identify the meaning of a familiar concrete travel word from an everyday context.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language competences — Vocabulary range, A1: a basic repertoire of words and phrases for particular concrete situations. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "At the station, I buy a ticket before I get on the train. What is a “ticket” here?",
+        "explanation": "In this travel context, a ticket is a paper or digital pass that allows someone to make a journey. The other choices describe unrelated people, places, or objects.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "A paper or digital pass for a journey",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "A place where a traveller sleeps",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "A person who drives the train",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "A meal served on the train",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": null,
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A1 concrete travel word; context supplies the everyday setting.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-V-A1-002",
+      "title": "A1 — location phrase",
+      "target_cefr_code": "A1",
+      "assessment_skill": "vocabulary",
+      "question_type": "single_choice",
+      "task_type": "word_in_context",
+      "payload": {
+        "assessment_skill": "vocabulary",
+        "target_cefr_code": "A1",
+        "question_type": "single_choice",
+        "task_type": "word_in_context",
+        "learning_objective": "Interpret a basic location phrase used in a familiar everyday setting.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language competences — Vocabulary range, A1: a basic repertoire of words and phrases for particular concrete situations. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "The pharmacy is next to the bank. What does “next to” mean?",
+        "explanation": "“Next to” means beside or very close to something. “Behind”, “inside”, and “opposite” describe different positions.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "Beside",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "Behind",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "Inside",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "Opposite",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": null,
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A1 concrete location phrase; options are distinct spatial relations.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-V-A2-001",
+      "title": "A2 — service collocation",
+      "target_cefr_code": "A2",
+      "assessment_skill": "vocabulary",
+      "question_type": "single_choice",
+      "task_type": "collocation_choice",
+      "payload": {
+        "assessment_skill": "vocabulary",
+        "target_cefr_code": "A2",
+        "question_type": "single_choice",
+        "task_type": "collocation_choice",
+        "learning_objective": "Select a conventional verb–noun collocation for arranging a routine service.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language competences — Vocabulary range, A2: sufficient vocabulary for routine everyday transactions in familiar situations and topics. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "Choose the best word: “Please ___ an appointment with the dentist for Monday morning.”",
+        "explanation": "“Make an appointment” is the conventional collocation for arranging a meeting or visit. The other verbs do not form the standard expression in this context.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "make",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "do",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "take",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "put",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": null,
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A2 routine service transaction; target collocation is conventional and context-constrained.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-V-A2-002",
+      "title": "A2 — transactional vocabulary",
+      "target_cefr_code": "A2",
+      "assessment_skill": "vocabulary",
+      "question_type": "single_choice",
+      "task_type": "word_in_context",
+      "payload": {
+        "assessment_skill": "vocabulary",
+        "target_cefr_code": "A2",
+        "question_type": "single_choice",
+        "task_type": "word_in_context",
+        "learning_objective": "Infer the meaning of a common service-related word from a short transactional context.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language competences — Vocabulary range, A2: sufficient vocabulary for routine everyday transactions in familiar situations and topics. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "“If you cancel before Friday, the hotel will refund your money.” What does “refund” mean?",
+        "explanation": "To refund money is to give the money back to the person who paid it. The other options describe charging, booking, or changing a reservation.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "Give the money back",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "Ask for extra money",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "Reserve a different room",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "Change the date of the booking",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": null,
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A2 service vocabulary; context helps distinguish the target meaning.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-R-A1-001",
+      "title": "A1 — personal message: place",
+      "target_cefr_code": "A1",
+      "assessment_skill": "reading",
+      "question_type": "single_choice",
+      "task_type": "read_and_select",
+      "payload": {
+        "assessment_skill": "reading",
+        "target_cefr_code": "A1",
+        "question_type": "single_choice",
+        "task_type": "read_and_select",
+        "learning_objective": "Locate the meeting place in a very short personal message.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language activities — Reading correspondence, A1: understanding short, simple personal messages that suggest what to do, when, and where to meet. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "Where will Anna and Lena meet?",
+        "explanation": "Anna suggests meeting at the café next to the library. The other locations are not mentioned as the meeting place.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "At the café next to the library",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "At the library desk",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "At the bus stop",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "In the classroom",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": {
+          "kind": "reading_passage",
+          "title": "A1 short personal message — meeting plans",
+          "reading_content": {
+            "blocks": [
+              {
+                "type": "paragraph",
+                "text": "Hi Lena,\n\nLet's meet at the café next to the library at 3:30 on Thursday. I have your blue notebook. Please bring the English book so we can study together.\n\nSee you,\nAnna"
+              }
+            ]
+          },
+          "transcript": null,
+          "source_url": null,
+          "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+          "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication."
+        },
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A1 reading correspondence: locate the stated meeting place.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-R-A1-002",
+      "title": "A1 — personal message: requested object",
+      "target_cefr_code": "A1",
+      "assessment_skill": "reading",
+      "question_type": "single_choice",
+      "task_type": "read_and_select",
+      "payload": {
+        "assessment_skill": "reading",
+        "target_cefr_code": "A1",
+        "question_type": "single_choice",
+        "task_type": "read_and_select",
+        "learning_objective": "Identify a requested object in a very short personal message.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language activities — Reading correspondence, A1: understanding short, simple personal messages about everyday arrangements. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "What does Anna ask Lena to bring?",
+        "explanation": "Anna asks Lena to bring the English book so they can study together. Anna says she already has Lena's blue notebook.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "The English book",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "The blue notebook",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "A library card",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "A map of the town",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": {
+          "kind": "reading_passage",
+          "title": "A1 short personal message — meeting plans",
+          "reading_content": {
+            "blocks": [
+              {
+                "type": "paragraph",
+                "text": "Hi Lena,\n\nLet's meet at the café next to the library at 3:30 on Thursday. I have your blue notebook. Please bring the English book so we can study together.\n\nSee you,\nAnna"
+              }
+            ]
+          },
+          "transcript": null,
+          "source_url": null,
+          "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+          "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication."
+        },
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A1 reading correspondence: locate an explicitly requested object.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-R-A2-001",
+      "title": "A2 — course notice: schedule change",
+      "target_cefr_code": "A2",
+      "assessment_skill": "reading",
+      "question_type": "single_choice",
+      "task_type": "extended_reading",
+      "payload": {
+        "assessment_skill": "reading",
+        "target_cefr_code": "A2",
+        "question_type": "single_choice",
+        "task_type": "extended_reading",
+        "learning_objective": "Identify a changed date in a short, familiar course notice.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language activities — Overall reading comprehension, A2: understanding short, simple texts on familiar matters using high-frequency everyday or job-related language. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "On which day will this week's class take place?",
+        "explanation": "The notice says the class will meet on Tuesday instead of Monday. The change is explained by the trainer's staff meeting.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "Tuesday",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "Monday",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "Wednesday",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "Friday",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": {
+          "kind": "reading_passage",
+          "title": "A2 community-centre course notice",
+          "reading_content": {
+            "blocks": [
+              {
+                "type": "heading",
+                "text": "Riverside Community Centre — Beginner Computer Class"
+              },
+              {
+                "type": "paragraph",
+                "text": "This week's class will meet on Tuesday instead of Monday because the trainer is attending a staff meeting. It starts at 6:15 p.m. in Room 8. Please arrive ten minutes early to sign in. Computers are provided, but you should bring your own headphones. If you cannot attend, email the office before 12:00 on Tuesday."
+              }
+            ]
+          },
+          "transcript": null,
+          "source_url": null,
+          "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+          "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication."
+        },
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A2 everyday notice: distinguish the new day from the previous day.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-R-A2-002",
+      "title": "A2 — course notice: requirement",
+      "target_cefr_code": "A2",
+      "assessment_skill": "reading",
+      "question_type": "single_choice",
+      "task_type": "read_and_select",
+      "payload": {
+        "assessment_skill": "reading",
+        "target_cefr_code": "A2",
+        "question_type": "single_choice",
+        "task_type": "read_and_select",
+        "learning_objective": "Locate a practical requirement in a short everyday course notice.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language activities — Overall reading comprehension, A2: understanding short, simple texts about familiar everyday matters. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "What should learners bring to the class?",
+        "explanation": "Computers are provided, but the notice asks learners to bring their own headphones. The other objects are not requested.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "Their own headphones",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "A computer",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "A printer",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "A textbook",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": {
+          "kind": "reading_passage",
+          "title": "A2 community-centre course notice",
+          "reading_content": {
+            "blocks": [
+              {
+                "type": "heading",
+                "text": "Riverside Community Centre — Beginner Computer Class"
+              },
+              {
+                "type": "paragraph",
+                "text": "This week's class will meet on Tuesday instead of Monday because the trainer is attending a staff meeting. It starts at 6:15 p.m. in Room 8. Please arrive ten minutes early to sign in. Computers are provided, but you should bring your own headphones. If you cannot attend, email the office before 12:00 on Tuesday."
+              }
+            ]
+          },
+          "transcript": null,
+          "source_url": null,
+          "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+          "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication."
+        },
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A2 everyday notice: identify a practical requirement.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-L-A1-001",
+      "title": "A1 — personal message: room",
+      "target_cefr_code": "A1",
+      "assessment_skill": "listening",
+      "question_type": "single_choice",
+      "task_type": "listen_and_select",
+      "payload": {
+        "assessment_skill": "listening",
+        "target_cefr_code": "A1",
+        "question_type": "single_choice",
+        "task_type": "listen_and_select",
+        "learning_objective": "Recognise a clearly stated room number in a short personal message.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language activities — Understanding an interlocutor, A1: understanding clear, slow everyday expressions and simple information addressed directly to the listener. The recording must be delivered slowly and clearly. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "Where is Sam's English lesson today?",
+        "explanation": "Mia says the lesson is in Room 5. The other room numbers are not mentioned.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "Room 5",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "Room 2",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "Room 9",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "Room 10",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": {
+          "kind": "listening_audio",
+          "title": "A1 short personal message — lesson room",
+          "reading_content": null,
+          "transcript": "Hello, Sam. It's Mia. Your English lesson is in Room 5 today. It starts at nine o'clock. Please bring your notebook. See you soon.",
+          "source_url": null,
+          "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+          "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication."
+        },
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A1 direct personal message with a clearly stated concrete detail; AUDIO NOT RECORDED.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-L-A1-002",
+      "title": "A1 — personal message: object",
+      "target_cefr_code": "A1",
+      "assessment_skill": "listening",
+      "question_type": "single_choice",
+      "task_type": "short_listening",
+      "payload": {
+        "assessment_skill": "listening",
+        "target_cefr_code": "A1",
+        "question_type": "single_choice",
+        "task_type": "short_listening",
+        "learning_objective": "Identify an explicitly requested object in a short, clearly delivered personal message.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language activities — Understanding an interlocutor, A1: understanding simple everyday information addressed directly in clear, slow speech. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "What should Sam bring?",
+        "explanation": "Mia asks Sam to bring a notebook. The message does not ask Sam to bring a phone, dictionary, or ticket.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "A notebook",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "A phone",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "A dictionary",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "A bus ticket",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": {
+          "kind": "listening_audio",
+          "title": "A1 short personal message — lesson room",
+          "reading_content": null,
+          "transcript": "Hello, Sam. It's Mia. Your English lesson is in Room 5 today. It starts at nine o'clock. Please bring your notebook. See you soon.",
+          "source_url": null,
+          "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+          "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication."
+        },
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A1 direct personal message with an explicit request; AUDIO NOT RECORDED.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-L-A2-001",
+      "title": "A2 — public announcement: reason",
+      "target_cefr_code": "A2",
+      "assessment_skill": "listening",
+      "question_type": "single_choice",
+      "task_type": "listen_and_select",
+      "payload": {
+        "assessment_skill": "listening",
+        "target_cefr_code": "A2",
+        "question_type": "single_choice",
+        "task_type": "listen_and_select",
+        "learning_objective": "Identify the main reason for a change in a short public-transport announcement.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language activities — Understanding announcements and instructions, A2: catching the main point in a short, clear announcement. Recording must be slow and clear. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "Why will the number 12 bus leave from Stop C today?",
+        "explanation": "The announcement says road works are taking place near the main stop. The other options are not given as the reason.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "Because of road works",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "Because the driver is ill",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "Because the bus is full",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "Because the library is closed",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": {
+          "kind": "listening_audio",
+          "title": "A2 public-transport announcement — temporary bus stop",
+          "reading_content": null,
+          "transcript": "Good afternoon. This is a message for passengers on the number 12 bus. Because of road works, the bus will leave from Stop C today. It is running ten minutes late. If you are going to the town library, stay on the bus until Market Street. Thank you.",
+          "source_url": null,
+          "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+          "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication."
+        },
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A2 short public announcement requiring identification of the main reason; AUDIO NOT RECORDED.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    },
+    {
+      "item_code": "EN-L-A2-002",
+      "title": "A2 — public announcement: delay",
+      "target_cefr_code": "A2",
+      "assessment_skill": "listening",
+      "question_type": "single_choice",
+      "task_type": "short_listening",
+      "payload": {
+        "assessment_skill": "listening",
+        "target_cefr_code": "A2",
+        "question_type": "single_choice",
+        "task_type": "short_listening",
+        "learning_objective": "Extract a stated delay from a short public-transport announcement.",
+        "cefr_descriptor": "CEFR Companion Volume (2020), Communicative language activities — Understanding announcements and instructions, A2: understanding basic information about times and routine travel announcements. Descriptor alignment is provisional and requires expert confirmation.",
+        "prompt": "How late is the bus running?",
+        "explanation": "The message states that the bus is ten minutes late. It does not give a five-, fifteen-, or twenty-minute delay.",
+        "points": 1,
+        "options": [
+          {
+            "option_text": "Ten minutes",
+            "is_correct": true,
+            "sort_order": 0
+          },
+          {
+            "option_text": "Five minutes",
+            "is_correct": false,
+            "sort_order": 1
+          },
+          {
+            "option_text": "Fifteen minutes",
+            "is_correct": false,
+            "sort_order": 2
+          },
+          {
+            "option_text": "Twenty minutes",
+            "is_correct": false,
+            "sort_order": 3
+          }
+        ],
+        "stimulus": {
+          "kind": "listening_audio",
+          "title": "A2 public-transport announcement — temporary bus stop",
+          "reading_content": null,
+          "transcript": "Good afternoon. This is a message for passengers on the number 12 bus. Because of road works, the bus will leave from Stop C today. It is running ten minutes late. If you are going to the town library, stay on the bus until Market Street. Thank you.",
+          "source_url": null,
+          "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+          "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication."
+        },
+        "source_title": "Original English placement pilot draft v0.1",
+        "source_url": null,
+        "attribution": "Original draft content created for the internal English placement pilot; institutional ownership and distribution rights must be confirmed before any operational use.",
+        "content_license": "Internal review draft only. Confirm institutional ownership and permitted distribution before publication.",
+        "accessibility_notes": "Text-only response; do not rely on colour, layout position, cultural knowledge, or visual-only cues. Confirm keyboard and screen-reader usability during review."
+      },
+      "authoring_rationale": "A2 short public announcement requiring extraction of a stated time; AUDIO NOT RECORDED.",
+      "review_state": "draft",
+      "review_requirements": {
+        "independent_reviewers_required": 2,
+        "author_may_not_review": true,
+        "must_review_same_immutable_revision": true,
+        "required_checklist": [
+          "content_accuracy",
+          "cefr_alignment",
+          "task_validity",
+          "answer_key",
+          "distractors",
+          "language_quality",
+          "fairness_accessibility",
+          "source_rights"
+        ]
+      }
+    }
+  ],
+  "blockers": [
+    "Confirm the centre's target population, age range, and intended placement decisions.",
+    "Resolve the centre-specific English Language ID and global A1/A2 LevelTemplate IDs only at import time.",
+    "Obtain two independent human reviews for every item revision before approval.",
+    "Create, record, and upload licensed private audio for both Listening stimuli; the current bank blocks approval without a verified audio asset.",
+    "Confirm institutional ownership/licensing of all original material before external distribution.",
+    "Conduct cognitive try-outs and a suitably designed pilot; this 16-item draft is not sufficient to estimate stable skill scores, reliability, or CEFR cut scores."
+  ]
+}

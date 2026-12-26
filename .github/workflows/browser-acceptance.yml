@@ -4,9 +4,12 @@ on:
   push:
     branches:
       - feat/ops-integration-ci-stabilization
+      - feat/placement-assessment-integrated
+      - feat/shared-placement-item-bank
   pull_request:
     branches:
       - main
+      - feat/ops-integration-ci-stabilization
   workflow_dispatch:
 
 permissions:
@@ -212,6 +215,18 @@ jobs:
           set -o pipefail
           node tests/browser-acceptance.mjs 2>&1 | tee browser-acceptance.log
 
+      - name: Run end-to-end Placement lifecycle in Chromium
+        working-directory: frontend
+        run: |
+          set -o pipefail
+          node tests/placement-lifecycle.mjs 2>&1 | tee placement-lifecycle.log
+
+      - name: Run Placement Item Bank lifecycle in Chromium
+        working-directory: frontend
+        run: |
+          set -o pipefail
+          node tests/placement-item-bank-lifecycle.mjs 2>&1 | tee placement-item-bank-lifecycle.log
+
       - name: Upload browser and server evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -221,8 +236,34 @@ jobs:
           retention-days: 7
           path: |
             frontend/browser-acceptance.log
+            frontend/placement-lifecycle.log
+            frontend/placement-item-bank-lifecycle.log
+            frontend/playwright-placement-item-bank-desktop.png
+            frontend/playwright-placement-item-bank-mobile.png
+            frontend/playwright-placement-item-bank-review-mobile.png
+            frontend/playwright-placement-lifecycle-admin-desktop.png
+            frontend/playwright-placement-lifecycle-student-intro.png
+            frontend/playwright-placement-lifecycle-student-last-question.png
+            frontend/playwright-placement-lifecycle-student-active-mobile.png
+            frontend/playwright-placement-lifecycle-student-result.png
+            frontend/playwright-placement-lifecycle-student-mobile.png
+            frontend/playwright-placement-lifecycle-student-mobile-ar.png
+            frontend/playwright-placement-lifecycle-pilot-report-desktop.png
+            frontend/playwright-placement-lifecycle-pilot-report-mobile.png
+            frontend/playwright-placement-lifecycle-review-inbox-desktop.png
+            frontend/playwright-placement-lifecycle-review-inbox-mobile.png
             frontend/playwright-login-desktop.png
             frontend/playwright-login-mobile.png
+            frontend/playwright-placement-item-bank-desktop.png
+            frontend/playwright-placement-item-bank-mobile.png
+            frontend/playwright-placement-test-directory-desktop.png
+            frontend/playwright-placement-test-directory-mobile.png
+            frontend/playwright-placement-test-builder-desktop.png
+            frontend/playwright-placement-test-builder-mobile.png
+            frontend/playwright-placement-lifecycle-admin-builder-desktop.png
+            frontend/playwright-placement-lifecycle-admin-builder-mobile.png
+            frontend/playwright-placement-lifecycle-skill-authoring-desktop.png
+            frontend/playwright-placement-lifecycle-skill-authoring-mobile.png
             frontend/e2e-server.log
             backend/storage/logs/e2e-server.log
             backend/storage/logs/laravel.log

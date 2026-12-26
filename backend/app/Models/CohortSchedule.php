@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class CohortSchedule extends Model
 {
@@ -45,6 +46,7 @@ class CohortSchedule extends Model
         'start_time',
         'end_time',
         'location_label',
+        'delivery_mode',
     ];
 
     protected function casts(): array
@@ -80,7 +82,7 @@ class CohortSchedule extends Model
         return $this->belongsTo(self::class, 'copied_from_schedule_id');
     }
 
-    public function teachingAssignments(): \Illuminate\Database\Eloquent\Relations\HasMany
+    public function teachingAssignments(): HasMany
     {
         return $this->hasMany(TeachingAssignment::class);
     }

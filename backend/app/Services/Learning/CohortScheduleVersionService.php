@@ -51,8 +51,14 @@ class CohortScheduleVersionService
         }
 
         $normalizedSlots = array_key_exists('slots', $payload)
-            ? $this->normalizeAndValidateSlots(is_array($payload['slots']) ? $payload['slots'] : [])
+            ? $this->normalizeAndValidateSlots(
+                is_array($payload['slots']) ? $payload['slots'] : [],
+                $this->defaultDeliveryMode($cohort),
+            )
             : null;
+        if ($normalizedSlots !== null) {
+            $this->assertDeliveryModesAllowed($cohort, $normalizedSlots);
+        }
 
         $requestHash = $this->computeRequestHash([
             'effective_from_date' => $effectiveFromDate,
@@ -172,6 +178,9 @@ class CohortScheduleVersionService
                         'start_time' => $sourceSlot->start_time,
                         'end_time' => $sourceSlot->end_time,
                         'location_label' => $sourceSlot->location_label,
+                        'delivery_mode' => $lockedCohort->course?->study_format === 'online'
+                            ? 'online'
+                            : $sourceSlot->delivery_mode,
                     ]);
                     $clonedSlotMap[(int) $sourceSlot->id] = $createdSlot;
                 }
@@ -229,8 +238,14 @@ class CohortScheduleVersionService
         $notes = $hasNotes ? (trim((string) ($payload['notes'] ?? '')) ?: null) : null;
         $hasSlots = array_key_exists('slots', $payload);
         $normalizedSlots = $hasSlots
-            ? $this->normalizeAndValidateSlots(is_array($payload['slots']) ? $payload['slots'] : [])
+            ? $this->normalizeAndValidateSlots(
+                is_array($payload['slots']) ? $payload['slots'] : [],
+                $this->defaultDeliveryMode($cohort),
+            )
             : null;
+        if ($normalizedSlots !== null) {
+            $this->assertDeliveryModesAllowed($cohort, $normalizedSlots);
+        }
 
         return DB::transaction(function () use (
             $center,
@@ -353,10 +368,11 @@ class CohortScheduleVersionService
      *     day_of_week: int,
      *     start_time: string,
      *     end_time: string,
-     *     location_label: ?string
+     *     location_label: ?string,
+     *     delivery_mode: string
      * }>
      */
-    public function normalizeAndValidateSlots(array $rawSlots): array
+    public function normalizeAndValidateSlots(array $rawSlots, string $defaultDeliveryMode = 'in_person'): array
     {
         $normalized = [];
 
@@ -412,6 +428,7 @@ class CohortScheduleVersionService
                 'start_time' => $startTime,
                 'end_time' => $endTime,
                 'location_label' => $location,
+                'delivery_mode' => $this->normalizeDeliveryMode($slot['delivery_mode'] ?? $defaultDeliveryMode, $index),
             ];
         }
 
@@ -447,6 +464,44 @@ class CohortScheduleVersionService
         $this->assertNoSlotOverlaps($normalized);
 
         return $normalized;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $slots
+     */
+    public function assertDeliveryModesAllowed(Cohort $cohort, array $slots): void
+    {
+        $format = $cohort->course?->study_format;
+        $allowedMode = match ($format) {
+            'in_person' => 'in_person',
+            'online' => 'online',
+            default => null,
+        };
+
+        foreach ($slots as $index => $slot) {
+            if ($allowedMode !== null && $slot['delivery_mode'] !== $allowedMode) {
+                throw ValidationException::withMessages([
+                    "slots.{$index}.delivery_mode" => ["{$format} courses require {$allowedMode} schedule slots."],
+                ]);
+            }
+        }
+    }
+
+    private function normalizeDeliveryMode(mixed $mode, int $index): string
+    {
+        $mode = is_string($mode) ? trim($mode) : '';
+        if (! in_array($mode, ['in_person', 'online'], true)) {
+            throw ValidationException::withMessages([
+                "slots.{$index}.delivery_mode" => ['Delivery mode must be in_person or online.'],
+            ]);
+        }
+
+        return $mode;
+    }
+
+    private function defaultDeliveryMode(Cohort $cohort): string
+    {
+        return $cohort->course?->study_format === 'online' ? 'online' : 'in_person';
     }
 
     /**
@@ -489,7 +544,8 @@ class CohortScheduleVersionService
      *     day_of_week: int,
      *     start_time: string,
      *     end_time: string,
-     *     location_label: ?string
+     *     location_label: ?string,
+     *     delivery_mode: string
      * }>  $slots
      * @return array<int, CohortSchedule> Map of source_slot_id => created draft CohortSchedule
      */
@@ -517,6 +573,7 @@ class CohortScheduleVersionService
                 'start_time' => $slot['start_time'],
                 'end_time' => $slot['end_time'],
                 'location_label' => $slot['location_label'],
+                'delivery_mode' => $slot['delivery_mode'],
             ]);
 
             if ($copiedFromId !== null) {
@@ -570,8 +627,10 @@ class CohortScheduleVersionService
                 continue;
             }
 
-            $srcFrom = $sourceAssignment->effective_from?->toDateString();
-            $srcUntil = $sourceAssignment->effective_until?->toDateString();
+            $srcFrom = $sourceAssignment->getRawOriginal('effective_from');
+            $srcUntil = $sourceAssignment->getRawOriginal('effective_until');
+            $srcFrom = is_string($srcFrom) ? $srcFrom : null;
+            $srcUntil = is_string($srcUntil) ? $srcUntil : null;
 
             $clippedFrom = $this->maxDateString($srcFrom, $destStart);
             $clippedUntil = $this->minDateString($srcUntil, $destEnd);
@@ -634,7 +693,8 @@ class CohortScheduleVersionService
      *     day_of_week: int,
      *     start_time: string,
      *     end_time: string,
-     *     location_label: ?string
+     *     location_label: ?string,
+     *     delivery_mode: string
      * }>  $slots
      */
     private function syncDraftSlots(
@@ -677,6 +737,7 @@ class CohortScheduleVersionService
                     'start_time' => $slot['start_time'],
                     'end_time' => $slot['end_time'],
                     'location_label' => $slot['location_label'],
+                    'delivery_mode' => $slot['delivery_mode'],
                 ]);
             } else {
                 $toInsert[] = [
@@ -689,6 +750,7 @@ class CohortScheduleVersionService
                     'start_time' => $slot['start_time'],
                     'end_time' => $slot['end_time'],
                     'location_label' => $slot['location_label'],
+                    'delivery_mode' => $slot['delivery_mode'],
                 ];
             }
         }

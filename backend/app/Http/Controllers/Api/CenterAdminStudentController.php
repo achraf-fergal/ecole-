@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Services\Admissions\StudentEnrollmentHandoffService;
 use App\Services\Learning\LearningAccessService;
 use App\Services\Learning\StudentLearningActivityService;
+use App\Services\Learning\WeeklyTimetableService;
 use App\Support\CenterTimezoneResolver;
 use DateTimeZone;
 use Illuminate\Http\JsonResponse;
@@ -30,6 +31,7 @@ class CenterAdminStudentController extends Controller
         private StudentEnrollmentHandoffService $handoff,
         private LearningAccessService $learningAccess,
         private StudentLearningActivityService $studentActivity,
+        private WeeklyTimetableService $weeklyTimetable,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -133,7 +135,13 @@ class CenterAdminStudentController extends Controller
             ->get()
             ->keyBy('user_id');
 
-        $students->through(fn (StudentProfile $profile): array => $this->studentPayload($center, $profile, $memberships->get($profile->user_id)));
+        $conflicts = $this->weeklyTimetable->studentOverlapWarnings($center, $students->getCollection());
+        $students->through(fn (StudentProfile $profile): array => $this->studentPayload(
+            $center,
+            $profile,
+            $memberships->get($profile->user_id),
+            $conflicts[$profile->id] ?? [],
+        ));
 
         return response()->json([
             'center' => [
@@ -176,9 +184,10 @@ class CenterAdminStudentController extends Controller
             ->where('user_id', $profile->user_id)
             ->with('roles:id,key,name')
             ->first();
+        $conflicts = $this->weeklyTimetable->studentOverlapWarnings($center, collect([$profile]));
 
         $student = array_merge(
-            $this->studentPayload($center, $profile, $membership),
+            $this->studentPayload($center, $profile, $membership, $conflicts[$profile->id] ?? []),
             $this->studentLearningSummary($center, $profile)
         );
 
@@ -272,7 +281,7 @@ class CenterAdminStudentController extends Controller
         return $center;
     }
 
-    private function studentPayload(Center $center, StudentProfile $profile, ?CenterUser $membership): array
+    private function studentPayload(Center $center, StudentProfile $profile, ?CenterUser $membership, array $scheduleConflicts = []): array
     {
         $user = $profile->user;
 
@@ -363,6 +372,7 @@ class CenterAdminStudentController extends Controller
             ] : null,
             'requested_courses' => $requestedCourses,
             'enrollments' => $enrollments,
+            'schedule_conflicts' => $scheduleConflicts,
         ];
     }
 
