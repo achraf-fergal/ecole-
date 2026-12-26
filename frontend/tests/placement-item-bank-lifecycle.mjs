@@ -215,15 +215,18 @@ async function main() {
         await bankSkill.selectOption(skill);
         await admin.waitForFunction(
           ({ expectedSkill, expectedTask, expectedFormats, expectedType }) => {
+            const editorForm = document.querySelector("form[data-current-response-format]");
             const skillLabel = Array.from(document.querySelectorAll("form label"))
               .find(label => label.textContent?.trim().startsWith("Skill"));
             const skillSelect = skillLabel?.querySelector("select");
             const taskSelect = document.querySelector('form select[aria-label="Task type"]');
             const formatSelect = document.querySelector('form select[aria-label="Response format"]');
             const actualFormats = Array.from(formatSelect?.options ?? []).map(option => option.value);
-            return skillSelect?.value === expectedSkill
+            return editorForm?.dataset.currentAssessmentSkill === expectedSkill
+              && editorForm?.dataset.currentTaskType === expectedTask
+              && editorForm?.dataset.currentResponseFormat === expectedType
+              && skillSelect?.value === expectedSkill
               && taskSelect?.value === expectedTask
-              && formatSelect?.value === expectedType
               && JSON.stringify(actualFormats) === JSON.stringify(expectedFormats);
           },
           { expectedSkill: skill, expectedTask: defaultTask, expectedFormats: defaultFormats, expectedType: responseTypeAfterSkill },
@@ -246,11 +249,13 @@ async function main() {
           await bankTask.selectOption(task);
           await admin.waitForFunction(
             ({ expectedTask, expectedFormats, expectedType }) => {
+              const editorForm = document.querySelector("form[data-current-response-format]");
               const taskSelect = document.querySelector('form select[aria-label="Task type"]');
               const formatSelect = document.querySelector('form select[aria-label="Response format"]');
               const actualFormats = Array.from(formatSelect?.options ?? []).map(option => option.value);
-              return taskSelect?.value === expectedTask
-                && formatSelect?.value === expectedType
+              return editorForm?.dataset.currentTaskType === expectedTask
+                && editorForm?.dataset.currentResponseFormat === expectedType
+                && taskSelect?.value === expectedTask
                 && JSON.stringify(actualFormats) === JSON.stringify(expectedFormats);
             },
             { expectedTask: task, expectedFormats, expectedType: nextResponseType },
