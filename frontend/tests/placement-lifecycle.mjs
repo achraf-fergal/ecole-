@@ -914,7 +914,7 @@ async function main() {
     assert.equal(await firstAudioOnPreviousQuestion.evaluate(element => element.paused), true, "Navigating back to the first Listening question does not autoplay its recording.");
     assert.equal(await student.locator('input[type="radio"][data-option-id]').first().isChecked(), true, "The saved answer remains selected when navigating back to a question sharing the same audio.");
     const returnAudioAccess = student.waitForResponse(response =>
-      new URL(response.url()).pathname.endsWith(`/stimuli/${listeningStimulusIds[1]}/access`),
+      new URL(response.url()).pathname.endsWith(`/stimuli/${listeningStimulusIds[2]}/access`),
     { timeout: 10000 });
     await student.getByRole("button", { name: "Next" }).click();
     await student.getByText("Question 8 of 8", { exact: true }).waitFor({ state: "visible" });
