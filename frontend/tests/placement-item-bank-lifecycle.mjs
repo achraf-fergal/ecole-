@@ -212,9 +212,9 @@ async function main() {
             ? "short_listening"
             : "selected_response";
         const defaultFormats = expectedResponseTypesByTask[defaultTask];
-        const responseTypeAfterSkill = defaultFormats.includes(expectedResponseType)
-          ? expectedResponseType
-          : defaultFormats[0];
+        // The editor's Skill onChange handler always chooses the first
+        // response format supported by that skill's default task.
+        const responseTypeAfterSkill = defaultFormats[0];
         const dialogsBeforeSkill = taskChangeDialogs.length;
         await bankSkill.selectOption(skill);
         await admin.waitForFunction(
