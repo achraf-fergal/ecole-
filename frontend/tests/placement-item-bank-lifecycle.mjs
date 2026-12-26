@@ -746,6 +746,7 @@ async function main() {
 
     await admin.goto(itemBankUrl, { waitUntil: "networkidle" });
     await admin.getByRole("button").filter({ hasText: listeningTitle }).click();
+    await admin.getByRole("button", { name: "Edit as new revision", exact: true }).click();
     await admin.getByText("Stored audio: e2e-listening-announcement.wav.").waitFor({ state: "visible" });
     const reopenedAudioPanel = admin.getByTestId("placement-item-bank-audio-authoring");
     await reopenedAudioPanel.waitFor({ state: "visible" });
