@@ -745,13 +745,30 @@ async function main() {
       "Reopening the revised Listening item retains its private audio asset.");
 
     await admin.goto(itemBankUrl, { waitUntil: "networkidle" });
-    await admin.getByRole("button").filter({ hasText: listeningTitle }).click();
-    await admin.getByRole("button", { name: "Edit as new revision", exact: true }).click();
-    await admin.getByText("Stored audio: e2e-listening-announcement.wav.").waitFor({ state: "visible" });
+    const listeningBankRow = admin.getByRole("button").filter({ hasText: listeningTitle });
+    await listeningBankRow.waitFor({ state: "visible" });
+    await listeningBankRow.click();
+
+    // The list-row click triggers an asynchronous detail GET. Wait for the
+    // selected item, latest revision and stored-audio panel before opening the
+    // edit form; otherwise Playwright can race the previous selection state.
+    await admin.getByRole("heading", { name: listeningTitle, exact: true }).waitFor({ state: "visible" });
+    const reopenedDetailBeforeEdit = await api(admin, `${center}/admin/placement-item-bank/${listeningEntry.id}`);
+    assert.equal(reopenedDetailBeforeEdit.status, 200, "The Listening row selection reloads the saved entry details.");
+    const reopenedDetailBeforeEditEntry = reopenedDetailBeforeEdit.body.data ?? reopenedDetailBeforeEdit.body;
+    assert.equal(Number(reopenedDetailBeforeEditEntry.latest_revision.id), listeningUpdatedRevisionId);
+    assert.equal(reopenedDetailBeforeEditEntry.latest_revision.content.stimulus.audio_asset.available, true,
+      "The selected latest Listening revision still exposes its private audio asset.");
     const reopenedAudioPanel = admin.getByTestId("placement-item-bank-audio-authoring");
     await reopenedAudioPanel.waitFor({ state: "visible" });
     assert.equal(Number(await reopenedAudioPanel.getAttribute("data-selected-revision-id")), listeningUpdatedRevisionId,
-      "The editor reopens the new Listening revision with the preserved audio.");
+      "Selecting the Listening row displays the saved revision's audio panel before editing.");
+    assert.equal(await reopenedAudioPanel.getAttribute("data-audio-available"), "true");
+    await admin.getByRole("button", { name: "Edit as new revision", exact: true }).click();
+    await admin.getByText("Stored audio: e2e-listening-announcement.wav.").waitFor({ state: "visible" });
+    await reopenedAudioPanel.waitFor({ state: "visible" });
+    assert.equal(Number(await reopenedAudioPanel.getAttribute("data-selected-revision-id")), listeningUpdatedRevisionId,
+      "The edit form preserves the selected Listening revision's stored audio panel.");
     const updatedPreviewPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname === `${center}/admin/placement-item-bank/${listeningEntry.id}/revisions/${listeningUpdatedRevisionId}/audio-preview`
       && response.request().method() === "GET",
