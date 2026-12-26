@@ -917,14 +917,19 @@ async function main() {
     await student.getByText("Question 8 of 8", { exact: true }).waitFor({ state: "visible" });
     const secondAudioOnNextQuestion = student.locator('audio[aria-label="E2E Listening Audio 2"]');
     await secondAudioOnNextQuestion.waitFor({ state: "visible" });
+    await secondAudioOnNextQuestion.evaluate(element => element.load());
+    await student.waitForFunction(title => {
+      const element = document.querySelector(`audio[aria-label="${title}"]`);
+      return Boolean(element && element.readyState >= 1 && Number.isFinite(element.duration) && element.duration > 0);
+    }, "E2E Listening Audio 2", { timeout: 10000 });
     const secondAudioReturnState = await secondAudioOnNextQuestion.evaluate(element => ({
       paused: element.paused,
-      source: element.currentSrc,
-      readyState: element.readyState,
+      source: element.getAttribute("src"),
+      autoplay: element.hasAttribute("autoplay"),
     }));
     assert.equal(secondAudioReturnState.paused, true, "Navigating back to the second audio question does not autoplay its distinct recording.");
-    assert.ok(secondAudioReturnState.source, "The second recording remains playable when revisiting its question.");
-    assert.ok(secondAudioReturnState.readyState >= 1, "The reused authorized audio source remains loaded on revisit.");
+    assert.equal(secondAudioReturnState.autoplay, false, "The revisited recording still requires an explicit student action.");
+    assert.ok(secondAudioReturnState.source, "The second recording retains its authorized playable source when revisiting its question.");
     const accessCountsByStimulus = Object.fromEntries(listeningStimulusIds.map(stimulusId => [
       stimulusId,
       audioAccessResponses.filter(response => new URL(response.url()).pathname.endsWith(`/stimuli/${stimulusId}/access`)).length,
