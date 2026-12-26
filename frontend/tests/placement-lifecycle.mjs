@@ -437,8 +437,8 @@ async function main() {
         await questionAuthoring.getByLabel("Points").fill("0.34");
         assert.equal(await questionAuthoring.getByLabel("Points").inputValue(), "0.34", "The three Reading questions divide one skill point without changing skill weighting.");
       } else if (skills[index] === "listening") {
-        await questionAuthoring.getByLabel("Points").fill("0.5");
-        assert.equal(await questionAuthoring.getByLabel("Points").inputValue(), "0.5", "The two Listening questions share one skill point.");
+        await questionAuthoring.getByLabel("Points").fill("0.34");
+        assert.equal(await questionAuthoring.getByLabel("Points").inputValue(), "0.34", "The first of three Listening questions starts with one third of the skill point.");
       }
       assert.equal(await admin.locator(`[data-placement-active-skill="${skills[index]}"]`).count(), 1,
         "The selected skill tab is the question's authoritative assessment category.");
@@ -500,6 +500,19 @@ async function main() {
     await admin.getByRole("button", { name: "Listening", exact: true }).click();
     assert.equal(await listeningWorkspace.getByText("1 linked question", { exact: true }).count(), 1,
       "The first audio card reports the question already attached to it.");
+    const firstAudioCard = listeningWorkspace.locator("li").filter({ hasText: "E2E Listening Audio" });
+    await firstAudioCard.getByRole("button", { name: "Add question for E2E Listening Audio", exact: true }).click();
+    await assertQuestionPromptFocused(admin, "Second question linked to the first Listening recording");
+    await questionAuthoring.getByLabel("Question 2 task type").selectOption("listen_and_select");
+    await questionAuthoring.getByLabel("Question 2 CEFR target").selectOption(String(a1.id));
+    assert.equal(await questionAuthoring.getByLabel("Question 2 shared stimulus").inputValue(), String(listeningStimulusId),
+      "A second Listening question created from the same audio card reuses the exact first recording.");
+    await questionAuthoring.getByLabel("Points").fill("0.33");
+    await questionAuthoring.getByLabel("Prompt").fill("Which place is mentioned in the recording?");
+    await questionAuthoring.getByLabel("Question 2 option 1").fill("The library.");
+    await questionAuthoring.getByLabel("Question 2 option 2").fill("The airport.");
+    await firstAudioCard.getByText("2 linked questions", { exact: true }).waitFor();
+
     await listeningWorkspace.getByRole("button", { name: "Add Listening audio", exact: true }).click();
     await listeningWorkspace.getByLabel("Title").fill("E2E Listening Audio 2");
     await listeningWorkspace.getByLabel("Private transcript for authorized staff").fill("The museum closes at five in the afternoon.");
@@ -528,14 +541,14 @@ async function main() {
       "A newly created audio card starts with no linked questions.");
     await listeningWorkspace.getByRole("button", { name: "Add question for E2E Listening Audio 2", exact: true }).click();
     await assertQuestionPromptFocused(admin, "Question linked to the second Listening recording");
-    await questionAuthoring.getByLabel("Question 2 task type").selectOption("listen_and_select");
-    await questionAuthoring.getByLabel("Question 2 CEFR target").selectOption(String(a1.id));
-    assert.equal(await questionAuthoring.getByLabel("Question 2 shared stimulus").inputValue(), String(secondListeningStimulusId),
+    await questionAuthoring.getByLabel("Question 3 task type").selectOption("listen_and_select");
+    await questionAuthoring.getByLabel("Question 3 CEFR target").selectOption(String(a1.id));
+    assert.equal(await questionAuthoring.getByLabel("Question 3 shared stimulus").inputValue(), String(secondListeningStimulusId),
       "A question created from the second audio card links to that second recording, not the first.");
-    await questionAuthoring.getByLabel("Points").fill("0.5");
-    await questionAuthoring.getByLabel("Prompt").fill("When does the library open?");
-    await questionAuthoring.getByLabel("Question 2 option 1").fill("At nine in the morning.");
-    await questionAuthoring.getByLabel("Question 2 option 2").fill("At nine in the evening.");
+    await questionAuthoring.getByLabel("Points").fill("0.33");
+    await questionAuthoring.getByLabel("Prompt").fill("When does the museum close?");
+    await questionAuthoring.getByLabel("Question 3 option 1").fill("At five in the afternoon.");
+    await questionAuthoring.getByLabel("Question 3 option 2").fill("At nine in the morning.");
 
     // Capture the skill-first authoring workspace at desktop and mobile widths.
     await admin.setViewportSize({ width: 1440, height: 1000 });
@@ -556,8 +569,8 @@ async function main() {
     assert.equal(await blueprint.getByLabel("Exact count").count(), skills.length, "The Blueprint generator creates one cell for each distinct authored task/skill combination.");
     assert.deepEqual(
       await blueprint.getByLabel("Exact count").evaluateAll(inputs => inputs.map(input => input.value)),
-      skills.map(skill => skill === "reading" ? "3" : skill === "listening" ? "2" : "1"),
-      "Each Blueprint cell counts questions by skill/task/format/policy, including distinct Reading passages.",
+      skills.map(skill => skill === "reading" || skill === "listening" ? "3" : "1"),
+      "Each Blueprint cell counts all questions by skill/task/format/policy across shared passage and audio groups.",
     );
 
     const saveRevisionPromise = admin.waitForResponse(response =>
@@ -570,20 +583,20 @@ async function main() {
     const refreshed = await api(admin, `${center}/admin/placement-tests/${testId}`);
     assert.equal(refreshed.status, 200, "Admin can reload the completed draft from the server.");
     const refreshedTest = refreshed.body.data ?? refreshed.body;
-    assert.equal(refreshedTest.questions.length, 7, "All seven authored questions are persisted.");
-    const expectedQuestionSkills = ["grammar", "vocabulary", "reading", "reading", "reading", "listening", "listening"];
-    const expectedQuestionTasks = [taskTypes[0], taskTypes[1], "read_and_select", "read_and_select", "read_and_select", "listen_and_select", "listen_and_select"];
-    assert.deepEqual(refreshedTest.questions.map(question => question.assessment_skill), expectedQuestionSkills, "All seven questions retain their explicit skill categories and skill-first ordering.");
+    assert.equal(refreshedTest.questions.length, 8, "All eight authored questions are persisted.");
+    const expectedQuestionSkills = ["grammar", "vocabulary", "reading", "reading", "reading", "listening", "listening", "listening"];
+    const expectedQuestionTasks = [taskTypes[0], taskTypes[1], "read_and_select", "read_and_select", "read_and_select", "listen_and_select", "listen_and_select", "listen_and_select"];
+    assert.deepEqual(refreshedTest.questions.map(question => question.assessment_skill), expectedQuestionSkills, "All eight questions retain their explicit skill categories and skill-first ordering.");
     assert.deepEqual(refreshedTest.questions.map(question => question.placement_task_type), expectedQuestionTasks, "Each question's exact task family is persisted.");
-    assert.deepEqual(refreshedTest.questions.map(question => question.target_cefr_level_template_id), Array.from({ length: 7 }, () => a1.id), "Each question's CEFR target is persisted.");
-    assert.deepEqual(refreshedTest.questions.map(question => Number(question.points)), [1, 1, 0.34, 0.33, 0.33, 0.5, 0.5], "Question weights preserve one point per skill across three Reading questions.");
-    assert.equal(refreshedTest.questions.reduce((total, question) => total + Number(question.points), 0), 4, "The seven-question form preserves four equally weighted skill points.");
+    assert.deepEqual(refreshedTest.questions.map(question => question.target_cefr_level_template_id), Array.from({ length: 8 }, () => a1.id), "Each question's CEFR target is persisted.");
+    assert.deepEqual(refreshedTest.questions.map(question => Number(question.points)), [1, 1, 0.34, 0.33, 0.33, 0.34, 0.33, 0.33], "Question weights preserve one point per skill across three Reading and three Listening questions.");
+    assert.equal(refreshedTest.questions.reduce((total, question) => total + Number(question.points), 0), 4, "The eight-question form preserves four equally weighted skill points.");
     const readingStimulusIds = refreshedTest.questions.slice(2, 5).map(question => Number(question.placement_stimulus_id));
     assert.deepEqual(readingStimulusIds, [Number(readingStimulusId), Number(readingStimulusId), secondReadingStimulusId],
       "Two Reading questions share the first passage and the third uses the second passage.");
-    const listeningStimulusIds = refreshedTest.questions.slice(5, 7).map(question => Number(question.placement_stimulus_id));
-    assert.deepEqual(listeningStimulusIds, [listeningStimulusId, secondListeningStimulusId],
-      "The two Listening questions persist distinct audio stimulus references.");
+    const listeningStimulusIds = refreshedTest.questions.slice(5, 8).map(question => Number(question.placement_stimulus_id));
+    assert.deepEqual(listeningStimulusIds, [listeningStimulusId, listeningStimulusId, secondListeningStimulusId],
+      "Two Listening questions share the first recording while the third question uses the second recording.");
     const refreshedStimuliResponse = await api(admin, `${center}/admin/placement-tests/${testId}/stimuli`);
     assert.equal(refreshedStimuliResponse.status, 200, "All shared materials can be reloaded after saving the draft.");
     const refreshedStimuli = refreshedStimuliResponse.body.data ?? refreshedStimuliResponse.body;
@@ -591,6 +604,14 @@ async function main() {
     assert.deepEqual(persistedReadingStimuli.map(stimulus => Number(stimulus.id)).sort((a, b) => a - b),
       [Number(readingStimulusId), secondReadingStimulusId].sort((a, b) => a - b),
       "Reopening the draft returns both independently saved Reading passages.");
+    const persistedListeningStimuli = refreshedStimuli.filter(stimulus => stimulus.kind === "listening_audio");
+    assert.deepEqual(persistedListeningStimuli.map(stimulus => Number(stimulus.id)).sort((a, b) => a - b),
+      [listeningStimulusId, secondListeningStimulusId].sort((a, b) => a - b),
+      "Reopening the draft returns both independent Listening recordings.");
+    assert.equal(persistedListeningStimuli.find(stimulus => Number(stimulus.id) === listeningStimulusId)?.media_asset?.original_filename,
+      "placement-e2e.wav", "The first Listening recording survives save and reload.");
+    assert.equal(persistedListeningStimuli.find(stimulus => Number(stimulus.id) === secondListeningStimulusId)?.media_asset?.original_filename,
+      "placement-e2e-2.wav", "The second Listening recording survives save and reload.");
     assert.deepEqual(persistedReadingStimuli.find(stimulus => Number(stimulus.id) === secondReadingStimulusId)?.reading_content?.blocks, [
       { type: "heading", text: "A day at the museum" },
       { type: "paragraph", text: "Omar visits the museum every Friday. He looks at old maps and paintings." },
@@ -820,10 +841,10 @@ async function main() {
     assert.ok(attemptReadingStimuli.some(stimulus => Number(stimulus.id) === secondReadingStimulusId
       && stimulus.title === "E2E Reading Passage 2" && stimulus.reading_content?.blocks?.length === 2),
       "The published attempt includes the second independent Reading passage snapshot.");
-    const attemptListeningQuestions = attemptStartPayload.questions?.slice(5, 7) ?? [];
+    const attemptListeningQuestions = attemptStartPayload.questions?.slice(5, 8) ?? [];
     const attemptListeningStimuli = (attemptStartPayload.stimuli ?? []).filter(stimulus => stimulus.kind === "listening_audio");
     assert.deepEqual(attemptListeningQuestions.map(question => Number(question.placement_stimulus_id)), listeningStimulusIds,
-      "The student attempt keeps each Listening question linked to its own selected audio stimulus.");
+      "The student attempt keeps each Listening question linked to its selected audio, including the shared first recording.");
     assert.deepEqual(attemptListeningStimuli.map(stimulus => Number(stimulus.id)).sort((a, b) => a - b),
       [listeningStimulusId, secondListeningStimulusId].sort((a, b) => a - b),
       "The published revision snapshot includes both distinct Listening audio assets.");
@@ -837,13 +858,13 @@ async function main() {
     const nextQuestionButton = student.getByRole("button", { name: "Next" });
     await nextQuestionButton.focus();
     await student.keyboard.press("Enter");
-    await student.getByText("Question 2 of 7").waitFor({ state: "visible" });
+    await student.getByText("Question 2 of 8").waitFor({ state: "visible" });
     await student.reload({ waitUntil: "networkidle" });
     await student.getByRole("button", { name: "Start or resume attempt" }).click();
     assert.equal(await student.locator('input[type="radio"][data-option-id]').first().isChecked(), true, "Saved response is restored when the student resumes after reload.");
 
-    for (let index = 0; index < 7; index += 1) {
-      await student.getByText(`Question ${index + 1} of 7`, { exact: true }).waitFor({ state: "visible" });
+    for (let index = 0; index < 8; index += 1) {
+      await student.getByText(`Question ${index + 1} of 8`, { exact: true }).waitFor({ state: "visible" });
       const firstOption = student.locator('input[type="radio"][data-option-id]').first();
       await firstOption.check();
       assert.equal(await firstOption.isChecked(), true, `The first response is selected for question ${index + 1}.`);
@@ -862,9 +883,9 @@ async function main() {
         await reading.getByRole("heading", { name: "A day at the museum", level: 3 }).waitFor({ state: "visible" });
         await reading.getByText("Omar visits the museum every Friday. He looks at old maps and paintings.", { exact: true }).waitFor({ state: "visible" });
       }
-      if (index === 5 || index === 6) {
+      if (index === 5 || index === 6 || index === 7) {
         const expectedStimulusId = listeningStimulusIds[index - 5];
-        const expectedAudioTitle = index === 5 ? "E2E Listening Audio" : "E2E Listening Audio 2";
+        const expectedAudioTitle = index < 7 ? "E2E Listening Audio" : "E2E Listening Audio 2";
         const audio = student.locator(`audio[aria-label="${expectedAudioTitle}"]`);
         await audio.waitFor({ state: "visible", timeout: 10000 });
         await audio.evaluate(element => element.load());
@@ -881,13 +902,13 @@ async function main() {
         assert.equal(playbackState.autoplay, false, "Listening playback requires an explicit student action.");
         assert.ok(playbackState.source, `${expectedAudioTitle} has a playable source for stimulus ${expectedStimulusId}.`);
       }
-      if (index < 6) {
+      if (index < 7) {
         await student.getByRole("button", { name: "Next" }).click();
-        await student.getByText(`Question ${index + 2} of 7`, { exact: true }).waitFor({ state: "visible" });
+        await student.getByText(`Question ${index + 2} of 8`, { exact: true }).waitFor({ state: "visible" });
       }
     }
     await student.getByRole("button", { name: "Previous" }).click();
-    await student.getByText("Question 6 of 7", { exact: true }).waitFor({ state: "visible" });
+    await student.getByText("Question 7 of 8", { exact: true }).waitFor({ state: "visible" });
     const firstAudioOnPreviousQuestion = student.locator('audio[aria-label="E2E Listening Audio"]');
     await firstAudioOnPreviousQuestion.waitFor({ state: "visible" });
     assert.equal(await firstAudioOnPreviousQuestion.evaluate(element => element.paused), true, "Navigating back to the first Listening question does not autoplay its recording.");
@@ -896,7 +917,7 @@ async function main() {
       new URL(response.url()).pathname.endsWith(`/stimuli/${listeningStimulusIds[1]}/access`),
     { timeout: 10000 });
     await student.getByRole("button", { name: "Next" }).click();
-    await student.getByText("Question 7 of 7", { exact: true }).waitFor({ state: "visible" });
+    await student.getByText("Question 8 of 8", { exact: true }).waitFor({ state: "visible" });
     const returnAudioResponse = await returnAudioAccess;
     assert.equal(returnAudioResponse.status(), 200, "Navigating to the second Listening question obtains a fresh authorized URL for its distinct recording.");
     const secondAudioOnNextQuestion = student.locator('audio[aria-label="E2E Listening Audio 2"]');
@@ -921,7 +942,7 @@ async function main() {
     assert.ok(audioAccessPayloads.every(item => !JSON.stringify(item.body).includes("storage_key")), "Private storage keys are never returned in audio access payloads.");
 
     const progressName = await student.getByRole("progressbar").getAttribute("aria-label");
-    assert.ok(progressName?.includes("Question 7 of 7"), "Question progress exposes a meaningful accessible label for all seven questions.");
+    assert.ok(progressName?.includes("Question 8 of 8"), "Question progress exposes a meaningful accessible label for all eight questions.");
     await student.screenshot({ path: "playwright-placement-lifecycle-student-last-question.png", fullPage: true });
     await student.setViewportSize({ width: 390, height: 844 });
     const activeMobile = await student.evaluate(() => ({
@@ -937,7 +958,7 @@ async function main() {
     await reviewSubmissionButton.focus();
     await student.keyboard.press("Enter");
     const firstSubmissionDialog = student.getByRole("dialog");
-    await firstSubmissionDialog.getByText("7 answered · 0 unanswered", { exact: true }).waitFor({ state: "visible" });
+    await firstSubmissionDialog.getByText("8 answered · 0 unanswered", { exact: true }).waitFor({ state: "visible" });
     const submitForReviewButton = firstSubmissionDialog.getByRole("button", { name: "Submit for review" });
     await assertTextContrast(submitForReviewButton, "Student submit-for-review action");
     await submitForReviewButton.focus();
@@ -947,38 +968,38 @@ async function main() {
     assert.equal(await student.getByText(/100%/).count(), 0, "Student does not see internal score bands or provisional score.");
 
     await student.getByRole("button", { name: "Start next attempt" }).click();
-    for (let index = 0; index < 7; index += 1) {
-      await student.getByText(`Question ${index + 1} of 7`, { exact: true }).waitFor({ state: "visible" });
+    for (let index = 0; index < 8; index += 1) {
+      await student.getByText(`Question ${index + 1} of 8`, { exact: true }).waitFor({ state: "visible" });
       const answerOption = student.locator('input[type="radio"][data-option-id]').nth(index < 2 ? 0 : 1);
       await answerOption.check();
       assert.equal(await answerOption.isChecked(), true, `Retake response is selected for question ${index + 1}.`);
-      if (index < 6) {
+      if (index < 7) {
         await student.getByRole("button", { name: "Next" }).click();
-        await student.getByText(`Question ${index + 2} of 7`, { exact: true }).waitFor({ state: "visible" });
+        await student.getByText(`Question ${index + 2} of 8`, { exact: true }).waitFor({ state: "visible" });
       }
     }
     await student.getByRole("button", { name: "Review submission" }).click();
     const retakeSubmissionDialog = student.getByRole("dialog");
-    await retakeSubmissionDialog.getByText("7 answered · 0 unanswered", { exact: true }).waitFor({ state: "visible" });
+    await retakeSubmissionDialog.getByText("8 answered · 0 unanswered", { exact: true }).waitFor({ state: "visible" });
     await retakeSubmissionDialog.getByRole("button", { name: "Submit for review" }).click();
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
 
     // The third attempt scores 25% (one of four equally weighted skills).
     // The configured 21–49.99 gap must not produce an automatic CEFR level.
     await student.getByRole("button", { name: "Start next attempt" }).click();
-    for (let index = 0; index < 7; index += 1) {
-      await student.getByText(`Question ${index + 1} of 7`, { exact: true }).waitFor({ state: "visible" });
+    for (let index = 0; index < 8; index += 1) {
+      await student.getByText(`Question ${index + 1} of 8`, { exact: true }).waitFor({ state: "visible" });
       const answerOption = student.locator('input[type="radio"][data-option-id]').nth(index === 0 ? 0 : 1);
       await answerOption.check();
       assert.equal(await answerOption.isChecked(), true, `Manual-review response is selected for question ${index + 1}.`);
-      if (index < 6) {
+      if (index < 7) {
         await student.getByRole("button", { name: "Next" }).click();
-        await student.getByText(`Question ${index + 2} of 7`, { exact: true }).waitFor({ state: "visible" });
+        await student.getByText(`Question ${index + 2} of 8`, { exact: true }).waitFor({ state: "visible" });
       }
     }
     await student.getByRole("button", { name: "Review submission" }).click();
     const manualReviewSubmissionDialog = student.getByRole("dialog");
-    await manualReviewSubmissionDialog.getByText("7 answered · 0 unanswered", { exact: true }).waitFor({ state: "visible" });
+    await manualReviewSubmissionDialog.getByText("8 answered · 0 unanswered", { exact: true }).waitFor({ state: "visible" });
     await manualReviewSubmissionDialog.getByRole("button", { name: "Submit for review" }).click();
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
     assert.equal(
@@ -1011,7 +1032,7 @@ async function main() {
     // Move to the next item to flush the player's debounced autosave before
     // the browser context closes; the candidate deliberately does not submit.
     await incompleteStudent.getByRole("button", { name: "Next" }).click();
-    await incompleteStudent.getByText("Question 2 of 7", { exact: true }).waitFor({ state: "visible" });
+    await incompleteStudent.getByText("Question 2 of 8", { exact: true }).waitFor({ state: "visible" });
     const incompleteSaveResponse = await incompleteSavePromise;
     assert.equal(incompleteSaveResponse.status(), 200, `One answer is saved before the candidate leaves the attempt: ${await incompleteSaveResponse.text()}`);
     await incompleteStudentContext.close();
@@ -1025,7 +1046,7 @@ async function main() {
     const lowerBoundaryResult = resultRows.find(record => Number(record.overall_percentage) === 50);
     const manualReviewResult = resultRows.find(record => Number(record.overall_percentage) === 25);
     assert.ok(perfectResult?.id, `Six questions with balanced per-skill weights produce a separately auditable 100% result. Actual results: ${JSON.stringify(resultRows)}`);
-    assert.ok(lowerBoundaryResult?.id, `Two correct skill responses across the balanced seven-question form produce an exact 50% boundary result. Actual results: ${JSON.stringify(resultRows)}`);
+    assert.ok(lowerBoundaryResult?.id, `Two correct skill responses across the balanced eight-question form produce an exact 50% boundary result. Actual results: ${JSON.stringify(resultRows)}`);
     assert.ok(manualReviewResult?.id, `One correct skill response produces the 25% result inside the configured score-band gap. Actual results: ${JSON.stringify(resultRows)}`);
     assert.equal(manualReviewResult.manual_review_required, true, "A score inside a CEFR band gap explicitly requires manual review.");
     assert.equal(manualReviewResult.review_status, "manual_review_required", "The result is kept in the manual-review state.");
@@ -1035,7 +1056,7 @@ async function main() {
       assert.equal(Number(manualReviewResult.skill_scores?.[skill]?.percentage), expected, `The manual-review scenario preserves the expected ${skill} score.`);
     }
     for (const skill of ["grammar", "vocabulary", "reading", "listening"]) {
-      assert.equal(Number(perfectResult.skill_scores?.[skill]?.percentage), 100, `The ${skill} score matches all seven item responses.`);
+      assert.equal(Number(perfectResult.skill_scores?.[skill]?.percentage), 100, `The ${skill} score matches all eight item responses.`);
     }
     for (const [skill, expected] of [["grammar", 100], ["vocabulary", 100], ["reading", 0], ["listening", 0]]) {
       assert.equal(Number(lowerBoundaryResult.skill_scores?.[skill]?.percentage), expected, `The 50% boundary attempt has the expected ${skill} score.`);
@@ -1064,13 +1085,13 @@ async function main() {
     assert.equal(report.population.retake_attempts, 2, "Pilot reports both retakes separately from the first attempt.");
     assert.equal(Number(report.population.first_attempt_mean_percentage), 100, "Pilot's first-attempt mean excludes the retake.");
     assert.equal(Number(report.population.retake_mean_percentage), 37.5, "Pilot averages the 50% and 25% retakes separately from the first attempt.");
-    assert.equal(report.items.length, 7, "Pilot report analyzes all seven skill items across multiple Reading passages and Listening recordings.");
+    assert.equal(report.items.length, 8, "Pilot report analyzes all eight skill items across multiple Reading passages and shared/separate Listening recordings.");
     assert.ok(report.items.every(item => item.candidate_exposure.attempt_exposure_count === 4), "Each item records three completed and one incomplete attempt delivery.");
     assert.ok(report.items.every(item => item.candidate_exposure.distinct_candidate_count === 2), "Exposure counts two distinct candidate profiles.");
     assert.ok(report.items.every(item => item.candidate_exposure.incomplete_attempt_exposure_count === 1), "Incomplete delivery exposure remains separate from completed responses.");
     assert.ok(report.items.every(item => item.usage.bank_import_count === 0), "Synthetic direct-authored items do not report bank imports as candidate exposure.");
     assert.ok(report.items.every(item => item.n === 1), "Response statistics use one first completed attempt per candidate, not both attempts.");
-    assert.ok(report.items.every(item => Number(item.facility?.value) === 1), "First-attempt item facility reflects all seven correct responses.");
+    assert.ok(report.items.every(item => Number(item.facility?.value) === 1), "First-attempt item facility reflects all eight correct responses.");
     assert.ok(report.items.every(item => item.unanswered_count === 0 && Number(item.omission_proportion) === 0), "Response and omission metrics are explicit and separate from exposure.");
     assert.ok(report.items.every(item => item.reviews.some(review => review.stage === "pre_pilot" && review.decision === "approved_for_pilot")), "Pilot report retains the independent pre-pilot review history.");
     assert.ok(report.items.every(item => !item.reviews.some(review => review.stage === "post_pilot")), "Post-pilot decisions are not recorded while an assigned attempt remains in progress.");
