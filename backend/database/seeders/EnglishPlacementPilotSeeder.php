@@ -1,12 +1,12 @@
 <?php
 
-namespace Database\\Seeders;
+namespace Database\Seeders;
 
-use App\\Models\\Center;
-use App\\Models\\Language;
-use App\\Models\\User;
-use Illuminate\\Database\\Seeder;
-use Illuminate\\Support\\Facades\\Artisan;
+use App\Models\Center;
+use App\Models\Language;
+use App\Models\User;
+use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Artisan;
 use RuntimeException;
 
 class EnglishPlacementPilotSeeder extends Seeder
