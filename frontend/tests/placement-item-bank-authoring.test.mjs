@@ -18,6 +18,14 @@ test("response format guard protects authored answers but ignores untouched defa
   };
   assert.equal(hasPlacementItemBankResponseData("single_choice", "", defaultForm, "short_answer"), false);
 
+  const carriedTrueFalseDefaults = { ...defaultForm, options_text: ["True", "False"].join(String.fromCharCode(10)), correct_indexes: "0" };
+  assert.equal(hasPlacementItemBankResponseData("single_choice", "", carriedTrueFalseDefaults, "fill_in_the_blanks"), false,
+    "Generated True/False labels carried into the choice editor remain untouched defaults.");
+
+  const changedTrueFalseAnswer = { ...carriedTrueFalseDefaults, correct_indexes: "1" };
+  assert.equal(hasPlacementItemBankResponseData("single_choice", "", changedTrueFalseAnswer, "fill_in_the_blanks"), true,
+    "Changing the generated True/False answer creates authored data that must be protected.");
+
   const authoredChoice = { ...defaultForm, options_text: ["goes", "go"].join(String.fromCharCode(10)), correct_indexes: "1" };
   assert.equal(hasPlacementItemBankResponseData("single_choice", "Choose the right verb.", authoredChoice, "short_answer"), true);
   assert.equal(hasPlacementItemBankResponseData("single_choice", "Choose the right verb.", authoredChoice, "multiple_select"), false,
