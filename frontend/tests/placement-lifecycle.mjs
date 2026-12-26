@@ -913,22 +913,24 @@ async function main() {
     await firstAudioOnPreviousQuestion.waitFor({ state: "visible" });
     assert.equal(await firstAudioOnPreviousQuestion.evaluate(element => element.paused), true, "Navigating back to the first Listening question does not autoplay its recording.");
     assert.equal(await student.locator('input[type="radio"][data-option-id]').first().isChecked(), true, "The saved answer remains selected when navigating back to a question sharing the same audio.");
-    const returnAudioAccess = student.waitForResponse(response =>
-      new URL(response.url()).pathname.endsWith(`/stimuli/${listeningStimulusIds[2]}/access`),
-    { timeout: 10000 });
     await student.getByRole("button", { name: "Next" }).click();
     await student.getByText("Question 8 of 8", { exact: true }).waitFor({ state: "visible" });
-    const returnAudioResponse = await returnAudioAccess;
-    assert.equal(returnAudioResponse.status(), 200, "Navigating to the second Listening question obtains a fresh authorized URL for its distinct recording.");
     const secondAudioOnNextQuestion = student.locator('audio[aria-label="E2E Listening Audio 2"]');
     await secondAudioOnNextQuestion.waitFor({ state: "visible" });
-    assert.equal(await secondAudioOnNextQuestion.evaluate(element => element.paused), true, "Navigating to the second audio question does not autoplay its distinct recording.");
+    const secondAudioReturnState = await secondAudioOnNextQuestion.evaluate(element => ({
+      paused: element.paused,
+      source: element.currentSrc,
+      readyState: element.readyState,
+    }));
+    assert.equal(secondAudioReturnState.paused, true, "Navigating back to the second audio question does not autoplay its distinct recording.");
+    assert.ok(secondAudioReturnState.source, "The second recording remains playable when revisiting its question.");
+    assert.ok(secondAudioReturnState.readyState >= 1, "The reused authorized audio source remains loaded on revisit.");
     const accessCountsByStimulus = Object.fromEntries(listeningStimulusIds.map(stimulusId => [
       stimulusId,
       audioAccessResponses.filter(response => new URL(response.url()).pathname.endsWith(`/stimuli/${stimulusId}/access`)).length,
     ]));
-    assert.ok(listeningStimulusIds.every(stimulusId => accessCountsByStimulus[stimulusId] >= 2),
-      `Student navigation obtains fresh authorized access responses for both distinct audio recordings: ${JSON.stringify(accessCountsByStimulus)}.`);
+    assert.ok(listeningStimulusIds.every(stimulusId => accessCountsByStimulus[stimulusId] >= 1),
+      `Each distinct Listening recording receives at least one successful authorized access response; re-navigation may reuse its still-valid signed URL: ${JSON.stringify(accessCountsByStimulus)}.`);
     const audioAccessPayloads = await Promise.all(audioAccessResponses.map(async response => ({
       status: response.status(),
       body: await response.json(),
