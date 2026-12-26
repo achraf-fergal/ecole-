@@ -205,9 +205,11 @@ async function main() {
     try {
       for (const skill of Object.keys(expectedTasksBySkill)) {
         await bankSkill.selectOption(skill);
+        const bankSkillId = await bankSkill.getAttribute("id");
+        assert.ok(bankSkillId, "The Skill control exposes a stable DOM id.");
         await admin.waitForFunction(
-          expectedSkill => document.querySelector('form select[aria-label="Skill"]')?.value === expectedSkill,
-          skill,
+          ({ id, expectedSkill }) => document.getElementById(id)?.value === expectedSkill,
+          { id: bankSkillId, expectedSkill: skill },
           { timeout: 5000 },
         );
         const expectedSkillTasks = expectedTasksBySkill[skill];
