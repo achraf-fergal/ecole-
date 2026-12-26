@@ -621,7 +621,7 @@ export default function PlacementItemBankWorkspace({ centerSlug }: { centerSlug:
           <div className="min-w-0 space-y-5">
             <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
               <div className="mb-4 flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-bold text-slate-900">{editingEntryId ? "Create next revision" : "Author a bank item"}</h2><p className="mt-1 text-xs text-slate-500">Saving creates a draft revision. It cannot be reused by a placement test until reviewed and approved.</p></div>{selected && !editingEntryId && <button type="button" onClick={() => beginEdit(selected)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">Edit as new revision</button>}</div>
-              <form onSubmit={saveItem} className="space-y-4">
+              <form onSubmit={saveItem} data-current-assessment-skill={form.assessment_skill} data-current-task-type={form.task_type} data-current-response-format={form.question_type} className="space-y-4">
                 <p className="text-xs leading-5 text-slate-600">Choose the skill first, then the assessment task. The response formats below are limited to those supported by that task.</p>
                 <div className="grid gap-3 md:grid-cols-2">
                   <label className="text-xs font-semibold text-slate-700">Item title<input required minLength={2} maxLength={255} value={form.title} onChange={event => updateForm("title", event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm font-normal"/></label>
