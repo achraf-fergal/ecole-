@@ -206,7 +206,11 @@ async function main() {
       let expectedResponseType = "single_choice";
       for (const skill of Object.keys(expectedTasksBySkill)) {
         const expectedSkillTasks = expectedTasksBySkill[skill];
-        const defaultTask = expectedSkillTasks[0];
+        const defaultTask = skill === "reading"
+          ? "extended_reading"
+          : skill === "listening"
+            ? "short_listening"
+            : "selected_response";
         const defaultFormats = expectedResponseTypesByTask[defaultTask];
         const responseTypeAfterSkill = defaultFormats.includes(expectedResponseType)
           ? expectedResponseType
