@@ -215,7 +215,9 @@ async function main() {
         await bankSkill.selectOption(skill);
         await admin.waitForFunction(
           ({ expectedSkill, expectedTask, expectedFormats, expectedType }) => {
-            const skillSelect = document.querySelector('form select[aria-label="Skill"]');
+            const skillLabel = Array.from(document.querySelectorAll("form label"))
+              .find(label => label.textContent?.trim().startsWith("Skill"));
+            const skillSelect = skillLabel?.querySelector("select");
             const taskSelect = document.querySelector('form select[aria-label="Task type"]');
             const formatSelect = document.querySelector('form select[aria-label="Response format"]');
             const actualFormats = Array.from(formatSelect?.options ?? []).map(option => option.value);
