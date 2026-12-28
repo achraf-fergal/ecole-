@@ -770,7 +770,7 @@ async function main() {
     const assignPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments`) && response.request().method() === "POST",
     { timeout: 15000 });
-    await admin.getByLabel("Student maximum attempts").fill("2");
+    await admin.getByLabel("Student maximum attempts").fill("3");
     await admin.getByLabel("Student access starts at").fill("2020-01-01T00:00");
     await admin.getByLabel("Student access ends at").fill("2035-01-01T00:00");
     const assignButton = admin.getByRole("button", { name: "Grant access to E2E Four-Skill Placement Lifecycle", exact: true });
