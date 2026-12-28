@@ -176,6 +176,9 @@ export default function PlacementStudentAccessDashboard({
         access_ends_at: grantEndsAt,
       });
       setSelectedIds([]);
+      setGrantMaxAttempts("");
+      setGrantStartsAt("");
+      setGrantEndsAt("");
       setNotice(`${result.created_count} student(s) added. ${result.already_assigned_count} were already assigned.`);
       await refreshAssignments();
     } catch (reason) {

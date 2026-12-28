@@ -812,6 +812,9 @@ async function main() {
     await admin.getByRole("button", { name: "Grant access to 1 student(s)", exact: true }).click();
     const bulkAssignResponse = await bulkAssignPromise;
     assert.equal(bulkAssignResponse.status(), 200, `Admin grants access to a selected student: ${await bulkAssignResponse.text()}`);
+    assert.equal(await admin.getByLabel("Total attempts allowed", { exact: true }).inputValue(), "", "Group policy fields reset after a successful grant.");
+    assert.equal(await admin.getByLabel("Access starts at (centre time)", { exact: true }).inputValue(), "", "The previous group's start time is not silently reused.");
+    assert.equal(await admin.getByLabel("Access ends at (centre time)", { exact: true }).inputValue(), "", "The previous group's end time is not silently reused.");
     const bulkAssignBody = await bulkAssignResponse.json();
     assert.equal(bulkAssignBody.data.created_count, 1, "Bulk access assignment reports the newly assigned student.");
     await admin.getByTestId("placement-assignment-row").nth(1).waitFor();

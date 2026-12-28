@@ -1867,10 +1867,13 @@ class PlacementTestTest extends TestCase
 
         $studentAccess = "{$base}/placement-tests/assignments/{$assignmentId}/attempts";
         $this->travelTo(Carbon::parse('2027-02-01 08:59:00', $timezone)->utc());
+        $studentToken = $this->tokenFor($student);
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson($studentAccess)->assertStatus(409);
 
         $this->travelTo(Carbon::parse('2027-02-01 10:00:00', $timezone)->utc());
+        $adminToken = $this->tokenFor($admin);
+        $studentToken = $this->tokenFor($student);
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$assignmentId}", [
                 'max_attempts' => 2,
@@ -1931,6 +1934,7 @@ class PlacementTestTest extends TestCase
             ->assertOk();
 
         $this->travelTo(Carbon::parse('2027-02-01 17:00:00', $timezone)->utc());
+        $studentToken = $this->tokenFor($student);
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson($studentAccess)->assertStatus(409);
     }
