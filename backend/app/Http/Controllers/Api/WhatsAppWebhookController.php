@@ -22,9 +22,11 @@ class WhatsAppWebhookController extends Controller
 
         abort_unless($verifyToken !== '', 503, 'WhatsApp webhook verification is not configured.');
 
-        $mode = $request->query('hub.mode');
-        $token = $request->query('hub.verify_token');
-        $challenge = $request->query('hub.challenge');
+        // PHP normalizes dots in query parameter names to underscores.
+        // Meta sends hub.mode, hub.verify_token and hub.challenge.
+        $mode = $request->query('hub_mode');
+        $token = $request->query('hub_verify_token');
+        $challenge = $request->query('hub_challenge');
 
         abort_unless(
             $mode === 'subscribe'
