@@ -27,7 +27,6 @@ class CenterAdminWhatsAppController extends Controller
                 'display_phone_number' => $channel->display_phone_number,
                 'status' => $channel->status,
                 'registered_at' => $channel->registered_at,
-            'registered_at' => $channel->registered_at,
                 'verified_at' => $channel->verified_at,
             ] : null,
         ]);
@@ -156,6 +155,7 @@ class CenterAdminWhatsAppController extends Controller
                 'phone_number_id' => $channel->phone_number_id,
                 'display_phone_number' => $channel->display_phone_number,
                 'status' => $channel->status,
+                'registered_at' => $channel->registered_at,
                 'verified_at' => $channel->verified_at,
             ],
         ]);
