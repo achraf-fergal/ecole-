@@ -363,7 +363,7 @@ export default function PlacementStudentAccessDashboard({
                   {assignments.map(assignment => <tr key={assignment.id} data-testid="placement-assignment-row">
                     <td className="p-3"><p className="font-bold text-[#102b4c]">{assignment.student_name ?? `Student #${assignment.student_profile_id}`}</p><p className="text-xs text-slate-500">Profile #{assignment.student_profile_id} · {assignment.revision_version ? `Revision v${assignment.revision_version}` : "Legacy revision"}</p></td>
                     <td className="p-3"><span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-bold">{statusLabels[assignment.assignment_status ?? "not_started"] ?? "Unknown"}</span></td>
-                    <td className="p-3 tabular-nums">{assignment.attempts_used ?? 0} / {assignment.max_attempts ?? policy?.max_attempts ?? "—"}<p className="text-xs text-slate-500">{assignment.attempts_remaining ?? "—"} remaining</p></td>
+                    <td className="p-3 tabular-nums">{assignment.attempts_used ?? 0} / {assignment.max_attempts ?? "—"}<p className="text-xs text-slate-500">{assignment.attempts_remaining ?? "—"} remaining</p></td>
                     <td className="p-3 tabular-nums">{assignment.time_limit_minutes ?? policy?.time_limit_minutes ?? "—"} min</td>
                     <td className="p-3 text-xs"><p>{formatDateTime(assignment.access_starts_at, timezone)}</p><p className="text-slate-500">to {formatDateTime(assignment.access_ends_at, timezone)}</p><p className="mt-1 text-slate-500">{assignment.is_revoked ? "Revoked" : assignment.availability_status ?? "—"}</p></td>
                     <td className="p-3 whitespace-nowrap">{formatDateTime(assignment.assigned_at, timezone)}</td>
