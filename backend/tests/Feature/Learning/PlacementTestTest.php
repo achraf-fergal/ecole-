@@ -51,6 +51,94 @@ class PlacementTestTest extends TestCase
         $this->seed(LevelTemplateSeeder::class);
     }
 
+    public function test_assignment_access_policy_is_grouped_editable_per_student_and_revocable(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
+        $secondProfile = $this->profileWithRole($center, 'student');
+        $test = $this->createPublishedTest($center, $admin, $language, $lower, $upper);
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $firstStudentToken = $this->tokenFor($student);
+        $secondStudentToken = $this->tokenFor($secondProfile->user);
+        $timezone = $center->timezone ?: 'UTC';
+
+        $this->travelTo(Carbon::parse('2027-01-02 09:00:00', $timezone)->utc());
+        $bulk = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments/bulk", [
+                'student_profile_ids' => [$profile->id, $secondProfile->id],
+                'max_attempts' => 3,
+                'access_starts_at' => '2027-01-02T08:00',
+                'access_ends_at' => '2027-01-02T12:00',
+            ])->assertOk();
+
+        $this->assertSame(2, $bulk->json('data.created_count'));
+        $this->assertSame(3, $bulk->json('data.assignments.0.max_attempts'));
+        $this->assertSame('2027-01-02T08:00', $bulk->json('data.assignments.0.access_starts_at'));
+        $this->assertSame('2027-01-02T12:00', $bulk->json('data.assignments.0.access_ends_at'));
+
+        $assignments = collect($bulk->json('data.assignments'))->keyBy('student_profile_id');
+        $firstAssignmentId = (int) $assignments[$profile->id]['id'];
+        $secondAssignmentId = (int) $assignments[$secondProfile->id]['id'];
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$firstAssignmentId}", [
+                'max_attempts' => 4,
+                'access_starts_at' => '2027-01-02T09:30',
+                'access_ends_at' => '2027-01-02T13:00',
+            ])->assertOk()
+            ->assertJsonPath('data.max_attempts', 4)
+            ->assertJsonPath('data.access_starts_at', '2027-01-02T09:30')
+            ->assertJsonPath('data.access_ends_at', '2027-01-02T13:00');
+
+        $roster = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->getJson("{$base}/admin/placement-tests/{$test->id}/assignments")->assertOk();
+        $second = collect($roster->json('data'))->firstWhere('id', $secondAssignmentId);
+        $this->assertSame(3, $second['max_attempts'], 'Editing one student must not change the group policy for another student.');
+        $this->assertSame('2027-01-02T08:00', $second['access_starts_at']);
+        $this->assertSame('2027-01-02T12:00', $second['access_ends_at']);
+
+        $this->withHeader('Authorization', "Bearer {$firstStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$firstAssignmentId}/attempts")->assertStatus(409);
+        $this->travelTo(Carbon::parse('2027-01-02 09:30:00', $timezone)->utc());
+        $this->withHeader('Authorization', "Bearer {$firstStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$firstAssignmentId}/attempts")->assertCreated();
+
+        $secondStarted = $this->withHeader('Authorization', "Bearer {$secondStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$secondAssignmentId}/attempts")->assertCreated();
+        $secondAttemptId = (int) $secondStarted->json('data.id');
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$secondAssignmentId}/revoke")
+            ->assertOk()
+            ->assertJsonPath('data.access_status', 'revoked');
+
+        // Revocation does not destroy an active attempt; the learner can finish it.
+        $this->withHeader('Authorization', "Bearer {$secondStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$secondAssignmentId}/attempts")
+            ->assertOk()->assertJsonPath('data.id', $secondAttemptId);
+
+        $attempt = ExerciseAttempt::query()->with('answers')->findOrFail($secondAttemptId);
+        $answers = $attempt->answers->map(fn (ExerciseAttemptAnswer $answer): array => [
+            'question_id' => $answer->question_id,
+            'selected_option_id' => $answer->correct_option_id_snapshot,
+        ])->all();
+        $this->withHeader('Authorization', "Bearer {$secondStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$secondAssignmentId}/attempts/{$secondAttemptId}/submit", [
+                'answers' => $answers,
+            ])->assertOk();
+
+        $this->assertDatabaseHas('placement_test_assignments', [
+            'id' => $secondAssignmentId,
+            'revoked_by_user_id' => $admin->id,
+        ]);
+        $this->assertDatabaseHas('exercise_attempts', [
+            'id' => $secondAttemptId,
+            'status' => ExerciseAttempt::STATUS_GRADED,
+        ]);
+        $this->withHeader('Authorization', "Bearer {$secondStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$secondAssignmentId}/attempts")->assertForbidden();
+    }
+
     public function test_blueprint_v2_approves_exact_skill_cefr_task_response_and_stimulus_cells(): void
     {
         [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
