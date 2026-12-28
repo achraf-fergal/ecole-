@@ -80,7 +80,8 @@ Admin routes:
 
 - GET /api/centers/{center}/admin/assistant/whatsapp-channel
 - PUT /api/centers/{center}/admin/assistant/whatsapp-channel
-- POST /api/centers/{center}/admin/assistant/whatsapp-channel/register\n- POST /api/centers/{center}/admin/assistant/whatsapp-channel/verify
+- POST /api/centers/{center}/admin/assistant/whatsapp-channel/register\n- POST /api/centers/{center}/admin/assistant/whatsapp-channel/register
+- POST /api/centers/{center}/admin/assistant/whatsapp-channel/verify
 
 Never expose the encrypted access token in an API response or frontend bundle.
 
