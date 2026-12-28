@@ -226,7 +226,11 @@ class WhatsAppWebhookController extends Controller
             return;
         }
 
-        if (! isset($rank[$newStatus]) || ($rank[$message->status] ?? 0) >= $rank[$newStatus]) {
+        if (
+            ! isset($rank[$newStatus])
+            || in_array($message->status, [AssistantMessage::STATUS_FAILED, AssistantMessage::STATUS_SUPPRESSED], true)
+            || ($rank[$message->status] ?? 0) >= $rank[$newStatus]
+        ) {
             return;
         }
 
