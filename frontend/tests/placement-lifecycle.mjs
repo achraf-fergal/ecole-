@@ -809,7 +809,7 @@ async function main() {
       "The student sees the configured time limit before starting.");
     assert.match(await student.getByTestId("placement-availability").innerText(), /Any time after assignment/i,
       "The student sees the configured availability policy before starting.");
-    assert.match(await student.getByTestId("placement-attempts-remaining").innerText(), /3\\s*\\/\\s*3/,
+    assert.match(await student.getByTestId("placement-attempts-remaining").innerText(), /3\s*\/\s*3/,
       "The student sees the remaining and total attempt count before starting.");
     await student.screenshot({ path: "playwright-placement-lifecycle-student-intro.png", fullPage: true });
     const overflow = await student.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
