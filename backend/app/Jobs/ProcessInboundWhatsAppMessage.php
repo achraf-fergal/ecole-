@@ -6,6 +6,8 @@ use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
 use App\Models\Center;
 use App\Services\Assistant\AssistantEngine;
+use App\Services\Assistant\AssistantHandoffService;
+use App\Services\Assistant\AssistantLocaleResolver;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -27,7 +29,7 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
         public readonly int $messageId,
     ) {}
 
-    public function handle(AssistantEngine $engine): void
+    public function handle(AssistantEngine $engine, AssistantLocaleResolver $locales, AssistantHandoffService $handoff): void
     {
         $message = AssistantMessage::query()
             ->with(['conversation.center'])
@@ -73,22 +75,29 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
 
         try {
             if ($conversation->status === AssistantConversation::STATUS_HUMAN_HANDOFF) {
-                $message->update(['processing_status' => AssistantMessage::PROCESSING_PROCESSED]);
+                $message->update([
+                    'processing_status' => AssistantMessage::PROCESSING_PROCESSED,
+                    'processing_started_at' => null,
+                ]);
 
                 return;
             }
 
-            $locale = $this->detectLocale($message->text ?? '', $conversation->locale ?: $center->default_locale);
+            $locale = $locales->resolve($message->text ?? '', $conversation->locale ?: $center->default_locale);
             $conversation->update(['locale' => $locale]);
 
             if ($message->message_type !== 'text' || ! is_string($message->text) || trim($message->text) === '') {
                 $answer = $this->unsupportedMessageAnswer($locale);
                 $status = 'unsupported_message';
                 $sources = [];
-            } elseif ($this->isHumanHandoffRequest($message->text)) {
+            } elseif ($conversation->status === AssistantConversation::STATUS_CLOSED) {
+                $answer = $handoff->answer($center, $locale, true);
+                $status = AssistantConversation::STATUS_CLOSED;
+                $sources = [];
+            } elseif ($handoff->isHandoffRequest($message->text)) {
                 $conversation->update(['status' => AssistantConversation::STATUS_HUMAN_HANDOFF]);
-                $answer = $this->humanHandoffAnswer($center, $locale);
-                $status = 'human_handoff';
+                $answer = $handoff->answer($center, $locale);
+                $status = AssistantConversation::STATUS_HUMAN_HANDOFF;
                 $sources = [];
             } else {
                 $history = AssistantMessage::query()
@@ -162,39 +171,6 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
                 'failed_at' => now(),
                 'processing_started_at' => null,
             ]);
-    }
-
-    private function detectLocale(string $text, string $fallback): string
-    {
-        if (preg_match('/\p{Arabic}/u', $text) === 1) {
-            return 'ar';
-        }
-
-        $lower = Str::lower($text);
-        foreach (['bonjour', 'merci', 'cours', 'prix', 'horaire', 'inscription', 'niveau', 'je voudrais'] as $needle) {
-            if (Str::contains($lower, $needle)) {
-                return 'fr';
-            }
-        }
-
-        return $fallback ?: 'en';
-    }
-
-    private function isHumanHandoffRequest(string $text): bool
-    {
-        $lower = Str::lower($text);
-
-        foreach ([
-            'human', 'person', 'agent', 'staff', 'employee', 'talk to someone',
-            'parler à un conseiller', 'un agent', 'un employé',
-            'موظف', 'شخص حقيقي', 'التحدث مع شخص', 'التواصل مع الإدارة',
-        ] as $needle) {
-            if (Str::contains($lower, $needle)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private function unsupportedMessageAnswer(string $locale): string

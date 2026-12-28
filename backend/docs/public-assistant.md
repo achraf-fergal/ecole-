@@ -141,3 +141,12 @@ Schedule the Laravel scheduler as usual. Every five minutes, `assistant:recover-
 - Keeps unknown outbound sends out of the send queue. A later Meta status webhook can still reconcile an unknown message to sent, delivered, read, or failed.
 
 Run manually with `php artisan assistant:recover-stale-messages --minutes=10`. Run the `whatsapp` queue worker continuously so re-queued inbound messages can be processed.
+
+
+## Website language and handoff behavior
+
+Both public channels use the shared backend locale resolver. Arabic script and common Latin-script Moroccan Darija are detected as Arabic; French and English are detected from clear language markers. Ambiguous short follow-ups retain the existing conversation locale.
+
+Website conversations use the same handoff states as WhatsApp. An explicit request for a person moves a bot conversation to `human_handoff`; later visitor messages remain in the center-scoped inbox and do not invoke the AI provider. A closed conversation remains closed and receives only the static center-contact response. The administrator can explicitly resume bot handling or close the conversation from the inbox.
+
+The inbox records handoff but does not send staff notifications or staff-authored replies. Visitors are given the center's published phone/email details; the UI does not claim a staff member has been notified.

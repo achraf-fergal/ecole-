@@ -7,6 +7,8 @@ use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
 use App\Models\Center;
 use App\Services\Assistant\AssistantEngine;
+use App\Services\Assistant\AssistantHandoffService;
+use App\Services\Assistant\AssistantLocaleResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,8 +16,13 @@ use Illuminate\Support\Str;
 
 class PublicAssistantController extends Controller
 {
-    public function store(Request $request, Center $center, AssistantEngine $engine): JsonResponse
-    {
+    public function store(
+        Request $request,
+        Center $center,
+        AssistantEngine $engine,
+        AssistantLocaleResolver $locales,
+        AssistantHandoffService $handoff
+    ): JsonResponse {
         abort_unless($center->isActive(), 404);
 
         $validated = $request->validate([
@@ -24,42 +31,60 @@ class PublicAssistantController extends Controller
             'conversation_id' => ['nullable', 'uuid'],
         ]);
 
-        $conversation = null;
+        $publicId = $validated['conversation_id'] ?? (string) Str::uuid();
+        $existing = AssistantConversation::query()
+            ->where('center_id', $center->id)
+            ->where('channel', AssistantConversation::CHANNEL_WEBSITE)
+            ->where('public_id', $publicId)
+            ->exists();
 
-        if (! empty($validated['conversation_id'])) {
-            $conversation = AssistantConversation::query()
-                ->where('center_id', $center->id)
-                ->where('channel', AssistantConversation::CHANNEL_WEBSITE)
-                ->where('public_id', $validated['conversation_id'])
-                ->first();
-        }
-
-        if (! $conversation) {
-            $conversation = AssistantConversation::query()->create([
+        if (! $existing) {
+            AssistantConversation::query()->create([
                 'center_id' => $center->id,
                 'channel' => AssistantConversation::CHANNEL_WEBSITE,
-                'public_id' => (string) Str::uuid(),
+                'public_id' => $publicId,
                 'locale' => $validated['locale'] ?? $center->default_locale,
                 'status' => AssistantConversation::STATUS_BOT,
                 'last_activity_at' => now(),
             ]);
         }
 
-        $history = AssistantMessage::query()
-            ->where('conversation_id', $conversation->id)
-            ->latest('id')
-            ->limit(6)
-            ->get(['direction', 'text'])
-            ->reverse()
-            ->map(fn (AssistantMessage $message): array => [
-                'direction' => $message->direction,
-                'text' => $message->text,
-            ])
-            ->values()
-            ->all();
+        $submission = DB::transaction(function () use ($center, $publicId, $validated, $locales, $handoff): array {
+            $conversation = AssistantConversation::query()
+                ->where('center_id', $center->id)
+                ->where('channel', AssistantConversation::CHANNEL_WEBSITE)
+                ->where('public_id', $publicId)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $inbound = DB::transaction(function () use ($center, $conversation, $validated): AssistantMessage {
-            $message = AssistantMessage::query()->create([
+            $history = AssistantMessage::query()
+                ->where('center_id', $center->id)
+                ->where('conversation_id', $conversation->id)
+                ->latest('id')
+                ->limit(6)
+                ->get(['direction', 'text'])
+                ->reverse()
+                ->map(fn (AssistantMessage $message): array => [
+                    'direction' => $message->direction,
+                    'text' => $message->text,
+                ])
+                ->values()
+                ->all();
+
+            $locale = $locales->resolve(
+                trim($validated['message']),
+                $conversation->locale ?: ($validated['locale'] ?? $center->default_locale)
+            );
+
+            $status = $conversation->status;
+            if (
+                $status === AssistantConversation::STATUS_BOT
+                && $handoff->isHandoffRequest(trim($validated['message']))
+            ) {
+                $status = AssistantConversation::STATUS_HUMAN_HANDOFF;
+            }
+
+            $inbound = AssistantMessage::query()->create([
                 'center_id' => $center->id,
                 'conversation_id' => $conversation->id,
                 'direction' => AssistantMessage::DIRECTION_INBOUND,
@@ -70,42 +95,99 @@ class PublicAssistantController extends Controller
             ]);
 
             $conversation->update([
-                'locale' => $validated['locale'] ?? $conversation->locale ?? $center->default_locale,
+                'locale' => $locale,
+                'status' => $status,
                 'last_user_message_at' => now(),
                 'last_activity_at' => now(),
             ]);
 
-            return $message;
+            return [
+                'conversation' => $conversation->fresh(),
+                'inbound' => $inbound,
+                'history' => $history,
+                'locale' => $locale,
+                'status' => $status,
+            ];
         });
 
-        $locale = $validated['locale'] ?? $conversation->locale ?? $center->default_locale;
-        $answer = $engine->answer($center, trim($validated['message']), $locale, $history);
+        $conversation = $submission['conversation'];
+        $inbound = $submission['inbound'];
+        $locale = $submission['locale'];
+        $status = $submission['status'];
+        $answer = '';
+        $answerStatus = $status;
+        $sources = [];
 
-        $outbound = AssistantMessage::query()->create([
-            'center_id' => $center->id,
-            'conversation_id' => $conversation->id,
-            'reply_to_message_id' => $inbound->id,
-            'direction' => AssistantMessage::DIRECTION_OUTBOUND,
-            'message_type' => 'text',
-            'text' => $answer['answer'],
-            'status' => AssistantMessage::STATUS_SENT,
-            'processing_status' => AssistantMessage::PROCESSING_PROCESSED,
-            'metadata' => [
-                'answer_status' => $answer['status'],
-                'sources' => $answer['sources'],
-            ],
-            'sent_at' => now(),
-        ]);
+        if ($status === AssistantConversation::STATUS_CLOSED) {
+            $answer = $handoff->answer($center, $locale, true);
+        } elseif ($status === AssistantConversation::STATUS_HUMAN_HANDOFF) {
+            $answer = $handoff->answer($center, $locale);
+        } else {
+            $generated = $engine->answer($center, trim($validated['message']), $locale, $submission['history']);
+            $answer = $generated['answer'];
+            $answerStatus = $generated['status'];
+            $sources = $generated['sources'];
+        }
 
-        $conversation->update(['last_activity_at' => now()]);
+        // Re-check status after generation so a concurrent handoff/close cannot be followed by an AI reply.
+        [$outbound, $finalStatus, $finalAnswer, $finalSources] = DB::transaction(function () use (
+            $center,
+            $conversation,
+            $inbound,
+            $locale,
+            $handoff,
+            $answer,
+            $answerStatus,
+            $sources
+        ): array {
+            $locked = AssistantConversation::query()
+                ->where('center_id', $center->id)
+                ->whereKey($conversation->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $finalAnswer = $answer;
+            $finalStatus = $answerStatus;
+            $finalSources = $sources;
+
+            if ($locked->status === AssistantConversation::STATUS_CLOSED) {
+                $finalAnswer = $handoff->answer($center, $locale, true);
+                $finalStatus = AssistantConversation::STATUS_CLOSED;
+                $finalSources = [];
+            } elseif ($locked->status === AssistantConversation::STATUS_HUMAN_HANDOFF) {
+                $finalAnswer = $handoff->answer($center, $locale);
+                $finalStatus = AssistantConversation::STATUS_HUMAN_HANDOFF;
+                $finalSources = [];
+            }
+
+            $outbound = AssistantMessage::query()->create([
+                'center_id' => $center->id,
+                'conversation_id' => $locked->id,
+                'reply_to_message_id' => $inbound->id,
+                'direction' => AssistantMessage::DIRECTION_OUTBOUND,
+                'message_type' => 'text',
+                'text' => $finalAnswer,
+                'status' => AssistantMessage::STATUS_SENT,
+                'processing_status' => AssistantMessage::PROCESSING_PROCESSED,
+                'metadata' => [
+                    'answer_status' => $finalStatus,
+                    'sources' => $finalSources,
+                ],
+                'sent_at' => now(),
+            ]);
+
+            $locked->update(['last_activity_at' => now()]);
+
+            return [$outbound, $finalStatus, $finalAnswer, $finalSources];
+        });
 
         return response()->json([
             'data' => [
                 'conversation_id' => $conversation->public_id,
                 'message_id' => $outbound->id,
-                'answer' => $answer['answer'],
-                'status' => $answer['status'],
-                'sources' => $answer['sources'],
+                'answer' => $finalAnswer,
+                'status' => $finalStatus,
+                'sources' => $finalSources,
             ],
         ]);
     }

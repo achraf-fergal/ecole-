@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { detectAssistantLocale, type AssistantLocale } from "@/lib/assistant-locale.mjs";
 
-type AssistantLocale = "en" | "fr";
+type SiteLocale = "en" | "fr";
 
 type AssistantSource = {
   type: "faq" | "course";
@@ -33,7 +34,7 @@ export default function AssistantChatWidget({
   locale,
 }: {
   centerSlug: string;
-  locale: AssistantLocale;
+  locale: SiteLocale;
 }) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
@@ -41,14 +42,16 @@ export default function AssistantChatWidget({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [responseLocale, setResponseLocale] = useState<AssistantLocale>(locale);
   const nextId = useRef(1);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  const copy = locale === "fr"
+  const copy = responseLocale === "fr"
     ? {
         open: "Ouvrir l’assistant",
         close: "Fermer l’assistant",
         title: "Assistant du centre",
+        info: "Informations du centre",
         welcome: "Bonjour ! Posez vos questions sur les cours, les tarifs et les inscriptions.",
         placeholder: "Écrivez votre question…",
         send: "Envoyer",
@@ -57,18 +60,33 @@ export default function AssistantChatWidget({
         sources: "Informations utilisées",
         note: "Ne partagez pas de données personnelles ou sensibles.",
       }
-    : {
-        open: "Open assistant",
-        close: "Close assistant",
-        title: "Center assistant",
-        welcome: "Hello! Ask about courses, fees, schedules or registration.",
-        placeholder: "Type your question…",
-        send: "Send",
-        sending: "Sending…",
-        error: "The assistant is temporarily unavailable. Please try again.",
-        sources: "Information used",
-        note: "Do not share personal or sensitive information.",
-      };
+    : responseLocale === "ar"
+      ? {
+          open: "فتح المساعد",
+          close: "إغلاق المساعد",
+          title: "مساعد المركز",
+          info: "معلومات المركز",
+          welcome: "مرحباً! اطرح أسئلتك حول الدورات والأسعار والمواعيد والتسجيل.",
+          placeholder: "اكتب سؤالك هنا…",
+          send: "إرسال",
+          sending: "جارٍ الإرسال…",
+          error: "الخدمة غير متاحة مؤقتاً. يرجى المحاولة مرة أخرى.",
+          sources: "المعلومات المعتمدة",
+          note: "لا تشارك معلومات شخصية أو حساسة.",
+        }
+      : {
+          open: "Open assistant",
+          close: "Close assistant",
+          title: "Center assistant",
+          info: "Center information",
+          welcome: "Hello! Ask about courses, fees, schedules or registration.",
+          placeholder: "Type your question…",
+          send: "Send",
+          sending: "Sending…",
+          error: "The assistant is temporarily unavailable. Please try again.",
+          sources: "Information used",
+          note: "Do not share personal or sensitive information.",
+        };
 
   useEffect(() => {
     if (open) {
@@ -84,6 +102,13 @@ export default function AssistantChatWidget({
       return;
     }
 
+    const requestLocale = detectAssistantLocale(message, responseLocale);
+    const requestError = requestLocale === "ar"
+      ? "الخدمة غير متاحة مؤقتاً. يرجى المحاولة مرة أخرى."
+      : requestLocale === "fr"
+        ? "Le service est momentanément indisponible. Réessayez dans un instant."
+        : "The assistant is temporarily unavailable. Please try again.";
+    setResponseLocale(requestLocale);
     const userMessageId = nextId.current++;
     setMessages((current) => [
       ...current,
@@ -101,7 +126,7 @@ export default function AssistantChatWidget({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             message,
-            locale,
+            locale: requestLocale,
             conversation_id: conversationId,
           }),
         }
@@ -127,7 +152,7 @@ export default function AssistantChatWidget({
         },
       ]);
     } catch {
-      setError(copy.error);
+      setError(requestError);
     } finally {
       setBusy(false);
     }
@@ -141,6 +166,7 @@ export default function AssistantChatWidget({
     <div className="fixed bottom-5 right-5 z-[70] flex flex-col items-end gap-3">
       {open && (
         <section
+          dir={responseLocale === "ar" ? "rtl" : "ltr"}
           aria-label={copy.title}
           className="flex h-[min(72vh,620px)] w-[min(92vw,390px)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
         >
@@ -148,7 +174,7 @@ export default function AssistantChatWidget({
             <div>
               <h2 className="text-sm font-bold">{copy.title}</h2>
               <p className="mt-0.5 text-[11px] text-slate-300">
-                {locale === "fr" ? "Informations du centre" : "Center information"}
+                {copy.info}
               </p>
             </div>
             <button
@@ -185,7 +211,7 @@ export default function AssistantChatWidget({
                       : "rounded-tl-sm bg-white text-slate-700 shadow-sm")
                   }
                 >
-                  <p className="whitespace-pre-wrap break-words">{message.text}</p>
+                  <p dir="auto" className="whitespace-pre-wrap break-words">{message.text}</p>
                   {message.sources && message.sources.length > 0 && (
                     <div className="mt-3 border-t border-slate-200 pt-2">
                       <p className="mb-1 text-[11px] font-semibold text-slate-500">
@@ -239,6 +265,7 @@ export default function AssistantChatWidget({
                 placeholder={copy.placeholder}
                 rows={1}
                 maxLength={1500}
+                dir="auto"
                 disabled={busy}
                 className="max-h-28 min-h-11 flex-1 resize-y rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-[#0e8988] focus:ring-2 focus:ring-[#0e8988]/20 disabled:bg-slate-100"
               />
