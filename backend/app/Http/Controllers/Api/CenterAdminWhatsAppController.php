@@ -77,6 +77,39 @@ class CenterAdminWhatsAppController extends Controller
         ], $existing ? 200 : 201);
     }
 
+    public function register(Request $request, WhatsAppCloudApiClient $client): JsonResponse
+    {
+        $center = $this->center($request);
+        abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
+
+        $validated = $request->validate([
+            'pin' => ['required', 'digits:6'],
+        ]);
+
+        $channel = CenterWhatsAppChannel::query()
+            ->where('center_id', $center->id)
+            ->firstOrFail();
+
+        try {
+            $result = $client->registerPhoneNumber($channel, $validated['pin']);
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return response()->json([
+                'message' => 'Meta could not register this phone number. Check the number, access token, and two-step verification PIN.',
+                'code' => 'whatsapp_channel_registration_failed',
+            ], 422);
+        }
+
+        return response()->json([
+            'message' => 'Meta accepted the phone-number registration. Verify the number before activating the channel.',
+            'data' => [
+                'registered' => (bool) ($result['success'] ?? false),
+                'status' => $channel->fresh()->status,
+            ],
+        ]);
+    }
+
     public function verify(Request $request, WhatsAppCloudApiClient $client): JsonResponse
     {
         $center = $this->center($request);
