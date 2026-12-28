@@ -181,9 +181,10 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
     setError("");
     setNotice("");
     try {
-      const registered = await apiRegisterWhatsAppPhoneNumber(centerSlug, registrationPin.trim());
+      const result = await apiRegisterWhatsAppPhoneNumber(centerSlug, registrationPin.trim());
       setRegistrationPin("");
-      setNotice(registered
+      setChannel((current) => current ? { ...current, registered_at: result.registered_at } : current);
+      setNotice(result.registered
         ? "Meta registered the phone number. Verify it to activate the channel."
         : "Meta accepted the registration request. Verify the number before activation.");
     } catch (reason) {
@@ -351,7 +352,7 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
                 WhatsApp two-step verification PIN (6 digits)
                 <input type="password" inputMode="numeric" maxLength={6} value={registrationPin} onChange={(event) => setRegistrationPin(event.target.value.replace(/\\D/g, "").slice(0, 6))} placeholder="••••••" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800" />
               </label>
-              <button type="button" disabled={!channel || registeringChannel || registrationPin.length !== 6} onClick={() => void registerChannel()} className="w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-40">{registeringChannel ? "Registering with Meta…" : "Register phone number with Meta"}</button>
+              <button type="button" disabled={!channel || Boolean(channel.registered_at) || registeringChannel || registrationPin.length !== 6} onClick={() => void registerChannel()} className="w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-40">{registeringChannel ? "Registering with Meta…" : channel?.registered_at ? "Phone number registered" : "Register phone number with Meta"}</button>
               <button type="button" disabled={!channel || verifyingChannel} onClick={() => void verifyChannel()} className="w-full rounded-xl border border-[#0e8988] px-4 py-2.5 text-sm font-bold text-[#0e8988] disabled:opacity-40">{verifyingChannel ? "Verifying with Meta…" : "Verify phone number with Meta"}</button>
 
               <p className="text-[11px] leading-5 text-slate-500">The token is encrypted by Laravel and never returned to this page. The backend webhook URL is /api/webhooks/whatsapp. Configure the Meta App Secret and webhook verify token in the backend environment, not here.</p>
