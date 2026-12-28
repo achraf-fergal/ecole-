@@ -124,7 +124,6 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
   const timer = useRef<number | undefined>(undefined);
   const latest = useRef<Record<number, QuestionResponseValue>>({});
   const expiryTriggered = useRef<number | null>(null);
-  const submitExpiredRef = useRef<() => void>(() => {});
   const [clockNow, setClockNow] = useState(() => Date.now());
 
   const load = useCallback(async (silent = false) => {
@@ -226,7 +225,7 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     if (saved) setIndex(Math.max(0, Math.min(nextIndex, (attempt?.questions.length ?? 1) - 1)));
   };
 
-  const submit = async (expired = false) => {
+  const submit = useCallback(async (expired = false) => {
     if (!attempt || !info) return;
     setBusy(true);
     setError("");
@@ -261,9 +260,7 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     } finally {
       setBusy(false);
     }
-  };
-
-  submitExpiredRef.current = () => { void submit(true); };
+  }, [attempt, info, center, assignmentId, load, t.submitError, t.timeExpired, t.submittedHelp, t.refreshWarning]);
 
   useEffect(() => {
     if (!attempt?.deadline_at || attempt.status !== 'in_progress') return;
@@ -278,9 +275,9 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
   useEffect(() => {
     if (remainingTimeSeconds === 0 && attempt?.status === 'in_progress' && !busy && expiryTriggered.current !== attempt.id) {
       expiryTriggered.current = attempt.id;
-      submitExpiredRef.current();
+      void submit(true);
     }
-  }, [remainingTimeSeconds, attempt?.id, attempt?.status, busy]);
+  }, [remainingTimeSeconds, attempt?.id, attempt?.status, busy, submit]);
 
   if (loading) return <main className="mx-auto max-w-3xl p-6" aria-live="polite">{t.loading}</main>;
   if (!info) return <main className="mx-auto max-w-3xl p-6"><p role="alert">{error || t.loadError}</p><button onClick={() => void load().catch(() => undefined)} className="mt-3 min-h-11 rounded-lg bg-slate-900 px-4 py-2 text-white">{t.retry}</button></main>;
