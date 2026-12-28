@@ -234,7 +234,7 @@ export default function PlacementStudentAccessDashboard({
                   : students.map(student => {
                     const assigned = assignedIds.has(student.id);
                     return <tr key={student.id} data-testid="placement-eligible-student-row">
-                      <td className="p-3"><input aria-label={`Select ${student.user?.name ?? student.student_code}`} type="checkbox" checked={selectedIds.includes(student.id)} disabled={assigned || busy} onChange={event => toggleStudent(student.id, event.target.checked)} /></td>
+                      <td className="p-3"><input data-student-profile-id={student.id} aria-label={`Select ${student.user?.name ?? student.student_code}`} type="checkbox" checked={selectedIds.includes(student.id)} disabled={assigned || busy} onChange={event => toggleStudent(student.id, event.target.checked)} /></td>
                       <td className="p-3"><p className="font-bold text-[#102b4c]">{student.user?.name ?? "Unnamed student"}</p><p className="text-xs text-slate-500">{student.user?.email ?? "No email"}</p></td>
                       <td className="p-3 font-mono text-xs">{student.student_code}</td>
                       <td className="p-3">{assigned ? <span className="rounded-full bg-teal-50 px-2 py-1 text-xs font-bold text-teal-800">Already assigned</span> : <span className="text-xs text-slate-500">Eligible</span>}</td>
