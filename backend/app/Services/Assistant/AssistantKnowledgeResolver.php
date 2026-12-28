@@ -5,7 +5,6 @@ namespace App\Services\Assistant;
 use App\Models\Center;
 use App\Models\CenterFaq;
 use App\Models\Course;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
 class AssistantKnowledgeResolver
