@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
 import { hasCenterRole, resolveActiveCenter } from "@/components/dashboard/dashboard-navigation.mjs";
@@ -11,6 +11,8 @@ import {
   assignPlacementTestToStudents,
   getPlacementAssignmentManagement,
   updatePlacementAssignmentAccess,
+  revokePlacementAssignmentAccess,
+  type PlacementAccessPolicy,
   type PlacementAssignment,
   type PlacementAssignmentPolicy,
 } from "@/lib/placement-tests";
@@ -30,21 +32,9 @@ function formatDateTime(value: string | null | undefined, timezone: string): str
   }
 }
 
-function toDateTimeLocal(value: string | null | undefined, timezone: string): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
+function formatAssignmentAvailability(assignment: PlacementAssignment, timezone: string): string {
+  if (!assignment.access_starts_at || !assignment.access_ends_at) return "Legacy assignment — no administrator-defined window";
+  return `${formatDateTime(assignment.access_starts_at, timezone)} → ${formatDateTime(assignment.access_ends_at, timezone)}`;
 }
 
 const statusLabels: Record<string, string> = {
@@ -62,11 +52,9 @@ const statusLabels: Record<string, string> = {
 export default function PlacementStudentAccessDashboard({
   centerSlug,
   placementTestId,
-  initialStudentProfileId = null,
 }: {
   centerSlug: string;
   placementTestId: number;
-  initialStudentProfileId?: number | null;
 }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
@@ -80,7 +68,6 @@ export default function PlacementStudentAccessDashboard({
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const initialStudentSelectionApplied = useRef(false);
   const [loadingRoster, setLoadingRoster] = useState(true);
   const [loadingStudents, setLoadingStudents] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -90,9 +77,9 @@ export default function PlacementStudentAccessDashboard({
   const [grantStartsAt, setGrantStartsAt] = useState("");
   const [grantEndsAt, setGrantEndsAt] = useState("");
   const [editingAssignmentId, setEditingAssignmentId] = useState<number | null>(null);
-  const [editMaxAttempts, setEditMaxAttempts] = useState("");
-  const [editStartsAt, setEditStartsAt] = useState("");
-  const [editEndsAt, setEditEndsAt] = useState("");
+  const [editingMaxAttempts, setEditingMaxAttempts] = useState("");
+  const [editingStartsAt, setEditingStartsAt] = useState("");
+  const [editingEndsAt, setEditingEndsAt] = useState("");
 
   const center = user ? resolveActiveCenter(user, centerSlug) : null;
   const canManage = Boolean(user && center && hasCenterRole(center, "center_admin"));
@@ -128,25 +115,6 @@ export default function PlacementStudentAccessDashboard({
       .finally(() => { if (active) setLoadingRoster(false); });
     return () => { active = false; };
   }, [authResolved, canManage, refreshAssignments]);
-
-  /* eslint-disable react-hooks/set-state-in-effect -- Apply one-time URL selection after the assignment roster has loaded. */
-  useEffect(() => {
-    if (!initialStudentProfileId || loadingRoster || initialStudentSelectionApplied.current) return;
-    initialStudentSelectionApplied.current = true;
-    const existingAssignment = assignments.find(item => item.student_profile_id === initialStudentProfileId);
-    if (existingAssignment) {
-      setSelectedIds([]);
-      setEditingAssignmentId(existingAssignment.id);
-      setEditMaxAttempts(String(existingAssignment.max_attempts ?? ""));
-      setEditStartsAt(toDateTimeLocal(existingAssignment.access_starts_at, existingAssignment.availability_timezone ?? timezone));
-      setEditEndsAt(toDateTimeLocal(existingAssignment.access_ends_at, existingAssignment.availability_timezone ?? timezone));
-      setNotice(`Student #${initialStudentProfileId} already has an assignment. Their individual access settings are open below.`);
-    } else {
-      setSelectedIds([initialStudentProfileId]);
-      setNotice(`Student #${initialStudentProfileId} is selected. Enter the access settings below before granting access.`);
-    }
-  }, [initialStudentProfileId, loadingRoster, assignments, timezone]);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -192,11 +160,12 @@ export default function PlacementStudentAccessDashboard({
     setError("");
     setNotice("");
     try {
-      const result = await assignPlacementTestToStudents(centerSlug, placementTestId, selectedIds, {
+      const policy: PlacementAccessPolicy = {
         max_attempts: Number(grantMaxAttempts),
         access_starts_at: grantStartsAt,
         access_ends_at: grantEndsAt,
-      });
+      };
+      const result = await assignPlacementTestToStudents(centerSlug, placementTestId, selectedIds, policy);
       setSelectedIds([]);
       setGrantMaxAttempts("");
       setGrantStartsAt("");
@@ -212,29 +181,26 @@ export default function PlacementStudentAccessDashboard({
 
   const beginEditAssignment = (assignment: PlacementAssignment) => {
     setEditingAssignmentId(assignment.id);
-    setEditMaxAttempts(String(assignment.max_attempts ?? ""));
-    setEditStartsAt(toDateTimeLocal(assignment.access_starts_at, assignment.availability_timezone ?? timezone));
-    setEditEndsAt(toDateTimeLocal(assignment.access_ends_at, assignment.availability_timezone ?? timezone));
+    setEditingMaxAttempts(String(assignment.max_attempts ?? ""));
+    setEditingStartsAt(assignment.access_starts_at_local ?? "");
+    setEditingEndsAt(assignment.access_ends_at_local ?? "");
     setError("");
     setNotice("");
   };
 
-  const saveAssignmentEdit = async () => {
-    if (editingAssignmentId === null || busy || !editMaxAttempts || !editStartsAt || !editEndsAt) return;
-    const assignment = assignments.find(item => item.id === editingAssignmentId);
-    if (!assignment) return;
+  const saveAssignmentAccess = async (assignmentId: number) => {
+    if (!editingMaxAttempts || !editingStartsAt || !editingEndsAt || busy) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      await updatePlacementAssignmentAccess(centerSlug, placementTestId, editingAssignmentId, {
-        max_attempts: Number(editMaxAttempts),
-        access_starts_at: editStartsAt,
-        access_ends_at: editEndsAt,
-        is_revoked: Boolean(assignment.is_revoked),
+      await updatePlacementAssignmentAccess(centerSlug, placementTestId, assignmentId, {
+        max_attempts: Number(editingMaxAttempts),
+        access_starts_at: editingStartsAt,
+        access_ends_at: editingEndsAt,
       });
       setEditingAssignmentId(null);
-      setNotice(`Access settings updated for ${assignment.student_name ?? "the student"}.`);
+      setNotice("Student access settings saved.");
       await refreshAssignments();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not update student access.");
@@ -243,19 +209,18 @@ export default function PlacementStudentAccessDashboard({
     }
   };
 
-  const toggleAssignmentRevocation = async (assignment: PlacementAssignment) => {
-    if (busy) return;
+  const revokeAssignment = async (assignment: PlacementAssignment) => {
+    if (busy || !window.confirm(`Revoke exam access for ${assignment.student_name ?? "this student"}?`)) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      await updatePlacementAssignmentAccess(centerSlug, placementTestId, assignment.id, {
-        is_revoked: !assignment.is_revoked,
-      });
-      setNotice(assignment.is_revoked ? "Student access restored." : "Student access revoked.");
+      await revokePlacementAssignmentAccess(centerSlug, placementTestId, assignment.id);
+      setEditingAssignmentId(null);
+      setNotice("Access revoked. Any attempt already in progress can still be completed.");
       await refreshAssignments();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not change student access.");
+      setError(reason instanceof Error ? reason.message : "Could not revoke student access.");
     } finally {
       setBusy(false);
     }
@@ -292,15 +257,15 @@ export default function PlacementStudentAccessDashboard({
         <section aria-labelledby="exam-policy-heading" className="rounded-2xl border bg-white p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-xs font-bold uppercase tracking-widest text-teal-800">Selected exam</p>
+              <p className="text-xs font-bold uppercase tracking-widest text-teal-800">Published revision</p>
               <h2 id="exam-policy-heading" className="mt-1 text-xl font-black text-[#102b4c]">{policy?.title ?? `Placement test #${placementTestId}`}</h2>
-              <p className="mt-1 text-xs text-slate-500">Access dates and attempt limits are chosen by the administrator when access is granted. They are not inherited from the published exam revision.</p>
+              <p className="mt-1 text-xs text-slate-500">The published revision controls exam content and time per attempt. Access dates and the allowed attempt count are set separately by the administrator for each student assignment.</p>
             </div>
-            {policy?.revision_version !== null && policy?.revision_version !== undefined && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold">Content revision v{policy.revision_version}</span>}
+            {policy?.revision_version !== null && policy?.revision_version !== undefined && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold">Revision v{policy.revision_version}</span>}
           </div>
-          {loadingRoster && !policy ? <p className="mt-4 text-sm text-slate-500">Loading exam details…</p> : policy && <div className="mt-4 flex flex-wrap gap-3 text-sm">
-            <span className="rounded-lg bg-slate-50 px-3 py-2">Time allowed per attempt: <strong>{policy.time_limit_minutes} min</strong></span>
-            <span className="rounded-lg bg-slate-50 px-3 py-2">Centre timezone: <strong>{timezone}</strong></span>
+          {loadingRoster && !policy ? <p className="mt-4 text-sm text-slate-500">Loading exam details…</p> : policy && <div className="mt-4 flex flex-wrap gap-4 text-sm">
+            <p><span className="font-semibold text-slate-500">Time limit per attempt:</span> <strong>{policy.time_limit_minutes} minutes</strong></p>
+            <p><span className="font-semibold text-slate-500">Access timezone:</span> <strong>{timezone}</strong></p>
           </div>}
         </section>
 
@@ -314,19 +279,6 @@ export default function PlacementStudentAccessDashboard({
             <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-bold">{studentTotal} eligible</span>
           </div>
 
-          <div className="grid gap-3 rounded-xl border bg-slate-50 p-4 sm:grid-cols-3">
-            <label className="text-sm font-semibold">Total attempts allowed
-              <input aria-label="Total attempts allowed" type="number" min="1" max="100" required value={grantMaxAttempts} onChange={event => setGrantMaxAttempts(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white px-3" placeholder="Enter a number" />
-            </label>
-            <label className="text-sm font-semibold">Access starts at
-              <input aria-label="Access starts at (centre time)" type="datetime-local" required value={grantStartsAt} onChange={event => setGrantStartsAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white px-3" />
-            </label>
-            <label className="text-sm font-semibold">Access ends at
-              <input aria-label="Access ends at (centre time)" type="datetime-local" required value={grantEndsAt} onChange={event => setGrantEndsAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white px-3" />
-            </label>
-            <p className="text-xs text-slate-500 sm:col-span-3">These values apply to every selected student. Start is inclusive and end is exclusive. All times use {timezone}; no dates or attempt counts are prefilled.</p>
-          </div>
-
           <div className="flex flex-wrap gap-3">
             <label className="min-w-0 flex-1 text-sm font-semibold">Search name, email or student code
               <input value={searchInput} onChange={event => { setSearchInput(event.target.value); setStudentPage(1); }} placeholder="Search students…" className="mt-1 min-h-11 w-full rounded-lg border px-3" />
@@ -335,6 +287,24 @@ export default function PlacementStudentAccessDashboard({
               {selectedOnPageCount === selectableOnPage.length && selectableOnPage.length > 0 ? "Clear page selection" : "Select current page"}
             </button>
           </div>
+
+          <section aria-labelledby="grant-access-policy-heading" className="rounded-xl border border-teal-200 bg-teal-50/40 p-4">
+            <div className="mb-3">
+              <h3 id="grant-access-policy-heading" className="font-black text-[#102b4c]">Access settings for the selected students</h3>
+              <p className="mt-1 text-xs text-slate-600">These three settings are required and will be applied to every selected student. All times use the centre timezone ({timezone}).</p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="text-sm font-semibold">Maximum attempts
+                <input aria-label="Group maximum attempts" type="number" min="1" max="20" required value={grantMaxAttempts} onChange={event => setGrantMaxAttempts(event.target.value)} placeholder="Enter attempts" className="mt-1 min-h-11 w-full rounded-lg border bg-white px-3" />
+              </label>
+              <label className="text-sm font-semibold">Access starts at
+                <input aria-label="Group access starts at" type="datetime-local" required value={grantStartsAt} onChange={event => setGrantStartsAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white px-3" />
+              </label>
+              <label className="text-sm font-semibold">Access ends at
+                <input aria-label="Group access ends at" type="datetime-local" required min={grantStartsAt || undefined} value={grantEndsAt} onChange={event => setGrantEndsAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white px-3" />
+              </label>
+            </div>
+          </section>
 
           <div className="overflow-x-auto rounded-xl border">
             <table className="w-full min-w-[620px] text-left text-sm">
@@ -382,44 +352,45 @@ export default function PlacementStudentAccessDashboard({
           {loadingRoster ? <p className="text-sm text-slate-500">Loading assignment records…</p>
             : assignments.length === 0 ? <p className="rounded-xl border border-dashed p-6 text-center text-sm text-slate-500">No students are assigned to this exam yet.</p>
             : <div className="overflow-x-auto rounded-xl border">
-              <table className="w-full min-w-[1050px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="p-3">Student / revision</th><th className="p-3">Status</th><th className="p-3">Attempts</th><th className="p-3">Time / attempt</th><th className="p-3">Access window</th><th className="p-3">Assigned at</th><th className="p-3">Latest attempt</th><th className="p-3">Deadline</th><th className="p-3">Access actions</th></tr></thead>
+              <table className="w-full min-w-[1250px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="p-3">Student / revision</th><th className="p-3">Status</th><th className="p-3">Attempts</th><th className="p-3">Time / attempt</th><th className="p-3">Access window</th><th className="p-3">Assigned at</th><th className="p-3">Latest attempt</th><th className="p-3">Deadline</th><th className="p-3">Actions</th></tr></thead>
                 <tbody className="divide-y">
-                  {assignments.map(assignment => <tr key={assignment.id} data-testid="placement-assignment-row">
+                  {assignments.map(assignment => <tr key={assignment.id} data-testid="placement-assignment-row" data-assignment-id={assignment.id}>
                     <td className="p-3"><p className="font-bold text-[#102b4c]">{assignment.student_name ?? `Student #${assignment.student_profile_id}`}</p><p className="text-xs text-slate-500">Profile #{assignment.student_profile_id} · {assignment.revision_version ? `Revision v${assignment.revision_version}` : "Legacy revision"}</p></td>
                     <td className="p-3"><span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-bold">{statusLabels[assignment.assignment_status ?? "not_started"] ?? "Unknown"}</span></td>
                     <td className="p-3 tabular-nums">{assignment.attempts_used ?? 0} / {assignment.max_attempts ?? "—"}<p className="text-xs text-slate-500">{assignment.attempts_remaining ?? "—"} remaining</p></td>
                     <td className="p-3 tabular-nums">{assignment.time_limit_minutes ?? policy?.time_limit_minutes ?? "—"} min</td>
-                    <td className="p-3 text-xs"><p>{formatDateTime(assignment.access_starts_at, timezone)}</p><p className="text-slate-500">to {formatDateTime(assignment.access_ends_at, timezone)}</p><p className="mt-1 text-slate-500">{assignment.is_revoked ? "Revoked" : assignment.availability_status ?? "—"}</p></td>
+                    <td className="p-3 text-xs">{formatAssignmentAvailability(assignment, assignment.access_timezone ?? timezone)}<p className="mt-1 text-slate-500">{assignment.access_status ?? "—"}</p></td>
                     <td className="p-3 whitespace-nowrap">{formatDateTime(assignment.assigned_at, timezone)}</td>
                     <td className="p-3"><p>{assignment.latest_attempt ? `Attempt #${assignment.latest_attempt.attempt_number} · ${assignment.latest_attempt.status.replaceAll("_", " ")}` : "Not started"}</p><p className="text-xs text-slate-500">Started: {formatDateTime(assignment.latest_attempt?.started_at, timezone)}</p><p className="text-xs text-slate-500">Submitted: {formatDateTime(assignment.latest_attempt?.submitted_at, timezone)}</p></td>
                     <td className="p-3 whitespace-nowrap">{formatDateTime(assignment.latest_attempt?.deadline_at, timezone)}</td>
-                    <td className="p-3"><div className="flex flex-col items-start gap-2">
-                      <button type="button" disabled={busy} onClick={() => beginEditAssignment(assignment)} className="text-sm font-bold text-teal-800 underline">Edit access</button>
-                      <button type="button" disabled={busy} onClick={() => void toggleAssignmentRevocation(assignment)} className="text-sm font-bold text-rose-700 underline">{assignment.is_revoked ? "Restore access" : "Revoke access"}</button>
-                    </div></td>
+                    <td className="p-3">
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" disabled={busy} onClick={() => beginEditAssignment(assignment)} className="min-h-9 rounded-lg border px-3 text-xs font-bold">
+                          {assignment.access_status === "revoked" ? "Edit / regrant" : "Edit access"}
+                        </button>
+                        {assignment.access_status !== "revoked" && <button type="button" disabled={busy} onClick={() => void revokeAssignment(assignment)} className="min-h-9 rounded-lg border border-rose-300 px-3 text-xs font-bold text-rose-700">Revoke</button>}
+                      </div>
+                      {editingAssignmentId === assignment.id && <div className="mt-3 min-w-64 space-y-2 rounded-lg border bg-slate-50 p-3">
+                        <label className="block text-xs font-semibold">Maximum attempts
+                          <input aria-label={`Maximum attempts for ${assignment.student_name ?? assignment.student_profile_id}`} type="number" min="1" max="20" required value={editingMaxAttempts} onChange={event => setEditingMaxAttempts(event.target.value)} className="mt-1 min-h-9 w-full rounded border bg-white px-2" />
+                        </label>
+                        <label className="block text-xs font-semibold">Access starts at ({timezone})
+                          <input aria-label={`Access starts at for ${assignment.student_name ?? assignment.student_profile_id}`} type="datetime-local" required value={editingStartsAt} onChange={event => setEditingStartsAt(event.target.value)} className="mt-1 min-h-9 w-full rounded border bg-white px-2" />
+                        </label>
+                        <label className="block text-xs font-semibold">Access ends at ({timezone})
+                          <input aria-label={`Access ends at for ${assignment.student_name ?? assignment.student_profile_id}`} type="datetime-local" required min={editingStartsAt || undefined} value={editingEndsAt} onChange={event => setEditingEndsAt(event.target.value)} className="mt-1 min-h-9 w-full rounded border bg-white px-2" />
+                        </label>
+                        <div className="flex gap-2">
+                          <button type="button" disabled={busy || !editingMaxAttempts || !editingStartsAt || !editingEndsAt} onClick={() => void saveAssignmentAccess(assignment.id)} className="min-h-9 rounded bg-[#092443] px-3 text-xs font-bold text-white">Save / restore</button>
+                          <button type="button" disabled={busy} onClick={() => setEditingAssignmentId(null)} className="min-h-9 rounded border px-3 text-xs font-bold">Cancel</button>
+                        </div>
+                      </div>}
+                    </td>
                   </tr>)}
                 </tbody>
               </table>
             </div>}
-          {editingAssignmentId !== null && <section aria-label="Edit student access" className="space-y-3 rounded-xl border border-teal-200 bg-teal-50/40 p-4">
-            <h3 className="font-black text-[#102b4c]">Edit access for {assignments.find(item => item.id === editingAssignmentId)?.student_name ?? "selected student"}</h3>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <label className="text-sm font-semibold">Total attempts allowed
-                <input aria-label="Edit total attempts allowed" type="number" min="1" max="100" required value={editMaxAttempts} onChange={event => setEditMaxAttempts(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white px-3" />
-              </label>
-              <label className="text-sm font-semibold">Access starts at ({timezone})
-                <input aria-label="Edit access starts at" type="datetime-local" required value={editStartsAt} onChange={event => setEditStartsAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white px-3" />
-              </label>
-              <label className="text-sm font-semibold">Access ends at ({timezone})
-                <input aria-label="Edit access ends at" type="datetime-local" required value={editEndsAt} onChange={event => setEditEndsAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white px-3" />
-              </label>
-            </div>
-            <div className="flex flex-wrap gap-3">
-              <button type="button" disabled={busy || !editMaxAttempts || !editStartsAt || !editEndsAt} onClick={() => void saveAssignmentEdit()} className="min-h-10 rounded-lg bg-[#092443] px-4 text-sm font-bold text-white disabled:opacity-50">{busy ? "Saving…" : "Save student access"}</button>
-              <button type="button" disabled={busy} onClick={() => setEditingAssignmentId(null)} className="min-h-10 rounded-lg border bg-white px-4 text-sm font-bold">Cancel</button>
-            </div>
-          </section>}
         </section>
       </main>
     </DashboardLayout>

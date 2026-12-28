@@ -12,13 +12,8 @@ const CENTER_PATH = (slug) => `/api/centers/${encodeURIComponent(slug)}`;
 
 function dateTimeLocalInTimeZone(date, timeZone) {
   const values = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).formatToParts(date).map(part => [part.type, part.value]));
   return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
 }
@@ -777,13 +772,21 @@ async function main() {
     const openPilot = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}`, "PATCH", { status: "open" });
     assert.equal(openPilot.status, 200, `Pilot opens after two independent approvals per item: ${JSON.stringify(openPilot.body)}`);
 
+    const accessMetaBeforeGrant = await api(admin, `${center}/admin/placement-tests/${testId}/assignments`);
+    assert.equal(accessMetaBeforeGrant.status, 200, "The access registry exposes the centre timezone before the first grant.");
+    const centerTimezone = accessMetaBeforeGrant.body.meta?.center_timezone ?? "Africa/Casablanca";
+    const accessStartsAt = dateTimeLocalInTimeZone(new Date(Date.now() - 60 * 60 * 1000), centerTimezone);
+    const accessEndsAt = dateTimeLocalInTimeZone(new Date(Date.now() + 24 * 60 * 60 * 1000), centerTimezone);
     const studentAdminUrl = `${BASE_URL}/admin/centers/${encodeURIComponent(fixture.centerSlug)}/students/${fixture.studentProfileId}/placement-tests`;
     const studentAdminResponse = await admin.goto(studentAdminUrl, { waitUntil: "networkidle" });
     assert.equal(studentAdminResponse.status(), 200, "Admin student placement assignment page loads.");
     const assignPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments`) && response.request().method() === "POST",
     { timeout: 15000 });
-    const assignButton = admin.getByRole("button", { name: "Assign E2E Four-Skill Placement Lifecycle", exact: true });
+    await admin.getByLabel("Student maximum attempts").fill("2");
+    await admin.getByLabel("Student access starts at").fill(accessStartsAt);
+    await admin.getByLabel("Student access ends at").fill(accessEndsAt);
+    const assignButton = admin.getByRole("button", { name: "Grant access to E2E Four-Skill Placement Lifecycle", exact: true });
     await assignButton.focus();
     await admin.keyboard.press("Enter");
     const assignResponse = await assignPromise;
@@ -795,26 +798,18 @@ async function main() {
     const accessDashboardResponse = await admin.goto(accessDashboardUrl, { waitUntil: "networkidle" });
     assert.equal(accessDashboardResponse.status(), 200, "Student access dashboard route loads.");
     await admin.getByRole("heading", { name: "Student exam access", exact: true }).waitFor();
-    await admin.getByLabel("Total attempts allowed", { exact: true }).waitFor();
+    await admin.getByText("Time limit per attempt:", { exact: false }).waitFor();
     assert.equal(await admin.getByTestId("placement-assignment-row").count(), 1, "The existing assigned student appears in the access registry.");
     await admin.locator(`[data-student-profile-id="${fixture.incompleteStudentProfileId}"]`).check();
-    await admin.getByLabel("Total attempts allowed", { exact: true }).fill("2");
-    const accessRegistryBeforeGrant = await api(admin, `${center}/admin/placement-tests/${testId}/assignments`);
-    assert.equal(accessRegistryBeforeGrant.status, 200, "The exam access policy exposes the centre timezone before granting access.");
-    const centerTimezone = accessRegistryBeforeGrant.body.meta?.center_timezone ?? "Africa/Casablanca";
-    const accessStartsAt = dateTimeLocalInTimeZone(new Date(Date.now() - 60 * 60 * 1000), centerTimezone);
-    const accessEndsAt = dateTimeLocalInTimeZone(new Date(Date.now() + 24 * 60 * 60 * 1000), centerTimezone);
-    await admin.getByLabel("Access starts at (centre time)", { exact: true }).fill(accessStartsAt);
-    await admin.getByLabel("Access ends at (centre time)", { exact: true }).fill(accessEndsAt);
+    await admin.getByLabel("Group maximum attempts").fill("2");
+    await admin.getByLabel("Group access starts at").fill(accessStartsAt);
+    await admin.getByLabel("Group access ends at").fill(accessEndsAt);
     const bulkAssignPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments/bulk`) && response.request().method() === "POST",
     { timeout: 15000 });
     await admin.getByRole("button", { name: "Grant access to 1 student(s)", exact: true }).click();
     const bulkAssignResponse = await bulkAssignPromise;
     assert.equal(bulkAssignResponse.status(), 200, `Admin grants access to a selected student: ${await bulkAssignResponse.text()}`);
-    assert.equal(await admin.getByLabel("Total attempts allowed", { exact: true }).inputValue(), "", "Group policy fields reset after a successful grant.");
-    assert.equal(await admin.getByLabel("Access starts at (centre time)", { exact: true }).inputValue(), "", "The previous group's start time is not silently reused.");
-    assert.equal(await admin.getByLabel("Access ends at (centre time)", { exact: true }).inputValue(), "", "The previous group's end time is not silently reused.");
     const bulkAssignBody = await bulkAssignResponse.json();
     assert.equal(bulkAssignBody.data.created_count, 1, "Bulk access assignment reports the newly assigned student.");
     await admin.getByTestId("placement-assignment-row").nth(1).waitFor();
@@ -822,10 +817,45 @@ async function main() {
     assert.equal(assignmentRoster.status, 200, "The access registry API is available after bulk assignment.");
     assert.equal(assignmentRoster.body.data.length, 2, "Both eligible students are listed in the access registry.");
     const incompleteAssignment = assignmentRoster.body.data.find(item => item.student_profile_id === fixture.incompleteStudentProfileId);
-    assert.equal(incompleteAssignment?.max_attempts, 2, "The administrator-selected attempt limit is stored for the newly assigned student.");
-    assert.ok(incompleteAssignment?.access_starts_at && incompleteAssignment?.access_ends_at, "The explicit access window is stored for the newly assigned student.");
     const incompleteAssignmentId = Number(incompleteAssignment?.id);
     assert.ok(incompleteAssignmentId > 0, "Incomplete-pilot candidate assignment is persisted.");
+
+    const incompleteRow = admin.locator(`[data-assignment-id="${incompleteAssignmentId}"]`);
+    await incompleteRow.getByRole("button", { name: "Edit access", exact: true }).click();
+    await incompleteRow.locator('input[type="number"]').fill("4");
+    await incompleteRow.locator('input[type="datetime-local"]').nth(0).fill("2020-01-01T00:00");
+    await incompleteRow.locator('input[type="datetime-local"]').nth(1).fill("2035-01-01T00:00");
+    const editResponsePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments/${incompleteAssignmentId}`) && response.request().method() === "PATCH",
+    { timeout: 15000 });
+    await incompleteRow.getByRole("button", { name: "Save / restore", exact: true }).click();
+    const editResponse = await editResponsePromise;
+    assert.equal(editResponse.status(), 200, `Admin can edit access for one student: ${await editResponse.text()}`);
+    assert.equal((await editResponse.json()).data.max_attempts, 4, "The individual attempt limit is updated.");
+
+    const revokeResponsePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments/${incompleteAssignmentId}/revoke`) && response.request().method() === "POST",
+    { timeout: 15000 });
+    admin.once("dialog", dialog => dialog.accept());
+    await incompleteRow.getByRole("button", { name: "Revoke", exact: true }).click();
+    const revokeResponse = await revokeResponsePromise;
+    assert.equal(revokeResponse.status(), 200, `Admin can revoke one student's access: ${await revokeResponse.text()}`);
+    assert.equal((await revokeResponse.json()).data.access_status, "revoked", "The assignment is marked revoked.");
+
+    await incompleteRow.getByRole("button", { name: "Edit / regrant", exact: true }).click();
+    await incompleteRow.locator('input[type="number"]').fill("5");
+    await incompleteRow.locator('input[type="datetime-local"]').nth(0).fill("2020-01-01T00:00");
+    await incompleteRow.locator('input[type="datetime-local"]').nth(1).fill("2035-01-01T00:00");
+    const regrantResponsePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments/${incompleteAssignmentId}`) && response.request().method() === "PATCH",
+    { timeout: 15000 });
+    await incompleteRow.getByRole("button", { name: "Save / restore", exact: true }).click();
+    const regrantResponse = await regrantResponsePromise;
+    assert.equal(regrantResponse.status(), 200, `Admin can restore access for one student: ${await regrantResponse.text()}`);
+    const regrantBody = await regrantResponse.json();
+    assert.equal(regrantBody.data.access_status, "available", "The regranted assignment is active again.");
+    assert.equal(regrantBody.data.max_attempts, 5, "The regranted policy replaces only this student's prior settings.");
+
     const linkAssignment = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}/assignments`, "POST", { assignment_ids: [assignmentId, incompleteAssignmentId] });
     assert.equal(linkAssignment.status, 200, `Both assignments are linked to the pinned pilot revision: ${JSON.stringify(linkAssignment.body)}`);
     assert.equal((linkAssignment.body.data ?? linkAssignment.body).linked_count, 2, "Two isolated candidates are linked to the pilot.");

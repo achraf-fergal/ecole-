@@ -8,7 +8,7 @@ import { hasCenterRole, resolveActiveCenter } from "@/components/dashboard/dashb
 import { apiGetCenterAdminCourses } from "@/lib/admin";
 import {
   listPlacementTests, createPlacementTest, updatePlacementTest, publishPlacementTest,
-  getPlacementResults, reviewPlacementResult, getPlacementTest,
+  getPlacementResults, reviewPlacementResult, assignPlacementTest, getPlacementTest,
   getPlacementLevelTemplates, approvePlacementRevision,
   listPlacementStimuli,
   type PlacementTest, type PlacementResult, type PlacementSkill, type PlacementStimulus, type PlacementTaskType,
@@ -90,6 +90,9 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
   const [bands, setBands] = useState<ScoreBandDraft[]>([{ min_score: "", max_score: "", level_template_id: "" }]);
   const [serverApprovalAccepted, setServerApprovalAccepted] = useState(false);
   const [maxAttempts, setMaxAttempts] = useState("1");
+  const [studentGrantMaxAttempts, setStudentGrantMaxAttempts] = useState("");
+  const [studentGrantStartsAt, setStudentGrantStartsAt] = useState("");
+  const [studentGrantEndsAt, setStudentGrantEndsAt] = useState("");
   const [timeLimitMinutes, setTimeLimitMinutes] = useState("60");
   const [availabilityMode, setAvailabilityMode] = useState<"always" | "single_date" | "date_range" | "duration">("always");
   const [availabilityDate, setAvailabilityDate] = useState("");
@@ -471,7 +474,33 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     {errors.length > 0 && <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-900"><h2 className="font-black">Please review these issues</h2><ul className="mt-2 list-inside list-disc space-y-1 text-sm">{errors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}</ul></section>}
     {notice && <p role="status" className="rounded-xl bg-teal-50 p-4 text-sm text-teal-900">{notice}</p>}
 
-     {studentId && <section className="rounded-2xl border bg-white p-5"><h2 className="text-lg font-black">Manage exam access for student #{studentId}</h2><p className="mt-2 text-sm text-slate-600">Granting and editing access requires an explicit attempt limit and access window. Continue to the access-control page for the selected exam.</p><div className="mt-3 flex flex-wrap gap-2">{tests.filter(test => test.status === "published").map(test => <Link key={test.id} href={`/admin/centers/${encodeURIComponent(centerSlug)}/placement-tests/${test.id}/assignments?studentProfileId=${studentId}`} className="rounded-lg border px-4 py-2 text-sm font-bold">Manage {test.title}</Link>)}</div>{tests.every(test => test.status !== "published") && <p className="mt-2 text-sm text-slate-500">Publish a test before it can be assigned.</p>}</section>}
+    {studentId && <section className="rounded-2xl border bg-white p-5">
+      <h2 className="text-lg font-black">Grant exam access to student #{studentId}</h2>
+      <p className="mt-1 text-sm text-slate-600">Set the number of attempts and the exact access window in centre time. No schedule is assumed.</p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <label className="text-sm font-semibold">Maximum attempts
+          <input aria-label="Student maximum attempts" type="number" min="1" max="20" required value={studentGrantMaxAttempts} onChange={event => setStudentGrantMaxAttempts(event.target.value)} placeholder="Enter attempts" className="mt-1 min-h-11 w-full rounded-lg border px-3" />
+        </label>
+        <label className="text-sm font-semibold">Access starts at
+          <input aria-label="Student access starts at" type="datetime-local" required value={studentGrantStartsAt} onChange={event => setStudentGrantStartsAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border px-3" />
+        </label>
+        <label className="text-sm font-semibold">Access ends at
+          <input aria-label="Student access ends at" type="datetime-local" required min={studentGrantStartsAt || undefined} value={studentGrantEndsAt} onChange={event => setStudentGrantEndsAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border px-3" />
+        </label>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">{tests.filter(test => test.status === "published").map(test => <button key={test.id} disabled={busy || !studentGrantMaxAttempts || !studentGrantStartsAt || !studentGrantEndsAt} onClick={async () => { try {
+        await assignPlacementTest(centerSlug, test.id, studentId, {
+          max_attempts: Number(studentGrantMaxAttempts),
+          access_starts_at: studentGrantStartsAt,
+          access_ends_at: studentGrantEndsAt,
+        });
+        setStudentGrantMaxAttempts("");
+        setStudentGrantStartsAt("");
+        setStudentGrantEndsAt("");
+        setNotice(`${test.title} access granted.`);
+      } catch (error) { setErrors(errorLines(error)); } }} className="rounded-lg border px-4 py-2 text-sm font-bold">Grant access to {test.title}</button>)}</div>
+      {tests.every(test => test.status !== "published") && <p className="mt-2 text-sm text-slate-500">Publish a test before it can be assigned.</p>}
+    </section>}
 
     {!studentId && !selected && !isCreating && (tests.length > 0 ? <div className="grid gap-3 md:grid-cols-2">{tests.map(test => <article key={test.id} className="rounded-2xl border bg-white p-4 transition hover:border-teal-400 hover:shadow-sm">
         <button type="button" onClick={() => void begin(test)} className="w-full rounded-xl p-1 text-start">

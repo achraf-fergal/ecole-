@@ -19,7 +19,6 @@ class PlacementTestAssignment extends Model
     {
         return [
             'assigned_at' => 'datetime',
-            'max_attempts' => 'integer',
             'access_starts_at' => 'datetime',
             'access_ends_at' => 'datetime',
             'revoked_at' => 'datetime',

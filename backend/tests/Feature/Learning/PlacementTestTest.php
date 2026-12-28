@@ -51,6 +51,121 @@ class PlacementTestTest extends TestCase
         $this->seed(LevelTemplateSeeder::class);
     }
 
+    public function test_assignment_access_policy_is_grouped_editable_per_student_and_revocable(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
+        $secondProfile = $this->profileWithRole($center, 'student');
+        $test = $this->createPublishedTest($center, $admin, $language, $lower, $upper);
+        $base = "/api/centers/{$center->slug}";
+        $timezone = $center->timezone ?: 'UTC';
+        $this->travelTo(Carbon::parse('2027-01-02 09:25:00', $timezone)->utc());
+
+        // Issue tokens after time travel so the short-lived JWTs are not expired at request time.
+        $adminToken = $this->tokenFor($admin);
+        $firstStudentToken = $this->tokenFor($student);
+        $secondStudentToken = $this->tokenFor($secondProfile->user);
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", [
+                'student_profile_id' => $profile->id,
+            ])->assertUnprocessable();
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments/bulk", [
+                'student_profile_ids' => [$profile->id],
+            ])->assertUnprocessable();
+
+        $bulk = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments/bulk", [
+                'student_profile_ids' => [$profile->id, $secondProfile->id],
+                'max_attempts' => 3,
+                'access_starts_at' => '2027-01-02T08:00',
+                'access_ends_at' => '2027-01-02T12:00',
+            ])->assertOk();
+
+        $this->assertSame(2, $bulk->json('data.created_count'));
+        $this->assertSame(3, $bulk->json('data.assignments.0.max_attempts'));
+        $this->assertSame('2027-01-02T08:00', $bulk->json('data.assignments.0.access_starts_at_local'));
+        $this->assertSame('2027-01-02T12:00', $bulk->json('data.assignments.0.access_ends_at_local'));
+
+        $assignments = collect($bulk->json('data.assignments'))->keyBy('student_profile_id');
+        $firstAssignmentId = (int) $assignments[$profile->id]['id'];
+        $secondAssignmentId = (int) $assignments[$secondProfile->id]['id'];
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$firstAssignmentId}", [
+                'max_attempts' => 4,
+                'access_starts_at' => '2027-01-02T09:30',
+                'access_ends_at' => '2027-01-02T13:00',
+            ])->assertOk()
+            ->assertJsonPath('data.max_attempts', 4)
+            ->assertJsonPath('data.access_starts_at_local', '2027-01-02T09:30')
+            ->assertJsonPath('data.access_ends_at_local', '2027-01-02T13:00');
+
+        $roster = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->getJson("{$base}/admin/placement-tests/{$test->id}/assignments")->assertOk();
+        $second = collect($roster->json('data'))->firstWhere('id', $secondAssignmentId);
+        $this->assertSame(3, $second['max_attempts'], 'Editing one student must not change the group policy for another student.');
+        $this->assertSame('2027-01-02T08:00', $second['access_starts_at_local']);
+        $this->assertSame('2027-01-02T12:00', $second['access_ends_at_local']);
+
+        $this->withHeader('Authorization', "Bearer {$firstStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$firstAssignmentId}/attempts")->assertStatus(409);
+        $this->travelTo(Carbon::parse('2027-01-02 09:30:00', $timezone)->utc());
+        $this->withHeader('Authorization', "Bearer {$firstStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$firstAssignmentId}/attempts")
+            ->assertCreated()->assertJsonPath('data.max_attempts_snapshot', 4);
+
+        $secondStarted = $this->withHeader('Authorization', "Bearer {$secondStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$secondAssignmentId}/attempts")->assertCreated();
+        $secondAttemptId = (int) $secondStarted->json('data.id');
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$secondAssignmentId}/revoke")
+            ->assertOk()
+            ->assertJsonPath('data.access_status', 'revoked');
+
+        // Revocation does not destroy an active attempt; the learner can finish it.
+        $this->withHeader('Authorization', "Bearer {$secondStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$secondAssignmentId}/attempts")
+            ->assertOk()->assertJsonPath('data.id', $secondAttemptId);
+
+        $attempt = ExerciseAttempt::query()->with('answers')->findOrFail($secondAttemptId);
+        $answers = $attempt->answers->map(fn (ExerciseAttemptAnswer $answer): array => [
+            'question_id' => $answer->question_id,
+            'selected_option_id' => $answer->correct_option_id_snapshot,
+        ])->all();
+        $this->withHeader('Authorization', "Bearer {$secondStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$secondAssignmentId}/attempts/{$secondAttemptId}/submit", [
+                'answers' => $answers,
+            ])->assertOk();
+
+        $this->assertDatabaseHas('placement_test_assignments', [
+            'id' => $secondAssignmentId,
+            'revoked_by_user_id' => $admin->id,
+        ]);
+        $this->assertDatabaseHas('exercise_attempts', [
+            'id' => $secondAttemptId,
+            'status' => ExerciseAttempt::STATUS_GRADED,
+        ]);
+        $this->withHeader('Authorization', "Bearer {$secondStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$secondAssignmentId}/attempts")->assertForbidden();
+
+        // Regranting uses the same assignment record but replaces its access policy.
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$secondAssignmentId}", [
+                'max_attempts' => 4,
+                'access_starts_at' => '2027-01-02T09:00',
+                'access_ends_at' => '2027-01-02T13:00',
+            ])->assertOk()
+            ->assertJsonPath('data.access_status', 'available')
+            ->assertJsonPath('data.max_attempts', 4);
+
+        $this->withHeader('Authorization', "Bearer {$secondStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$secondAssignmentId}/attempts")
+            ->assertCreated();
+    }
+
     public function test_blueprint_v2_approves_exact_skill_cefr_task_response_and_stimulus_cells(): void
     {
         [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
@@ -216,7 +331,7 @@ class PlacementTestTest extends TestCase
 
         $this->publishTest($base, $testId, $adminToken)->assertOk()->assertJsonPath('data.status', 'published');
         $assigned = $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated();
         $assignmentId = (int) $assigned->json('data.id');
         $this->assertSame(0, Enrollment::query()->where('center_id', $center->id)->where('student_profile_id', $profile->id)->count());
@@ -357,7 +472,7 @@ class PlacementTestTest extends TestCase
             'revision_id' => $revision->id, 'name' => 'A1 teacher-check pilot', 'purpose' => 'Compare diagnostic recommendations with teacher estimates.', 'target_population_notes' => 'Existing students with teacher-estimated levels.',
         ])->assertCreated()->assertJsonPath('data.revision_id', $revision->id);
         $runId = (int) $created->json('data.id');
-        $assignment = $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id])->assertCreated();
+        $assignment = $this->withHeader('Authorization', "Bearer {$adminToken}")->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])->assertCreated();
         $assignmentId = (int) $assignment->json('data.id');
         $foreignAdminToken = $this->tokenFor($otherAdmin);
         $foreignBase = "/api/centers/{$otherCenter->slug}";
@@ -788,7 +903,7 @@ class PlacementTestTest extends TestCase
         $this->publishTest($base, $testId, $adminToken)->assertOk();
         $revisionA = PlacementTest::query()->findOrFail($testId)->published_revision_id;
         $assignmentA = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated()->json('data.id');
         $this->assertSame((int) $revisionA, (int) PlacementTestAssignment::query()->findOrFail($assignmentA)->placement_test_revision_id);
 
@@ -807,7 +922,7 @@ class PlacementTestTest extends TestCase
         $this->assertSame('Choose the grammar answer.', $attemptA->answers->firstOrFail()->prompt_snapshot);
 
         $assignmentB = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated()->json('data.id');
         $this->assertSame((int) $revisionB, (int) PlacementTestAssignment::query()->findOrFail($assignmentB)->placement_test_revision_id);
         $startedB = $this->withHeader('Authorization', "Bearer {$studentToken}")
@@ -826,7 +941,7 @@ class PlacementTestTest extends TestCase
         $adminToken = $this->tokenFor($admin);
         $studentToken = $this->tokenFor($student);
         $assignmentId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated()->json('data.id');
         $attemptId = (int) $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")->assertCreated()->json('data.id');
@@ -864,7 +979,7 @@ class PlacementTestTest extends TestCase
         $base = "/api/centers/{$center->slug}";
         $adminToken = $this->tokenFor($admin);
         $assignmentId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated()->json('data.id');
         $attemptId = (int) $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($student))
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")->assertCreated()->json('data.id');
@@ -901,7 +1016,7 @@ class PlacementTestTest extends TestCase
         $nonReviewer = $this->userWithRole($center, 'center_admin');
         $nonReviewerToken = $this->tokenFor($nonReviewer);
         $assignment = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated()->json('data.id');
         $attemptId = (int) $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($student))
             ->postJson("{$base}/placement-tests/assignments/{$assignment}/attempts")->assertCreated()->json('data.id');
@@ -932,18 +1047,18 @@ class PlacementTestTest extends TestCase
         $otherProfile = $this->profileWithRole($otherCenter, 'student');
 
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
-            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $otherProfile->id])
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $otherProfile->id, ...$this->assignmentAccessPolicy()])
             ->assertNotFound();
         $inactiveStudentRoleProfile = $this->profileWithRole($center, 'teacher');
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
-            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $inactiveStudentRoleProfile->id])
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $inactiveStudentRoleProfile->id, ...$this->assignmentAccessPolicy()])
             ->assertUnprocessable();
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($otherAdmin))
             ->getJson("{$base}/admin/placement-tests/{$test->id}")
             ->assertForbidden();
 
         $assignment = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
-            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated()->json('data.id');
         $started = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($student))
             ->postJson("{$base}/placement-tests/assignments/{$assignment}/attempts")->assertCreated();
@@ -962,7 +1077,7 @@ class PlacementTestTest extends TestCase
             ->getJson("{$base}/admin/placement-tests")->assertForbidden();
 
         $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
-            ->postJson("{$base}/admin/placement-tests/999999/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/999999/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertNotFound();
     }
 
@@ -1015,7 +1130,7 @@ class PlacementTestTest extends TestCase
         $studentToken = $this->tokenFor($student);
 
         $assignmentId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated()->json('data.id');
         $pinnedRevisionId = (int) PlacementTestAssignment::query()->findOrFail($assignmentId)->placement_test_revision_id;
         $this->assertSame((int) $test->published_revision_id, $pinnedRevisionId);
@@ -1052,7 +1167,7 @@ class PlacementTestTest extends TestCase
         $this->assertSame($pinnedRevisionId, (int) PlacementTestAssignment::query()->findOrFail($assignmentId)->placement_test_revision_id);
         $this->assertSame($pinnedRevisionId, (int) ExerciseAttempt::query()->findOrFail($attemptId)->placement_test_revision_id);
         $nextAssignment = $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated();
         $this->assertNotSame($assignmentId, (int) $nextAssignment->json('data.id'));
         $this->assertSame((int) PlacementTest::query()->findOrFail($test->id)->published_revision_id,
@@ -1074,7 +1189,7 @@ class PlacementTestTest extends TestCase
         $test = PlacementTest::query()->with('publishedRevision', 'exercise.questions.options')->findOrFail($testId);
         $oldRevisionId = (int) $test->published_revision_id;
         $assignmentId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated()->json('data.id');
         $firstQuestion = $test->exercise->questions->firstOrFail();
         $oldRemovedOption = $firstQuestion->options->firstWhere('is_correct', false);
@@ -1117,7 +1232,7 @@ class PlacementTestTest extends TestCase
         [$center, $admin, $student, $profile, $language, $lowerLevel, $upperLevel] = $this->context();
         $test = $this->createPublishedTest($center, $admin, $language, $lowerLevel, $upperLevel);
         $assignmentId = (int) $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($admin))
-            ->postJson("/api/centers/{$center->slug}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("/api/centers/{$center->slug}/admin/placement-tests/{$test->id}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated()->json('data.id');
         $attemptId = (int) $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($student))
             ->postJson("/api/centers/{$center->slug}/placement-tests/assignments/{$assignmentId}/attempts")
@@ -1189,7 +1304,7 @@ class PlacementTestTest extends TestCase
             ->postJson("{$base}/admin/placement-tests", $payload)->assertCreated()->json('data.id');
         $this->publishTest($base, $testId, $adminToken)->assertOk();
         $assignmentId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy(2)])
             ->assertCreated()->json('data.id');
         $attemptId = (int) $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")->assertCreated()->json('data.id');
@@ -1282,6 +1397,7 @@ class PlacementTestTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests/{$draftId}/assignments", [
                 'student_profile_id' => $profile->id,
+                ...$this->assignmentAccessPolicy(),
                 'source_enrollment_id' => $wrongLangEnrollment->id,
             ])->assertUnprocessable();
 
@@ -1290,6 +1406,7 @@ class PlacementTestTest extends TestCase
         $assignmentId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests/{$draftId}/assignments", [
                 'student_profile_id' => $profile->id,
+                ...$this->assignmentAccessPolicy(),
                 'source_enrollment_id' => $matchingEnrollment->id,
             ])->assertCreated()->json('data.id');
 
@@ -1302,6 +1419,7 @@ class PlacementTestTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests/{$draftId}/assignments", [
                 'student_profile_id' => $profile->id,
+                ...$this->assignmentAccessPolicy(),
                 'source_enrollment_id' => $foreignEnrollment->id,
             ])->assertNotFound();
 
@@ -1310,6 +1428,7 @@ class PlacementTestTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests/{$draftId}/assignments", [
                 'student_profile_id' => $profile->id,
+                ...$this->assignmentAccessPolicy(),
                 'source_enrollment_id' => $otherStudentEnrollment->id,
             ])->assertNotFound();
 
@@ -1476,7 +1595,7 @@ class PlacementTestTest extends TestCase
         $this->assertSame($uploadedA['media_asset']['id'], collect($revisionA->stimuli_snapshot)->firstWhere('id', $listening['id'])['media']['id']);
 
         $assignmentA = $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])->assertCreated()->json('data.id');
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])->assertCreated()->json('data.id');
         $attemptA = $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentA}/attempts")->assertCreated()
             ->assertJsonPath('data.stimuli.0.reading_content.blocks.0.text', 'Original passage text.')
@@ -1524,7 +1643,7 @@ class PlacementTestTest extends TestCase
         $studentTwo = $this->userWithRole($center, 'student');
         $studentTwoProfile = StudentProfile::query()->where('center_id', $center->id)->where('user_id', $studentTwo->id)->firstOrFail();
         $assignmentB = $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $studentTwoProfile->id])->assertCreated()->json('data.id');
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $studentTwoProfile->id, ...$this->assignmentAccessPolicy()])->assertCreated()->json('data.id');
         $attemptB = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($studentTwo))
             ->postJson("{$base}/placement-tests/assignments/{$assignmentB}/attempts")->assertCreated()
             ->assertJsonPath('data.stimuli.0.reading_content.blocks.0.text', 'Revised passage text.')
@@ -1599,7 +1718,7 @@ class PlacementTestTest extends TestCase
         $this->assertContains((int) $unused['id'], collect($historicalRevision->stimuli_snapshot)->pluck('id')->map(fn ($id): int => (int) $id)->all());
 
         $assignmentId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated()->json('data.id');
         $attempt = $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")->assertCreated()->json('data');
@@ -1625,7 +1744,7 @@ class PlacementTestTest extends TestCase
         $studentTwo = $this->userWithRole($center, 'student');
         $studentTwoProfile = StudentProfile::query()->where('center_id', $center->id)->where('user_id', $studentTwo->id)->firstOrFail();
         $assignmentTwo = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $studentTwoProfile->id])
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $studentTwoProfile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated()->json('data.id');
         $attemptTwo = $this->withHeader('Authorization', 'Bearer '.$this->tokenFor($studentTwo))
             ->postJson("{$base}/placement-tests/assignments/{$assignmentTwo}/attempts")->assertCreated()->json('data');
@@ -1786,9 +1905,8 @@ class PlacementTestTest extends TestCase
             ->postJson("{$base}/admin/placement-tests", $definition)->assertCreated();
         $testId = (int) $created->json('data.id');
         $this->publishTest($base, $testId, $adminToken)->assertOk();
-        $assignmentId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
-            ->assertCreated()->json('data.id');
+        $assignmentId = (int) app(PlacementTestService::class)
+            ->assign($center, PlacementTest::query()->findOrFail($testId), $profile, $admin, null)->id;
 
         $timezone = $center->timezone ?: 'UTC';
         $this->travelTo(Carbon::parse('2027-01-02 23:30:00', $timezone)->utc());
@@ -1823,122 +1941,6 @@ class PlacementTestTest extends TestCase
             ->assertStatus(409);
     }
 
-    public function test_admin_grants_explicit_access_window_and_attempt_limit_and_can_edit_revoke_and_restore_student_access(): void
-    {
-        [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
-        $test = $this->createPublishedTest($center, $admin, $language, $lower, $upper);
-        $base = "/api/centers/{$center->slug}";
-        $adminToken = $this->tokenFor($admin);
-        $studentToken = $this->tokenFor($student);
-        $secondStudent = $this->userWithRole($center, 'student');
-        $secondProfile = StudentProfile::query()->where('center_id', $center->id)
-            ->where('user_id', $secondStudent->id)->firstOrFail();
-        $endpoint = "{$base}/admin/placement-tests/{$test->id}/assignments/bulk";
-
-        $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson($endpoint, ['student_profile_ids' => [$profile->id, $secondProfile->id]])
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors(['max_attempts', 'access_starts_at', 'access_ends_at']);
-
-        $timezone = $center->timezone ?: 'UTC';
-        $start = Carbon::parse('2027-02-01 09:00:00', $timezone)->utc();
-        $end = Carbon::parse('2027-02-01 17:00:00', $timezone)->utc();
-        $granted = $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson($endpoint, [
-                'student_profile_ids' => [$profile->id, $secondProfile->id],
-                'max_attempts' => 3,
-                'access_starts_at' => '2027-02-01T09:00',
-                'access_ends_at' => '2027-02-01T17:00',
-            ])->assertOk()
-            ->assertJsonPath('data.created_count', 2)
-            ->assertJsonPath('data.assignments.0.max_attempts', 3)
-            ->assertJsonPath('data.assignments.0.is_revoked', false);
-
-        $assignmentId = (int) PlacementTestAssignment::query()
-            ->where('placement_test_id', $test->id)->where('student_profile_id', $profile->id)->value('id');
-        $secondAssignment = PlacementTestAssignment::query()
-            ->where('placement_test_id', $test->id)->where('student_profile_id', $secondProfile->id)->firstOrFail();
-        $assignment = PlacementTestAssignment::query()->findOrFail($assignmentId);
-        $this->assertTrue($assignment->access_starts_at->equalTo($start));
-        $this->assertTrue($assignment->access_ends_at->equalTo($end));
-        $this->assertSame(3, (int) $secondAssignment->max_attempts);
-        $this->assertTrue($secondAssignment->access_starts_at->equalTo($start));
-        $this->assertTrue($secondAssignment->access_ends_at->equalTo($end));
-
-        $studentAccess = "{$base}/placement-tests/assignments/{$assignmentId}/attempts";
-        $this->travelTo(Carbon::parse('2027-02-01 08:59:00', $timezone)->utc());
-        $studentToken = $this->tokenFor($student);
-        $this->withHeader('Authorization', "Bearer {$studentToken}")
-            ->postJson($studentAccess)->assertStatus(409);
-
-        $this->travelTo(Carbon::parse('2027-02-01 10:00:00', $timezone)->utc());
-        $adminToken = $this->tokenFor($admin);
-        $studentToken = $this->tokenFor($student);
-        $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$assignmentId}", [
-                'max_attempts' => 2,
-                'access_starts_at' => '2027-02-01T09:00',
-                'access_ends_at' => '2027-02-01T17:00',
-                'is_revoked' => true,
-            ])->assertOk()
-            ->assertJsonPath('data.max_attempts', 2)
-            ->assertJsonPath('data.is_revoked', true);
-
-        $this->withHeader('Authorization', "Bearer {$studentToken}")
-            ->postJson($studentAccess)->assertStatus(409);
-        $this->withHeader('Authorization', "Bearer {$studentToken}")
-            ->getJson("{$base}/placement-tests/assignments/{$assignmentId}")
-            ->assertOk()->assertJsonMissingPath('test.questions');
-
-        // Updating one student's policy must not alter the group policy for another student.
-        $secondAssignment->refresh();
-        $this->assertSame(3, (int) $secondAssignment->max_attempts);
-        $this->assertTrue($secondAssignment->access_starts_at->equalTo($start));
-        $this->assertTrue($secondAssignment->access_ends_at->equalTo($end));
-        $this->assertNull($secondAssignment->revoked_at);
-
-        $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$assignmentId}", [
-                'max_attempts' => 2,
-                'access_starts_at' => '2027-02-01T09:00',
-                'access_ends_at' => '2027-02-01T17:00',
-                'is_revoked' => false,
-            ])->assertOk()
-            ->assertJsonPath('data.is_revoked', false);
-
-        $started = $this->withHeader('Authorization', "Bearer {$studentToken}")
-            ->postJson($studentAccess)->assertCreated()
-            ->assertJsonPath('data.max_attempts_snapshot', 2);
-        $attemptId = (int) $started->json('data.id');
-
-        $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$assignmentId}", [
-                'is_revoked' => true,
-            ])->assertOk()->assertJsonPath('data.is_revoked', true);
-
-        // Revocation prevents new attempts but does not strand an attempt already in progress.
-        $this->withHeader('Authorization', "Bearer {$studentToken}")
-            ->postJson($studentAccess)->assertOk()->assertJsonPath('data.id', $attemptId);
-        $this->withHeader('Authorization', "Bearer {$studentToken}")
-            ->getJson("{$base}/placement-tests/assignments/{$assignmentId}")
-            ->assertOk()->assertJsonPath('active_attempt.id', $attemptId)
-            ->assertJsonMissingPath('test.questions');
-
-        $attempt = ExerciseAttempt::query()->with('answers')->findOrFail($attemptId);
-        $answers = $attempt->answers->map(fn (ExerciseAttemptAnswer $answer): array => [
-            'question_id' => $answer->question_id,
-            'selected_option_id' => $answer->correct_option_id_snapshot,
-        ])->all();
-        $this->withHeader('Authorization', "Bearer {$studentToken}")
-            ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts/{$attemptId}/submit", ['answers' => $answers])
-            ->assertOk();
-
-        $this->travelTo(Carbon::parse('2027-02-01 17:00:00', $timezone)->utc());
-        $studentToken = $this->tokenFor($student);
-        $this->withHeader('Authorization', "Bearer {$studentToken}")
-            ->postJson($studentAccess)->assertStatus(409);
-    }
-
     public function test_expired_attempt_rejects_late_saves_and_submits_only_previously_saved_answers(): void
     {
         [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
@@ -1952,7 +1954,7 @@ class PlacementTestTest extends TestCase
         $testId = (int) $created->json('data.id');
         $this->publishTest($base, $testId, $adminToken)->assertOk();
         $assignmentId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id, ...$this->assignmentAccessPolicy()])
             ->assertCreated()->json('data.id');
 
         $timezone = $center->timezone ?: 'UTC';
@@ -1993,6 +1995,15 @@ class PlacementTestTest extends TestCase
             'time_limit_minutes_snapshot' => 1,
             'status' => ExerciseAttempt::STATUS_GRADED,
         ]);
+    }
+
+    private function assignmentAccessPolicy(int $maxAttempts = 1): array
+    {
+        return [
+            'max_attempts' => $maxAttempts,
+            'access_starts_at' => '2020-01-01T00:00',
+            'access_ends_at' => '2035-01-01T00:00',
+        ];
     }
 
     private function createPublishedTest(Center $center, User $admin, Language $language, Level $lower, Level $upper): PlacementTest

@@ -5,7 +5,6 @@ import PlacementStudentAccessDashboard from "@/components/admin/placement-tests/
 
 interface PageProps {
   params: Promise<{ centerSlug: string; placementTestId: string }>;
-  searchParams: Promise<{ studentProfileId?: string | string[] }>;
 }
 
 export default function PlacementTestAssignmentsPage(props: PageProps) {
@@ -16,18 +15,10 @@ export default function PlacementTestAssignmentsPage(props: PageProps) {
   );
 }
 
-async function PlacementTestAssignmentsRoute({ params, searchParams }: PageProps) {
-  const [{ centerSlug, placementTestId }, query] = await Promise.all([params, searchParams]);
+async function PlacementTestAssignmentsRoute({ params }: PageProps) {
+  const { centerSlug, placementTestId } = await params;
   const testId = Number(placementTestId);
-  const rawStudentProfileId = Array.isArray(query.studentProfileId) ? query.studentProfileId[0] : query.studentProfileId;
-  const parsedStudentProfileId = rawStudentProfileId ? Number(rawStudentProfileId) : null;
   if (!/^[\w-]{1,150}$/.test(centerSlug) || !Number.isSafeInteger(testId) || testId < 1) notFound();
 
-  return (
-    <PlacementStudentAccessDashboard
-      centerSlug={centerSlug}
-      placementTestId={testId}
-      initialStudentProfileId={parsedStudentProfileId && Number.isSafeInteger(parsedStudentProfileId) && parsedStudentProfileId > 0 ? parsedStudentProfileId : null}
-    />
-  );
+  return <PlacementStudentAccessDashboard centerSlug={centerSlug} placementTestId={testId} />;
 }

@@ -525,7 +525,7 @@ class ExerciseAttemptService
                 'attempt_number' => $lastAttemptNumber === null ? 1 : (int) $lastAttemptNumber + 1,
                 'status' => ExerciseAttempt::STATUS_IN_PROGRESS,
                 'passing_score_snapshot' => $revision->passing_score,
-                'max_attempts_snapshot' => $maxAttempts,
+                'max_attempts_snapshot' => $revision->max_attempts,
                 'show_correct_answers_after_submission_snapshot' => (bool) $settings['show_correct_answers'],
                 'result_settings_snapshot' => $settings,
                 'score' => null,
@@ -603,9 +603,8 @@ class ExerciseAttemptService
             $revision = $lockedAssignment->revision()->where('center_id', $center->id)->first();
             abort_unless($revision && $revision->approved_at
                 && in_array($revision->status, [PlacementTestRevision::PUBLISHED, PlacementTestRevision::SUPERSEDED], true), 409, 'This legacy assignment has no pinned revision and cannot start. Ask a center administrator to issue a fresh assignment against the current approved revision.');
-            if ($lockedAssignment->revoked_at !== null) {
-                abort(409, 'Access to this placement test has been revoked by the center administrator.');
-            }
+            abort_unless($lockedAssignment->revoked_at === null, 403, 'Access to this placement test has been revoked.');
+
             if ($lockedAssignment->access_starts_at !== null || $lockedAssignment->access_ends_at !== null) {
                 abort_unless(
                     $lockedAssignment->access_starts_at !== null
@@ -613,10 +612,9 @@ class ExerciseAttemptService
                         && now()->greaterThanOrEqualTo($lockedAssignment->access_starts_at)
                         && now()->lessThan($lockedAssignment->access_ends_at),
                     409,
-                    'This placement test is outside the access window configured by the center administrator.'
+                    'This assignment is outside its administrator-defined access window.'
                 );
             } else {
-                // Preserve access rules for assignments created before per-student windows were introduced.
                 abort_unless(
                     $revision->availabilityStatusAt(now(), $center->timezone ?: 'UTC') === 'available',
                     409,

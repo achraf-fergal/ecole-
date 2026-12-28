@@ -226,10 +226,8 @@ class PlacementTestService
         }, 3);
     }
 
-    public function assign(Center $center, PlacementTest $test, StudentProfile $student, User $actor, ?int $sourceEnrollmentId, array $accessPolicy = []): PlacementTestAssignment
+    public function assign(Center $center, PlacementTest $test, StudentProfile $student, User $actor, ?int $sourceEnrollmentId, ?array $accessPolicy = null): PlacementTestAssignment
     {
-        $accessPolicy = $accessPolicy === [] ? [] : $this->normalizeAssignmentAccessPolicy($center, $accessPolicy);
-
         return DB::transaction(function () use ($center, $test, $student, $actor, $sourceEnrollmentId, $accessPolicy): PlacementTestAssignment {
             $lockedTest = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
             abort_unless($lockedTest->status === PlacementTest::STATUS_PUBLISHED, 409, 'Only published placement tests can be assigned.');
@@ -249,14 +247,29 @@ class PlacementTestService
                 }
             }
 
-            return PlacementTestAssignment::query()->firstOrCreate(
+            $attributes = [
+                'source_enrollment_id' => $sourceEnrollmentId,
+                'assigned_by_user_id' => $actor->id,
+                'assigned_at' => now(),
+            ];
+            if ($accessPolicy !== null) {
+                $attributes = array_merge($attributes, $this->normalizeAssignmentAccessPolicy($accessPolicy, $center));
+            }
+
+            $assignment = PlacementTestAssignment::query()->firstOrCreate(
                 ['center_id' => $center->id, 'placement_test_id' => $lockedTest->id, 'student_profile_id' => $lockedStudent->id, 'placement_test_revision_id' => $revision->id],
-                array_merge([
-                    'source_enrollment_id' => $sourceEnrollmentId,
-                    'assigned_by_user_id' => $actor->id,
-                    'assigned_at' => now(),
-                ], $accessPolicy)
+                $attributes
             );
+
+            if ($accessPolicy !== null && ! $assignment->wasRecentlyCreated) {
+                $assignment->update([
+                    ...$this->normalizeAssignmentAccessPolicy($accessPolicy, $center),
+                    'revoked_at' => null,
+                    'revoked_by_user_id' => null,
+                ]);
+            }
+
+            return $assignment;
         }, 3);
     }
 
@@ -311,76 +324,84 @@ class PlacementTestService
         }, 3);
     }
 
-    /**
-     * Update the administrator-controlled attempt limit and access window for one student.
-     *
-     * @param array<string, mixed> $data
-     */
-    public function updateAssignmentAccess(
-        Center $center,
-        PlacementTest $test,
-        int $assignmentId,
-        User $actor,
-        array $data
-    ): PlacementTestAssignment {
-        $hasPolicy = array_key_exists('max_attempts', $data)
-            || array_key_exists('access_starts_at', $data)
-            || array_key_exists('access_ends_at', $data);
-        $policy = $hasPolicy ? $this->normalizeAssignmentAccessPolicy($center, $data) : [];
-
-        return DB::transaction(function () use ($center, $test, $assignmentId, $actor, $data, $policy): PlacementTestAssignment {
-            $assignment = PlacementTestAssignment::query()->forCenter((int) $center->id)
-                ->where('placement_test_id', $test->id)
-                ->whereKey($assignmentId)
-                ->lockForUpdate()
-                ->firstOrFail();
-
-            $updates = $policy;
-            if (array_key_exists('is_revoked', $data)) {
-                if ((bool) $data['is_revoked']) {
-                    $updates['revoked_at'] = $assignment->revoked_at ?? now();
-                    $updates['revoked_by_user_id'] = $assignment->revoked_at === null ? $actor->id : $assignment->revoked_by_user_id;
-                } else {
-                    $updates['revoked_at'] = null;
-                    $updates['revoked_by_user_id'] = null;
-                }
-            }
-
-            $assignment->update($updates);
-
-            return $assignment->fresh();
-        }, 3);
-    }
-
-    /**
-     * Parse the administrator's local wall-clock values in the center timezone.
-     *
-     * @param array<string, mixed> $data
-     * @return array{max_attempts: int, access_starts_at: Carbon, access_ends_at: Carbon}
-     */
-    private function normalizeAssignmentAccessPolicy(Center $center, array $data): array
+    private function normalizeAssignmentAccessPolicy(array $policy, Center $center): array
     {
-        $timezone = $center->timezone ?: 'UTC';
-        $startsAt = Carbon::parse((string) ($data['access_starts_at'] ?? ''), $timezone)->utc();
-        $endsAt = Carbon::parse((string) ($data['access_ends_at'] ?? ''), $timezone)->utc();
-        if ($endsAt->lessThanOrEqualTo($startsAt)) {
+        $maxAttempts = filter_var($policy['max_attempts'] ?? null, FILTER_VALIDATE_INT);
+        if ($maxAttempts === false || $maxAttempts < 1 || $maxAttempts > 20) {
             throw ValidationException::withMessages([
-                'access_ends_at' => ['The access end must be later than the access start.'],
+                'max_attempts' => ['Choose between 1 and 20 attempts for this assignment.'],
             ]);
         }
 
-        $maxAttempts = (int) ($data['max_attempts'] ?? 0);
-        if ($maxAttempts < 1 || $maxAttempts > 100) {
+        $timezone = $center->timezone ?: 'UTC';
+        try {
+            $startsAt = Carbon::createFromFormat('Y-m-d\\TH:i', (string) ($policy['access_starts_at'] ?? ''), $timezone);
+            $endsAt = Carbon::createFromFormat('Y-m-d\\TH:i', (string) ($policy['access_ends_at'] ?? ''), $timezone);
+        } catch (\Throwable $exception) {
+            $startsAt = false;
+            $endsAt = false;
+        }
+
+        if (! $startsAt || ! $endsAt || ! $endsAt->greaterThan($startsAt)) {
             throw ValidationException::withMessages([
-                'max_attempts' => ['Choose between one and one hundred attempts.'],
+                'access_ends_at' => ['The access end date and time must be later than the start date and time.'],
             ]);
         }
 
         return [
             'max_attempts' => $maxAttempts,
-            'access_starts_at' => $startsAt,
-            'access_ends_at' => $endsAt,
+            'access_starts_at' => $startsAt->utc(),
+            'access_ends_at' => $endsAt->utc(),
         ];
+    }
+
+    public function updateAssignmentAccess(
+        Center $center,
+        PlacementTest $test,
+        PlacementTestAssignment $assignment,
+        array $accessPolicy
+    ): PlacementTestAssignment {
+        $normalized = $this->normalizeAssignmentAccessPolicy($accessPolicy, $center);
+
+        return DB::transaction(function () use ($center, $test, $assignment, $normalized): PlacementTestAssignment {
+            $locked = PlacementTestAssignment::query()->forCenter((int) $center->id)
+                ->where('placement_test_id', $test->id)
+                ->whereKey($assignment->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $locked->update([
+                ...$normalized,
+                'revoked_at' => null,
+                'revoked_by_user_id' => null,
+            ]);
+
+            return $locked->fresh();
+        }, 3);
+    }
+
+    public function revokeAssignment(
+        Center $center,
+        PlacementTest $test,
+        PlacementTestAssignment $assignment,
+        User $actor
+    ): PlacementTestAssignment {
+        return DB::transaction(function () use ($center, $test, $assignment, $actor): PlacementTestAssignment {
+            $locked = PlacementTestAssignment::query()->forCenter((int) $center->id)
+                ->where('placement_test_id', $test->id)
+                ->whereKey($assignment->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($locked->revoked_at === null) {
+                $locked->update([
+                    'revoked_at' => now(),
+                    'revoked_by_user_id' => $actor->id,
+                ]);
+            }
+
+            return $locked->fresh();
+        }, 3);
     }
 
     public function start(User $user, Center $center, PlacementTestAssignment $assignment): ExerciseAttempt
