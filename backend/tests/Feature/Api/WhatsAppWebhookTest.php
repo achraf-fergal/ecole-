@@ -48,6 +48,7 @@ class WhatsAppWebhookTest extends TestCase
             'display_phone_number' => '+212600000000',
             'access_token' => 'test-access-token-1234567890',
             'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
+            'registered_at' => now(),
             'verified_at' => now(),
         ]);
 
