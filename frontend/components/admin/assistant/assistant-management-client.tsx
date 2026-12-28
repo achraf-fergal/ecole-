@@ -228,7 +228,7 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
     setError("");
     setNotice("");
     try {
-      const verified = await apiVerifyWhatsAppSubscription(centerSlug);
+      const verified = await apiSubscribeAndVerifyWhatsAppWaba(centerSlug);
       setChannel(verified);
       setNotice("Meta subscribed this app to the WABA and verified the app ID. Confirm the App Dashboard webhook setup to activate this channel.");
     } catch (reason) {
