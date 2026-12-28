@@ -226,9 +226,11 @@ class PlacementTestService
         }, 3);
     }
 
-    public function assign(Center $center, PlacementTest $test, StudentProfile $student, User $actor, ?int $sourceEnrollmentId): PlacementTestAssignment
+    public function assign(Center $center, PlacementTest $test, StudentProfile $student, User $actor, ?int $sourceEnrollmentId, array $accessPolicy = []): PlacementTestAssignment
     {
-        return DB::transaction(function () use ($center, $test, $student, $actor, $sourceEnrollmentId): PlacementTestAssignment {
+        $accessPolicy = $accessPolicy === [] ? [] : $this->normalizeAssignmentAccessPolicy($center, $accessPolicy);
+
+        return DB::transaction(function () use ($center, $test, $student, $actor, $sourceEnrollmentId, $accessPolicy): PlacementTestAssignment {
             $lockedTest = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
             abort_unless($lockedTest->status === PlacementTest::STATUS_PUBLISHED, 409, 'Only published placement tests can be assigned.');
             $revision = $lockedTest->publishedRevision()->first();
@@ -249,11 +251,11 @@ class PlacementTestService
 
             return PlacementTestAssignment::query()->firstOrCreate(
                 ['center_id' => $center->id, 'placement_test_id' => $lockedTest->id, 'student_profile_id' => $lockedStudent->id, 'placement_test_revision_id' => $revision->id],
-                [
+                array_merge([
                     'source_enrollment_id' => $sourceEnrollmentId,
                     'assigned_by_user_id' => $actor->id,
                     'assigned_at' => now(),
-                ]
+                ], $accessPolicy)
             );
         }, 3);
     }
@@ -264,9 +266,11 @@ class PlacementTestService
      * @param array<int, int> $studentProfileIds
      * @return array<int, array{assignment: PlacementTestAssignment, created: bool}>
      */
-    public function assignMany(Center $center, PlacementTest $test, array $studentProfileIds, User $actor): array
+    public function assignMany(Center $center, PlacementTest $test, array $studentProfileIds, User $actor, array $accessPolicy): array
     {
-        return DB::transaction(function () use ($center, $test, $studentProfileIds, $actor): array {
+        $accessPolicy = $this->normalizeAssignmentAccessPolicy($center, $accessPolicy);
+
+        return DB::transaction(function () use ($center, $test, $studentProfileIds, $actor, $accessPolicy): array {
             $ids = array_values(array_unique(array_map('intval', $studentProfileIds)));
             if ($ids === [] || count($ids) !== count($studentProfileIds)) {
                 throw ValidationException::withMessages([
@@ -298,7 +302,7 @@ class PlacementTestService
 
             $entries = [];
             foreach ($students as $student) {
-                $assignment = $this->assign($center, $test, $student, $actor, null);
+                $assignment = $this->assign($center, $test, $student, $actor, null, $accessPolicy);
                 $entries[] = [
                     'assignment' => $assignment,
                     'created' => (bool) $assignment->wasRecentlyCreated,
@@ -307,6 +311,75 @@ class PlacementTestService
 
             return $entries;
         }, 3);
+    }
+
+    /**
+     * Update the administrator-controlled attempt limit and access window for one student.
+     *
+     * @param array<string, mixed> $data
+     */
+    public function updateAssignmentAccess(
+        Center $center,
+        PlacementTest $test,
+        int $assignmentId,
+        User $actor,
+        array $data
+    ): PlacementTestAssignment {
+        $policy = $this->normalizeAssignmentAccessPolicy($center, $data);
+
+        return DB::transaction(function () use ($center, $test, $assignmentId, $actor, $data, $policy): PlacementTestAssignment {
+            $assignment = PlacementTestAssignment::query()->forCenter((int) $center->id)
+                ->where('placement_test_id', $test->id)
+                ->whereKey($assignmentId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $updates = $policy;
+            if (array_key_exists('is_revoked', $data)) {
+                if ((bool) $data['is_revoked']) {
+                    $updates['revoked_at'] = $assignment->revoked_at ?? now();
+                    $updates['revoked_by_user_id'] = $assignment->revoked_at === null ? $actor->id : $assignment->revoked_by_user_id;
+                } else {
+                    $updates['revoked_at'] = null;
+                    $updates['revoked_by_user_id'] = null;
+                }
+            }
+
+            $assignment->update($updates);
+
+            return $assignment->fresh();
+        }, 3);
+    }
+
+    /**
+     * Parse the administrator's local wall-clock values in the center timezone.
+     *
+     * @param array<string, mixed> $data
+     * @return array{max_attempts: int, access_starts_at: Carbon, access_ends_at: Carbon}
+     */
+    private function normalizeAssignmentAccessPolicy(Center $center, array $data): array
+    {
+        $timezone = $center->timezone ?: 'UTC';
+        $startsAt = Carbon::parse((string) ($data['access_starts_at'] ?? ''), $timezone)->utc();
+        $endsAt = Carbon::parse((string) ($data['access_ends_at'] ?? ''), $timezone)->utc();
+        if ($endsAt->lessThanOrEqualTo($startsAt)) {
+            throw ValidationException::withMessages([
+                'access_ends_at' => ['The access end must be later than the access start.'],
+            ]);
+        }
+
+        $maxAttempts = (int) ($data['max_attempts'] ?? 0);
+        if ($maxAttempts < 1 || $maxAttempts > 100) {
+            throw ValidationException::withMessages([
+                'max_attempts' => ['Choose between one and one hundred attempts.'],
+            ]);
+        }
+
+        return [
+            'max_attempts' => $maxAttempts,
+            'access_starts_at' => $startsAt,
+            'access_ends_at' => $endsAt,
+        ];
     }
 
     public function start(User $user, Center $center, PlacementTestAssignment $assignment): ExerciseAttempt
