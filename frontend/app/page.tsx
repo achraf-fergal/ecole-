@@ -22,5 +22,7 @@ export const metadata: Metadata = {
 };
 
 export default function Home() {
-  return <HomePage />;
+  const centerSlug = process.env.CENTER_SLUG?.trim() ?? "";
+
+  return <HomePage centerSlug={centerSlug} />;
 }
