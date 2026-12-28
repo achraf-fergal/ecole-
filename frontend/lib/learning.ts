@@ -1206,6 +1206,8 @@ export interface ExerciseAttemptData {
   incorrect_count?: number | null;
   unanswered_count?: number | null;
   started_at: string;
+  time_limit_minutes_snapshot?: number | null;
+  deadline_at?: string | null;
   submitted_at: string | null;
   graded_at: string | null;
   show_correct_answers: boolean;

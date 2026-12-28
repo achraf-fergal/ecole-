@@ -18,6 +18,7 @@ use App\Models\PlacementTestRevision;
 use App\Models\Question;
 use App\Models\StudentProfile;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -33,6 +34,7 @@ class PlacementTestService
     /** @param array<string, mixed> $data */
     public function create(Center $center, User $actor, array $data): PlacementTest
     {
+        $data = $this->normalizeAvailabilityInput($data, $center);
         if (! isset($data['blueprint']) || ! is_array($data['blueprint'])) {
             throw ValidationException::withMessages(['blueprint' => ['Configure all four mandatory assessment domains before creating a placement test.']]);
         }
@@ -66,6 +68,13 @@ class PlacementTestService
                 'title' => $data['title'],
                 'status' => PlacementTest::STATUS_DRAFT,
                 'max_attempts' => $data['max_attempts'],
+                'time_limit_minutes' => $data['time_limit_minutes'] ?? 60,
+                'availability_mode' => $data['availability_mode'] ?? 'always',
+                'availability_date' => $data['availability_date'] ?? null,
+                'availability_start_date' => $data['availability_start_date'] ?? null,
+                'availability_end_date' => $data['availability_end_date'] ?? null,
+                'availability_starts_at' => $data['availability_starts_at'] ?? null,
+                'availability_duration_minutes' => $data['availability_duration_minutes'] ?? null,
                 'scoring_version' => 1,
                 'scoring_rules_snapshot' => $rules,
                 'blueprint_version' => 1,
@@ -89,6 +98,7 @@ class PlacementTestService
     /** @param array<string, mixed> $data */
     public function update(Center $center, PlacementTest $test, array $data, User $actor): PlacementTest
     {
+        $data = $this->normalizeAvailabilityInput($data, $center);
         return DB::transaction(function () use ($center, $test, $data, $actor): PlacementTest {
             $locked = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
             $nextLanguageId = (int) ($data['language_id'] ?? $locked->language_id);
@@ -123,6 +133,16 @@ class PlacementTestService
                 'scoring_rules_snapshot' => $rulesChanged ? $rules : null,
                 'scoring_version' => $rulesChanged ? $locked->scoring_version + 1 : null,
             ], fn (mixed $value): bool => $value !== null);
+            $deliveryFields = [
+                'time_limit_minutes', 'availability_mode', 'availability_date',
+                'availability_start_date', 'availability_end_date', 'availability_starts_at',
+                'availability_duration_minutes',
+            ];
+            foreach ($deliveryFields as $field) {
+                if (array_key_exists($field, $data)) {
+                    $updates[$field] = $data[$field];
+                }
+            }
 
             if ($blueprintChanged) {
                 $updates['blueprint_version'] = $locked->blueprint_version + 1;
@@ -132,7 +152,8 @@ class PlacementTestService
 
             $requiresRepublish = $blueprintChanged || array_key_exists('questions', $data)
                 || $rulesChanged || $languageChanged || array_key_exists('title', $data)
-                || array_key_exists('instructions', $data) || array_key_exists('max_attempts', $data);
+                || array_key_exists('instructions', $data) || array_key_exists('max_attempts', $data)
+                || array_intersect($deliveryFields, array_keys($data)) !== [];
             if ($requiresRepublish) {
                 $updates['status'] = PlacementTest::STATUS_DRAFT;
             }
@@ -244,8 +265,16 @@ class PlacementTestService
                 ->whereKey($assignment->id)->lockForUpdate()->firstOrFail();
             $test = PlacementTest::query()->forCenter((int) $center->id)
                 ->whereKey($lockedAssignment->placement_test_id)->lockForUpdate()->firstOrFail();
+            $attempt = $this->attempts->startOrResumePlacementAttempt($user, $center, $lockedAssignment);
 
-            return $this->attempts->startOrResumePlacementAttempt($user, $center, $lockedAssignment);
+            if ($attempt->isInProgress() && $attempt->deadline_at !== null && now()->greaterThanOrEqualTo($attempt->deadline_at)) {
+                $this->submit($user, $center, $lockedAssignment, (int) $attempt->id, [], false);
+
+                return ExerciseAttempt::query()->forCenter((int) $center->id)
+                    ->whereKey($attempt->id)->with('answers')->firstOrFail();
+            }
+
+            return $attempt;
         }, 3);
     }
 
@@ -917,6 +946,13 @@ class PlacementTestService
             'center_id' => $test->center_id, 'version_number' => $version, 'status' => PlacementTestRevision::DRAFT,
             'created_by_user_id' => $actor->id,
             'title' => $test->title, 'instructions' => $exercise->instructions, 'max_attempts' => $test->max_attempts,
+            'time_limit_minutes' => $test->time_limit_minutes ?? 60,
+            'availability_mode' => $test->availability_mode ?? 'always',
+            'availability_date' => $test->availability_date,
+            'availability_start_date' => $test->availability_start_date,
+            'availability_end_date' => $test->availability_end_date,
+            'availability_starts_at' => $test->availability_starts_at,
+            'availability_duration_minutes' => $test->availability_duration_minutes,
             'scoring_version' => $test->scoring_version, 'scoring_rules_snapshot' => $scoringRules,
             'blueprint_version' => $test->blueprint_version, 'blueprint_snapshot' => $test->blueprint_snapshot ?? ['skills' => []],
             'questions_snapshot' => $snapshot,
@@ -925,6 +961,19 @@ class PlacementTestService
         $test->update(['draft_revision_id' => $revision->id]);
 
         return $revision;
+    }
+
+    /** Normalize administrator wall-clock input using the owning center timezone before UTC persistence. */
+    private function normalizeAvailabilityInput(array $data, Center $center): array
+    {
+        if (array_key_exists('availability_starts_at', $data) && filled($data['availability_starts_at'])) {
+            $data['availability_starts_at'] = Carbon::parse(
+                (string) $data['availability_starts_at'],
+                $center->timezone ?: 'UTC'
+            )->utc();
+        }
+
+        return $data;
     }
 
     /** Convert legacy current-definition level_id bands only when every mapping is unambiguous. */

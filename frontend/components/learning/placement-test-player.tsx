@@ -18,6 +18,7 @@ import type { ExerciseAttemptData, SaveAttemptAnswerPayload } from "@/lib/learni
 
 type PlacementAssignmentInfo = {
   data: { id: number; results_count?: number; placement_test?: { title: string } };
+  active_attempt: { id: number; started_at: string; deadline_at: string | null } | null;
   test: PlacementTest;
   latest_result: PlacementStudentResultSummary | null;
 };
@@ -43,6 +44,7 @@ const copy = {
     submitError: "Submission could not be confirmed. Your attempt remains available to retry.", refreshWarning: "Your submission succeeded, but the latest status could not be refreshed. Try refreshing this page.",
     noAttempts: "No attempts remain for this placement test.", language: "Language", selectAll: "Select all that apply.", yourAnswer: "Your answer", reading: "Reading passage", listening: "Listening audio", audioLoading: "Loading secure audio…", audioError: "Audio could not be loaded. Try again.", attribution: "Source and attribution",
     shortHelp: "Enter a short answer.", blankHelp: "Fill in each blank field.", blankIncomplete: "Some blanks are empty. Fill them in to complete this question.", option: "option", blank: "blank",
+    timeRemaining: "Time remaining", timeExpired: "Time is up. Your saved answers were submitted.", scheduled: "This exam is not available yet.", availabilityExpired: "The exam availability window has ended."
   },
   fr: {
     back: "Retour à Mon apprentissage", intro: "Cette évaluation aide votre centre à comprendre vos compétences actuelles. Elle ne comporte ni réussite ni échec.",
@@ -61,6 +63,7 @@ const copy = {
     submitError: "L’envoi n’a pas pu être confirmé. Vous pouvez réessayer cette tentative.", refreshWarning: "L’envoi a réussi, mais son statut n’a pas pu être actualisé. Actualisez cette page.",
     noAttempts: "Il ne reste aucune tentative pour cette évaluation.", language: "Langue", selectAll: "Sélectionnez toutes les réponses applicables.", yourAnswer: "Votre réponse", reading: "Texte de lecture", listening: "Audio d’écoute", audioLoading: "Chargement de l’audio sécurisé…", audioError: "Impossible de charger l’audio. Réessayez.", attribution: "Source et attribution",
     shortHelp: "Saisissez une réponse courte.", blankHelp: "Remplissez chaque champ.", blankIncomplete: "Certains champs sont vides. Remplissez-les pour terminer cette question.", option: "option", blank: "champ",
+    timeRemaining: "Temps restant", timeExpired: "Le temps est écoulé. Vos réponses enregistrées ont été envoyées.", scheduled: "Cette évaluation n’est pas encore disponible.", availabilityExpired: "La période de disponibilité de cette évaluation est terminée."
   },
   ar: {
     back: "العودة إلى مساحة التعلم", intro: "يساعد هذا التقييم المركز على فهم مهاراتك الحالية. لا توجد نتيجة نجاح أو رسوب.",
@@ -79,6 +82,7 @@ const copy = {
     submitError: "تعذر تأكيد الإرسال. يمكنك إعادة محاولة إرسال هذه المحاولة.", refreshWarning: "تم الإرسال بنجاح، لكن تعذر تحديث الحالة. حدّث هذه الصفحة.",
     noAttempts: "لا توجد محاولات متبقية لهذا التقييم.", language: "اللغة", selectAll: "اختر جميع الإجابات المناسبة.", yourAnswer: "إجابتك", reading: "نص القراءة", listening: "المادة الصوتية", audioLoading: "جارٍ تحميل الصوت الآمن…", audioError: "تعذر تحميل الصوت. حاول مرة أخرى.", attribution: "المصدر والإسناد",
     shortHelp: "اكتب إجابة قصيرة.", blankHelp: "املأ كل حقل فارغ.", blankIncomplete: "توجد حقول فارغة. أكملها للإجابة عن هذا السؤال.", option: "الخيار", blank: "الفراغ",
+    timeRemaining: "الوقت المتبقي", timeExpired: "انتهى الوقت. تم إرسال الإجابات المحفوظة.", scheduled: "لم يحن موعد إتاحة الامتحان بعد.", availabilityExpired: "انتهت فترة إتاحة الامتحان."
   },
 } satisfies Record<Locale, Record<string, string>>;
 
@@ -119,6 +123,9 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
   const [audioResult, setAudioResult] = useState<{ stimulusId: number; url?: string; failed?: boolean } | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const latest = useRef<Record<number, QuestionResponseValue>>({});
+  const expiryTriggered = useRef<number | null>(null);
+  const submitExpiredRef = useRef<() => void>(() => {});
+  const [clockNow, setClockNow] = useState(() => Date.now());
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -163,7 +170,14 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     setNotice("");
     try {
       const active = await startPlacementAttempt(center, assignmentId);
+      if (active.status !== "in_progress") {
+        setAttempt(null);
+        await load(true);
+        setNotice(t.timeExpired);
+        return;
+      }
       setAttempt(active);
+      setInfo(previous => previous ? { ...previous, active_attempt: { id: active.id, started_at: active.started_at, deadline_at: active.deadline_at ?? null } } : previous);
       setIndex(0);
       const values: Record<number, QuestionResponseValue> = {};
       active.questions.forEach(q => { values[q.id] = q.selected_option_ids ?? q.selected_option_id ?? q.text_answer ?? q.blank_answers ?? null; });
@@ -212,19 +226,21 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     if (saved) setIndex(Math.max(0, Math.min(nextIndex, (attempt?.questions.length ?? 1) - 1)));
   };
 
-  const submit = async () => {
+  const submit = async (expired = false) => {
     if (!attempt || !info) return;
     setBusy(true);
     setError("");
     window.clearTimeout(timer.current);
     try {
-      if (!(await persist(latest.current))) throw new Error(t.saveError);
-      const response = await submitPlacementAttempt(center, assignmentId, attempt.id, toAnswerPayload(latest.current));
+      const deadlinePassed = expired || Boolean(attempt.deadline_at && Date.now() >= Date.parse(attempt.deadline_at));
+      if (!deadlinePassed && !(await persist(latest.current))) throw new Error(t.saveError);
+      const response = await submitPlacementAttempt(center, assignmentId, attempt.id, deadlinePassed ? [] : toAnswerPayload(latest.current));
       setAttempt(null);
       setConfirmSubmit(false);
       setInfo(previous => previous ? {
         ...previous,
         data: { ...previous.data, results_count: (previous.data.results_count ?? 0) + 1 },
+        active_attempt: null,
         latest_result: {
           review_status: response.data.review_status,
           submitted_at: response.data.submitted_at ?? new Date().toISOString(),
@@ -233,7 +249,7 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
           performance_summary: null,
         },
       } : previous);
-      setNotice(t.submittedHelp);
+      setNotice(deadlinePassed ? t.timeExpired : t.submittedHelp);
       try {
         await load(true);
       } catch {
@@ -247,6 +263,25 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     }
   };
 
+  submitExpiredRef.current = () => { void submit(true); };
+
+  useEffect(() => {
+    if (!attempt?.deadline_at || attempt.status !== 'in_progress') return;
+    const interval = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [attempt?.deadline_at, attempt?.status]);
+
+  const remainingTimeSeconds = attempt?.deadline_at
+    ? Math.max(0, Math.ceil((Date.parse(attempt.deadline_at) - clockNow) / 1000))
+    : null;
+
+  useEffect(() => {
+    if (remainingTimeSeconds === 0 && attempt?.status === 'in_progress' && !busy && expiryTriggered.current !== attempt.id) {
+      expiryTriggered.current = attempt.id;
+      submitExpiredRef.current();
+    }
+  }, [remainingTimeSeconds, attempt?.id, attempt?.status, busy]);
+
   if (loading) return <main className="mx-auto max-w-3xl p-6" aria-live="polite">{t.loading}</main>;
   if (!info) return <main className="mx-auto max-w-3xl p-6"><p role="alert">{error || t.loadError}</p><button onClick={() => void load().catch(() => undefined)} className="mt-3 min-h-11 rounded-lg bg-slate-900 px-4 py-2 text-white">{t.retry}</button></main>;
 
@@ -257,6 +292,8 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     : undefined;
   const remaining = Math.max(0, test.max_attempts - (info.data.results_count ?? 0));
   const remainingAfterCurrent = Math.max(0, remaining - 1);
+  const canStartAttempt = remaining > 0 && (test.availability_status === 'available' || info.active_attempt !== null);
+  const availabilityMessage = test.availability_status === 'scheduled' ? t.scheduled : t.availabilityExpired;
   const submitted = Boolean(info.latest_result?.submitted_at);
   const isFinished = submitted && !attempt;
   const answeredCount = attempt?.questions.filter(q => {
@@ -306,10 +343,11 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
       {remaining === 0 && <p className="mt-3 text-sm text-slate-500">{t.noAttempts}</p>}
     </section> : !attempt ? <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
       <p className="text-sm leading-6 text-slate-700">{test.instructions || t.instructions}</p>
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-slate-50 p-4"><p className="text-sm font-bold text-[#102b4c]">{t.remaining}: <span className="text-teal-800">{remaining}</span></p>{remaining > 0 && <button disabled={busy} onClick={() => void start()} className="min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.start}</button>}</div>
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-slate-50 p-4"><p className="text-sm font-bold text-[#102b4c]">{t.remaining}: <span className="text-teal-800">{remaining}</span></p>{canStartAttempt && <button disabled={busy} onClick={() => void start()} className="min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.start}</button>}</div>
+      {!canStartAttempt && remaining > 0 && info.active_attempt === null && <p className="mt-4 text-sm text-slate-600">{availabilityMessage}</p>}
       {remaining === 0 && <p className="mt-4 text-sm text-slate-600">{t.noAttempts}</p>}
     </section> : <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-bold"><span>{t.question} {index + 1} {t.of} {attempt.questions.length}</span><span className="text-slate-600">{t.remainingAfter}: {remainingAfterCurrent}</span></div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-bold"><span>{t.question} {index + 1} {t.of} {attempt.questions.length}</span><span className="text-slate-600">{t.remainingAfter}: {remainingAfterCurrent}</span>{remainingTimeSeconds !== null && <span role="timer" aria-live="off" className={remainingTimeSeconds <= 60 ? "rounded-lg bg-rose-50 px-3 py-1 text-rose-700" : "rounded-lg bg-slate-100 px-3 py-1 text-slate-700"}>{t.timeRemaining}: {String(Math.floor(remainingTimeSeconds / 60)).padStart(2, '0')}:{String(remainingTimeSeconds % 60).padStart(2, '0')}</span>}</div>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={`${t.question} ${index + 1} ${t.of} ${attempt.questions.length}`} aria-valuenow={index + 1} aria-valuemin={0} aria-valuemax={attempt.questions.length}><div className="h-full rounded-full bg-teal-600 transition-[width]" style={{ width: `${((index + 1) / Math.max(1, attempt.questions.length)) * 100}%` }} /></div>
       <p aria-live="polite" className={`mt-2 text-end text-xs ${saveState === "failed" ? "text-rose-700" : "text-slate-500"}`}>{saveState === "saved" ? t.saved : saveState === "failed" ? t.saveFailed : t.saving}</p>
       {currentStimulus?.kind === "reading_passage" && currentStimulus.reading_content && <section aria-label={t.reading} className="mt-6 rounded-xl border border-teal-200 bg-teal-50/40 p-4 sm:p-5"><h2 className="text-sm font-black text-[#102b4c]">{currentStimulus.title || t.reading}</h2><div className="mt-3 space-y-3 text-sm leading-7 text-slate-800">{currentStimulus.reading_content.blocks.map((block, blockIndex) => block.type === "heading" ? <h3 key={blockIndex} className="text-base font-bold">{block.text}</h3> : block.type === "list" ? <ul key={blockIndex} className="list-inside list-disc space-y-1">{block.items.map((item, itemIndex) => <li key={itemIndex}>{item}</li>)}</ul> : <p key={blockIndex}>{block.text}</p>)}</div><p className="mt-3 border-t border-teal-200 pt-2 text-xs text-slate-600">{t.attribution}: {currentStimulus.attribution}</p></section>}

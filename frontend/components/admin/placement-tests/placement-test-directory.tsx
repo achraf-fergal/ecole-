@@ -90,6 +90,13 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
   const [bands, setBands] = useState<ScoreBandDraft[]>([{ min_score: "", max_score: "", level_template_id: "" }]);
   const [serverApprovalAccepted, setServerApprovalAccepted] = useState(false);
   const [maxAttempts, setMaxAttempts] = useState("1");
+  const [timeLimitMinutes, setTimeLimitMinutes] = useState("60");
+  const [availabilityMode, setAvailabilityMode] = useState<"always" | "single_date" | "date_range" | "duration">("always");
+  const [availabilityDate, setAvailabilityDate] = useState("");
+  const [availabilityStartDate, setAvailabilityStartDate] = useState("");
+  const [availabilityEndDate, setAvailabilityEndDate] = useState("");
+  const [availabilityStartsAt, setAvailabilityStartsAt] = useState("");
+  const [availabilityDurationHours, setAvailabilityDurationHours] = useState("5");
   const [requirements, setRequirements] = useState<Record<string, SkillRequirement>>(() => Object.fromEntries(skills.map(skill => [skill, { required: true, min_questions: 1 }])));
   const [blueprintCells, setBlueprintCells] = useState<BlueprintCellDraft[]>([]);
   const [busy, setBusy] = useState(false);
@@ -264,6 +271,8 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
 
   const clearEditor = () => {
     setSelected(null); setIsCreating(false); setShowQuestionValidation(false); setQuestionToFocusId(null); setBuilderStep("details"); setActiveSkill("grammar"); setSelectedSkillQuestionId(undefined); setTitle(""); setInstructions(""); setLanguageId(""); setMaxAttempts("1");
+    setTimeLimitMinutes("60"); setAvailabilityMode("always"); setAvailabilityDate("");
+    setAvailabilityStartDate(""); setAvailabilityEndDate(""); setAvailabilityStartsAt(""); setAvailabilityDurationHours("5");
     setServerApprovalAccepted(false); setRequirements({}); setBlueprintCells([]); setNewQuestionTaskBySkill(defaultTaskBySkill);
     setBands([{ min_score: "", max_score: "", level_template_id: "" }]); setQuestions([]); setStimuli([]); setResults([]); setErrors([]); setNotice("");
   };
@@ -274,7 +283,15 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
       const [full, resultList, stimulusList] = await Promise.all([getPlacementTest(centerSlug, test.id), getPlacementResults(centerSlug, test.id), listPlacementStimuli(centerSlug, test.id)]);
       setSelected(full); setTitle(full.title); setInstructions(full.instructions ?? ""); setLanguageId(String(full.language_id));
       setServerApprovalAccepted(Boolean(full.draft_revision?.approved_at));
-      setMaxAttempts(String(full.max_attempts)); setRequirements(Object.fromEntries(skills.map(skill => [skill, { required: true, min_questions: Math.max(1, Number(full.blueprint?.skills?.[skill]?.min_questions) || 1) }])));
+      setMaxAttempts(String(full.max_attempts));
+      setTimeLimitMinutes(String(full.time_limit_minutes ?? 60));
+      setAvailabilityMode(full.availability_mode ?? 'always');
+      setAvailabilityDate(full.availability_date ?? '');
+      setAvailabilityStartDate(full.availability_start_date ?? '');
+      setAvailabilityEndDate(full.availability_end_date ?? '');
+      setAvailabilityStartsAt(full.availability_starts_at ?? '');
+      setAvailabilityDurationHours(String(Math.max(1, Math.ceil((full.availability_duration_minutes ?? 300) / 60))));
+      setRequirements(Object.fromEntries(skills.map(skill => [skill, { required: true, min_questions: Math.max(1, Number(full.blueprint?.skills?.[skill]?.min_questions) || 1) }])));
       setBlueprintCells((full.blueprint?.cells ?? []).map(cell => ({ ...cell, target_count: String(cell.target_count) })));
       setBands((full.scoring_rules?.bands ?? []).map(band => ({ min_score: String(band.min_score), max_score: String(band.max_score), level_template_id: String(band.level_template_id) })));
       const taskDefaults = { ...defaultTaskBySkill };
@@ -297,6 +314,13 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
   const payload = () => ({
     title: title.trim(), language_id: Number(languageId), instructions,
     max_attempts: Number(maxAttempts),
+    time_limit_minutes: Number(timeLimitMinutes),
+    availability_mode: availabilityMode,
+    availability_date: availabilityMode === 'single_date' ? availabilityDate : null,
+    availability_start_date: availabilityMode === 'date_range' ? availabilityStartDate : null,
+    availability_end_date: availabilityMode === 'date_range' ? availabilityEndDate : null,
+    availability_starts_at: availabilityMode === 'duration' ? availabilityStartsAt : null,
+    availability_duration_minutes: availabilityMode === 'duration' ? Number(availabilityDurationHours) * 60 : null,
     scoring_rules: { bands: bands.filter(band => band.min_score !== "" && band.max_score !== "" && band.level_template_id !== "").map(band => ({ min_score: Number(band.min_score), max_score: Number(band.max_score), level_template_id: Number(band.level_template_id) })) },
     blueprint: { version: 2, skills: Object.fromEntries(skills.map(skill => [skill, { required: true, min_questions: requirements[skill]?.min_questions ?? 1 }])), cells: blueprintCells.filter(cell => cell.cefr_code && cell.target_count.trim() !== "").map(cell => ({ ...cell, target_count: Number(cell.target_count) })) },
     questions: questions.map((question, index) => {
@@ -473,7 +497,58 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
               <label className="block text-sm font-bold">Language<select value={languageId} onChange={event => setLanguageId(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border p-3"><option value="">Select language</option>{courses.language_options.map(language => <option key={language.id} value={language.id}>{language.name} ({language.code})</option>)}</select></label>
             </div>
             <label className="block text-sm font-bold">Student instructions<textarea rows={4} value={instructions} onChange={event => setInstructions(event.target.value)} placeholder="Write clear instructions for students…" className="mt-1 w-full rounded-lg border p-3 font-normal leading-6" /><span className="mt-1 block text-xs font-normal text-slate-500">These instructions are shown before the student starts and in the preview.</span></label>
-            <label className="block max-w-sm text-sm font-bold">Maximum attempts<input type="number" min="1" max="20" value={maxAttempts} onChange={event => setMaxAttempts(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border p-3" /></label>
+            <section aria-label="Exam delivery settings" className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <h4 className="font-black text-[#102b4c]">Exam delivery settings</h4>
+              <div className="grid gap-4 md:grid-cols-2">
+                <label className="block text-sm font-bold">Time limit per attempt (minutes)
+                  <input aria-label="Time limit per attempt (minutes)" type="number" min="1" max="1440" value={timeLimitMinutes} onChange={event => setTimeLimitMinutes(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white p-3" />
+                  <span className="mt-1 block text-xs font-normal text-slate-500">The countdown starts when a student begins an attempt.</span>
+                </label>
+                <div className="space-y-2 text-sm">
+                  <label className="flex min-h-11 items-center gap-2 font-bold">
+                    <input type="checkbox" checked={Number(maxAttempts) > 1} onChange={event => setMaxAttempts(event.target.checked ? "2" : "1")} />
+                    Allow students to retake the exam
+                  </label>
+                  {Number(maxAttempts) > 1 && <label className="block font-bold">Number of retakes after the first attempt
+                    <input aria-label="Number of retakes after the first attempt" type="number" min="1" max="19" value={String(Number(maxAttempts) - 1)} onChange={event => {
+                      const retries = Math.min(19, Math.max(1, Number(event.target.value) || 1));
+                      setMaxAttempts(String(retries + 1));
+                    }} className="mt-1 min-h-11 w-full rounded-lg border bg-white p-3" />
+                  </label>}
+                  <p className="text-xs font-normal text-slate-500">The first attempt is not a retake. Disabling retakes means one attempt in total.</p>
+                </div>
+              </div>
+              <div className="space-y-3 border-t border-slate-200 pt-4">
+                <label className="block text-sm font-bold">Exam availability
+                  <select value={availabilityMode} onChange={event => setAvailabilityMode(event.target.value as typeof availabilityMode)} className="mt-1 min-h-11 w-full rounded-lg border bg-white p-3">
+                    <option value="always">No scheduled window</option>
+                    <option value="single_date">One calendar date</option>
+                    <option value="date_range">Between two calendar dates</option>
+                    <option value="duration">For a fixed number of hours</option>
+                  </select>
+                </label>
+                {availabilityMode === "single_date" && <label className="block max-w-sm text-sm font-bold">Available on
+                  <input aria-label="Available on" type="date" value={availabilityDate} onChange={event => setAvailabilityDate(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white p-3" />
+                </label>}
+                {availabilityMode === "date_range" && <div className="grid gap-3 md:grid-cols-2">
+                  <label className="block text-sm font-bold">First available date
+                    <input aria-label="First available date" type="date" value={availabilityStartDate} onChange={event => setAvailabilityStartDate(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white p-3" />
+                  </label>
+                  <label className="block text-sm font-bold">Last available date
+                    <input aria-label="Last available date" type="date" value={availabilityEndDate} onChange={event => setAvailabilityEndDate(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white p-3" />
+                  </label>
+                </div>}
+                {availabilityMode === "duration" && <div className="grid gap-3 md:grid-cols-2">
+                  <label className="block text-sm font-bold">Window starts at
+                    <input aria-label="Window starts at" type="datetime-local" value={availabilityStartsAt} onChange={event => setAvailabilityStartsAt(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white p-3" />
+                  </label>
+                  <label className="block text-sm font-bold">Availability duration (hours)
+                    <input aria-label="Availability duration (hours)" type="number" min="1" max="720" value={availabilityDurationHours} onChange={event => setAvailabilityDurationHours(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border bg-white p-3" />
+                  </label>
+                </div>}
+                <p className="text-xs text-slate-500">Dates and start times use the centre timezone. Starting before the availability window closes gives the student the separate time limit to finish.</p>
+              </div>
+            </section>
           </section>
 
           <section aria-labelledby="score-band-heading" className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4"><div><p className="text-xs font-bold uppercase tracking-widest text-indigo-800">Placement outcome</p><h3 id="score-band-heading" className="mt-1 font-black text-[#102b4c]">Score bands</h3><p className="mt-1 text-sm leading-5 text-slate-600">Define the overall score-to-CEFR mapping used for the placement result. Use ranges validated for this assessment; skill-level Blueprint coverage is configured separately.</p></div>{bands.map((band, index) => <div key={index} className="grid gap-2 rounded-lg bg-white p-3 sm:grid-cols-[1fr_1fr_2fr_auto]"><label className="text-xs font-bold">Minimum %<input type="number" min="0" max="100" value={band.min_score} onChange={event => setBands(previous => previous.map((item, i) => i === index ? { ...item, min_score: event.target.value } : item))} className="mt-1 min-h-10 w-full rounded border p-2" /></label><label className="text-xs font-bold">Maximum %<input type="number" min="0" max="100" value={band.max_score} onChange={event => setBands(previous => previous.map((item, i) => i === index ? { ...item, max_score: event.target.value } : item))} className="mt-1 min-h-10 w-full rounded border p-2" /></label><label className="text-xs font-bold">Recommended level<select value={band.level_template_id} onChange={event => setBands(previous => previous.map((item, i) => i === index ? { ...item, level_template_id: event.target.value } : item))} className="mt-1 min-h-10 w-full rounded border p-2"><option value="">Choose CEFR level</option>{levelTemplates.map(level => <option key={level.id} value={level.id}>{level.name} ({level.code})</option>)}</select></label><button type="button" onClick={() => setBands(previous => previous.filter((_, i) => i !== index))} disabled={bands.length === 1} aria-label={`Remove score band ${index + 1}`} className="min-h-10 self-end rounded border px-3 py-2 disabled:opacity-40">Remove</button></div>)}<button type="button" onClick={() => setBands(previous => [...previous, { min_score: "", max_score: "", level_template_id: "" }])} className="rounded-lg border border-indigo-300 bg-white px-3 py-2 text-sm font-bold">Add score band</button>{bandErrors.length > 0 && <ul className="list-inside list-disc text-sm text-rose-800">{bandErrors.map(error => <li key={error}>{error}</li>)}</ul>}</section>

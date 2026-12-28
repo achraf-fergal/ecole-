@@ -160,9 +160,19 @@ class CenterAdminPlacementTestController extends Controller
             ->with(['exerciseAttempt:id,submitted_at', 'confirmedCefrLevel:id,code,name', 'confirmedLevel.template', 'confirmedCenterLevel:id,code,name'])
             ->latest('id')->first();
 
+        $activeAttempt = ExerciseAttempt::query()->forCenter((int) $center->id)
+            ->where('placement_test_assignment_id', $record->id)
+            ->where('status', ExerciseAttempt::STATUS_IN_PROGRESS)
+            ->first();
+
         return response()->json([
             'data' => $this->assignmentPayload($record),
             'test' => $this->testPayload($record->placementTest, $record->revision !== null, false, false, $record->revision, false),
+            'active_attempt' => $activeAttempt ? [
+                'id' => $activeAttempt->id,
+                'started_at' => $activeAttempt->started_at?->toIso8601String(),
+                'deadline_at' => $activeAttempt->deadline_at?->toIso8601String(),
+            ] : null,
             'latest_result' => $latestResult ? $this->studentResultSummary($latestResult) : null,
         ]);
     }
@@ -266,6 +276,13 @@ class CenterAdminPlacementTestController extends Controller
             'title' => [$create ? 'required' : 'sometimes', 'string', 'max:255'],
             'instructions' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'max_attempts' => [$create ? 'required' : 'sometimes', 'integer', 'min:1', 'max:20'],
+            'time_limit_minutes' => ['sometimes', 'integer', 'min:1', 'max:1440'],
+            'availability_mode' => ['sometimes', 'string', Rule::in(['always', 'single_date', 'date_range', 'duration'])],
+            'availability_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'availability_start_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'availability_end_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'availability_starts_at' => ['sometimes', 'nullable', 'date'],
+            'availability_duration_minutes' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:43200'],
             'scoring_rules' => [$create ? 'required' : 'sometimes', 'array:bands'],
             'scoring_rules.bands' => [$create ? 'required' : 'required_with:scoring_rules', 'array', 'min:1', 'max:100'],
             'scoring_rules.bands.*' => ['required', 'array:min_score,max_score,level_template_id'],
@@ -308,13 +325,32 @@ class CenterAdminPlacementTestController extends Controller
         ];
         $validator = Validator::make($request->all(), $rules);
         $validator->after(function ($validator) use ($request): void {
-            if (! $request->exists('blueprint') || $request->input('blueprint') === null) {
-                return;
+            if ($request->exists('blueprint') && $request->input('blueprint') !== null) {
+                $skills = $request->input('blueprint.skills');
+                if (! is_array($skills) || array_diff(Question::ASSESSMENT_SKILLS, array_keys($skills)) !== []
+                    || array_diff(array_keys($skills), Question::ASSESSMENT_SKILLS) !== []) {
+                    $validator->errors()->add('blueprint.skills', 'Blueprint must contain exactly grammar, vocabulary, reading and listening.');
+                }
             }
-            $skills = $request->input('blueprint.skills');
-            if (! is_array($skills) || array_diff(Question::ASSESSMENT_SKILLS, array_keys($skills)) !== []
-                || array_diff(array_keys($skills), Question::ASSESSMENT_SKILLS) !== []) {
-                $validator->errors()->add('blueprint.skills', 'Blueprint must contain exactly grammar, vocabulary, reading and listening.');
+
+            $mode = $request->input('availability_mode', 'always');
+            if ($mode === 'single_date' && ! $request->filled('availability_date')) {
+                $validator->errors()->add('availability_date', 'Choose the date on which the exam is available.');
+            }
+            if ($mode === 'date_range') {
+                if (! $request->filled('availability_start_date') || ! $request->filled('availability_end_date')) {
+                    $validator->errors()->add('availability_start_date', 'Choose both the first and last available dates.');
+                } elseif ($request->input('availability_end_date') < $request->input('availability_start_date')) {
+                    $validator->errors()->add('availability_end_date', 'The last available date must be on or after the first date.');
+                }
+            }
+            if ($mode === 'duration') {
+                if (! $request->filled('availability_starts_at')) {
+                    $validator->errors()->add('availability_starts_at', 'Choose when the availability window begins.');
+                }
+                if (! $request->filled('availability_duration_minutes')) {
+                    $validator->errors()->add('availability_duration_minutes', 'Choose how long the exam remains available.');
+                }
             }
         });
         $validated = $validator->validate();
@@ -351,12 +387,28 @@ class CenterAdminPlacementTestController extends Controller
     ): array {
         $revision = $revisionOverride ?? ($useDraftRevision ? $test->draftRevision : null);
         $exercise = $test->relationLoaded('exercise') ? $test->exercise : null;
+        $centerTimezone = $test->center()->value('timezone') ?: 'UTC';
+        $availabilityMode = $revision ? $revision->availability_mode : ($test->availability_mode ?? 'always');
+        $availabilityDate = $revision ? $revision->availability_date : $test->availability_date;
+        $availabilityStartDate = $revision ? $revision->availability_start_date : $test->availability_start_date;
+        $availabilityEndDate = $revision ? $revision->availability_end_date : $test->availability_end_date;
+        $availabilityStartsAt = $revision ? $revision->availability_starts_at : $test->availability_starts_at;
+        $availabilityDurationMinutes = $revision ? $revision->availability_duration_minutes : $test->availability_duration_minutes;
         $payload = [
             'id' => $test->id, 'center_id' => $test->center_id, 'language_id' => $test->language_id,
             'language' => $test->language ? ['id' => $test->language->id, 'code' => $test->language->code, 'name' => $test->language->name] : null,
             'exercise_id' => $test->exercise_id, 'title' => $revision?->title ?? $test->title,
             'status' => $revisionOverride ? PlacementTest::STATUS_PUBLISHED : $test->status,
             'max_attempts' => $revision?->max_attempts ?? $test->max_attempts,
+            'time_limit_minutes' => $revision?->time_limit_minutes ?? $test->time_limit_minutes ?? 60,
+            'availability_mode' => $availabilityMode,
+            'availability_date' => $availabilityDate?->format('Y-m-d'),
+            'availability_start_date' => $availabilityStartDate?->format('Y-m-d'),
+            'availability_end_date' => $availabilityEndDate?->format('Y-m-d'),
+            'availability_starts_at' => $availabilityStartsAt?->copy()->timezone($centerTimezone)->format('Y-m-d\\TH:i'),
+            'availability_duration_minutes' => $availabilityDurationMinutes,
+            'availability_timezone' => $centerTimezone,
+            'availability_status' => $revision ? $revision->availabilityStatusAt(now(), $centerTimezone) : 'available',
             'draft_revision' => $revision && $revisionOverride === null ? [
                 'id' => $revision->id, 'version_number' => $revision->version_number,
                 'status' => $revision->status, 'approved_at' => $revision->approved_at?->toIso8601String(),

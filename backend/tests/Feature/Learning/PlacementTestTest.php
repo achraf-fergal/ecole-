@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Learning;
 
+use Carbon\Carbon;
 use App\Models\Center;
 use App\Models\CenterUser;
 use App\Models\Course;
@@ -1769,6 +1770,114 @@ class PlacementTestTest extends TestCase
         $this->assertSame(PlacementTest::STATUS_DRAFT, PlacementTest::query()->findOrFail($testId)->status);
     }
 
+    public function test_availability_window_blocks_new_attempts_but_allows_an_active_attempt_to_resume_after_close(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $studentToken = $this->tokenFor($student);
+        $definition = $this->definitionPayload($language, $lower, $upper);
+        $definition['max_attempts'] = 2;
+        $definition['time_limit_minutes'] = 60;
+        $definition['availability_mode'] = 'date_range';
+        $definition['availability_start_date'] = '2027-01-02';
+        $definition['availability_end_date'] = '2027-01-02';
+
+        $created = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests", $definition)->assertCreated();
+        $testId = (int) $created->json('data.id');
+        $this->publishTest($base, $testId, $adminToken)->assertOk();
+        $assignmentId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
+            ->assertCreated()->json('data.id');
+
+        $timezone = $center->timezone ?: 'UTC';
+        $this->travelTo(Carbon::parse('2027-01-02 23:00:00', $timezone)->utc());
+        $started = $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")
+            ->assertCreated()
+            ->assertJsonPath('data.time_limit_minutes_snapshot', 60);
+        $attemptId = (int) $started->json('data.id');
+        $this->assertNotNull($started->json('data.deadline_at'));
+
+        // The availability date has passed, but the student's attempt deadline has not.
+        $this->travelTo(Carbon::parse('2027-01-03 00:05:00', $timezone)->utc());
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")
+            ->assertOk()->assertJsonPath('data.id', $attemptId)
+            ->assertJsonPath('data.status', ExerciseAttempt::STATUS_IN_PROGRESS);
+
+        $attempt = ExerciseAttempt::query()->with('answers')->findOrFail($attemptId);
+        $answers = $attempt->answers->map(fn (ExerciseAttemptAnswer $answer): array => [
+            'question_id' => $answer->question_id,
+            'selected_option_id' => $answer->correct_option_id_snapshot,
+        ])->all();
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts/{$attemptId}/submit", ['answers' => $answers])
+            ->assertOk();
+
+        // A completed attempt cannot be followed by a new attempt outside the availability window.
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")
+            ->assertStatus(409);
+    }
+
+    public function test_expired_attempt_rejects_late_saves_and_submits_only_previously_saved_answers(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $studentToken = $this->tokenFor($student);
+        $definition = $this->definitionPayload($language, $lower, $upper);
+        $definition['time_limit_minutes'] = 1;
+
+        $created = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests", $definition)->assertCreated();
+        $testId = (int) $created->json('data.id');
+        $this->publishTest($base, $testId, $adminToken)->assertOk();
+        $assignmentId = (int) $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
+            ->assertCreated()->json('data.id');
+
+        $timezone = $center->timezone ?: 'UTC';
+        $this->travelTo(Carbon::parse('2027-01-02 10:00:00', $timezone)->utc());
+        $started = $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")->assertCreated();
+        $attemptId = (int) $started->json('data.id');
+        $attempt = ExerciseAttempt::query()->with('answers')->findOrFail($attemptId);
+        $answer = $attempt->answers->firstOrFail();
+        $correctOptionId = (int) $answer->correct_option_id_snapshot;
+        $wrongOption = collect($answer->options_snapshot)->first(fn (array $option): bool => (int) $option['id'] !== $correctOptionId);
+        $wrongOptionId = (int) $wrongOption['id'];
+
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->patchJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts/{$attemptId}", [
+                'answers' => [['question_id' => $answer->question_id, 'selected_option_id' => $correctOptionId]],
+            ])->assertOk();
+
+        $this->travelTo(Carbon::parse('2027-01-02 10:01:01', $timezone)->utc());
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->patchJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts/{$attemptId}", [
+                'answers' => [['question_id' => $answer->question_id, 'selected_option_id' => $wrongOptionId]],
+            ])->assertStatus(409);
+
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts/{$attemptId}/submit", [
+                'answers' => [['question_id' => $answer->question_id, 'selected_option_id' => $wrongOptionId]],
+            ])->assertOk();
+
+        $this->assertSame(
+            $correctOptionId,
+            (int) ExerciseAttemptAnswer::query()->where('exercise_attempt_id', $attemptId)->where('question_id', $answer->question_id)->value('selected_option_id'),
+            'An expired submission must grade the last answer saved before the server deadline.'
+        );
+        $this->assertDatabaseHas('exercise_attempts', [
+            'id' => $attemptId,
+            'time_limit_minutes_snapshot' => 1,
+            'status' => ExerciseAttempt::STATUS_GRADED,
+        ]);
+    }
+
     private function createPublishedTest(Center $center, User $admin, Language $language, Level $lower, Level $upper): PlacementTest
     {
         $base = "/api/centers/{$center->slug}";
@@ -1964,6 +2073,8 @@ class PlacementTestTest extends TestCase
             'title' => 'Placement Test',
             'instructions' => 'Answer all questions.',
             'max_attempts' => 1,
+            'time_limit_minutes' => 60,
+            'availability_mode' => 'always',
             'scoring_rules' => ['bands' => [
                 ['min_score' => 0, 'max_score' => 49.99, 'level_template_id' => LevelTemplate::query()->where('code', 'A1')->value('id')],
                 ['min_score' => 50, 'max_score' => 100, 'level_template_id' => LevelTemplate::query()->where('code', 'B1')->value('id')],
