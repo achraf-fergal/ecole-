@@ -101,6 +101,11 @@ export function resolveDashboardNavModel(user, activeCenterSlug, options = {}) {
     manageCoursesHref: showManageCourses
       ? `/admin/centers/${encodeURIComponent(activeCenter.slug)}/courses`
       : null,
+    showAssistant: showCenterAdminTools && Boolean(activeCenter),
+    assistantHref:
+      showCenterAdminTools && activeCenter
+        ? `/admin/centers/${encodeURIComponent(activeCenter.slug)}/assistant`
+        : null,
     showPlatformAdminNav,
     platformAdminLabel: "Platform: Learning Centers",
     platformAdminHref: "/admin/learning",
