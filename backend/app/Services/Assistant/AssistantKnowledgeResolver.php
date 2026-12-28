@@ -60,11 +60,13 @@ class AssistantKnowledgeResolver
             'answer' => $row['record']->answer,
         ])->all();
 
-        $sources = $faqs->map(fn (array $row): array => [
+        $faqSources = $faqs->map(fn (array $row): array => [
             'type' => 'faq',
             'id' => (int) $row['record']->id,
             'label' => $row['record']->question,
-        ])->merge(collect($courseFacts)->map(fn (array $course): array => [
+        ])->all();
+
+        $sources = collect($faqSources)->merge(collect($courseFacts)->map(fn (array $course): array => [
             'type' => 'course',
             'id' => $course['id'],
             'label' => $course['title'],
