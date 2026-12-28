@@ -73,8 +73,8 @@ class PlacementTestTest extends TestCase
 
         $this->assertSame(2, $bulk->json('data.created_count'));
         $this->assertSame(3, $bulk->json('data.assignments.0.max_attempts'));
-        $this->assertSame('2027-01-02T08:00', $bulk->json('data.assignments.0.access_starts_at'));
-        $this->assertSame('2027-01-02T12:00', $bulk->json('data.assignments.0.access_ends_at'));
+        $this->assertSame('2027-01-02T08:00', $bulk->json('data.assignments.0.access_starts_at_local'));
+        $this->assertSame('2027-01-02T12:00', $bulk->json('data.assignments.0.access_ends_at_local'));
 
         $assignments = collect($bulk->json('data.assignments'))->keyBy('student_profile_id');
         $firstAssignmentId = (int) $assignments[$profile->id]['id'];
@@ -87,15 +87,15 @@ class PlacementTestTest extends TestCase
                 'access_ends_at' => '2027-01-02T13:00',
             ])->assertOk()
             ->assertJsonPath('data.max_attempts', 4)
-            ->assertJsonPath('data.access_starts_at', '2027-01-02T09:30')
-            ->assertJsonPath('data.access_ends_at', '2027-01-02T13:00');
+            ->assertJsonPath('data.access_starts_at_local', '2027-01-02T09:30')
+            ->assertJsonPath('data.access_ends_at_local', '2027-01-02T13:00');
 
         $roster = $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->getJson("{$base}/admin/placement-tests/{$test->id}/assignments")->assertOk();
         $second = collect($roster->json('data'))->firstWhere('id', $secondAssignmentId);
         $this->assertSame(3, $second['max_attempts'], 'Editing one student must not change the group policy for another student.');
-        $this->assertSame('2027-01-02T08:00', $second['access_starts_at']);
-        $this->assertSame('2027-01-02T12:00', $second['access_ends_at']);
+        $this->assertSame('2027-01-02T08:00', $second['access_starts_at_local']);
+        $this->assertSame('2027-01-02T12:00', $second['access_ends_at_local']);
 
         $this->withHeader('Authorization', "Bearer {$firstStudentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$firstAssignmentId}/attempts")->assertStatus(409);

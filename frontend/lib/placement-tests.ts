@@ -9,23 +9,21 @@ export interface PlacementQuestion { id: number; question_type: QuestionType; as
 export interface PlacementStimulus { id: number; kind: "reading_passage" | "listening_audio"; title: string; reading_content: { blocks: ({ type: "paragraph" | "heading"; text: string } | { type: "list"; items: string[] })[] } | null; transcript?: string | null; source_url?: string | null; attribution: string; content_license: string; media_asset?: { id: number; original_filename: string; mime_type: string; size_bytes: number; checksum_sha256: string; status: "active" | "retained" } | null }
 export interface PlacementAttemptStimulus { id: number; kind: PlacementStimulus["kind"]; title: string; reading_content: PlacementStimulus["reading_content"]; attribution: string; content_license: string; access_route?: string }
 export interface PlacementTest { id: number; title: string; status: "draft" | "published"; language_id: number; language: { id: number; code: string; name: string } | null; exercise_id: number; max_attempts: number; time_limit_minutes: number; availability_mode: "always" | "single_date" | "date_range" | "duration"; availability_date?: string | null; availability_start_date?: string | null; availability_end_date?: string | null; availability_starts_at?: string | null; availability_duration_minutes?: number | null; availability_timezone?: string; availability_status?: "scheduled" | "available" | "expired"; blueprint_version?: number; blueprint_approved?: boolean; draft_revision?: { id: number; version_number: number; status: string; approved_at: string | null; approved_by_user_id: number | null } | null; published_revision?: { id: number; version_number: number } | null; blueprint?: PlacementBlueprintSnapshot | null; instructions?: string | null; questions?: PlacementQuestion[]; scoring_rules?: { bands: { min_score: number; max_score: number; level_template_id: number }[] } }
-export type PlacementAssignmentStatus = "scheduled" | "not_started" | "in_progress" | "time_expired" | "attempts_exhausted" | "retake_available" | "availability_closed" | "availability_expired";
+export type PlacementAssignmentStatus = "revoked" | "scheduled" | "not_started" | "in_progress" | "time_expired" | "attempts_exhausted" | "retake_available" | "availability_closed" | "availability_expired";
 
 export interface PlacementAssignmentPolicy {
   id: number;
   revision_id: number | null;
   revision_version: number | null;
   title: string;
-  max_attempts: number;
   time_limit_minutes: number;
-  availability_mode: PlacementTest["availability_mode"];
-  availability_date: string | null;
-  availability_start_date: string | null;
-  availability_end_date: string | null;
-  availability_starts_at: string | null;
-  availability_duration_minutes: number | null;
-  availability_status: "scheduled" | "available" | "expired";
   timezone: string;
+}
+
+export interface PlacementAccessPolicy {
+  max_attempts: number;
+  access_starts_at: string;
+  access_ends_at: string;
 }
 
 export interface PlacementAssignment {
@@ -42,14 +40,13 @@ export interface PlacementAssignment {
   attempts_remaining?: number;
   max_attempts?: number;
   time_limit_minutes?: number;
-  availability_mode?: PlacementTest["availability_mode"];
-  availability_date?: string | null;
-  availability_start_date?: string | null;
-  availability_end_date?: string | null;
-  availability_starts_at?: string | null;
-  availability_duration_minutes?: number | null;
-  availability_timezone?: string;
-  availability_status?: "scheduled" | "available" | "expired";
+  access_starts_at?: string | null;
+  access_ends_at?: string | null;
+  access_starts_at_local?: string | null;
+  access_ends_at_local?: string | null;
+  access_timezone?: string;
+  access_status?: "revoked" | "scheduled" | "available" | "expired";
+  revoked_at?: string | null;
   assignment_status?: PlacementAssignmentStatus;
   latest_attempt?: { id: number; attempt_number: number; status: string; started_at: string | null; submitted_at: string | null; deadline_at: string | null } | null;
   placement_test?: { id: number; title: string; status: string; language: PlacementTest["language"] };
@@ -113,7 +110,8 @@ export async function uploadPlacementAudio(center: string, testId: number, stimu
   return body.data as PlacementStimulus;
 }
 export const getPlacementAudioPreview = (center: string, testId: number, stimulusId: number) => request<{ url: string; expires_at: string }>(`${base(center)}/${testId}/stimuli/${stimulusId}/preview`);
-export const assignPlacementTest = (center: string, testId: number, student_profile_id: number) => request<PlacementAssignment>(`${base(center)}/${testId}/assignments`, json("POST", { student_profile_id }));
+export const assignPlacementTest = (center: string, testId: number, student_profile_id: number, policy: PlacementAccessPolicy) =>
+  request<PlacementAssignment>(`${base(center)}/${testId}/assignments`, json("POST", { student_profile_id, ...policy }));
 export const listPlacementAssignments = (center: string, testId: number) => request<PlacementAssignment[]>(`${base(center)}/${testId}/assignments`);
 
 export async function getPlacementAssignmentManagement(center: string, testId: number): Promise<PlacementAssignmentManagement> {
@@ -133,12 +131,33 @@ export async function getPlacementAssignmentManagement(center: string, testId: n
   };
 }
 
-export async function assignPlacementTestToStudents(center: string, testId: number, studentProfileIds: number[]) {
+export async function assignPlacementTestToStudents(
+  center: string,
+  testId: number,
+  studentProfileIds: number[],
+  policy: PlacementAccessPolicy,
+) {
   return request<{ assignments: PlacementAssignment[]; created_count: number; already_assigned_count: number }>(
     `${base(center)}/${testId}/assignments/bulk`,
-    json("POST", { student_profile_ids: studentProfileIds }),
+    json("POST", { student_profile_ids: studentProfileIds, ...policy }),
   );
 }
+
+export const updatePlacementAssignmentAccess = (
+  center: string,
+  testId: number,
+  assignmentId: number,
+  policy: PlacementAccessPolicy,
+) => request<PlacementAssignment>(
+  `${base(center)}/${testId}/assignments/${assignmentId}`,
+  json("PATCH", policy),
+);
+
+export const revokePlacementAssignmentAccess = (center: string, testId: number, assignmentId: number) =>
+  request<PlacementAssignment>(
+    `${base(center)}/${testId}/assignments/${assignmentId}/revoke`,
+    json("POST", {}),
+  );
 export const listStudentPlacementAssignments = (center: string) => request<PlacementAssignment[]>(`/api/centers/${encodeURIComponent(center)}/placement-tests/assignments`);
 export async function getStudentPlacementAssignment(center: string, assignment: number) {
   const response = await authFetch(`/api/centers/${encodeURIComponent(center)}/placement-tests/assignments/${assignment}`);

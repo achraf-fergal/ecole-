@@ -770,7 +770,10 @@ async function main() {
     const assignPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments`) && response.request().method() === "POST",
     { timeout: 15000 });
-    const assignButton = admin.getByRole("button", { name: "Assign E2E Four-Skill Placement Lifecycle", exact: true });
+    await admin.getByLabel("Student maximum attempts").fill("2");
+    await admin.getByLabel("Student access starts at").fill("2027-01-02T08:00");
+    await admin.getByLabel("Student access ends at").fill("2027-01-02T12:00");
+    const assignButton = admin.getByRole("button", { name: "Grant access to E2E Four-Skill Placement Lifecycle", exact: true });
     await assignButton.focus();
     await admin.keyboard.press("Enter");
     const assignResponse = await assignPromise;
@@ -782,9 +785,12 @@ async function main() {
     const accessDashboardResponse = await admin.goto(accessDashboardUrl, { waitUntil: "networkidle" });
     assert.equal(accessDashboardResponse.status(), 200, "Student access dashboard route loads.");
     await admin.getByRole("heading", { name: "Student exam access", exact: true }).waitFor();
-    await admin.getByText("Total attempts per student", { exact: true }).waitFor();
+    await admin.getByText("Time limit per attempt:", { exact: false }).waitFor();
     assert.equal(await admin.getByTestId("placement-assignment-row").count(), 1, "The existing assigned student appears in the access registry.");
     await admin.locator(`[data-student-profile-id="${fixture.incompleteStudentProfileId}"]`).check();
+    await admin.getByLabel("Group maximum attempts").fill("2");
+    await admin.getByLabel("Group access starts at").fill("2027-01-02T08:00");
+    await admin.getByLabel("Group access ends at").fill("2027-01-02T12:00");
     const bulkAssignPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments/bulk`) && response.request().method() === "POST",
     { timeout: 15000 });

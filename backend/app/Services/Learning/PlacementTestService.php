@@ -337,7 +337,7 @@ class PlacementTestService
         try {
             $startsAt = Carbon::createFromFormat('Y-m-d\\TH:i', (string) ($policy['access_starts_at'] ?? ''), $timezone);
             $endsAt = Carbon::createFromFormat('Y-m-d\\TH:i', (string) ($policy['access_ends_at'] ?? ''), $timezone);
-        } catch (\\Throwable $exception) {
+        } catch (\Throwable $exception) {
             $startsAt = false;
             $endsAt = false;
         }

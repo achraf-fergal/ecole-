@@ -22,6 +22,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class CenterAdminPlacementTestController extends Controller
 {
@@ -111,7 +112,7 @@ class CenterAdminPlacementTestController extends Controller
         $policyKeys = ['max_attempts', 'access_starts_at', 'access_ends_at'];
         $providedPolicyKeys = array_filter($policyKeys, fn (string $key): bool => $request->exists($key));
         if ($providedPolicyKeys !== [] && count($providedPolicyKeys) !== count($policyKeys)) {
-            throw \\Illuminate\\Validation\\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'access_policy' => ['Maximum attempts, access start and access end must be supplied together.'],
             ]);
         }
@@ -661,8 +662,8 @@ class CenterAdminPlacementTestController extends Controller
             'attempts_remaining' => $attemptsRemaining,
             'max_attempts' => $maxAttempts,
             'time_limit_minutes' => $timeLimitMinutes,
-            'access_starts_at' => $assignment->access_starts_at?->copy()->utc()->toIso8601String(),
-            'access_ends_at' => $assignment->access_ends_at?->copy()->utc()->toIso8601String(),
+            'access_starts_at' => $assignment->access_starts_at?->copy()->timezone($timezone)->toIso8601String(),
+            'access_ends_at' => $assignment->access_ends_at?->copy()->timezone($timezone)->toIso8601String(),
             'access_starts_at_local' => $assignment->access_starts_at?->copy()->timezone($timezone)->format('Y-m-d\\TH:i'),
             'access_ends_at_local' => $assignment->access_ends_at?->copy()->timezone($timezone)->format('Y-m-d\\TH:i'),
             'access_timezone' => $timezone,
