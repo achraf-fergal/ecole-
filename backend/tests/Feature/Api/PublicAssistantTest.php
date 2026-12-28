@@ -57,12 +57,15 @@ class PublicAssistantTest extends TestCase
             'published_at' => now(),
         ]);
 
-        $this->getJson("/api/public/centers/{$center->slug}/faqs?locale=en")
+        $response = $this->getJson("/api/public/centers/{$center->slug}/faqs?locale=en");
+        $response
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.question', 'What is the registration process?')
-            ->assertJsonMissing(['Foreign center FAQ'])
-            ->assertJsonMissing(['Draft FAQ']);
+            ->assertJsonPath('data.0.locale', 'en');
+
+        $this->assertStringNotContainsString('Foreign center FAQ', $response->getContent());
+        $this->assertStringNotContainsString('Draft FAQ', $response->getContent());
     }
 
     public function test_public_faq_endpoint_does_not_expose_inactive_centers(): void
@@ -110,10 +113,14 @@ class PublicAssistantTest extends TestCase
             ->assertJsonPath('data.sources.0.id', $faq->id);
 
         $this->assertDatabaseCount('assistant_messages', 2);
-        $this->assertSame(
-            AssistantMessage::DIRECTION_INBOUND,
-            AssistantMessage::query()->where('direction', AssistantMessage::DIRECTION_INBOUND)->value('direction')
-        );
+        $this->assertDatabaseHas('assistant_messages', [
+            'conversation_id' => AssistantMessage::query()->where('direction', AssistantMessage::DIRECTION_INBOUND)->value('conversation_id'),
+            'direction' => AssistantMessage::DIRECTION_INBOUND,
+        ]);
+        $this->assertDatabaseHas('assistant_messages', [
+            'direction' => AssistantMessage::DIRECTION_OUTBOUND,
+            'reply_to_message_id' => AssistantMessage::query()->where('direction', AssistantMessage::DIRECTION_INBOUND)->value('id'),
+        ]);
     }
 
     public function test_course_follow_up_uses_the_recent_conversation_to_resolve_the_course(): void
