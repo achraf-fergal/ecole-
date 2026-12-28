@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
 import { hasCenterRole } from "@/components/dashboard/dashboard-navigation.mjs";
-import { apiGetMe, type AuthUser } from "@/lib/auth";
+import { apiGetMe } from "@/lib/auth";
 import {
   apiCreateAssistantFaq,
   apiGetAssistantFaqs,
@@ -27,7 +27,7 @@ const emptyFaq = {
 
 export default function AssistantManagementClient({ centerSlug }: { centerSlug: string }) {
   const router = useRouter();
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [user, setUser] = useState<import('@/lib/auth').AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [faqs, setFaqs] = useState<CenterFaq[]>([]);
   const [form, setForm] = useState(emptyFaq);
