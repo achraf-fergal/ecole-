@@ -94,7 +94,7 @@ class CenterAdminAssistantController extends Controller
         ]);
     }
 
-    public function showConversation(Request $request, int $conversationId): JsonResponse
+    public function showConversation(Request $request, string $conversationId): JsonResponse
     {
         $center = $this->center($request);
 
@@ -136,7 +136,7 @@ class CenterAdminAssistantController extends Controller
         ]);
     }
 
-    public function updateConversation(Request $request, int $conversationId): JsonResponse
+    public function updateConversation(Request $request, string $conversationId): JsonResponse
     {
         $center = $this->center($request);
         abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
