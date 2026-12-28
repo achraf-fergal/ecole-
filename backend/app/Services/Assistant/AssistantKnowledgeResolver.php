@@ -17,9 +17,16 @@ class AssistantKnowledgeResolver
     /**
      * @return array{faqs: array<int, array<string, mixed>>, courses: array<int, array<string, mixed>>, sources: array<int, array<string, mixed>>}
      */
-    public function resolve(Center $center, string $question, string $locale): array
+    public function resolve(Center $center, string $question, string $locale, array $history = []): array
     {
-        $tokens = $this->tokens($question);
+        $recentUserContext = collect($history)
+            ->where('direction', 'inbound')
+            ->pluck('text')
+            ->filter(fn ($text): bool => is_string($text) && trim($text) !== '')
+            ->take(-4)
+            ->implode(' ');
+        $searchText = trim($question.' '.$recentUserContext);
+        $tokens = $this->tokens($searchText);
 
         if ($tokens === []) {
             return ['faqs' => [], 'courses' => [], 'sources' => []];
@@ -43,7 +50,7 @@ class AssistantKnowledgeResolver
             ->take(5)
             ->values();
 
-        $courseFacts = $this->courseFacts($center, $question, $tokens, $locales);
+        $courseFacts = $this->courseFacts($center, $question, $searchText, $tokens, $locales);
 
         $faqContext = $faqs->map(fn (array $row): array => [
             'id' => (int) $row['record']->id,
@@ -75,7 +82,7 @@ class AssistantKnowledgeResolver
      * @param array<int, string> $tokens
      * @return array<int, array<string, mixed>>
      */
-    private function courseFacts(Center $center, string $question, array $tokens, array $locales): array
+    private function courseFacts(Center $center, string $question, string $searchText, array $tokens, array $locales): array
     {
         $courseRelated = $this->containsAny($question, [
             'course', 'courses', 'cours', 'programme', 'programmes',
