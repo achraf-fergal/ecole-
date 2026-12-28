@@ -123,6 +123,39 @@ class PublicAssistantTest extends TestCase
         ]);
     }
 
+    public function test_disabled_provider_answers_a_high_confidence_published_faq_verbatim(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $faq = CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'en',
+            'question' => 'What documents are required for registration?',
+            'answer' => 'Please provide your identity document and the latest school certificate.',
+            'keywords' => ['documents', 'required', 'registration', 'school certificate'],
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        app()->instance(AssistantModel::class, new class implements AssistantModel {
+            public function generate(string $prompt): array
+            {
+                throw new \RuntimeException('The model must not be called when the provider is disabled.');
+            }
+        });
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'What documents are required for registration?',
+            'locale' => 'en',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'answered_from_faq')
+            ->assertJsonPath('data.answer', 'Please provide your identity document and the latest school certificate.')
+            ->assertJsonPath('data.sources.0.type', 'faq')
+            ->assertJsonPath('data.sources.0.id', $faq->id);
+    }
+
     public function test_course_follow_up_uses_the_recent_conversation_to_resolve_the_course(): void
     {
         $center = Center::factory()->create(['default_locale' => 'en']);

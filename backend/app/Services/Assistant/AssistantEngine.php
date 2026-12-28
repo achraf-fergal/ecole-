@@ -30,6 +30,10 @@ class AssistantEngine
             ];
         }
 
+        if (config('services.assistant.provider', 'disabled') === 'disabled') {
+            return $this->answerFromApprovedFaq($center, $context, $locale);
+        }
+
         try {
             $payload = [
                 'center' => $center->name,
@@ -56,11 +60,7 @@ class AssistantEngine
             $generated = $this->model->generate($prompt);
 
             if (! $generated['answered'] || trim($generated['answer']) === '') {
-                return [
-                    'answer' => $this->fallback($center, $locale),
-                    'status' => 'no_verified_answer',
-                    'sources' => [],
-                ];
+                return $this->answerFromApprovedFaq($center, $context, $locale);
             }
 
             return [
@@ -74,12 +74,47 @@ class AssistantEngine
                 'exception' => $exception::class,
             ]);
 
+            return $this->answerFromApprovedFaq($center, $context, $locale);
+        }
+    }
+
+    /**
+     * Serve only a single high-confidence published FAQ, verbatim.
+     *
+     * @param array{faqs: array<int, array<string, mixed>>, courses: array<int, array<string, mixed>>, sources: array<int, array<string, mixed>>} $context
+     * @return array{answer: string, status: string, sources: array<int, array<string, mixed>>}
+     */
+    private function answerFromApprovedFaq(Center $center, array $context, string $locale): array
+    {
+        $faqs = collect($context['faqs'])
+            ->filter(fn (array $faq): bool => (int) ($faq['match_score'] ?? 0) >= 2)
+            ->sortByDesc('match_score')
+            ->values();
+
+        $best = $faqs->first();
+        $second = $faqs->get(1);
+
+        // Do not guess when more than one approved answer has the same retrieval score.
+        if (
+            $best !== null
+            && ($second === null || (int) $best['match_score'] > (int) $second['match_score'])
+        ) {
             return [
-                'answer' => $this->unavailable($center, $locale),
-                'status' => 'temporarily_unavailable',
-                'sources' => [],
+                'answer' => (string) $best['answer'],
+                'status' => 'answered_from_faq',
+                'sources' => [[
+                    'type' => 'faq',
+                    'id' => (int) $best['id'],
+                    'label' => (string) $best['question'],
+                ]],
             ];
         }
+
+        return [
+            'answer' => $this->fallback($center, $locale),
+            'status' => 'no_verified_answer',
+            'sources' => [],
+        ];
     }
 
     private function fallback(Center $center, string $locale): string

@@ -33,7 +33,7 @@ Gemini is a replaceable provider adapter. Do not enable it for a public service 
 1. A center administrator creates or edits an FAQ.
 2. Editing any content returns it to draft.
 3. An administrator reviews and publishes it.
-4. Only published FAQs with a publication timestamp at or before the current time are returned by the public FAQ endpoint and used by the knowledge resolver.
+4. Only published FAQs with a publication timestamp at or before the current time are returned by the public FAQ endpoint and used by the knowledge resolver. When the AI provider is disabled, the assistant serves a single high-confidence FAQ answer verbatim; ambiguous or unmatched questions are declined rather than guessed. The live public website therefore does not require an LLM to answer approved FAQs.
 
 Routes:
 

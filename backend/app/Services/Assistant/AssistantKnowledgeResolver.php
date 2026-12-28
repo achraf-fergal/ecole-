@@ -58,6 +58,7 @@ class AssistantKnowledgeResolver
             'locale' => $row['record']->locale,
             'question' => $row['record']->question,
             'answer' => $row['record']->answer,
+            'match_score' => $row['score'],
         ])->all();
 
         $faqSources = $faqs->map(fn (array $row): array => [
