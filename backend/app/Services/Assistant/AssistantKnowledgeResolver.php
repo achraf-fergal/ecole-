@@ -139,6 +139,21 @@ class AssistantKnowledgeResolver
             ->take(4)
             ->values();
 
+        if ($ranked->isEmpty() && $this->isGeneralCatalogueRequest($question)) {
+            $ranked = $courses->take(4)->map(function (Course $course) use ($locales): ?array {
+                $translation = $course->translations->first(
+                    fn ($item): bool => in_array($item->locale, $locales, true)
+                );
+                $content = $translation ?? (in_array($course->source_locale, $locales, true) ? $course : null);
+
+                return $content === null ? null : [
+                    'course' => $course,
+                    'content' => $content,
+                    'score' => 1,
+                ];
+            })->filter()->values();
+        }
+
         return $ranked->map(function (array $row) use ($center): array {
             /** @var Course $course */
             $course = $row['course'];
@@ -184,6 +199,15 @@ class AssistantKnowledgeResolver
         }
 
         return $score;
+    }
+
+    private function isGeneralCatalogueRequest(string $question): bool
+    {
+        return $this->containsAny($question, [
+            'what courses', 'which courses', 'available courses', 'all courses',
+            'nos cours', 'quels cours', 'cours disponibles', 'les cours',
+            'الدورات المتاحة', 'ما هي الدورات', 'شنو من دورات', 'كورسات',
+        ]);
     }
 
     /**
