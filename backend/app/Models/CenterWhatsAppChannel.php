@@ -18,6 +18,7 @@ class CenterWhatsAppChannel extends Model
         'display_phone_number',
         'access_token',
         'status',
+        'registered_at',
         'verified_at',
     ];
 
@@ -29,6 +30,7 @@ class CenterWhatsAppChannel extends Model
     {
         return [
             'access_token' => 'encrypted',
+            'registered_at' => 'datetime',
             'verified_at' => 'datetime',
         ];
     }
