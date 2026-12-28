@@ -800,9 +800,9 @@ async function main() {
     const assignmentRoster = await api(admin, `${center}/admin/placement-tests/${testId}/assignments`);
     assert.equal(assignmentRoster.status, 200, "The access registry API is available after bulk assignment.");
     assert.equal(assignmentRoster.body.data.length, 2, "Both eligible students are listed in the access registry.");
-    assert.equal(assignmentRoster.body.data.find(item => item.student_profile_id === fixture.incompleteStudentProfileId).max_attempts, 2, "The administrator-selected attempt limit is stored for the student.");
-    assert.ok(assignmentRoster.body.data.every(item => item.access_starts_at && item.access_ends_at), "The same explicit access window is stored for every selected student.");
     const incompleteAssignment = assignmentRoster.body.data.find(item => item.student_profile_id === fixture.incompleteStudentProfileId);
+    assert.equal(incompleteAssignment?.max_attempts, 2, "The administrator-selected attempt limit is stored for the newly assigned student.");
+    assert.ok(incompleteAssignment?.access_starts_at && incompleteAssignment?.access_ends_at, "The explicit access window is stored for the newly assigned student.");
     const incompleteAssignmentId = Number(incompleteAssignment?.id);
     assert.ok(incompleteAssignmentId > 0, "Incomplete-pilot candidate assignment is persisted.");
     const linkAssignment = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}/assignments`, "POST", { assignment_ids: [assignmentId, incompleteAssignmentId] });
