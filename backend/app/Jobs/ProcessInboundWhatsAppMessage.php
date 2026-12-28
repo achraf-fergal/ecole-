@@ -91,7 +91,8 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
                 $status = 'human_handoff';
                 $sources = [];
             } else {
-                $history = $conversation->messages()
+                $history = AssistantMessage::query()
+                    ->where('conversation_id', $conversation->id)
                     ->where('id', '<', $message->id)
                     ->latest('id')
                     ->limit(6)
