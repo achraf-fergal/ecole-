@@ -146,7 +146,9 @@ async function main() {
     await admin.getByLabel("Title").fill("E2E Four-Skill Placement Lifecycle");
     await admin.getByLabel("Language").selectOption(String(fixture.languageId));
     await admin.getByPlaceholder("Write clear instructions for students…").fill("Answer each question. This is a controlled test fixture.");
-    await admin.getByLabel("Maximum attempts").fill("3");
+    await admin.getByLabel("Time limit per attempt (minutes)").fill("60");
+    await admin.getByLabel("Allow students to retake the exam").check();
+    await admin.getByLabel("Number of retakes after the first attempt").fill("2");
     // The backend requires a valid score mapping before a draft record can exist.
     await admin.getByLabel("Minimum %").nth(0).fill("0");
     await admin.getByLabel("Maximum %").nth(0).fill("20");
@@ -815,6 +817,7 @@ async function main() {
     await student.keyboard.press("Enter");
     const attemptStartResponse = await attemptStartResponsePromise;
     assert.equal(attemptStartResponse.status(), 201, "Student attempt starts successfully.");
+    await student.getByRole("timer").waitFor({ state: "visible" });
     const attemptStartBody = await attemptStartResponse.json();
     const attemptStartPayload = attemptStartBody.data ?? attemptStartBody;
     console.log("[Placement attempt stimulus payload]", JSON.stringify({
