@@ -408,7 +408,7 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
         </dl>
         <p className="mt-3 border-t border-slate-100 pt-3 text-xs leading-5 text-slate-600">{t.windowNote}</p>
       </section>
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-slate-50 p-4"><p className="text-sm font-bold text-[#102b4c]">{t.remaining}: <span className="text-teal-800">{remaining}</span></p>{canStartAttempt && <button disabled={busy} onClick={() => void start()} className="min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.start}</button>}</div>
+      <div className="mt-5 flex flex-wrap items-center justify-end gap-4 rounded-xl bg-slate-50 p-4">{canStartAttempt && <button disabled={busy} onClick={() => void start()} className="min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.start}</button>}</div>
       {!canStartAttempt && remaining > 0 && info.active_attempt === null && <p className="mt-4 text-sm text-slate-600">{availabilityMessage}</p>}
       {remaining === 0 && <p className="mt-4 text-sm text-slate-600">{t.noAttempts}</p>}
     </section> : <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
