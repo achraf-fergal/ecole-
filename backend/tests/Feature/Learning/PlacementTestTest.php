@@ -1779,8 +1779,10 @@ class PlacementTestTest extends TestCase
         $definition['max_attempts'] = 2;
         $definition['time_limit_minutes'] = 60;
         $definition['availability_mode'] = 'date_range';
-        $definition['availability_start_date'] = '2027-01-02';
-        $definition['availability_end_date'] = '2027-01-02';
+        $timezone = $center->timezone ?: 'UTC';
+        $availabilityDate = Carbon::now($timezone)->addDay()->toDateString();
+        $definition['availability_start_date'] = $availabilityDate;
+        $definition['availability_end_date'] = $availabilityDate;
 
         $created = $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests", $definition)->assertCreated();
@@ -1790,8 +1792,9 @@ class PlacementTestTest extends TestCase
             ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
             ->assertCreated()->json('data.id');
 
-        $timezone = $center->timezone ?: 'UTC';
-        $this->travelTo(Carbon::parse('2027-01-02 23:30:00', $timezone)->utc());
+        // JWT timestamps use the package clock, so keep the test's frozen clock within a test-only token TTL.
+        config(['jwt.ttl' => 10080]);
+        $this->travelTo(Carbon::parse("{$availabilityDate} 23:30:00", $timezone)->utc());
         $studentToken = $this->tokenFor($student);
         $started = $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")
@@ -1801,7 +1804,7 @@ class PlacementTestTest extends TestCase
         $this->assertNotNull($started->json('data.deadline_at'));
 
         // The availability date has passed, but the student's attempt deadline has not.
-        $this->travelTo(Carbon::parse('2027-01-03 00:05:00', $timezone)->utc());
+        $this->travelTo(Carbon::parse("{$availabilityDate}", $timezone)->addDay()->setTime(0, 5)->utc());
         $studentToken = $this->tokenFor($student);
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")
@@ -1840,7 +1843,9 @@ class PlacementTestTest extends TestCase
             ->assertCreated()->json('data.id');
 
         $timezone = $center->timezone ?: 'UTC';
-        $this->travelTo(Carbon::parse('2027-01-02 10:00:00', $timezone)->utc());
+        config(['jwt.ttl' => 10080]);
+        $attemptStartsAt = Carbon::now($timezone)->addDay()->startOfDay()->setTime(10, 0);
+        $this->travelTo($attemptStartsAt->copy()->utc());
         $studentToken = $this->tokenFor($student);
         $started = $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")->assertCreated();
@@ -1856,7 +1861,7 @@ class PlacementTestTest extends TestCase
                 'answers' => [['question_id' => $answer->question_id, 'selected_option_id' => $correctOptionId]],
             ])->assertOk();
 
-        $this->travelTo(Carbon::parse('2027-01-02 10:01:01', $timezone)->utc());
+        $this->travelTo($attemptStartsAt->copy()->addMinute()->addSecond()->utc());
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->patchJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts/{$attemptId}", [
                 'answers' => [['question_id' => $answer->question_id, 'selected_option_id' => $wrongOptionId]],
