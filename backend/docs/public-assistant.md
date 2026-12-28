@@ -1,0 +1,119 @@
+# Public Assistant
+
+The public assistant shares one knowledge engine between the Ecole website and WhatsApp.
+
+## Scope
+
+- Public, center-scoped FAQs that have been explicitly published.
+- Published courses, active language/level records, validated pricing, and currently public group schedules.
+- Website chat and WhatsApp Cloud API text messages.
+- No access to student accounts, attendance, assessments, payments, teacher records, or other private tenant data.
+- Unknown or unsupported questions must be handed back to the center rather than guessed.
+
+The assistant is not an enrolment or payment agent. Existing course lead endpoints remain the source of truth for registration requests.
+
+## Configuration
+
+Backend environment:
+
+- CENTER_SLUG in the frontend environment selects the center displayed by the public website.
+- ASSISTANT_PROVIDER=gemini
+- GEMINI_API_KEY
+- GEMINI_MODEL
+- GEMINI_BASE_URL
+- ASSISTANT_RETENTION_DAYS (defaults to 30)
+- WHATSAPP_APP_SECRET
+- WHATSAPP_WEBHOOK_VERIFY_TOKEN
+- WHATSAPP_GRAPH_VERSION
+
+Gemini is a replaceable provider adapter. Do not enable it for a public service that may be accessed by minors unless the provider's applicable terms explicitly permit that audience. Use public or synthetic data for internal testing.
+
+## FAQ content workflow
+
+1. A center administrator creates or edits an FAQ.
+2. Editing any content returns it to draft.
+3. An administrator reviews and publishes it.
+4. Only published FAQs with a publication timestamp at or before the current time are returned by the public FAQ endpoint and used by the knowledge resolver.
+
+Routes:
+
+- GET /api/public/centers/{center}/faqs?locale=en
+- GET /api/centers/{center}/admin/assistant/faqs
+- POST /api/centers/{center}/admin/assistant/faqs
+- PATCH /api/centers/{center}/admin/assistant/faqs/{faq}
+- POST /api/centers/{center}/admin/assistant/faqs/{faq}/publish
+- POST /api/centers/{center}/admin/assistant/faqs/{faq}/unpublish
+
+## Website assistant
+
+CENTER_SLUG must be configured in the frontend runtime/build environment. The homepage uses that center for the public assistant and for loading published FAQ content. Without a configured slug, the assistant widget is hidden and the existing static FAQ copy remains available.
+
+Endpoint:
+
+- POST /api/public/centers/{center}/assistant/messages
+
+Request:
+
+    {
+      "message": "What courses are available?",
+      "locale": "en",
+      "conversation_id": null
+    }
+
+The response includes conversation_id, answer, status, and sources.
+
+## WhatsApp Cloud API setup
+
+1. Create a Meta Business Portfolio, WABA, and Meta app.
+2. Add a dedicated phone number for the first pilot.
+3. Configure a permanent/system-user access token with the minimum WhatsApp permissions required to manage the number and send messages.
+4. Configure the app's webhook callback as https://<backend-host>/api/webhooks/whatsapp.
+5. Set the webhook verify token and subscribe the WhatsApp Business Account to the messages field.
+6. Save waba_id, phone_number_id, display phone number, and access token through the center-admin channel endpoint.
+7. Verify the phone number from the center-admin endpoint.
+8. Keep WHATSAPP_APP_SECRET on the backend only.
+
+Webhook verification uses GET /api/webhooks/whatsapp. Webhook events use POST /api/webhooks/whatsapp and are authenticated using X-Hub-Signature-256 with the raw request body and Meta App Secret.
+
+Admin routes:
+
+- GET /api/centers/{center}/admin/assistant/whatsapp-channel
+- PUT /api/centers/{center}/admin/assistant/whatsapp-channel
+- POST /api/centers/{center}/admin/assistant/whatsapp-channel/verify
+
+Never expose the encrypted access token in an API response or frontend bundle.
+
+## Queue worker
+
+WhatsApp webhook requests only verify, persist, deduplicate, and enqueue work. The worker performs AI generation and message sending.
+
+Run a dedicated worker that includes the whatsapp queue, for example:
+
+    php artisan queue:work database --queue=whatsapp,default --tries=3 --timeout=30
+
+The host must keep this worker running and restart it after deployments. The application dispatches inbound processing and outbound sending after the database transaction commits.
+
+A send is attempted once when the result of a previous request could be ambiguous. Automatically retrying an uncertain send can deliver the same WhatsApp message twice. Failed sends therefore need operational review.
+
+## WhatsApp service window
+
+The application stores the 24-hour customer service window from the timestamp of the latest inbound user message. Ordinary text responses are suppressed after the window closes. Approved templates are not implemented in this first iteration; they require a separate template-management and consent workflow.
+
+Only text messages are handled. Other inbound message types receive a request to send text. Human handoff marks the conversation as human_handoff and stops automatic replies.
+
+## Retention
+
+Assistant conversations and message text are retained for the configured number of days (30 by default). The daily scheduler prunes expired conversations and their messages. The --pretend option reports what would be deleted without changing data.
+
+Run manually:
+
+    php artisan assistant:prune-conversations --pretend
+    php artisan assistant:prune-conversations
+
+## Production release gates
+
+- Review applicable Meta and AI provider terms for the actual audience. Gemini API age restrictions can prohibit a public service likely to be accessed by under-18s.
+- Complete Moroccan personal-data/privacy review, including CNDP obligations and any cross-border processing.
+- Provide and verify the actual Meta Business Account, phone number, token, webhook, TLS endpoint, and worker process.
+- Confirm message pricing, payment method, approved templates if out-of-window messaging is needed, and user opt-in before future proactive messages.
+- Configure logs and alerts for failed jobs and outbound message failures.
