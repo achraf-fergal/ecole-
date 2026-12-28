@@ -258,6 +258,57 @@ class PlacementTestService
         }, 3);
     }
 
+    /**
+     * Assign one published revision to multiple active students atomically.
+     *
+     * @param array<int, int> $studentProfileIds
+     * @return array<int, array{assignment: PlacementTestAssignment, created: bool}>
+     */
+    public function assignMany(Center $center, PlacementTest $test, array $studentProfileIds, User $actor): array
+    {
+        return DB::transaction(function () use ($center, $test, $studentProfileIds, $actor): array {
+            $ids = array_values(array_unique(array_map('intval', $studentProfileIds)));
+            if ($ids === [] || count($ids) !== count($studentProfileIds)) {
+                throw ValidationException::withMessages([
+                    'student_profile_ids' => ['Select between one and one hundred distinct students.'],
+                ]);
+            }
+
+            $students = StudentProfile::query()->forCenter((int) $center->id)
+                ->whereIn('id', $ids)
+                ->where('status', StudentProfile::STATUS_ACTIVE)
+                ->with('user')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($students->count() !== count($ids)) {
+                throw ValidationException::withMessages([
+                    'student_profile_ids' => ['Every selected student must be active and belong to this centre.'],
+                ]);
+            }
+
+            foreach ($students as $student) {
+                if (! $student->user?->isActive() || ! $student->user->hasRoleInCenter($center, 'student')) {
+                    throw ValidationException::withMessages([
+                        'student_profile_ids' => ['Every selected student must have an active student membership in this centre.'],
+                    ]);
+                }
+            }
+
+            $entries = [];
+            foreach ($students as $student) {
+                $assignment = $this->assign($center, $test, $student, $actor, null);
+                $entries[] = [
+                    'assignment' => $assignment,
+                    'created' => (bool) $assignment->wasRecentlyCreated,
+                ];
+            }
+
+            return $entries;
+        }, 3);
+    }
+
     public function start(User $user, Center $center, PlacementTestAssignment $assignment): ExerciseAttempt
     {
         return DB::transaction(function () use ($user, $center, $assignment): ExerciseAttempt {

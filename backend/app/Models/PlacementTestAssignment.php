@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class PlacementTestAssignment extends Model
 {
@@ -46,6 +47,16 @@ class PlacementTestAssignment extends Model
     public function results(): HasMany
     {
         return $this->hasMany(PlacementTestResult::class);
+    }
+
+    public function attempts(): HasMany
+    {
+        return $this->hasMany(ExerciseAttempt::class, 'placement_test_assignment_id');
+    }
+
+    public function latestAttempt(): HasOne
+    {
+        return $this->hasOne(ExerciseAttempt::class, 'placement_test_assignment_id')->latestOfMany('attempt_number');
     }
 
     public function scopeForCenter(Builder $query, int $centerId): Builder
