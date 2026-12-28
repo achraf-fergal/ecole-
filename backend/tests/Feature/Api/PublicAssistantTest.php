@@ -9,6 +9,7 @@ use App\Models\Course;
 use App\Models\Language;
 use App\Models\Level;
 use App\Models\AssistantMessage;
+use App\Models\AssistantConversation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -414,4 +415,157 @@ class PublicAssistantTest extends TestCase
             ->assertJsonPath('data.status', 'no_verified_match')
             ->assertJsonPath('data.sources', []);
     }
+
+    public function test_public_assistant_detects_arabic_even_when_the_page_locale_is_french(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'fr-MA']);
+        CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'ar',
+            'question' => 'كيف يمكن التسجيل في المركز؟',
+            'answer' => 'يمكنك التسجيل عبر التواصل مع فريق المركز.',
+            'keywords' => ['التسجيل', 'المركز'],
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'كيف يمكن التسجيل في المركز؟',
+            'locale' => 'fr',
+        ])->assertOk();
+
+        $conversationId = $response->json('data.conversation_id');
+
+        $response->assertJsonPath('data.status', 'answered_from_faq')
+            ->assertJsonPath('data.answer', 'يمكنك التسجيل عبر التواصل مع فريق المركز.');
+
+        $this->assertDatabaseHas('assistant_conversations', [
+            'center_id' => $center->id,
+            'public_id' => $conversationId,
+            'locale' => 'ar',
+        ]);
+    }
+
+    public function test_public_website_handoff_pauses_ai_and_preserves_the_conversation_for_staff(): void
+    {
+        config()->set('services.assistant.provider', 'gemini');
+
+        $center = Center::factory()->create([
+            'default_locale' => 'en',
+            'phone' => '+212600000111',
+            'email' => 'contact@example.test',
+        ]);
+
+        CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'en',
+            'question' => 'I want to speak to a human agent about registration.',
+            'answer' => 'The center team handles registration requests.',
+            'keywords' => ['human', 'agent', 'registration'],
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        $model = new class implements AssistantModel {
+            public int $calls = 0;
+
+            public function generate(string $prompt): array
+            {
+                $this->calls++;
+
+                return [
+                    'answer' => 'This AI answer must not be sent after handoff.',
+                    'answered' => true,
+                ];
+            }
+        };
+        app()->instance(AssistantModel::class, $model);
+
+        $first = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'I want to speak to a human agent about registration.',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $conversationId = $first->json('data.conversation_id');
+
+        $first->assertJsonPath('data.status', 'human_handoff');
+        $this->assertStringContainsString('+212600000111', $first->json('data.answer'));
+        $this->assertStringContainsString('contact@example.test', $first->json('data.answer'));
+        $this->assertSame(0, $model->calls);
+
+        $this->assertDatabaseHas('assistant_conversations', [
+            'center_id' => $center->id,
+            'public_id' => $conversationId,
+            'status' => AssistantConversation::STATUS_HUMAN_HANDOFF,
+        ]);
+
+        $followUp = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'I still need help with registration.',
+            'locale' => 'en',
+            'conversation_id' => $conversationId,
+        ])->assertOk();
+
+        $followUp->assertJsonPath('data.status', 'human_handoff');
+        $this->assertSame(0, $model->calls);
+    }
+
+    public function test_closed_website_conversation_never_resumes_ai_automatically(): void
+    {
+        config()->set('services.assistant.provider', 'gemini');
+
+        $center = Center::factory()->create([
+            'default_locale' => 'en',
+            'phone' => '+212600000222',
+        ]);
+        CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'en',
+            'question' => 'What are the prices for English courses?',
+            'answer' => 'Please ask the center team for current course prices.',
+            'keywords' => ['prices', 'English', 'courses'],
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        $conversation = AssistantConversation::query()->create([
+            'center_id' => $center->id,
+            'channel' => AssistantConversation::CHANNEL_WEBSITE,
+            'public_id' => (string) \Illuminate\Support\Str::uuid(),
+            'locale' => 'en',
+            'status' => AssistantConversation::STATUS_CLOSED,
+            'last_activity_at' => now(),
+        ]);
+
+        $model = new class implements AssistantModel {
+            public int $calls = 0;
+
+            public function generate(string $prompt): array
+            {
+                $this->calls++;
+
+                return [
+                    'answer' => 'This AI answer must not be sent to a closed conversation.',
+                    'answered' => true,
+                ];
+            }
+        };
+        app()->instance(AssistantModel::class, $model);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'What are the prices for English courses?',
+            'locale' => 'en',
+            'conversation_id' => $conversation->public_id,
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'closed');
+        $this->assertStringContainsString('+212600000222', $response->json('data.answer'));
+        $this->assertSame(0, $model->calls);
+        $this->assertDatabaseHas('assistant_conversations', [
+            'id' => $conversation->id,
+            'status' => AssistantConversation::STATUS_CLOSED,
+        ]);
+    }
+
 }
