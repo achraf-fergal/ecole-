@@ -43,6 +43,8 @@ return new class extends Migration
             $table->timestamp('registered_at')->nullable();
             $table->timestamp('verified_at')->nullable();
             $table->timestamp('subscribed_at')->nullable();
+            $table->string('subscribed_app_id', 64)->nullable();
+            $table->timestamp('webhook_setup_confirmed_at')->nullable();
             $table->timestamps();
 
             $table->unique('center_id', 'center_whatsapp_channels_center_unique');

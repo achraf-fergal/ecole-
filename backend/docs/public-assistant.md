@@ -74,9 +74,10 @@ The response includes conversation_id, answer, status, and sources.
 7. Register the phone number with Meta using its existing six-digit two-step verification PIN.
 8. Verify the phone number. The API reads the configured phone-number node and requires the returned `id` to match the saved `phone_number_id`.
 9. Click **Verify this app is subscribed to the WABA**. The backend reads `GET /{WABA_ID}/subscribed_apps` and checks for the configured `WHATSAPP_APP_ID`. It does not try to POST to this edge: Meta's current v27.0 WhatsApp documentation exposes this edge as read-only, and WhatsApp webhook setup is done in the App Dashboard.
-10. The channel becomes active only after phone registration, phone-node verification, and WABA app-subscription verification have all succeeded.
+10. After the Meta GET challenge succeeds and the App Dashboard `messages` webhook field is subscribed, click **Confirm Meta App Dashboard webhook setup**. This stores a timestamped administrator attestation; it is not a Graph API check of the callback URL or webhook field.
+11. The channel becomes active only after phone registration, phone-node verification, WABA app-subscription verification, and the administrator's webhook-setup confirmation.
 
-This WABA-level check verifies that the app is attached to the WABA. It does not replace App Dashboard webhook callback verification or subscribing the `messages` field there.
+The WABA-level check verifies that the app is attached to the WABA. The final operator confirmation does not technically inspect the callback URL or `messages` field; the center administrator must verify those in the Meta App Dashboard before confirming.
 
 Webhook verification uses GET /api/webhooks/whatsapp. Webhook events use POST /api/webhooks/whatsapp and are authenticated using X-Hub-Signature-256 with the raw request body and Meta App Secret.
 
@@ -87,6 +88,7 @@ Admin routes:
 - POST /api/centers/{center}/admin/assistant/whatsapp-channel/register
 - POST /api/centers/{center}/admin/assistant/whatsapp-channel/verify
 - POST /api/centers/{center}/admin/assistant/whatsapp-channel/verify-subscription
+- POST /api/centers/{center}/admin/assistant/whatsapp-channel/confirm-webhook-setup
 
 Never expose the encrypted access token in an API response or frontend bundle.
 

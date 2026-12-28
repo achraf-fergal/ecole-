@@ -25,10 +25,14 @@ class CenterAdminWhatsAppController extends Controller
                 'waba_id' => $channel->waba_id,
                 'phone_number_id' => $channel->phone_number_id,
                 'display_phone_number' => $channel->display_phone_number,
-                'status' => $channel->status,
+                'status' => $channel->status === CenterWhatsAppChannel::STATUS_PAUSED
+                    ? CenterWhatsAppChannel::STATUS_PAUSED
+                    : ($channel->isActive() ? CenterWhatsAppChannel::STATUS_ACTIVE : CenterWhatsAppChannel::STATUS_PENDING),
                 'registered_at' => $channel->registered_at,
                 'verified_at' => $channel->verified_at,
                 'subscribed_at' => $channel->subscribed_at,
+                'subscribed_app_id' => $channel->subscribed_app_id,
+                'webhook_setup_confirmed_at' => $channel->webhook_setup_confirmed_at,
             ] : null,
         ]);
     }
@@ -82,6 +86,8 @@ class CenterAdminWhatsAppController extends Controller
 
         if ($wabaChanged || $tokenChanged) {
             $channel->subscribed_at = null;
+            $channel->subscribed_app_id = null;
+            $channel->webhook_setup_confirmed_at = null;
             $channel->status = CenterWhatsAppChannel::STATUS_PENDING;
         }
 
@@ -95,6 +101,9 @@ class CenterAdminWhatsAppController extends Controller
                 'status' => $channel->status,
                 'registered_at' => $channel->registered_at,
                 'verified_at' => $channel->verified_at,
+                'subscribed_at' => $channel->subscribed_at,
+                'subscribed_app_id' => $channel->subscribed_app_id,
+                'webhook_setup_confirmed_at' => $channel->webhook_setup_confirmed_at,
             ],
         ], $existing ? 200 : 201);
     }
@@ -132,6 +141,7 @@ class CenterAdminWhatsAppController extends Controller
 
         $channel->update([
             'registered_at' => now(),
+            'verified_at' => null,
             'status' => CenterWhatsAppChannel::STATUS_PENDING,
         ]);
 
@@ -183,6 +193,9 @@ class CenterAdminWhatsAppController extends Controller
                 'status' => $channel->status,
                 'registered_at' => $channel->registered_at,
                 'verified_at' => $channel->verified_at,
+                'subscribed_at' => $channel->subscribed_at,
+                'subscribed_app_id' => $channel->subscribed_app_id,
+                'webhook_setup_confirmed_at' => $channel->webhook_setup_confirmed_at,
             ],
         ]);
     }
@@ -223,6 +236,8 @@ class CenterAdminWhatsAppController extends Controller
         if (! $isSubscribed) {
             $channel->update([
                 'subscribed_at' => null,
+                'subscribed_app_id' => null,
+                'webhook_setup_confirmed_at' => null,
                 'status' => CenterWhatsAppChannel::STATUS_PENDING,
             ]);
 
@@ -234,7 +249,10 @@ class CenterAdminWhatsAppController extends Controller
 
         $channel->update([
             'subscribed_at' => now(),
-            'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
+            'subscribed_app_id' => (string) config('services.whatsapp.app_id'),
+            // Rechecking the WABA link deliberately requires a fresh operator confirmation.
+            'webhook_setup_confirmed_at' => null,
+            'status' => CenterWhatsAppChannel::STATUS_PENDING,
         ]);
 
         $channel = $channel->fresh();
@@ -249,8 +267,66 @@ class CenterAdminWhatsAppController extends Controller
                 'registered_at' => $channel->registered_at,
                 'verified_at' => $channel->verified_at,
                 'subscribed_at' => $channel->subscribed_at,
+                'subscribed_app_id' => $channel->subscribed_app_id,
+                'webhook_setup_confirmed_at' => $channel->webhook_setup_confirmed_at,
             ],
         ]);
+    }
+
+    public function confirmWebhookSetup(Request $request): JsonResponse
+    {
+        $center = $this->center($request);
+        abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
+
+        $channel = CenterWhatsAppChannel::query()
+            ->where('center_id', $center->id)
+            ->firstOrFail();
+
+        abort_unless(
+            $this->canConfirmWebhookSetup($channel),
+            409,
+            'Register and verify the phone, and verify the WABA app subscription before confirming webhook setup.'
+        );
+
+        $channel->update([
+            'webhook_setup_confirmed_at' => now(),
+            'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
+        ]);
+
+        $channel = $channel->fresh();
+
+        return response()->json([
+            'message' => 'The center administrator confirmed the Meta App Dashboard webhook callback and messages-field setup.',
+            'data' => [
+                'waba_id' => $channel->waba_id,
+                'phone_number_id' => $channel->phone_number_id,
+                'display_phone_number' => $channel->display_phone_number,
+                'status' => $channel->status,
+                'registered_at' => $channel->registered_at,
+                'verified_at' => $channel->verified_at,
+                'subscribed_at' => $channel->subscribed_at,
+                'subscribed_app_id' => $channel->subscribed_app_id,
+                'webhook_setup_confirmed_at' => $channel->webhook_setup_confirmed_at,
+            ],
+        ]);
+    }
+
+    private function canActivate(CenterWhatsAppChannel $channel): bool
+    {
+        return $this->canConfirmWebhookSetup($channel)
+            && $channel->webhook_setup_confirmed_at !== null;
+    }
+
+    private function canConfirmWebhookSetup(CenterWhatsAppChannel $channel): bool
+    {
+        $appId = trim((string) config('services.whatsapp.app_id'));
+
+        return $channel->registered_at !== null
+            && $channel->verified_at !== null
+            && $channel->subscribed_at !== null
+            && $appId !== ''
+            && is_string($channel->subscribed_app_id)
+            && hash_equals($appId, $channel->subscribed_app_id);
     }
 
     private function center(Request $request): Center

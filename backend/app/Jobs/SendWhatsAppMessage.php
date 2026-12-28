@@ -51,6 +51,8 @@ class SendWhatsAppMessage implements ShouldQueue
             ->whereNotNull('registered_at')
             ->whereNotNull('verified_at')
             ->whereNotNull('subscribed_at')
+            ->whereNotNull('webhook_setup_confirmed_at')
+            ->where('subscribed_app_id', (string) config('services.whatsapp.app_id'))
             ->first();
 
         $canSend = DB::transaction(function () use ($message, $conversation, $channel): bool {

@@ -14,6 +14,12 @@ class WhatsAppWebhookTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config()->set('services.whatsapp.app_id', 'test-whatsapp-app-id');
+    }
+
     public function test_webhook_verification_returns_meta_challenge_for_the_configured_token(): void
     {
         config()->set('services.whatsapp.webhook_verify_token', 'ecole-test-verify-token');
@@ -95,6 +101,8 @@ class WhatsAppWebhookTest extends TestCase
             'registered_at' => now()->subMinutes(10),
             'verified_at' => now()->subMinutes(9),
             'subscribed_at' => now()->subMinutes(8),
+            'subscribed_app_id' => 'test-whatsapp-app-id',
+            'webhook_setup_confirmed_at' => now()->subMinutes(7),
         ]);
 
         $rawBody = json_encode($payload, JSON_THROW_ON_ERROR);
@@ -128,6 +136,8 @@ class WhatsAppWebhookTest extends TestCase
             'registered_at' => now()->subMinute(),
             'verified_at' => now(),
             'subscribed_at' => now(),
+            'subscribed_app_id' => 'test-whatsapp-app-id',
+            'webhook_setup_confirmed_at' => now(),
         ]);
 
         $send = function (string $id, int $timestamp) use ($center): void {
@@ -188,6 +198,9 @@ class WhatsAppWebhookTest extends TestCase
             'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
             'registered_at' => now(),
             'verified_at' => now(),
+            'subscribed_at' => now(),
+            'subscribed_app_id' => 'test-whatsapp-app-id',
+            'webhook_setup_confirmed_at' => now(),
         ]);
 
         $providerMessageId = 'wamid.TESTMESSAGE001';

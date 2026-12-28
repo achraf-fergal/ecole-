@@ -79,6 +79,8 @@ class WhatsAppWebhookController extends Controller
                     ->whereNotNull('registered_at')
                     ->whereNotNull('verified_at')
                     ->whereNotNull('subscribed_at')
+                    ->whereNotNull('webhook_setup_confirmed_at')
+                    ->where('subscribed_app_id', (string) config('services.whatsapp.app_id'))
                     ->first();
 
                 if (! $channel) {

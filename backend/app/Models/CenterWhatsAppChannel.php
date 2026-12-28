@@ -23,6 +23,8 @@ class CenterWhatsAppChannel extends Model
         'registered_at',
         'verified_at',
         'subscribed_at',
+        'subscribed_app_id',
+        'webhook_setup_confirmed_at',
     ];
 
     protected $hidden = [
@@ -36,6 +38,7 @@ class CenterWhatsAppChannel extends Model
             'registered_at' => 'datetime',
             'verified_at' => 'datetime',
             'subscribed_at' => 'datetime',
+            'webhook_setup_confirmed_at' => 'datetime',
         ];
     }
 
@@ -46,9 +49,15 @@ class CenterWhatsAppChannel extends Model
 
     public function isActive(): bool
     {
+        $appId = trim((string) config('services.whatsapp.app_id'));
+
         return $this->status === self::STATUS_ACTIVE
             && $this->registered_at !== null
             && $this->verified_at !== null
-            && $this->subscribed_at !== null;
+            && $this->subscribed_at !== null
+            && $this->webhook_setup_confirmed_at !== null
+            && $appId !== ''
+            && is_string($this->subscribed_app_id)
+            && hash_equals($appId, $this->subscribed_app_id);
     }
 }

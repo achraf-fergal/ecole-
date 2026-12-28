@@ -18,6 +18,12 @@ class WhatsAppOutboundTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config()->set('services.whatsapp.app_id', 'test-whatsapp-app-id');
+    }
+
     private function queuedOutboundMessage(Center $center, string $serviceWindowExpiry): AssistantMessage
     {
         $recipient = '212611111111';
@@ -56,6 +62,8 @@ class WhatsAppOutboundTest extends TestCase
             'registered_at' => now(),
             'verified_at' => now(),
             'subscribed_at' => now(),
+            'subscribed_app_id' => 'test-whatsapp-app-id',
+            'webhook_setup_confirmed_at' => now(),
         ]);
     }
 

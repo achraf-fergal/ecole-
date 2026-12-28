@@ -256,6 +256,9 @@ Route::prefix('centers/{center}')
                 Route::post('/assistant/whatsapp-channel/verify-subscription', [CenterAdminWhatsAppController::class, 'verifySubscription'])
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.assistant.whatsapp-channel.verify-subscription');
+                Route::post('/assistant/whatsapp-channel/confirm-webhook-setup', [CenterAdminWhatsAppController::class, 'confirmWebhookSetup'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.whatsapp-channel.confirm-webhook-setup');
                 Route::post('/assistant/whatsapp-channel/register', [CenterAdminWhatsAppController::class, 'register'])
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.assistant.whatsapp-channel.register');

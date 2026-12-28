@@ -83,12 +83,24 @@ class CenterAdminWhatsAppSetupTest extends TestCase
 
         $this->postJson($base.'/verify-subscription')
             ->assertOk()
+            ->assertJsonPath('data.status', CenterWhatsAppChannel::STATUS_PENDING);
+
+        $channel->refresh();
+        $this->assertNotNull($channel->subscribed_at);
+        $this->assertSame('app-ecole-123', $channel->subscribed_app_id);
+        $this->assertNull($channel->webhook_setup_confirmed_at);
+        $this->assertFalse($channel->isActive());
+
+        $this->postJson($base.'/confirm-webhook-setup')
+            ->assertOk()
             ->assertJsonPath('data.status', CenterWhatsAppChannel::STATUS_ACTIVE);
 
         $channel->refresh();
         $this->assertNotNull($channel->registered_at);
         $this->assertNotNull($channel->verified_at);
         $this->assertNotNull($channel->subscribed_at);
+        $this->assertSame('app-ecole-123', $channel->subscribed_app_id);
+        $this->assertNotNull($channel->webhook_setup_confirmed_at);
         $this->assertTrue($channel->isActive());
 
         Http::assertSent(fn (ClientRequest $request): bool =>
@@ -196,6 +208,26 @@ class CenterAdminWhatsAppSetupTest extends TestCase
             ->assertJsonPath('code', 'whatsapp_app_id_not_configured');
 
         Http::assertNothingSent();
+    }
+
+    public function test_webhook_setup_confirmation_is_rejected_before_waba_subscription_is_verified(): void
+    {
+        [$center, $admin] = $this->createCenterAdmin();
+        $this->authenticateAs($admin);
+
+        CenterWhatsAppChannel::query()->create([
+            'center_id' => $center->id,
+            'waba_id' => '123456789',
+            'phone_number_id' => '987654321',
+            'display_phone_number' => '+212600000000',
+            'access_token' => 'test-access-token-1234567890',
+            'status' => CenterWhatsAppChannel::STATUS_PENDING,
+            'registered_at' => now()->subMinutes(3),
+            'verified_at' => now()->subMinutes(2),
+        ]);
+
+        $this->postJson("/api/centers/{$center->slug}/admin/assistant/whatsapp-channel/confirm-webhook-setup")
+            ->assertStatus(409);
     }
 
     private function createCenterAdmin(): array

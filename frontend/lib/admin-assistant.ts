@@ -22,6 +22,8 @@ export interface CenterWhatsAppChannel {
   registered_at?: string | null;
   verified_at: string | null;
   subscribed_at: string | null;
+  subscribed_app_id: string | null;
+  webhook_setup_confirmed_at: string | null;
 }
 
 async function parseResponse<T>(response: Response, fallback: string): Promise<T> {
@@ -144,5 +146,14 @@ export async function apiVerifyWhatsAppSubscription(centerSlug: string): Promise
     body: JSON.stringify({}),
   });
   const result = await parseResponse<{ data: CenterWhatsAppChannel }>(response, "WhatsApp WABA subscription check failed.");
+  return result.data;
+}
+
+export async function apiConfirmWhatsAppWebhookSetup(centerSlug: string): Promise<CenterWhatsAppChannel> {
+  const response = await authFetch(centerAdminPath(centerSlug, "whatsapp-channel/confirm-webhook-setup"), {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  const result = await parseResponse<{ data: CenterWhatsAppChannel }>(response, "Meta App Dashboard webhook setup confirmation failed.");
   return result.data;
 }
