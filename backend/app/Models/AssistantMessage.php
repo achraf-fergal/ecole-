@@ -18,6 +18,7 @@ class AssistantMessage extends Model
     public const STATUS_READ = 'read';
     public const STATUS_FAILED = 'failed';
     public const STATUS_SUPPRESSED = 'suppressed';
+    public const STATUS_UNKNOWN = 'unknown';
 
     public const PROCESSING_PENDING = 'pending';
     public const PROCESSING = 'processing';

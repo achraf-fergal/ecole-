@@ -23,7 +23,13 @@ class WhatsAppCloudApiClient
             throw new RuntimeException('WhatsApp phone-number registration failed with status '.$response->status().'.');
         }
 
-        return $response->json() ?? [];
+        $result = $response->json();
+
+        if (! is_array($result) || ($result['success'] ?? null) !== true) {
+            throw new RuntimeException('Meta did not confirm WhatsApp phone-number registration.');
+        }
+
+        return ['success' => true];
     }
 
     public function verifyPhoneNumber(CenterWhatsAppChannel $channel): array

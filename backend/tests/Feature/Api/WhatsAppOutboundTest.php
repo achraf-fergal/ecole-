@@ -81,6 +81,21 @@ class WhatsAppOutboundTest extends TestCase
         });
     }
 
+    public function test_phone_registration_requires_meta_success_true_even_when_http_status_is_successful(): void
+    {
+        $center = Center::factory()->create();
+        $channel = $this->createActiveChannel($center);
+
+        Http::fake([
+            'graph.facebook.com/*' => Http::response(['success' => false], 200),
+        ]);
+
+        $this->expectException(\\RuntimeException::class);
+        $this->expectExceptionMessage('Meta did not confirm WhatsApp phone-number registration.');
+
+        app(WhatsAppCloudApiClient::class)->registerPhoneNumber($channel, '123456');
+    }
+
     public function test_queued_text_message_is_sent_inside_the_24_hour_service_window(): void
     {
         $center = Center::factory()->create();

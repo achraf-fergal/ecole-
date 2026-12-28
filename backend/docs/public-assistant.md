@@ -124,3 +124,13 @@ Run manually:
 ## Human handoff inbox
 
 Center Admins can review conversations waiting for human intervention from the Public Assistant page. Results and message history are scoped to the active center. Admins can return a conversation to bot handling or close it. Replies are handled through the center's existing human channel; the inbox does not yet send staff replies.
+
+
+## Stale WhatsApp job recovery
+
+Schedule the Laravel scheduler as usual. Every five minutes, `assistant:recover-stale-messages`:
+- Re-queues inbound messages left in `processing` for at least the configured threshold (10 minutes by default).
+- Marks outbound messages left in `sending` for at least that threshold as `unknown`, rather than retrying an ambiguous send that Meta may already have accepted.
+- Keeps unknown outbound sends out of the send queue. A later Meta status webhook can still reconcile an unknown message to sent, delivered, read, or failed.
+
+Run manually with `php artisan assistant:recover-stale-messages --minutes=10`. Run the `whatsapp` queue worker continuously so re-queued inbound messages can be processed.

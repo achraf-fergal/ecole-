@@ -111,14 +111,22 @@ class CenterAdminWhatsAppController extends Controller
             ], 422);
         }
 
-        if (($result['success'] ?? false) === true) {
-            $channel->update(['registered_at' => now(), 'status' => CenterWhatsAppChannel::STATUS_PENDING]);
+        if (($result['success'] ?? null) !== true) {
+            return response()->json([
+                'message' => 'Meta did not confirm phone-number registration.',
+                'code' => 'whatsapp_channel_registration_unconfirmed',
+            ], 422);
         }
 
+        $channel->update([
+            'registered_at' => now(),
+            'status' => CenterWhatsAppChannel::STATUS_PENDING,
+        ]);
+
         return response()->json([
-            'message' => 'Meta accepted the phone-number registration. Verify the number before activating the channel.',
+            'message' => 'Meta confirmed phone-number registration. Verify the number before activating the channel.',
             'data' => [
-                'registered' => (bool) ($result['success'] ?? false),
+                'registered' => true,
                 'status' => $channel->fresh()->status,
                 'registered_at' => $channel->fresh()->registered_at,
             ],
