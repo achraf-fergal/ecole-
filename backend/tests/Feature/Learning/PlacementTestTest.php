@@ -1775,7 +1775,6 @@ class PlacementTestTest extends TestCase
         [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
         $base = "/api/centers/{$center->slug}";
         $adminToken = $this->tokenFor($admin);
-        $studentToken = $this->tokenFor($student);
         $definition = $this->definitionPayload($language, $lower, $upper);
         $definition['max_attempts'] = 2;
         $definition['time_limit_minutes'] = 60;
@@ -1793,6 +1792,7 @@ class PlacementTestTest extends TestCase
 
         $timezone = $center->timezone ?: 'UTC';
         $this->travelTo(Carbon::parse('2027-01-02 23:30:00', $timezone)->utc());
+        $studentToken = $this->tokenFor($student);
         $started = $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")
             ->assertCreated()
@@ -1802,6 +1802,7 @@ class PlacementTestTest extends TestCase
 
         // The availability date has passed, but the student's attempt deadline has not.
         $this->travelTo(Carbon::parse('2027-01-03 00:05:00', $timezone)->utc());
+        $studentToken = $this->tokenFor($student);
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")
             ->assertOk()->assertJsonPath('data.id', $attemptId)
@@ -1827,7 +1828,6 @@ class PlacementTestTest extends TestCase
         [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
         $base = "/api/centers/{$center->slug}";
         $adminToken = $this->tokenFor($admin);
-        $studentToken = $this->tokenFor($student);
         $definition = $this->definitionPayload($language, $lower, $upper);
         $definition['time_limit_minutes'] = 1;
 
@@ -1841,6 +1841,7 @@ class PlacementTestTest extends TestCase
 
         $timezone = $center->timezone ?: 'UTC';
         $this->travelTo(Carbon::parse('2027-01-02 10:00:00', $timezone)->utc());
+        $studentToken = $this->tokenFor($student);
         $started = $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")->assertCreated();
         $attemptId = (int) $started->json('data.id');
