@@ -90,7 +90,7 @@ class WhatsAppOutboundTest extends TestCase
             'graph.facebook.com/*' => Http::response(['success' => false], 200),
         ]);
 
-        $this->expectException(\\RuntimeException::class);
+        $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Meta did not confirm WhatsApp phone-number registration.');
 
         app(WhatsAppCloudApiClient::class)->registerPhoneNumber($channel, '123456');

@@ -69,7 +69,6 @@ export default function AssistantConversationInbox({ centerSlug }: { centerSlug:
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
     void authFetch(endpoint + "?status=human_handoff")
       .then((response) => readApi<{ data: ConversationSummary[] }>(response, "Failed to load handoff conversations."))
       .then((data) => { if (active) setItems(data.data); })
