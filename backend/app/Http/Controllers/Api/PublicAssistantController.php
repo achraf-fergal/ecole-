@@ -45,8 +45,8 @@ class PublicAssistantController extends Controller
             ]);
         }
 
-        $history = $conversation->messages()
-            ->where('id', '<', PHP_INT_MAX)
+        $history = AssistantMessage::query()
+            ->where('conversation_id', $conversation->id)
             ->latest('id')
             ->limit(6)
             ->get(['direction', 'text'])
