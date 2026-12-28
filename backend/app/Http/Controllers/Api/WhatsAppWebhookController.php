@@ -65,7 +65,13 @@ class WhatsAppWebhookController extends Controller
                     continue;
                 }
 
+                $wabaId = $entry['id'] ?? null;
+                if (! is_string($wabaId) || $wabaId === '') {
+                    continue;
+                }
+
                 $channel = CenterWhatsAppChannel::query()
+                    ->where('waba_id', $wabaId)
                     ->where('phone_number_id', $phoneNumberId)
                     ->where('status', CenterWhatsAppChannel::STATUS_ACTIVE)
                     ->whereNotNull('registered_at')
@@ -119,7 +125,7 @@ class WhatsAppWebhookController extends Controller
 
         try {
             DB::transaction(function () use ($channel, $message, $providerMessageId, $externalUserId, $timestamp): void {
-                $externalHash = hash('sha256', $externalUserId);
+                $externalHash = hash_hmac('sha256', $externalUserId, (string) config('app.key'));
                 $conversation = AssistantConversation::query()
                     ->where('center_id', $channel->center_id)
                     ->where('channel', AssistantConversation::CHANNEL_WHATSAPP)
@@ -171,11 +177,26 @@ class WhatsAppWebhookController extends Controller
                     'processing_status' => AssistantMessage::PROCESSING_PENDING,
                 ]);
 
-                $conversation->update([
-                    'last_user_message_at' => $timestamp,
-                    'service_window_expires_at' => $timestamp->addHours(24),
-                    'last_activity_at' => $timestamp,
-                ]);
+                $conversationUpdates = [];
+
+                if (
+                    $conversation->last_user_message_at === null
+                    || $timestamp->greaterThan($conversation->last_user_message_at)
+                ) {
+                    $conversationUpdates['last_user_message_at'] = $timestamp;
+                    $conversationUpdates['service_window_expires_at'] = $timestamp->addHours(24);
+                }
+
+                if (
+                    $conversation->last_activity_at === null
+                    || $timestamp->greaterThan($conversation->last_activity_at)
+                ) {
+                    $conversationUpdates['last_activity_at'] = $timestamp;
+                }
+
+                if ($conversationUpdates !== []) {
+                    $conversation->update($conversationUpdates);
+                }
 
                 ProcessInboundWhatsAppMessage::dispatch($inbound->id)->onQueue('whatsapp')->afterCommit();
             });
