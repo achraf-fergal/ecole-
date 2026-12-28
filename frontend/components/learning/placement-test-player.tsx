@@ -29,7 +29,7 @@ type SaveState = "saved" | "saving" | "failed";
 const copy = {
   en: {
     back: "Back to My Learning", intro: "This assessment helps your center understand your current skills. It has no pass or fail result.",
-    instructions: "Read each task carefully and choose or enter your answer. You can leave and resume later.",
+    instructions: "Read each task carefully and choose or enter your answer. You can leave and resume before the time limit expires.",
     start: "Start or resume attempt", nextAttempt: "Start next attempt", submitted: "Submitted for review", reviewed: "Review completed",
     submittedHelp: "Your answers are recorded. Your center will review and confirm your placement result.", confirmedHelp: "Your center has reviewed your result and confirmed this placement level.",
     confirmed: "Confirmed placement", pending: "Your result is awaiting review.",
@@ -44,11 +44,15 @@ const copy = {
     submitError: "Submission could not be confirmed. Your attempt remains available to retry.", refreshWarning: "Your submission succeeded, but the latest status could not be refreshed. Try refreshing this page.",
     noAttempts: "No attempts remain for this placement test.", language: "Language", selectAll: "Select all that apply.", yourAnswer: "Your answer", reading: "Reading passage", listening: "Listening audio", audioLoading: "Loading secure audio…", audioError: "Audio could not be loaded. Try again.", attribution: "Source and attribution",
     shortHelp: "Enter a short answer.", blankHelp: "Fill in each blank field.", blankIncomplete: "Some blanks are empty. Fill them in to complete this question.", option: "option", blank: "blank",
-    timeRemaining: "Time remaining", timeExpired: "Time is up. Your saved answers were submitted.", scheduled: "This exam is not available yet.", availabilityExpired: "The exam availability window has ended."
+    timeRemaining: "Time remaining", timeExpired: "Time is up. Your saved answers were submitted.", scheduled: "This exam is not available yet.", availabilityExpired: "The exam availability window has ended.",
+    examRules: "Exam rules", timeLimit: "Time allowed per attempt", availability: "Availability", attemptsTotal: "Attempts remaining / total",
+    availableAnytime: "Any time after assignment", availableOn: "On", availableFrom: "From", through: "to", durationFor: "For",
+    startingAt: "starting", hour: "hour", hours: "hours", minute: "minute", minutes: "minutes",
+    centerTimezone: "Centre time zone", windowNote: "Calendar dates and availability start times use the centre time zone shown below. The countdown starts only when you begin. Once started, an active attempt can be completed even if the availability window closes."
   },
   fr: {
     back: "Retour à Mon apprentissage", intro: "Cette évaluation aide votre centre à comprendre vos compétences actuelles. Elle ne comporte ni réussite ni échec.",
-    instructions: "Lisez chaque consigne attentivement, puis choisissez ou saisissez votre réponse. Vous pourrez reprendre plus tard.",
+    instructions: "Lisez chaque consigne attentivement, puis choisissez ou saisissez votre réponse. Vous pourrez reprendre avant la fin du temps imparti.",
     start: "Commencer ou reprendre", nextAttempt: "Commencer une nouvelle tentative", submitted: "Envoyé pour révision", reviewed: "Révision terminée",
     submittedHelp: "Vos réponses sont enregistrées. Votre centre examinera et confirmera votre résultat de placement.", confirmedHelp: "Votre centre a examiné votre résultat et confirmé ce niveau de placement.",
     confirmed: "Placement confirmé", pending: "Votre résultat est en attente de révision.",
@@ -63,11 +67,15 @@ const copy = {
     submitError: "L’envoi n’a pas pu être confirmé. Vous pouvez réessayer cette tentative.", refreshWarning: "L’envoi a réussi, mais son statut n’a pas pu être actualisé. Actualisez cette page.",
     noAttempts: "Il ne reste aucune tentative pour cette évaluation.", language: "Langue", selectAll: "Sélectionnez toutes les réponses applicables.", yourAnswer: "Votre réponse", reading: "Texte de lecture", listening: "Audio d’écoute", audioLoading: "Chargement de l’audio sécurisé…", audioError: "Impossible de charger l’audio. Réessayez.", attribution: "Source et attribution",
     shortHelp: "Saisissez une réponse courte.", blankHelp: "Remplissez chaque champ.", blankIncomplete: "Certains champs sont vides. Remplissez-les pour terminer cette question.", option: "option", blank: "champ",
-    timeRemaining: "Temps restant", timeExpired: "Le temps est écoulé. Vos réponses enregistrées ont été envoyées.", scheduled: "Cette évaluation n’est pas encore disponible.", availabilityExpired: "La période de disponibilité de cette évaluation est terminée."
+    timeRemaining: "Temps restant", timeExpired: "Le temps est écoulé. Vos réponses enregistrées ont été envoyées.", scheduled: "Cette évaluation n’est pas encore disponible.", availabilityExpired: "La période de disponibilité de cette évaluation est terminée.",
+    examRules: "Règles de l’évaluation", timeLimit: "Durée autorisée par tentative", availability: "Disponibilité", attemptsTotal: "Tentatives restantes / total",
+    availableAnytime: "À tout moment après l’attribution", availableOn: "Le", availableFrom: "Du", through: "au", durationFor: "Pendant",
+    startingAt: "à partir du", hour: "heure", hours: "heures", minute: "minute", minutes: "minutes",
+    centerTimezone: "Fuseau horaire du centre", windowNote: "Les dates et heures de disponibilité suivent le fuseau horaire du centre indiqué ci-dessous. Le compte à rebours commence uniquement lorsque vous démarrez. Une tentative commencée peut être terminée même si la période de disponibilité prend fin."
   },
   ar: {
     back: "العودة إلى مساحة التعلم", intro: "يساعد هذا التقييم المركز على فهم مهاراتك الحالية. لا توجد نتيجة نجاح أو رسوب.",
-    instructions: "اقرأ كل مهمة بعناية ثم اختر إجابتك أو اكتبها. يمكنك المغادرة ومتابعة الاختبار لاحقًا.",
+    instructions: "اقرأ كل مهمة بعناية ثم اختر إجابتك أو اكتبها. يمكنك المغادرة والعودة قبل انتهاء الوقت المحدد للمحاولة.",
     start: "ابدأ المحاولة أو تابعها", nextAttempt: "ابدأ محاولة جديدة", submitted: "تم الإرسال للمراجعة", reviewed: "اكتملت المراجعة",
     submittedHelp: "تم حفظ إجاباتك. سيراجع المركز نتيجة تحديد المستوى ويؤكدها.", confirmedHelp: "راجع المركز نتيجتك وأكد مستوى تحديد المستوى هذا.",
     confirmed: "المستوى المؤكد", pending: "نتيجتك بانتظار المراجعة.",
@@ -82,7 +90,11 @@ const copy = {
     submitError: "تعذر تأكيد الإرسال. يمكنك إعادة محاولة إرسال هذه المحاولة.", refreshWarning: "تم الإرسال بنجاح، لكن تعذر تحديث الحالة. حدّث هذه الصفحة.",
     noAttempts: "لا توجد محاولات متبقية لهذا التقييم.", language: "اللغة", selectAll: "اختر جميع الإجابات المناسبة.", yourAnswer: "إجابتك", reading: "نص القراءة", listening: "المادة الصوتية", audioLoading: "جارٍ تحميل الصوت الآمن…", audioError: "تعذر تحميل الصوت. حاول مرة أخرى.", attribution: "المصدر والإسناد",
     shortHelp: "اكتب إجابة قصيرة.", blankHelp: "املأ كل حقل فارغ.", blankIncomplete: "توجد حقول فارغة. أكملها للإجابة عن هذا السؤال.", option: "الخيار", blank: "الفراغ",
-    timeRemaining: "الوقت المتبقي", timeExpired: "انتهى الوقت. تم إرسال الإجابات المحفوظة.", scheduled: "لم يحن موعد إتاحة الامتحان بعد.", availabilityExpired: "انتهت فترة إتاحة الامتحان."
+    timeRemaining: "الوقت المتبقي", timeExpired: "انتهى الوقت. تم إرسال الإجابات المحفوظة.", scheduled: "لم يحن موعد إتاحة الامتحان بعد.", availabilityExpired: "انتهت فترة إتاحة الامتحان.",
+    examRules: "قواعد الامتحان", timeLimit: "المدة المسموحة لكل محاولة", availability: "فترة الإتاحة", attemptsTotal: "المحاولات المتبقية / الإجمالي",
+    availableAnytime: "في أي وقت بعد إسناد الامتحان", availableOn: "في", availableFrom: "من", through: "إلى", durationFor: "لمدة",
+    startingAt: "ابتداءً من", hour: "ساعة", hours: "ساعات", minute: "دقيقة", minutes: "دقائق",
+    centerTimezone: "التوقيت المعتمد للمركز", windowNote: "تُحتسب التواريخ وأوقات الإتاحة وفق المنطقة الزمنية للمركز الموضحة أدناه. يبدأ العد التنازلي عند بدء المحاولة فقط، ويمكنك إكمال المحاولة التي بدأتَها حتى لو انتهت فترة الإتاحة."
   },
 } satisfies Record<Locale, Record<string, string>>;
 
@@ -95,6 +107,31 @@ const skillLabels: Record<Locale, Record<PlacementSkill, string>> = {
 
 function formatPoints(value: number, locale: Locale): string {
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
+}
+
+function formatCalendarDate(value: string, locale: Locale): string {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" })
+    .format(new Date(Date.UTC(year, month - 1, day, 12)));
+}
+
+function formatExamDuration(
+  totalMinutes: number,
+  locale: Locale,
+  units: { hour: string; hours: string; minute: string; minutes: string },
+): string {
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const parts: string[] = [];
+
+  if (hours > 0) {
+    parts.push(`${formatPoints(hours, locale)} ${hours === 1 ? units.hour : units.hours}`);
+  }
+  if (minutes > 0 || parts.length === 0) {
+    parts.push(`${formatPoints(minutes, locale)} ${minutes === 1 ? units.minute : units.minutes}`);
+  }
+
+  return parts.join(" ");
 }
 
 function toAnswerPayload(values: Record<number, QuestionResponseValue>): SaveAttemptAnswerPayload[] {
@@ -291,6 +328,40 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
   const remainingAfterCurrent = Math.max(0, remaining - 1);
   const canStartAttempt = remaining > 0 && (test.availability_status === 'available' || info.active_attempt !== null);
   const availabilityMessage = test.availability_status === 'scheduled' ? t.scheduled : t.availabilityExpired;
+  const availabilitySummary = (() => {
+    const timezone = test.availability_timezone ?? "UTC";
+    if (test.availability_mode === "single_date" && test.availability_date) {
+      return `${t.availableOn} ${formatCalendarDate(test.availability_date, locale)} (${t.centerTimezone}: ${timezone})`;
+    }
+    if (test.availability_mode === "date_range" && test.availability_start_date && test.availability_end_date) {
+      return `${t.availableFrom} ${formatCalendarDate(test.availability_start_date, locale)} ${t.through} ${formatCalendarDate(test.availability_end_date, locale)} (${t.centerTimezone}: ${timezone})`;
+    }
+    if (test.availability_mode === "duration" && test.availability_starts_at && test.availability_duration_minutes) {
+      return `${t.durationFor} ${formatExamDuration(test.availability_duration_minutes, locale, t)} ${t.startingAt} ${test.availability_starts_at.replace("T", " ")} (${test.availability_timezone ?? "UTC"})`;
+    }
+    return t.availableAnytime;
+  })();
+  const examRulesPanel = (
+    <section data-testid="placement-exam-rules" aria-labelledby="placement-exam-rules-title" className="mt-5 rounded-xl border border-slate-200 bg-white p-4">
+      <h2 id="placement-exam-rules-title" className="text-sm font-black text-[#102b4c]">{t.examRules}</h2>
+      <dl className="mt-3 grid gap-3 sm:grid-cols-3">
+        <div data-testid="placement-time-limit">
+          <dt className="text-xs font-semibold text-slate-500">{t.timeLimit}</dt>
+          <dd className="mt-1 text-sm font-bold text-[#102b4c]">{formatExamDuration(test.time_limit_minutes, locale, t)}</dd>
+        </div>
+        <div data-testid="placement-availability">
+          <dt className="text-xs font-semibold text-slate-500">{t.availability}</dt>
+          <dd className="mt-1 text-sm font-bold text-[#102b4c]">{availabilitySummary}</dd>
+        </div>
+        <div data-testid="placement-attempts-remaining">
+          <dt className="text-xs font-semibold text-slate-500">{t.attemptsTotal}</dt>
+          <dd className="mt-1 text-sm font-bold text-[#102b4c]">{formatPoints(remaining, locale)} / {formatPoints(test.max_attempts, locale)}</dd>
+        </div>
+      </dl>
+      <p className="mt-3 border-t border-slate-100 pt-3 text-xs leading-5 text-slate-600">{t.windowNote}</p>
+    </section>
+  );
+
   const submitted = Boolean(info.latest_result?.submitted_at);
   const isFinished = submitted && !attempt;
   const answeredCount = attempt?.questions.filter(q => {
@@ -335,13 +406,15 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
         </div>
         <p className="mt-3 text-xs leading-5 text-slate-600">{t.performanceDisclaimer}</p>
       </section>}
+      {examRulesPanel}
       <p className="mt-5 border-t pt-4 text-sm font-semibold text-slate-700">{t.remaining}: {remaining}</p>
       {canStartAttempt && <button disabled={busy} onClick={() => void start()} className="mt-4 min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.nextAttempt}</button>}
       {!canStartAttempt && remaining > 0 && <p className="mt-3 text-sm text-slate-600">{availabilityMessage}</p>}
       {remaining === 0 && <p className="mt-3 text-sm text-slate-500">{t.noAttempts}</p>}
     </section> : !attempt ? <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
       <p className="text-sm leading-6 text-slate-700">{test.instructions || t.instructions}</p>
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-slate-50 p-4"><p className="text-sm font-bold text-[#102b4c]">{t.remaining}: <span className="text-teal-800">{remaining}</span></p>{canStartAttempt && <button disabled={busy} onClick={() => void start()} className="min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.start}</button>}</div>
+      {examRulesPanel}
+      <div className="mt-5 flex flex-wrap items-center justify-end gap-4 rounded-xl bg-slate-50 p-4">{canStartAttempt && <button disabled={busy} onClick={() => void start()} className="min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.start}</button>}</div>
       {!canStartAttempt && remaining > 0 && info.active_attempt === null && <p className="mt-4 text-sm text-slate-600">{availabilityMessage}</p>}
       {remaining === 0 && <p className="mt-4 text-sm text-slate-600">{t.noAttempts}</p>}
     </section> : <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">

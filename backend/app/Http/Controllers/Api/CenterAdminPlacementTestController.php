@@ -81,12 +81,28 @@ class CenterAdminPlacementTestController extends Controller
     {
         $center = $this->center($request);
         $test = $this->findTest($center, (int) $placementTest);
+        $timezone = $center->timezone ?: 'UTC';
+        $test->loadMissing('language', 'publishedRevision');
         $assignments = PlacementTestAssignment::query()->forCenter((int) $center->id)
-            ->where('placement_test_id', $test->id)->with('studentProfile.user', 'sourceEnrollment', 'placementTest.language')
-            ->withCount('results')->orderByDesc('assigned_at')->get()
-            ->map(fn (PlacementTestAssignment $assignment): array => $this->assignmentPayload($assignment));
+            ->where('placement_test_id', $test->id)
+            ->with([
+                'studentProfile.user',
+                'sourceEnrollment',
+                'placementTest.language',
+                'revision',
+                'latestAttempt:id,placement_test_assignment_id,attempt_number,status,started_at,submitted_at,deadline_at',
+            ])
+            ->withCount(['results', 'attempts as attempts_used_count'])
+            ->orderByDesc('assigned_at')->orderByDesc('id')->get()
+            ->map(fn (PlacementTestAssignment $assignment): array => $this->assignmentPayload($assignment, $timezone));
 
-        return response()->json(['data' => $assignments]);
+        return response()->json([
+            'data' => $assignments,
+            'meta' => [
+                'center_timezone' => $timezone,
+                'test_policy' => $this->assignmentTestPolicyPayload($test, $timezone),
+            ],
+        ]);
     }
 
     public function assign(Request $request, string $centerSlug, string $placementTest, PlacementTestService $placements): JsonResponse
@@ -100,7 +116,44 @@ class CenterAdminPlacementTestController extends Controller
         $student = StudentProfile::query()->forCenter((int) $center->id)->whereKey($data['student_profile_id'])->firstOrFail();
         $assignment = $placements->assign($center, $test, $student, $request->user(), $data['source_enrollment_id'] ?? null);
 
-        return response()->json(['data' => $this->assignmentPayload($assignment->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language'))], 201);
+        $assignment->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision', 'latestAttempt')
+            ->loadCount(['results', 'attempts as attempts_used_count']);
+
+        return response()->json(['data' => $this->assignmentPayload($assignment, $center->timezone ?: 'UTC')], 201);
+    }
+
+    public function bulkAssign(Request $request, string $centerSlug, string $placementTest, PlacementTestService $placements): JsonResponse
+    {
+        $center = $this->center($request);
+        $data = $request->validate([
+            'student_profile_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'student_profile_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+        ]);
+        $test = $this->findTest($center, (int) $placementTest);
+        $entries = $placements->assignMany(
+            $center,
+            $test,
+            array_map('intval', $data['student_profile_ids']),
+            $request->user()
+        );
+
+        $createdCount = collect($entries)->where('created', true)->count();
+        $assignments = collect($entries)->map(function (array $entry) use ($center): array {
+            /** @var PlacementTestAssignment $assignment */
+            $assignment = $entry['assignment'];
+            $assignment->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision', 'latestAttempt')
+                ->loadCount(['results', 'attempts as attempts_used_count']);
+
+            return $this->assignmentPayload($assignment, $center->timezone ?: 'UTC');
+        })->values();
+
+        return response()->json([
+            'data' => [
+                'assignments' => $assignments,
+                'created_count' => $createdCount,
+                'already_assigned_count' => count($entries) - $createdCount,
+            ],
+        ]);
     }
 
     public function results(Request $request, string $centerSlug, string $placementTest, ExerciseAttemptService $attempts): JsonResponse
@@ -477,12 +530,53 @@ class CenterAdminPlacementTestController extends Controller
     }
 
     /** @return array<string, mixed> */
-    private function assignmentPayload(PlacementTestAssignment $assignment): array
+    private function assignmentPayload(PlacementTestAssignment $assignment, ?string $timezone = null): array
     {
+        $test = $assignment->placementTest;
+        $revision = $assignment->relationLoaded('revision') ? $assignment->getRelation('revision') : null;
+        $timezone = $timezone ?: 'UTC';
+        $maxAttempts = (int) ($revision?->max_attempts ?? $test?->max_attempts ?? 1);
+        $timeLimitMinutes = (int) ($revision?->time_limit_minutes ?? $test?->time_limit_minutes ?? 60);
+        $attemptsUsed = isset($assignment->attempts_used_count)
+            ? (int) $assignment->attempts_used_count
+            : (int) $assignment->attempts()->count();
+        $attemptsRemaining = max(0, $maxAttempts - $attemptsUsed);
+        $latestAttempt = $assignment->relationLoaded('latestAttempt')
+            ? $assignment->getRelation('latestAttempt')
+            : null;
+        $availabilityMode = $revision?->availability_mode ?? $test?->availability_mode ?? 'always';
+        $availabilityDate = $revision?->availability_date ?? $test?->availability_date;
+        $availabilityStartDate = $revision?->availability_start_date ?? $test?->availability_start_date;
+        $availabilityEndDate = $revision?->availability_end_date ?? $test?->availability_end_date;
+        $availabilityStartsAt = $revision?->availability_starts_at ?? $test?->availability_starts_at;
+        $availabilityDurationMinutes = $revision?->availability_duration_minutes ?? $test?->availability_duration_minutes;
+        $availabilityStatus = $revision?->availabilityStatusAt(now(), $timezone) ?? 'available';
+
+        if ($latestAttempt?->status === ExerciseAttempt::STATUS_IN_PROGRESS) {
+            $assignmentStatus = $latestAttempt->deadline_at !== null && now()->greaterThanOrEqualTo($latestAttempt->deadline_at)
+                ? 'time_expired'
+                : 'in_progress';
+        } elseif ($attemptsUsed === 0 && $availabilityStatus === 'scheduled') {
+            $assignmentStatus = 'scheduled';
+        } elseif ($attemptsUsed === 0 && $availabilityStatus === 'expired') {
+            $assignmentStatus = 'availability_expired';
+        } elseif ($attemptsUsed === 0) {
+            $assignmentStatus = 'not_started';
+        } elseif ($attemptsRemaining === 0) {
+            $assignmentStatus = 'attempts_exhausted';
+        } elseif ($availabilityStatus === 'scheduled') {
+            $assignmentStatus = 'scheduled';
+        } elseif ($availabilityStatus === 'expired') {
+            $assignmentStatus = 'availability_expired';
+        } else {
+            $assignmentStatus = 'retake_available';
+        }
+
         return [
             'id' => $assignment->id, 'placement_test_id' => $assignment->placement_test_id,
             'student_profile_id' => $assignment->student_profile_id,
             'revision_id' => $assignment->placement_test_revision_id,
+            'revision_version' => $revision?->version_number,
             'pilot_run_id' => $assignment->placement_pilot_run_id,
             'student_name' => $assignment->studentProfile?->user?->name,
             'source_enrollment_id' => $assignment->source_enrollment_id,
@@ -491,11 +585,55 @@ class CenterAdminPlacementTestController extends Controller
             'revision_state' => $assignment->placement_test_revision_id === null ? 'legacy_unversioned' : 'pinned',
             'is_legacy_unversioned' => $assignment->placement_test_revision_id === null,
             'results_count' => $assignment->results_count ?? $assignment->results()->count(),
-            'placement_test' => $assignment->placementTest ? [
-                'id' => $assignment->placementTest->id, 'title' => $assignment->placementTest->title,
-                'status' => $assignment->placementTest->status,
-                'language' => $assignment->placementTest->language?->only(['id', 'code', 'name']),
+            'attempts_used' => $attemptsUsed,
+            'attempts_remaining' => $attemptsRemaining,
+            'max_attempts' => $maxAttempts,
+            'time_limit_minutes' => $timeLimitMinutes,
+            'availability_mode' => $availabilityMode,
+            'availability_date' => $availabilityDate?->format('Y-m-d'),
+            'availability_start_date' => $availabilityStartDate?->format('Y-m-d'),
+            'availability_end_date' => $availabilityEndDate?->format('Y-m-d'),
+            'availability_starts_at' => $availabilityStartsAt?->copy()->timezone($timezone)->toIso8601String(),
+            'availability_duration_minutes' => $availabilityDurationMinutes,
+            'availability_timezone' => $timezone,
+            'availability_status' => $availabilityStatus,
+            'assignment_status' => $assignmentStatus,
+            'latest_attempt' => $latestAttempt ? [
+                'id' => $latestAttempt->id,
+                'attempt_number' => $latestAttempt->attempt_number,
+                'status' => $latestAttempt->status,
+                'started_at' => $latestAttempt->started_at?->toIso8601String(),
+                'submitted_at' => $latestAttempt->submitted_at?->toIso8601String(),
+                'deadline_at' => $latestAttempt->deadline_at?->toIso8601String(),
             ] : null,
+            'placement_test' => $test ? [
+                'id' => $test->id, 'title' => $revision?->title ?? $test->title,
+                'status' => $test->status,
+                'language' => $test->language?->only(['id', 'code', 'name']),
+            ] : null,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function assignmentTestPolicyPayload(PlacementTest $test, string $timezone): array
+    {
+        $revision = $test->publishedRevision;
+
+        return [
+            'id' => $test->id,
+            'revision_id' => $revision?->id,
+            'revision_version' => $revision?->version_number,
+            'title' => $revision?->title ?? $test->title,
+            'max_attempts' => (int) ($revision?->max_attempts ?? $test->max_attempts ?? 1),
+            'time_limit_minutes' => (int) ($revision?->time_limit_minutes ?? $test->time_limit_minutes ?? 60),
+            'availability_mode' => $revision?->availability_mode ?? $test->availability_mode ?? 'always',
+            'availability_date' => ($revision?->availability_date ?? $test->availability_date)?->format('Y-m-d'),
+            'availability_start_date' => ($revision?->availability_start_date ?? $test->availability_start_date)?->format('Y-m-d'),
+            'availability_end_date' => ($revision?->availability_end_date ?? $test->availability_end_date)?->format('Y-m-d'),
+            'availability_starts_at' => ($revision?->availability_starts_at ?? $test->availability_starts_at)?->copy()->timezone($timezone)->toIso8601String(),
+            'availability_duration_minutes' => $revision?->availability_duration_minutes ?? $test->availability_duration_minutes,
+            'availability_status' => $revision?->availabilityStatusAt(now(), $timezone) ?? 'available',
+            'timezone' => $timezone,
         ];
     }
 
