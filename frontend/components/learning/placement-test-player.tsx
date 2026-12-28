@@ -29,7 +29,7 @@ type SaveState = "saved" | "saving" | "failed";
 const copy = {
   en: {
     back: "Back to My Learning", intro: "This assessment helps your center understand your current skills. It has no pass or fail result.",
-    instructions: "Read each task carefully and choose or enter your answer. You can leave and resume later.",
+    instructions: "Read each task carefully and choose or enter your answer. You can leave and resume before the time limit expires.",
     start: "Start or resume attempt", nextAttempt: "Start next attempt", submitted: "Submitted for review", reviewed: "Review completed",
     submittedHelp: "Your answers are recorded. Your center will review and confirm your placement result.", confirmedHelp: "Your center has reviewed your result and confirmed this placement level.",
     confirmed: "Confirmed placement", pending: "Your result is awaiting review.",
@@ -52,7 +52,7 @@ const copy = {
   },
   fr: {
     back: "Retour à Mon apprentissage", intro: "Cette évaluation aide votre centre à comprendre vos compétences actuelles. Elle ne comporte ni réussite ni échec.",
-    instructions: "Lisez chaque consigne attentivement, puis choisissez ou saisissez votre réponse. Vous pourrez reprendre plus tard.",
+    instructions: "Lisez chaque consigne attentivement, puis choisissez ou saisissez votre réponse. Vous pourrez reprendre avant la fin du temps imparti.",
     start: "Commencer ou reprendre", nextAttempt: "Commencer une nouvelle tentative", submitted: "Envoyé pour révision", reviewed: "Révision terminée",
     submittedHelp: "Vos réponses sont enregistrées. Votre centre examinera et confirmera votre résultat de placement.", confirmedHelp: "Votre centre a examiné votre résultat et confirmé ce niveau de placement.",
     confirmed: "Placement confirmé", pending: "Votre résultat est en attente de révision.",
@@ -75,7 +75,7 @@ const copy = {
   },
   ar: {
     back: "العودة إلى مساحة التعلم", intro: "يساعد هذا التقييم المركز على فهم مهاراتك الحالية. لا توجد نتيجة نجاح أو رسوب.",
-    instructions: "اقرأ كل مهمة بعناية ثم اختر إجابتك أو اكتبها. يمكنك المغادرة ومتابعة الاختبار لاحقًا.",
+    instructions: "اقرأ كل مهمة بعناية ثم اختر إجابتك أو اكتبها. يمكنك المغادرة والعودة قبل انتهاء الوقت المحدد للمحاولة.",
     start: "ابدأ المحاولة أو تابعها", nextAttempt: "ابدأ محاولة جديدة", submitted: "تم الإرسال للمراجعة", reviewed: "اكتملت المراجعة",
     submittedHelp: "تم حفظ إجاباتك. سيراجع المركز نتيجة تحديد المستوى ويؤكدها.", confirmedHelp: "راجع المركز نتيجتك وأكد مستوى تحديد المستوى هذا.",
     confirmed: "المستوى المؤكد", pending: "نتيجتك بانتظار المراجعة.",
@@ -340,6 +340,27 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     }
     return t.availableAnytime;
   })();
+  const examRulesPanel = (
+    <section data-testid="placement-exam-rules" aria-labelledby="placement-exam-rules-title" className="mt-5 rounded-xl border border-slate-200 bg-white p-4">
+      <h2 id="placement-exam-rules-title" className="text-sm font-black text-[#102b4c]">{t.examRules}</h2>
+      <dl className="mt-3 grid gap-3 sm:grid-cols-3">
+        <div data-testid="placement-time-limit">
+          <dt className="text-xs font-semibold text-slate-500">{t.timeLimit}</dt>
+          <dd className="mt-1 text-sm font-bold text-[#102b4c]">{formatExamDuration(test.time_limit_minutes, locale, t)}</dd>
+        </div>
+        <div data-testid="placement-availability">
+          <dt className="text-xs font-semibold text-slate-500">{t.availability}</dt>
+          <dd className="mt-1 text-sm font-bold text-[#102b4c]">{availabilitySummary}</dd>
+        </div>
+        <div data-testid="placement-attempts-remaining">
+          <dt className="text-xs font-semibold text-slate-500">{t.attemptsTotal}</dt>
+          <dd className="mt-1 text-sm font-bold text-[#102b4c]">{formatPoints(remaining, locale)} / {formatPoints(test.max_attempts, locale)}</dd>
+        </div>
+      </dl>
+      <p className="mt-3 border-t border-slate-100 pt-3 text-xs leading-5 text-slate-600">{t.windowNote}</p>
+    </section>
+  );
+
   const submitted = Boolean(info.latest_result?.submitted_at);
   const isFinished = submitted && !attempt;
   const answeredCount = attempt?.questions.filter(q => {
@@ -384,30 +405,14 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
         </div>
         <p className="mt-3 text-xs leading-5 text-slate-600">{t.performanceDisclaimer}</p>
       </section>}
+      {examRulesPanel}
       <p className="mt-5 border-t pt-4 text-sm font-semibold text-slate-700">{t.remaining}: {remaining}</p>
       {canStartAttempt && <button disabled={busy} onClick={() => void start()} className="mt-4 min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.nextAttempt}</button>}
       {!canStartAttempt && remaining > 0 && <p className="mt-3 text-sm text-slate-600">{availabilityMessage}</p>}
       {remaining === 0 && <p className="mt-3 text-sm text-slate-500">{t.noAttempts}</p>}
     </section> : !attempt ? <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
       <p className="text-sm leading-6 text-slate-700">{test.instructions || t.instructions}</p>
-      <section data-testid="placement-exam-rules" aria-labelledby="placement-exam-rules-title" className="mt-5 rounded-xl border border-slate-200 bg-white p-4">
-        <h2 id="placement-exam-rules-title" className="text-sm font-black text-[#102b4c]">{t.examRules}</h2>
-        <dl className="mt-3 grid gap-3 sm:grid-cols-3">
-          <div data-testid="placement-time-limit">
-            <dt className="text-xs font-semibold text-slate-500">{t.timeLimit}</dt>
-            <dd className="mt-1 text-sm font-bold text-[#102b4c]">{formatExamDuration(test.time_limit_minutes, locale, t)}</dd>
-          </div>
-          <div data-testid="placement-availability">
-            <dt className="text-xs font-semibold text-slate-500">{t.availability}</dt>
-            <dd className="mt-1 text-sm font-bold text-[#102b4c]">{availabilitySummary}</dd>
-          </div>
-          <div data-testid="placement-attempts-remaining">
-            <dt className="text-xs font-semibold text-slate-500">{t.attemptsTotal}</dt>
-            <dd className="mt-1 text-sm font-bold text-[#102b4c]">{formatPoints(remaining, locale)} / {formatPoints(test.max_attempts, locale)}</dd>
-          </div>
-        </dl>
-        <p className="mt-3 border-t border-slate-100 pt-3 text-xs leading-5 text-slate-600">{t.windowNote}</p>
-      </section>
+      {examRulesPanel}
       <div className="mt-5 flex flex-wrap items-center justify-end gap-4 rounded-xl bg-slate-50 p-4">{canStartAttempt && <button disabled={busy} onClick={() => void start()} className="min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.start}</button>}</div>
       {!canStartAttempt && remaining > 0 && info.active_attempt === null && <p className="mt-4 text-sm text-slate-600">{availabilityMessage}</p>}
       {remaining === 0 && <p className="mt-4 text-sm text-slate-600">{t.noAttempts}</p>}
