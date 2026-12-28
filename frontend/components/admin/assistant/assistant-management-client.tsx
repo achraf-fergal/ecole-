@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
+import AssistantConversationInbox from "@/components/admin/assistant/assistant-conversation-inbox";
 import { hasCenterRole } from "@/components/dashboard/dashboard-navigation.mjs";
 import { apiGetMe } from "@/lib/auth";
 import {
@@ -252,6 +253,8 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
             <h1 className="mt-1 text-2xl font-black text-[#102b4c]">Public Assistant</h1>
             <p className="mt-1 text-sm text-slate-600">Manage approved public answers and connect the center’s WhatsApp number.</p>
           </header>
+
+          <AssistantConversationInbox centerSlug={centerSlug} />
 
           {(error || notice) && (
             <div role={error ? "alert" : "status"} className={error ? "rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700" : "rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"}>

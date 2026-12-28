@@ -4,10 +4,14 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Center;
+use App\Models\AssistantConversation;
+use App\Models\AssistantMessage;
 use App\Models\CenterFaq;
 use App\Models\CenterUser;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class CenterAdminAssistantController extends Controller
 {
@@ -21,6 +25,150 @@ class CenterAdminAssistantController extends Controller
                 ->orderByDesc('updated_at')
                 ->orderByDesc('id')
                 ->get(),
+        ]);
+    }
+
+    public function conversations(Request $request): JsonResponse
+    {
+        $center = $this->center($request);
+        $validated = $request->validate([
+            'status' => ['sometimes', 'string', Rule::in([
+                AssistantConversation::STATUS_HUMAN_HANDOFF,
+                AssistantConversation::STATUS_BOT,
+                AssistantConversation::STATUS_CLOSED,
+                'all',
+            ])],
+        ]);
+
+        $status = $validated['status'] ?? AssistantConversation::STATUS_HUMAN_HANDOFF;
+        $query = AssistantConversation::query()
+            ->where('center_id', $center->id)
+            ->withCount('messages');
+
+        if ($status !== 'all') {
+            $query->where('status', $status);
+        }
+
+        $conversations = $query
+            ->orderByDesc('last_activity_at')
+            ->orderByDesc('id')
+            ->paginate(20);
+
+        $latestMessages = AssistantMessage::query()
+            ->whereIn('conversation_id', $conversations->getCollection()->pluck('id'))
+            ->orderByDesc('id')
+            ->get()
+            ->unique('conversation_id')
+            ->keyBy('conversation_id');
+
+        $data = $conversations->getCollection()->map(function (AssistantConversation $conversation) use ($latestMessages): array {
+            $message = $latestMessages->get($conversation->id);
+
+            return [
+                'id' => (int) $conversation->id,
+                'channel' => $conversation->channel,
+                'status' => $conversation->status,
+                'locale' => $conversation->locale,
+                'contact' => $conversation->external_user_id,
+                'last_activity_at' => $conversation->last_activity_at,
+                'messages_count' => (int) $conversation->messages_count,
+                'last_message' => $message ? [
+                    'direction' => $message->direction,
+                    'message_type' => $message->message_type,
+                    'text' => $message->text,
+                    'status' => $message->status,
+                    'created_at' => $message->created_at,
+                ] : null,
+            ];
+        })->values();
+
+        return response()->json([
+            'data' => $data,
+            'meta' => [
+                'current_page' => $conversations->currentPage(),
+                'last_page' => $conversations->lastPage(),
+                'per_page' => $conversations->perPage(),
+                'total' => $conversations->total(),
+                'status' => $status,
+            ],
+        ]);
+    }
+
+    public function showConversation(Request $request, int $conversationId): JsonResponse
+    {
+        $center = $this->center($request);
+
+        $conversation = AssistantConversation::query()
+            ->where('center_id', $center->id)
+            ->whereKey($conversationId)
+            ->firstOrFail();
+
+        $messages = AssistantMessage::query()
+            ->where('center_id', $center->id)
+            ->where('conversation_id', $conversation->id)
+            ->orderByDesc('id')
+            ->limit(100)
+            ->get()
+            ->reverse()
+            ->values()
+            ->map(fn (AssistantMessage $message): array => [
+                'id' => (int) $message->id,
+                'direction' => $message->direction,
+                'message_type' => $message->message_type,
+                'text' => $message->text,
+                'status' => $message->status,
+                'processing_status' => $message->processing_status,
+                'failure_code' => $message->failure_code,
+                'created_at' => $message->created_at,
+            ]);
+
+        return response()->json([
+            'data' => [
+                'id' => (int) $conversation->id,
+                'channel' => $conversation->channel,
+                'status' => $conversation->status,
+                'locale' => $conversation->locale,
+                'contact' => $conversation->external_user_id,
+                'last_activity_at' => $conversation->last_activity_at,
+                'service_window_expires_at' => $conversation->service_window_expires_at,
+                'messages' => $messages,
+            ],
+        ]);
+    }
+
+    public function updateConversation(Request $request, int $conversationId): JsonResponse
+    {
+        $center = $this->center($request);
+        abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
+
+        $validated = $request->validate([
+            'status' => ['required', 'string', Rule::in([
+                AssistantConversation::STATUS_BOT,
+                AssistantConversation::STATUS_CLOSED,
+            ])],
+        ]);
+
+        $conversation = DB::transaction(function () use ($center, $conversationId, $validated): AssistantConversation {
+            $record = AssistantConversation::query()
+                ->where('center_id', $center->id)
+                ->whereKey($conversationId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $record->update([
+                'status' => $validated['status'],
+                'last_activity_at' => now(),
+            ]);
+
+            return $record->fresh();
+        });
+
+        return response()->json([
+            'data' => [
+                'id' => (int) $conversation->id,
+                'status' => $conversation->status,
+                'last_activity_at' => $conversation->last_activity_at,
+            ],
         ]);
     }
 

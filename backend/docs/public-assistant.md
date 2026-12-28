@@ -119,3 +119,8 @@ Run manually:
 - Provide and verify the actual Meta Business Account, phone number, token, webhook, TLS endpoint, and worker process.
 - Confirm message pricing, payment method, approved templates if out-of-window messaging is needed, and user opt-in before future proactive messages.
 - Configure logs and alerts for failed jobs and outbound message failures.
+
+
+## Human handoff inbox
+
+Center Admins can review conversations waiting for human intervention from the Public Assistant page. Results and message history are scoped to the active center. Admins can return a conversation to bot handling or close it. Replies are handled through the center's existing human channel; the inbox does not yet send staff replies.

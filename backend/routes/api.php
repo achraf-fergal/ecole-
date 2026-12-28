@@ -224,6 +224,14 @@ Route::prefix('centers/{center}')
             ->group(function () {
                 Route::get('/assistant/faqs', [CenterAdminAssistantController::class, 'faqs'])
                     ->name('api.centers.admin.assistant.faqs.index');
+                Route::get('/assistant/conversations', [CenterAdminAssistantController::class, 'conversations'])
+                    ->name('api.centers.admin.assistant.conversations.index');
+                Route::get('/assistant/conversations/{conversation}', [CenterAdminAssistantController::class, 'showConversation'])
+                    ->whereNumber('conversation')
+                    ->name('api.centers.admin.assistant.conversations.show');
+                Route::patch('/assistant/conversations/{conversation}', [CenterAdminAssistantController::class, 'updateConversation'])
+                    ->whereNumber('conversation')->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.conversations.update');
                 Route::post('/assistant/faqs', [CenterAdminAssistantController::class, 'storeFaq'])
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.assistant.faqs.store');
