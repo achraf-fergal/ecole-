@@ -85,11 +85,11 @@ class AssistantKnowledgeResolver
      */
     private function courseFacts(Center $center, string $question, array $tokens, array $locales): array
     {
-        $courseRelated = $this->containsAny($question, [
+        $courseRelated = $this->containsAny(implode(' ', $tokens), [
             'course', 'courses', 'cours', 'programme', 'programmes',
             'price', 'prices', 'fee', 'fees', 'cost', 'prix', 'tarif',
             'schedule', 'schedules', 'horaire', 'horaires', 'level',
-            'niveau', 'دورة', 'دورات', 'برنامج', 'السعر', 'الثمن',
+            'niveau', 'دورة', 'دورات', 'برنامج', 'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش',
             'مواعيد', 'جدول', 'مستوى',
         ]);
 

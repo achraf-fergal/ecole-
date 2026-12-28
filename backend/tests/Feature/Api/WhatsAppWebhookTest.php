@@ -35,6 +35,66 @@ class WhatsAppWebhookTest extends TestCase
         $this->assertDatabaseCount('assistant_messages', 0);
     }
 
+    public function test_out_of_order_inbound_webhook_does_not_reduce_the_service_window(): void
+    {
+        Queue::fake();
+        config()->set('services.whatsapp.app_secret', 'test-app-secret');
+
+        $center = Center::factory()->create();
+        CenterWhatsAppChannel::query()->create([
+            'center_id' => $center->id,
+            'waba_id' => '123456789',
+            'phone_number_id' => '987654321',
+            'display_phone_number' => '+212600000000',
+            'access_token' => 'test-access-token-1234567890',
+            'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
+            'registered_at' => now()->subMinute(),
+            'verified_at' => now(),
+        ]);
+
+        $send = function (string $id, int $timestamp) use ($center): void {
+            $payload = [
+                'object' => 'whatsapp_business_account',
+                'entry' => [[
+                    'id' => '123456789',
+                    'changes' => [[
+                        'field' => 'messages',
+                        'value' => [
+                            'metadata' => ['phone_number_id' => '987654321'],
+                            'messages' => [[
+                                'from' => '212611111111',
+                                'id' => $id,
+                                'timestamp' => (string) $timestamp,
+                                'type' => 'text',
+                                'text' => ['body' => 'Hello'],
+                            ]],
+                        ],
+                    ]],
+                ]],
+            ];
+            $rawBody = json_encode($payload, JSON_THROW_ON_ERROR);
+            $signature = 'sha256='.hash_hmac('sha256', $rawBody, 'test-app-secret');
+
+            $this->call('POST', '/api/webhooks/whatsapp', [], [], [], [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_X_HUB_SIGNATURE_256' => $signature,
+            ], $rawBody)->assertOk();
+        };
+
+        $latestTimestamp = now()->timestamp;
+        $send('wamid.LATEST001', $latestTimestamp);
+        $send('wamid.OLDER0001', $latestTimestamp - 3600);
+
+        $conversation = \App\Models\AssistantConversation::query()
+            ->where('center_id', $center->id)
+            ->firstOrFail();
+
+        $this->assertSame(
+            $latestTimestamp + 86400,
+            $conversation->service_window_expires_at->timestamp
+        );
+    }
+
     public function test_webhook_stores_a_message_once_and_dispatches_one_processing_job(): void
     {
         Queue::fake();

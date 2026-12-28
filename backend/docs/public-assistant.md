@@ -93,7 +93,7 @@ Run a dedicated worker that includes the whatsapp queue, for example:
 
     php artisan queue:work database --queue=whatsapp,default --tries=3 --timeout=30
 
-The host must keep this worker running and restart it after deployments. The application dispatches inbound processing and outbound sending after the database transaction commits.
+The host must keep this worker running and restart it after deployments. Start with one dedicated WhatsApp worker to preserve per-conversation message ordering; add workers only after introducing per-conversation serialization. The application dispatches inbound processing and outbound sending after the database transaction commits.
 
 A send is attempted once when the result of a previous request could be ambiguous. Automatically retrying an uncertain send can deliver the same WhatsApp message twice. Failed sends therefore need operational review.
 

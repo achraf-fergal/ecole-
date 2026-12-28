@@ -150,6 +150,20 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
         }
     }
 
+    public function failed(?Throwable $exception): void
+    {
+        AssistantMessage::query()
+            ->whereKey($this->messageId)
+            ->where('direction', AssistantMessage::DIRECTION_INBOUND)
+            ->update([
+                'processing_status' => AssistantMessage::PROCESSING_FAILED,
+                'failure_code' => 'assistant_processing_failed',
+                'failure_reason' => 'Automatic assistant processing failed after the configured retry attempts.',
+                'failed_at' => now(),
+                'processing_started_at' => null,
+            ]);
+    }
+
     private function detectLocale(string $text, string $fallback): string
     {
         if (preg_match('/\p{Arabic}/u', $text) === 1) {
