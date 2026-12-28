@@ -37,6 +37,10 @@ class CenterAdminAssistantInboxTest extends TestCase
             ->assertJsonPath('data.0.contact', '212611111111')
             ->assertJsonPath('data.0.last_message.text', 'Please call me about the course.');
 
+        $this->getJson($this->asUser($adminA, "/api/centers/{$centerA->slug}/admin/assistant/conversations/{$conversationA->id}"))
+            ->assertOk()
+            ->assertJsonPath('data.id', $conversationA->id);
+
         $this->getJson($this->asUser($adminA, "/api/centers/{$centerA->slug}/admin/assistant/conversations/{$conversationB->id}"))
             ->assertNotFound();
 

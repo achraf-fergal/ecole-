@@ -94,9 +94,10 @@ class CenterAdminAssistantController extends Controller
         ]);
     }
 
-    public function showConversation(Request $request, string $conversationId): JsonResponse
+    public function showConversation(Request $request): JsonResponse
     {
         $center = $this->center($request);
+        $conversationId = (string) $request->route('conversation');
 
         $conversation = AssistantConversation::query()
             ->where('center_id', $center->id)
@@ -136,9 +137,10 @@ class CenterAdminAssistantController extends Controller
         ]);
     }
 
-    public function updateConversation(Request $request, string $conversationId): JsonResponse
+    public function updateConversation(Request $request): JsonResponse
     {
         $center = $this->center($request);
+        $conversationId = (string) $request->route('conversation');
         abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
 
         $validated = $request->validate([
