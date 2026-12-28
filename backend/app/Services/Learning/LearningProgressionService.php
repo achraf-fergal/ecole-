@@ -3,6 +3,7 @@
 namespace App\Services\Learning;
 
 use App\Models\Certificate;
+use App\Models\Center;
 use App\Models\Course;
 use App\Models\CourseFinalExamRevision;
 use App\Models\CourseModule;
@@ -18,8 +19,9 @@ use App\Models\LessonStepProgress;
 use App\Models\ModuleAssessment;
 use App\Models\ModuleAssessmentAttempt;
 use App\Models\StudentProfile;
+use App\Models\VideoPlaybackSession;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 
 class LearningProgressionService
@@ -419,53 +421,285 @@ class LearningProgressionService
         abort_unless($completionSource !== null, 422, 'This view event is not valid for the learning step.');
 
         if ($event === 'video_watched') {
-            $this->assertValidVideoTrackingSession($trackingToken, $asset, $lesson, $student);
+            abort_unless($asset instanceof LessonAsset && $asset->status === LessonAsset::STATUS_ACTIVE, 409, 'This video is no longer available.');
+            DB::transaction(function () use ($trackingToken, $asset, $lesson, $step, $student): void {
+                $newlyConsumed = $this->consumeVideoTrackingSession($trackingToken, $asset, $lesson, $step, $student);
+                if ($newlyConsumed) {
+                    $this->recordCompletion($step, $student, 'video_watched');
+                }
+                $this->syncLessonCompletion($lesson, $student);
+            }, 3);
+
+            return;
         }
 
         $this->recordCompletion($step, $student, $completionSource);
         $this->syncLessonCompletion($lesson, $student);
     }
 
-    public function issueVideoTrackingSession(LessonAsset $asset, StudentProfile $student): string
-    {
-        return Crypt::encryptString(json_encode([
-            'center_id' => (int) $asset->center_id,
-            'lesson_id' => (int) $asset->lesson_id,
-            'asset_id' => (int) $asset->id,
-            'student_profile_id' => (int) $student->id,
-            'issued_at' => now()->timestamp,
-            'expires_at' => now()->addHours(2)->timestamp,
-        ], JSON_THROW_ON_ERROR));
-    }
+    /**
+     * Create a playback session for one exact published lesson step and asset.
+     *
+     * The returned UUID is an opaque session handle, not proof of human attention.
+     */
+    public function issueVideoTrackingSession(
+        LessonAsset $asset,
+        StudentProfile $student,
+        Lesson $lesson,
+        LessonRevisionStep $step
+    ): string {
+        $block = $step->block()->with('asset')->firstOrFail();
+        abort_unless(
+            $asset->asset_type === LessonAsset::TYPE_VIDEO
+                && in_array($asset->video_provider, [LessonAsset::VIDEO_PROVIDER_CLOUDFLARE_STREAM, LessonAsset::VIDEO_PROVIDER_YOUTUBE], true)
+                && $asset->status === LessonAsset::STATUS_ACTIVE
+                && (int) $asset->center_id === (int) $lesson->center_id
+                && (int) $asset->lesson_id === (int) $lesson->id
+                && (int) $block->asset?->id === (int) $asset->id
+                && $step->step_type === 'media'
+                && (int) $step->center_id === (int) $lesson->center_id
+                && (int) $step->lesson_id === (int) $lesson->id
+                && (int) $step->lesson_revision_id === (int) $lesson->published_revision_id,
+            404,
+            'The video does not belong to this published learning step.'
+        );
 
-    private function assertValidVideoTrackingSession(?string $trackingToken, LessonAsset $asset, Lesson $lesson, StudentProfile $student): void
-    {
-        abort_unless(filled($trackingToken), 422, 'A valid video tracking session is required to complete this step.');
-
-        try {
-            $session = json_decode(Crypt::decryptString((string) $trackingToken), true, flags: JSON_THROW_ON_ERROR);
-        } catch (\Throwable) {
-            abort(422, 'A valid video tracking session is required to complete this step.');
-        }
-
-        $issuedAt = is_array($session) ? ($session['issued_at'] ?? null) : null;
-        $expiresAt = is_array($session) ? ($session['expires_at'] ?? null) : null;
+        $sessionId = (string) Str::uuid();
         $requiredSeconds = $asset->duration_seconds !== null
             ? max(1, (int) ceil((int) $asset->duration_seconds * 0.5))
             : 10;
+        $now = now();
+
+        VideoPlaybackSession::query()->create([
+            'id' => $sessionId,
+            'center_id' => $lesson->center_id,
+            'student_profile_id' => $student->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $step->lesson_revision_id,
+            'lesson_revision_step_id' => $step->id,
+            'lesson_asset_id' => $asset->id,
+            'provider' => $asset->video_provider,
+            'duration_seconds' => $asset->duration_seconds,
+            'required_watch_seconds' => $requiredSeconds,
+            'accumulated_watched_seconds' => 0,
+            'last_position_seconds' => 0,
+            'last_playback_state' => false,
+            'last_heartbeat_at' => $now,
+            'expires_at' => $now->copy()->addHours(2),
+        ]);
+
+        return $sessionId;
+    }
+
+    /**
+     * Record bounded playback telemetry for a server-owned session.
+     *
+     * Browser/player telemetry remains client-reported. This reduces trivial
+     * elapsed-time bypasses; it is not cryptographic proof that a person watched.
+     *
+     * @return array{accumulated_watched_seconds: float, required_watch_seconds: int, eligible: bool}
+     */
+    public function recordVideoPlaybackHeartbeat(
+        Center $center,
+        Course $course,
+        Lesson $lesson,
+        LessonRevisionStep $step,
+        StudentProfile $student,
+        string $trackingToken,
+        float $currentPositionSeconds,
+        bool $isPlaying
+    ): array {
+        $this->assertStepUnlocked($course, $lesson, $step, $student);
+        $block = $step->block()->with('asset')->firstOrFail();
+        $asset = $block->asset;
 
         abort_unless(
-            is_int($issuedAt)
-                && is_int($expiresAt)
-                && ($session['center_id'] ?? null) === (int) $asset->center_id
-                && ($session['lesson_id'] ?? null) === (int) $lesson->id
-                && ($session['asset_id'] ?? null) === (int) $asset->id
-                && ($session['student_profile_id'] ?? null) === (int) $student->id
-                && $issuedAt <= now()->timestamp
-                && $expiresAt >= now()->timestamp
-                && now()->timestamp - $issuedAt >= $requiredSeconds,
+            $asset instanceof LessonAsset
+                && $asset->asset_type === LessonAsset::TYPE_VIDEO
+                && $asset->status === LessonAsset::STATUS_ACTIVE
+                && in_array($asset->video_provider, [LessonAsset::VIDEO_PROVIDER_CLOUDFLARE_STREAM, LessonAsset::VIDEO_PROVIDER_YOUTUBE], true),
+            409,
+            'This video is no longer available for playback tracking.'
+        );
+
+        abort_unless(
+            is_finite($currentPositionSeconds)
+                && $currentPositionSeconds >= 0
+                && ($asset->duration_seconds === null || $currentPositionSeconds <= ((int) $asset->duration_seconds + 5)),
+            422,
+            'The reported playback position is invalid.'
+        );
+
+        return DB::transaction(function () use (
+            $center,
+            $lesson,
+            $step,
+            $student,
+            $asset,
+            $trackingToken,
+            $currentPositionSeconds,
+            $isPlaying
+        ): array {
+            $session = VideoPlaybackSession::query()
+                ->whereKey($trackingToken)
+                ->where('center_id', $center->id)
+                ->where('student_profile_id', $student->id)
+                ->where('lesson_id', $lesson->id)
+                ->where('lesson_revision_id', $lesson->published_revision_id)
+                ->where('lesson_revision_step_id', $step->id)
+                ->where('lesson_asset_id', $asset->id)
+                ->where('provider', $asset->video_provider)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_unless($session->completed_at === null, 409, 'This playback session has already been consumed.');
+            abort_unless($session->expires_at !== null && $session->expires_at->isFuture(), 410, 'This playback session has expired.');
+
+            $now = now();
+            $elapsedSeconds = $session->last_heartbeat_at !== null
+                ? $now->getTimestamp() - $session->last_heartbeat_at->getTimestamp()
+                : 0;
+            $positionDelta = $currentPositionSeconds - (float) $session->last_position_seconds;
+            $creditedSeconds = 0.0;
+
+            // Credit only plausible forward playback while the previous heartbeat
+            // said the player was active. Long background gaps and seeks are not credited.
+            if (
+                (bool) $session->last_playback_state
+                && $elapsedSeconds > 0
+                && $elapsedSeconds <= 20
+                && $positionDelta > 0
+                && $positionDelta <= ($elapsedSeconds * 2.25) + 1
+            ) {
+                $creditedSeconds = min($positionDelta, $elapsedSeconds * 2.25);
+            }
+
+            $watchedRanges = is_array($session->watched_ranges) ? $session->watched_ranges : [];
+            if ($creditedSeconds > 0) {
+                $watchedRanges = $this->mergeWatchedRanges(
+                    $watchedRanges,
+                    (float) $session->last_position_seconds,
+                    $currentPositionSeconds
+                );
+            }
+            $accumulated = $this->watchedRangeDuration($watchedRanges);
+            $session->forceFill([
+                'watched_ranges' => $watchedRanges,
+                'accumulated_watched_seconds' => round($accumulated, 3),
+                'last_position_seconds' => round($currentPositionSeconds, 3),
+                'last_playback_state' => $isPlaying,
+                'last_heartbeat_at' => $now,
+            ])->save();
+
+            $required = (int) $session->required_watch_seconds;
+
+            return [
+                'accumulated_watched_seconds' => round($accumulated, 3),
+                'required_watch_seconds' => $required,
+                'eligible' => $accumulated >= $required,
+            ];
+        }, 3);
+    }
+
+    private function consumeVideoTrackingSession(
+        ?string $trackingToken,
+        LessonAsset $asset,
+        Lesson $lesson,
+        LessonRevisionStep $step,
+        StudentProfile $student
+    ): bool {
+        abort_unless(filled($trackingToken), 422, 'A valid video playback session is required to complete this step.');
+
+        $session = VideoPlaybackSession::query()
+            ->whereKey((string) $trackingToken)
+            ->where('center_id', $lesson->center_id)
+            ->where('student_profile_id', $student->id)
+            ->where('lesson_id', $lesson->id)
+            ->where('lesson_revision_id', $lesson->published_revision_id)
+            ->where('lesson_revision_step_id', $step->id)
+            ->where('lesson_asset_id', $asset->id)
+            ->where('provider', $asset->video_provider)
+            ->lockForUpdate()
+            ->firstOrFail();
+
+        if ($session->completed_at !== null) {
+            $progress = LessonStepProgress::query()
+                ->where('center_id', $lesson->center_id)
+                ->where('student_profile_id', $student->id)
+                ->where('lesson_revision_step_id', $step->id)
+                ->first();
+
+            abort_unless(
+                $progress?->status === LessonStepProgress::STATUS_COMPLETED
+                    && $progress?->completion_source === 'video_watched',
+                409,
+                'This playback session has already been consumed.'
+            );
+
+            return false;
+        }
+
+        abort_unless($session->expires_at !== null && $session->expires_at->isFuture(), 410, 'This playback session has expired.');
+        abort_unless(
+            (float) $session->accumulated_watched_seconds >= (int) $session->required_watch_seconds,
             422,
             'Video playback has not met the minimum tracked duration.'
+        );
+
+        $session->forceFill([
+            'completed_at' => now(),
+            'last_playback_state' => false,
+        ])->save();
+
+        return true;
+    }
+
+
+    /**
+     * Merge newly observed forward playback into unique content-position ranges.
+     *
+     * @param list<array{0: float, 1: float}> $ranges
+     * @return list<array{0: float, 1: float}>
+     */
+    private function mergeWatchedRanges(array $ranges, float $start, float $end): array
+    {
+        if ($end <= $start) {
+            return $ranges;
+        }
+
+        $ranges[] = [round($start, 3), round($end, 3)];
+        usort($ranges, fn (array $left, array $right): int => (float) $left[0] <=> (float) $right[0]);
+
+        $merged = [];
+        foreach ($ranges as $range) {
+            if (! is_array($range) || count($range) !== 2) {
+                continue;
+            }
+
+            $rangeStart = max(0.0, (float) $range[0]);
+            $rangeEnd = max($rangeStart, (float) $range[1]);
+            $lastIndex = count($merged) - 1;
+
+            if ($lastIndex < 0 || $rangeStart > $merged[$lastIndex][1] + 0.05) {
+                $merged[] = [$rangeStart, $rangeEnd];
+                continue;
+            }
+
+            $merged[$lastIndex][1] = max($merged[$lastIndex][1], $rangeEnd);
+        }
+
+        return $merged;
+    }
+
+    /**
+     * @param list<array{0: float, 1: float}> $ranges
+     */
+    private function watchedRangeDuration(array $ranges): float
+    {
+        return array_reduce(
+            $ranges,
+            fn (float $total, array $range): float => $total + max(0.0, (float) $range[1] - (float) $range[0]),
+            0.0
         );
     }
 

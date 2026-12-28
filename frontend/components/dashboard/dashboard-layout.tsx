@@ -186,6 +186,13 @@ export default function DashboardLayout({
             : []),
           {
             group: "Academics",
+            label: "Weekly Timetable",
+            href: navModel.timetableHref,
+            icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 14h3M8 18h3"/></svg>,
+            active: pathname?.startsWith("/admin/timetable") ?? false,
+          },
+          {
+            group: "Academics",
             label: "Training Assignments",
             href: navModel.trainingAssignmentsHref,
             icon: (
@@ -285,6 +292,18 @@ export default function DashboardLayout({
           },
           ...(!navModel.showCenterAdminTools
             ? [
+                {
+                  group: "Academics",
+                  label: "Weekly Timetable",
+                  href: navModel.timetableHref,
+                  icon: (
+                    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect x="3" y="4" width="18" height="17" rx="2" />
+                      <path d="M16 2v4M8 2v4M3 10h18M8 14h3M8 18h3" />
+                    </svg>
+                  ),
+                  active: pathname?.startsWith("/admin/timetable") ?? false,
+                },
                 {
                   group: "Academics",
                   label: "Training Assignments",
@@ -550,7 +569,7 @@ export default function DashboardLayout({
         )}
 
         {/* Content body */}
-        <main className="flex-1 p-5 sm:p-8 lg:p-10">{children}</main>
+        <main className="min-w-0 w-full max-w-full flex-1 p-5 sm:p-8 lg:p-10">{children}</main>
       </div>
     </div>
   );

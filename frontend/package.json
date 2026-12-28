@@ -11,7 +11,8 @@
     "test:assessment": "node --test tests/exercise-authoring.test.mjs",
     "test:acceptance": "node tests/browser-acceptance.mjs",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:timetable-browser": "node tests/timetable-browser-acceptance.mjs"
   },
   "dependencies": {
     "@dnd-kit/react": "^0.5.3",

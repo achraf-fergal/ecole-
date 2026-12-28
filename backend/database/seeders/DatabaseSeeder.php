@@ -15,6 +15,7 @@ class DatabaseSeeder extends Seeder
             RoleSeeder::class,
             LevelTemplateSeeder::class,
             UserRoleSeeder::class,
+            EnglishPlacementPilotSeeder::class,
         ]);
     }
 }

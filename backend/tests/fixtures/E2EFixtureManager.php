@@ -13,6 +13,7 @@ use App\Models\Enrollment;
 use App\Models\Exercise;
 use App\Models\Lesson;
 use App\Models\LessonAsset;
+use App\Models\LevelTemplate;
 use App\Models\Question;
 use App\Models\QuestionOption;
 use App\Models\Role;
@@ -21,6 +22,7 @@ use App\Models\User;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -88,7 +90,7 @@ class E2EFixtureManager
         return $pdf;
     }
 
-    public static function setup(): array
+    public static function setup(bool $draftCohort = false): array
     {
         self::bootstrap();
 
@@ -96,9 +98,18 @@ class E2EFixtureManager
 
         try {
             return DB::transaction(function () use (
-                &$createdStorageFiles
+                &$createdStorageFiles,
+                $draftCohort
             ): array {
                 $uniq = 'e2e_'.Str::lower(Str::random(10));
+
+                // Migrations do not seed global CEFR templates in the isolated browser database.
+                foreach (['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as $sortOrder => $code) {
+                    LevelTemplate::query()->firstOrCreate(
+                        ['code' => $code],
+                        ['name' => $code, 'sort_order' => $sortOrder + 1, 'is_active' => true]
+                    );
+                }
 
                 // 1. Create Center
                 $center = Center::create([
@@ -143,6 +154,52 @@ class E2EFixtureManager
                 $adminMembership->roles()
                     ->syncWithoutDetaching([$adminRole->id]);
 
+                // A separate reviewer is used by the placement lifecycle browser test.
+                $reviewerPassword = 'Password123!@#';
+                $reviewer = User::create([
+                    'name' => 'E2E Assessment Reviewer',
+                    'email' => 'reviewer_'.$uniq.'@example.test',
+                    'password' => $reviewerPassword,
+                    'status' => User::STATUS_ACTIVE,
+                    'token_version' => 1,
+                ]);
+                $reviewer->email_verified_at = now();
+                $reviewer->save();
+                $reviewerMembership = CenterUser::create([
+                    'center_id' => $center->id,
+                    'user_id' => $reviewer->id,
+                    'status' => 'active',
+                ]);
+                // The browser database is migrated without running RoleSeeder. Create the reviewer role explicitly so the fixture is self-contained.
+                $assessmentReviewerRole = Role::firstOrCreate(
+                    ['key' => 'assessment_reviewer'],
+                    [
+                        'name' => 'Assessment Reviewer',
+                        'description' => 'Approves placement assessment revisions and reviews results.',
+                        'is_system' => true,
+                    ]
+                );
+                $reviewerRoles = Role::query()->where('key', 'center_admin')->pluck('id')
+                    ->push($assessmentReviewerRole->id)->unique()->values();
+                $reviewerMembership->roles()->sync($reviewerRoles);
+
+                $secondReviewerPassword = 'Password123!@#';
+                $secondReviewer = User::create([
+                    'name' => 'E2E Second Assessment Reviewer',
+                    'email' => 'reviewer2_'.$uniq.'@example.test',
+                    'password' => $secondReviewerPassword,
+                    'status' => User::STATUS_ACTIVE,
+                    'token_version' => 1,
+                ]);
+                $secondReviewer->email_verified_at = now();
+                $secondReviewer->save();
+                $secondReviewerMembership = CenterUser::create([
+                    'center_id' => $center->id,
+                    'user_id' => $secondReviewer->id,
+                    'status' => 'active',
+                ]);
+                $secondReviewerMembership->roles()->sync($reviewerRoles);
+
                 // 3. Create Student
                 $studentPassword = 'Password123!@#';
 
@@ -183,6 +240,30 @@ class E2EFixtureManager
                         'status' => StudentProfile::STATUS_ACTIVE,
                     ]);
 
+                // A second candidate intentionally leaves one Placement attempt incomplete.
+                $incompleteStudentPassword = 'Password123!@#';
+                $incompleteStudent = User::create([
+                    'name' => 'E2E Incomplete Student',
+                    'email' => 'incomplete_student_'.$uniq.'@example.test',
+                    'password' => $incompleteStudentPassword,
+                    'status' => User::STATUS_ACTIVE,
+                    'token_version' => 1,
+                ]);
+                $incompleteStudent->email_verified_at = now();
+                $incompleteStudent->save();
+                $incompleteStudentMembership = CenterUser::create([
+                    'center_id' => $center->id,
+                    'user_id' => $incompleteStudent->id,
+                    'status' => 'active',
+                ]);
+                $incompleteStudentMembership->roles()
+                    ->syncWithoutDetaching([$studentRole->id]);
+                $incompleteStudentProfile = StudentProfile::factory()
+                    ->forMembership($incompleteStudentMembership)
+                    ->create([
+                        'status' => StudentProfile::STATUS_ACTIVE,
+                    ]);
+
                 // 4. Create Course, Module and Lesson
                 $course = Course::factory()
                     ->forCenter($center)
@@ -217,9 +298,9 @@ class E2EFixtureManager
                     ->create([
                         'center_id' => $center->id,
                         'name' => 'Cohort '.$uniq,
-                        'starts_at' => now()->subDays(2),
+                        'starts_at' => $draftCohort ? now()->startOfWeek(1) : now()->subDays(2),
                         'ends_at' => now()->addMonths(2),
-                        'status' => Cohort::STATUS_OPEN,
+                        'status' => $draftCohort ? Cohort::STATUS_DRAFT : Cohort::STATUS_OPEN,
                     ]);
 
                 $enrollment = Enrollment::factory()
@@ -345,6 +426,7 @@ class E2EFixtureManager
 
                     'centerId' => $center->id,
                     'centerSlug' => $center->slug,
+                    'languageId' => $course->language_id,
 
                     'courseId' => $course->id,
                     'courseSlug' => $course->slug,
@@ -353,6 +435,7 @@ class E2EFixtureManager
                     'lessonId' => $lesson->id,
 
                     'cohortId' => $cohort->id,
+                    'cohortStatus' => $cohort->status,
                     'enrollmentId' => $enrollment->id,
 
                     'assetId' => $imageAsset->id,
@@ -377,9 +460,19 @@ class E2EFixtureManager
                     'adminEmail' => $admin->email,
                     'adminPassword' => $adminPassword,
 
+                    'studentProfileId' => $studentProfile->id,
+                    'reviewerUserId' => $reviewer->id,
+                    'reviewerEmail' => $reviewer->email,
+                    'reviewerPassword' => $reviewerPassword,
+                    'secondReviewerEmail' => $secondReviewer->email,
+                    'secondReviewerPassword' => $secondReviewerPassword,
+
                     'studentUserId' => $student->id,
                     'studentEmail' => $student->email,
                     'studentPassword' => $studentPassword,
+                    'incompleteStudentProfileId' => $incompleteStudentProfile->id,
+                    'incompleteStudentEmail' => $incompleteStudent->email,
+                    'incompleteStudentPassword' => $incompleteStudentPassword,
                 ];
             });
         } catch (\Throwable $setupError) {
@@ -430,6 +523,8 @@ class E2EFixtureManager
         }
 
         $storageRoot = 'e2e_fixtures/centers/'.$centerId;
+        $placementStorageRoot = 'placement/'.$centerId;
+        $placementBankStorageRoot = 'placement-bank/'.$centerId;
 
         $center = Center::query()
             ->whereKey($centerId)
@@ -437,11 +532,15 @@ class E2EFixtureManager
 
         if ($center) {
             self::assertFixtureCenter($center);
+            self::dropPlacementFixtureDeleteTriggers();
 
-            DB::transaction(function () use (
-                $centerId,
-                $storageRoot
-            ): void {
+            try {
+                DB::transaction(function () use (
+                    $centerId,
+                    $storageRoot,
+                    $placementStorageRoot,
+                    $placementBankStorageRoot
+                ): void {
                 $lockedCenter = Center::query()
                     ->whereKey($centerId)
                     ->lockForUpdate()
@@ -456,6 +555,75 @@ class E2EFixtureManager
                         'storage_disk',
                         'storage_key',
                     ]);
+
+                // Placement listening assets use a separate, center-scoped
+                // storage root and a restrictive FK to exercises. Validate
+                // those references before deleting their rows.
+                $placementAssets = Schema::hasTable('placement_media_assets')
+                    ? DB::table('placement_media_assets')->where('center_id', $centerId)
+                        ->get(['storage_disk', 'storage_key'])
+                    : collect();
+
+                foreach ($placementAssets as $asset) {
+                    if (empty($asset->storage_disk) || empty($asset->storage_key)) {
+                        continue;
+                    }
+
+                    $expectedPrefix = $placementStorageRoot.'/';
+                    if ($asset->storage_disk !== 'private'
+                        || ! str_starts_with($asset->storage_key, $expectedPrefix)) {
+                        throw new \RuntimeException(
+                            'Unsafe Placement media reference found in E2E fixture. Cleanup was rejected.'
+                        );
+                    }
+                }
+
+                // The Item Bank stores private Listening audio paths in immutable
+                // revision snapshots. Validate every referenced key before deleting
+                // the center-owned placement-bank directory.
+                if (Schema::hasTable('placement_item_bank_revisions')) {
+                    $bankRevisions = DB::table('placement_item_bank_revisions')
+                        ->where('center_id', $centerId)
+                        ->get(['content_snapshot']);
+
+                    foreach ($bankRevisions as $revision) {
+                        $snapshot = is_array($revision->content_snapshot)
+                            ? $revision->content_snapshot
+                            : json_decode((string) $revision->content_snapshot, true);
+
+                        if (! is_array($snapshot)) {
+                            throw new \RuntimeException(
+                                'Invalid Placement Item Bank content snapshot found in E2E fixture. Cleanup was rejected.'
+                            );
+                        }
+
+                        $audioAsset = $snapshot['stimulus']['audio_asset'] ?? null;
+                        if ($audioAsset === null) {
+                            continue;
+                        }
+                        if (! is_array($audioAsset)) {
+                            throw new \RuntimeException(
+                                'Invalid Placement Item Bank audio reference found in E2E fixture. Cleanup was rejected.'
+                            );
+                        }
+
+                        $diskName = $audioAsset['storage_disk'] ?? null;
+                        $storageKey = $audioAsset['storage_key'] ?? null;
+                        $expectedPrefix = $placementBankStorageRoot.'/';
+                        $segments = is_string($storageKey) ? explode('/', $storageKey) : [];
+
+                        if ($diskName !== 'private'
+                            || ! is_string($storageKey)
+                            || ! str_starts_with($storageKey, $expectedPrefix)
+                            || str_contains($storageKey, '\\')
+                            || in_array('..', $segments, true)
+                            || in_array('.', $segments, true)) {
+                            throw new \RuntimeException(
+                                'Unsafe Placement Item Bank audio reference found in E2E fixture. Cleanup was rejected.'
+                            );
+                        }
+                    }
+                }
 
                 foreach ($assets as $asset) {
                     if (
@@ -483,8 +651,11 @@ class E2EFixtureManager
 
                 // Database cleanup only.
                 // Physical files are intentionally preserved until commit.
-                self::deleteFixtureRecords($lockedCenter);
-            });
+                    self::deleteFixtureRecords($lockedCenter);
+                });
+            } finally {
+                self::restorePlacementFixtureDeleteTriggers();
+            }
         }
 
         // This step also handles retries when the database center
@@ -492,13 +663,17 @@ class E2EFixtureManager
         $disk = Storage::disk('private');
 
         $disk->deleteDirectory($storageRoot);
+        $disk->deleteDirectory($placementStorageRoot);
+        $disk->deleteDirectory($placementBankStorageRoot);
 
         $remainingFiles = $disk->allFiles($storageRoot);
+        $remainingPlacementFiles = $disk->allFiles($placementStorageRoot);
+        $remainingPlacementBankFiles = $disk->allFiles($placementBankStorageRoot);
 
-        if ($remainingFiles !== []) {
+        if ($remainingFiles !== [] || $remainingPlacementFiles !== [] || $remainingPlacementBankFiles !== []) {
             throw new \RuntimeException(
                 'E2E Storage cleanup incomplete. Remaining files: '
-                .implode(', ', $remainingFiles)
+                .implode(', ', array_merge($remainingFiles, $remainingPlacementFiles, $remainingPlacementBankFiles))
             );
         }
 
@@ -506,6 +681,10 @@ class E2EFixtureManager
         $remainingAssets = DB::table('lesson_assets')
             ->where('center_id', $centerId)
             ->count();
+
+        $remainingPlacementAssets = Schema::hasTable('placement_media_assets')
+            ? DB::table('placement_media_assets')->where('center_id', $centerId)->count()
+            : 0;
 
         $remainingLessons = DB::table('lessons')
             ->where('center_id', $centerId)
@@ -517,6 +696,7 @@ class E2EFixtureManager
 
         if (
             $remainingAssets !== 0 ||
+            $remainingPlacementAssets !== 0 ||
             $remainingLessons !== 0 ||
             $remainingCenters !== 0
         ) {
@@ -570,6 +750,60 @@ class E2EFixtureManager
         }
     }
 
+    private static function dropPlacementFixtureDeleteTriggers(): void
+    {
+        if (Schema::hasTable('placement_test_revisions')) {
+            DB::unprepared('DROP TRIGGER IF EXISTS placement_revision_delete');
+        }
+        if (Schema::hasTable('placement_item_reviews')) {
+            DB::unprepared('DROP TRIGGER IF EXISTS placement_item_reviews_immutable_delete');
+        }
+        if (Schema::hasTable('placement_item_bank_reviews')) {
+            DB::unprepared('DROP TRIGGER IF EXISTS placement_item_bank_reviews_immutable_delete');
+        }
+        if (Schema::hasTable('placement_item_bank_revisions')) {
+            DB::unprepared('DROP TRIGGER IF EXISTS placement_item_bank_revisions_immutable_delete');
+        }
+    }
+
+    private static function restorePlacementFixtureDeleteTriggers(): void
+    {
+        if (DB::getDriverName() === 'sqlite') {
+            if (Schema::hasTable('placement_test_revisions')) {
+                DB::statement("CREATE TRIGGER IF NOT EXISTS placement_revision_delete BEFORE DELETE ON placement_test_revisions WHEN OLD.status IN ('published', 'superseded') BEGIN SELECT RAISE(ABORT, 'Published placement revisions are immutable'); END");
+            }
+            if (Schema::hasTable('placement_item_reviews')) {
+                DB::statement("CREATE TRIGGER IF NOT EXISTS placement_item_reviews_immutable_delete BEFORE DELETE ON placement_item_reviews BEGIN SELECT RAISE(ABORT, 'Placement item reviews are append-only.'); END");
+            }
+            if (Schema::hasTable('placement_item_bank_reviews')) {
+                DB::statement("CREATE TRIGGER IF NOT EXISTS placement_item_bank_reviews_immutable_delete BEFORE DELETE ON placement_item_bank_reviews BEGIN SELECT RAISE(ABORT, 'Placement item bank reviews are append-only.'); END");
+            }
+            if (Schema::hasTable('placement_item_bank_revisions')) {
+                DB::statement("CREATE TRIGGER IF NOT EXISTS placement_item_bank_revisions_immutable_delete BEFORE DELETE ON placement_item_bank_revisions WHEN OLD.status IN ('approved', 'superseded', 'retired') BEGIN SELECT RAISE(ABORT, 'Approved placement item bank revisions are immutable.'); END");
+            }
+
+            return;
+        }
+
+        if (Schema::hasTable('placement_test_revisions')) {
+            DB::unprepared("CREATE TRIGGER placement_revision_delete BEFORE DELETE ON placement_test_revisions FOR EACH ROW BEGIN IF OLD.status IN ('published', 'superseded') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published placement revisions are immutable'; END IF; END");
+        }
+        if (Schema::hasTable('placement_item_reviews')) {
+            DB::unprepared("CREATE TRIGGER placement_item_reviews_immutable_delete BEFORE DELETE ON placement_item_reviews FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Placement item reviews are append-only.'");
+        }
+        if (Schema::hasTable('placement_item_bank_reviews')) {
+            DB::unprepared("CREATE TRIGGER placement_item_bank_reviews_immutable_delete BEFORE DELETE ON placement_item_bank_reviews FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Placement item bank reviews are append-only.'");
+        }
+        if (Schema::hasTable('placement_item_bank_revisions')) {
+            DB::unprepared("CREATE TRIGGER placement_item_bank_revisions_immutable_delete BEFORE DELETE ON placement_item_bank_revisions FOR EACH ROW
+                BEGIN
+                    IF OLD.status IN ('approved', 'superseded', 'retired') THEN
+                        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Approved placement item bank revisions are immutable';
+                    END IF;
+                END");
+        }
+    }
+
     /**
      * Delete E2E database records in foreign-key-safe order.
      *
@@ -579,7 +813,12 @@ class E2EFixtureManager
     {
         $centerId = $center->id;
 
-        // 1. Assessment answers and attempts.
+        // 1. Placement result/attempt lifecycle. Delete dependents before
+        // assignments, pilot runs, revisions and the owning placement test.
+        if (Schema::hasTable('placement_test_results')) {
+            DB::table('placement_test_results')->where('center_id', $centerId)->delete();
+        }
+
         DB::table('exercise_attempt_answers')
             ->where('center_id', $centerId)
             ->delete();
@@ -588,7 +827,44 @@ class E2EFixtureManager
             ->where('center_id', $centerId)
             ->delete();
 
-        // 2. Student lesson progress.
+        if (Schema::hasTable('placement_test_assignments')) {
+            DB::table('placement_test_assignments')->where('center_id', $centerId)->delete();
+        }
+
+        if (Schema::hasTable('placement_pilot_runs')) {
+            DB::table('placement_pilot_runs')->where('center_id', $centerId)->delete();
+        }
+
+        if (Schema::hasTable('placement_item_reviews')) {
+            DB::table('placement_item_reviews')->where('center_id', $centerId)->delete();
+        }
+
+        // The test owns draft/published revision pointers. Clear both pointers
+        // before deleting revisions, then remove the test after its revisions.
+        if (Schema::hasTable('placement_tests')) {
+            DB::table('placement_tests')->where('center_id', $centerId)->update([
+                'draft_revision_id' => null,
+                'published_revision_id' => null,
+            ]);
+        }
+
+        if (Schema::hasTable('placement_test_revisions')) {
+            DB::table('placement_test_revisions')->where('center_id', $centerId)->delete();
+        }
+
+        if (Schema::hasTable('placement_tests')) {
+            DB::table('placement_tests')->where('center_id', $centerId)->delete();
+        }
+
+        // 2. Playback sessions reference students, lessons, revisions, steps and assets.
+        // Delete them before any of those parent rows are removed.
+        if (Schema::hasTable('video_playback_sessions')) {
+            DB::table('video_playback_sessions')
+                ->where('center_id', $centerId)
+                ->delete();
+        }
+
+        // 3. Student lesson progress.
         DB::table('lesson_progresses')
             ->where('center_id', $centerId)
             ->delete();
@@ -605,7 +881,24 @@ class E2EFixtureManager
             ->pluck('id');
 
         if ($cohortIds->isNotEmpty()) {
+            $hasRetainedScheduleVersions = DB::table('cohort_schedule_versions')
+                ->where('center_id', $centerId)
+                ->whereIn('cohort_id', $cohortIds)
+                ->where('status', '<>', 'draft')
+                ->exists();
+
+            if ($hasRetainedScheduleVersions) {
+                throw new \RuntimeException(
+                    'E2E cleanup refused to delete a published or retained cohort schedule version.'
+                );
+            }
+
             DB::table('cohort_schedules')
+                ->whereIn('cohort_id', $cohortIds)
+                ->delete();
+
+            DB::table('cohort_schedule_versions')
+                ->where('center_id', $centerId)
                 ->whereIn('cohort_id', $cohortIds)
                 ->delete();
         }
@@ -651,7 +944,7 @@ class E2EFixtureManager
             ->where('center_id', $centerId)
             ->delete();
 
-        // 6. Exercises, questions and options.
+        // 6. Exercises, questions, Placement stimuli/media and options.
         $exerciseIds = DB::table('exercises')
             ->where('center_id', $centerId)
             ->pluck('id');
@@ -671,12 +964,42 @@ class E2EFixtureManager
                     ->delete();
             }
 
+            // Questions reference stimuli, and stimuli reference media assets.
+            // The center is already proven to be an isolated fixture, so remove
+            // every center-owned stimulus before its media rows, even if an
+            // exercise reference is stale or absent from the current exercise query.
+            if (Schema::hasTable('placement_stimuli')) {
+                DB::table('placement_stimuli')
+                    ->where('center_id', $centerId)
+                    ->delete();
+            }
+
+            if (Schema::hasTable('placement_media_assets')) {
+                DB::table('placement_media_assets')
+                    ->where('center_id', $centerId)
+                    ->delete();
+            }
+
             DB::table('exercises')
                 ->where('center_id', $centerId)
                 ->delete();
         }
 
-        // 7. Lessons and course structure.
+        // 7. Placement Item Bank records. Questions with source revision
+        // references were deleted above, so the restrictive provenance FK is clear.
+        // Only these immutable DELETE triggers are temporarily disabled for this
+        // isolated fixture transaction; they are restored in the caller's finally.
+        if (Schema::hasTable('placement_item_bank_reviews')) {
+            DB::table('placement_item_bank_reviews')->where('center_id', $centerId)->delete();
+        }
+        if (Schema::hasTable('placement_item_bank_revisions')) {
+            DB::table('placement_item_bank_revisions')->where('center_id', $centerId)->delete();
+        }
+        if (Schema::hasTable('placement_item_bank_entries')) {
+            DB::table('placement_item_bank_entries')->where('center_id', $centerId)->delete();
+        }
+
+        // 8. Lessons and course structure.
         DB::table('lessons')
             ->where('center_id', $centerId)
             ->delete();
@@ -745,7 +1068,10 @@ class E2EFixtureManager
 
             $exactEmails = [
                 "admin_{$fixtureToken}@example.test",
+                "reviewer_{$fixtureToken}@example.test",
+                "reviewer2_{$fixtureToken}@example.test",
                 "student_{$fixtureToken}@example.test",
+                "incomplete_student_{$fixtureToken}@example.test",
             ];
 
             $fixtureUsers = DB::table('users')
@@ -779,8 +1105,8 @@ class E2EFixtureManager
 
 // CLI handler for setup/teardown
 if (php_sapi_name() === 'cli' && isset($argv[1])) {
-    if ($argv[1] === 'setup') {
-        $result = E2EFixtureManager::setup();
+    if ($argv[1] === 'setup' || $argv[1] === 'setup-draft') {
+        $result = E2EFixtureManager::setup($argv[1] === 'setup-draft');
         echo json_encode($result);
         exit(0);
     } elseif ($argv[1] === 'teardown' && isset($argv[2])) {

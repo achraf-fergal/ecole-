@@ -22,6 +22,8 @@ class PublishCohortScheduleVersionService
         private CohortScheduleVersionService $versionService,
         private TeacherMembershipLockService $membershipLocks,
         private TeacherScheduleConflictService $teacherScheduleConflicts,
+        private CenterTimetableAvailabilityService $timetableAvailability,
+        private CohortLocationConflictService $locationConflicts,
     ) {}
 
     /**
@@ -43,24 +45,30 @@ class PublishCohortScheduleVersionService
             ]);
         }
 
-        // Lock order: Course, Cohort, User IDs, CenterUser rows, TeachingAssignment
-        // rows ordered by Cohort/teacher/id, then published Version rows.
+        // Lock order:
+        // Center, Course, Cohort, User IDs, CenterUser rows,
+        // TeachingAssignment rows, then published Version rows.
         return DB::transaction(function () use ($center, $cohort, $version, $actor, $payload): CohortScheduleVersion {
+            $lockedCenter = Center::query()
+                ->whereKey($center->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
             Course::query()
-                ->forCenter($center->id)
+                ->forCenter($lockedCenter->id)
                 ->whereKey($cohort->course_id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
             /** @var Cohort $lockedCohort */
             $lockedCohort = Cohort::query()
-                ->forCenter($center->id)
+                ->forCenter($lockedCenter->id)
                 ->whereKey($cohort->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
             $candidateTeacherIds = TeachingAssignment::query()
-                ->where('center_id', $center->id)
+                ->where('center_id', $lockedCenter->id)
                 ->where('cohort_id', $lockedCohort->id)
                 ->whereIn('assignment_scope', [TeachingAssignment::SCOPE_COHORT, TeachingAssignment::SCOPE_SCHEDULE])
                 ->whereIn('status', [TeachingAssignment::STATUS_ACTIVE, TeachingAssignment::STATUS_SCHEDULED])
@@ -71,13 +79,13 @@ class PublishCohortScheduleVersionService
                 ->values()
                 ->all();
 
-            $this->membershipLocks->assertActiveTeachers($center, $candidateTeacherIds);
+            $this->membershipLocks->assertActiveTeachers($lockedCenter, $candidateTeacherIds);
             $lockedAssignments = $this->teacherScheduleConflicts
-                ->lockAssignmentsForTeacherIds($center, $candidateTeacherIds);
+                ->lockAssignmentsForTeacherIds($lockedCenter, $candidateTeacherIds);
 
             /** @var CohortScheduleVersion $lockedVersion */
             $lockedVersion = CohortScheduleVersion::query()
-                ->where('center_id', $center->id)
+                ->where('center_id', $lockedCenter->id)
                 ->where('cohort_id', $lockedCohort->id)
                 ->whereKey($version->id)
                 ->lockForUpdate()
@@ -110,7 +118,7 @@ class PublishCohortScheduleVersionService
                 );
             }
 
-            $timezone = $this->resolveValidatedTimezone($center, $lockedVersion);
+            $timezone = $this->resolveValidatedTimezone($lockedCenter, $lockedVersion);
             $nowUtc = Carbon::now('UTC');
             $todayLocal = $nowUtc->copy()->setTimezone($timezone)->toDateString();
 
@@ -149,7 +157,7 @@ class PublishCohortScheduleVersionService
 
             if ($rawEffectiveDate > $todayLocal) {
                 $duplicateFutureExists = CohortScheduleVersion::query()
-                    ->where('center_id', $center->id)
+                    ->where('center_id', $lockedCenter->id)
                     ->where('cohort_id', $lockedCohort->id)
                     ->where('id', '!=', $lockedVersion->id)
                     ->where('status', CohortScheduleVersion::STATUS_PUBLISHED)
@@ -166,7 +174,7 @@ class PublishCohortScheduleVersionService
                 }
             }
 
-            $currentBaseAtAnchor = $this->findEffectivePublishedAt($center, $lockedCohort, $effectiveFromAtUtc);
+            $currentBaseAtAnchor = $this->findEffectivePublishedAt($lockedCenter, $lockedCohort, $effectiveFromAtUtc);
 
             if (array_key_exists('expected_base_version_id', $payload)) {
                 $expectedBase = $payload['expected_base_version_id'] !== null
@@ -195,7 +203,7 @@ class PublishCohortScheduleVersionService
 
             /** @var Collection<int, CohortSchedule> $slots */
             $slots = CohortSchedule::query()
-                ->where('center_id', $center->id)
+                ->where('center_id', $lockedCenter->id)
                 ->where('cohort_id', $lockedCohort->id)
                 ->where('schedule_version_id', $lockedVersion->id)
                 ->orderBy('day_of_week')
@@ -210,8 +218,19 @@ class PublishCohortScheduleVersionService
             ])->all();
 
             $this->versionService->assertNoSlotOverlaps($slotArrays);
+            $this->timetableAvailability->assertSlotsFit(
+                $lockedCenter,
+                $slots
+            );
+            $this->locationConflicts->assertNoConflicts(
+                $lockedCenter,
+                $lockedCohort,
+                $lockedVersion,
+                $slots,
+                $effectiveFromAtUtc
+            );
             $this->teacherScheduleConflicts->assertPublicationHasNoConflicts(
-                $center,
+                $lockedCenter,
                 $lockedCohort,
                 $lockedVersion,
                 $slots,

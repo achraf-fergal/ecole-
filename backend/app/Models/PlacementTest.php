@@ -17,7 +17,9 @@ class PlacementTest extends Model
 
     protected $fillable = [
         'center_id', 'language_id', 'exercise_id', 'created_by_user_id', 'title', 'status',
-        'max_attempts', 'scoring_version', 'scoring_rules_snapshot',
+        'max_attempts', 'time_limit_minutes', 'availability_mode', 'availability_date',
+        'availability_start_date', 'availability_end_date', 'availability_starts_at', 'availability_duration_minutes',
+        'scoring_version', 'scoring_rules_snapshot',
         'blueprint_version', 'blueprint_approved', 'blueprint_snapshot', 'draft_revision_id', 'published_revision_id',
     ];
 
@@ -25,6 +27,12 @@ class PlacementTest extends Model
     {
         return [
             'max_attempts' => 'integer',
+            'time_limit_minutes' => 'integer',
+            'availability_date' => 'date',
+            'availability_start_date' => 'date',
+            'availability_end_date' => 'date',
+            'availability_starts_at' => 'datetime',
+            'availability_duration_minutes' => 'integer',
             'scoring_version' => 'integer',
             'scoring_rules_snapshot' => 'array',
             'blueprint_version' => 'integer',

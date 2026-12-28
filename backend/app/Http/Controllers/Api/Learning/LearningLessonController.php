@@ -413,6 +413,40 @@ class LearningLessonController extends Controller
         return response()->json(['data' => ['step_id' => $step->id, 'status' => 'completed']]);
     }
 
+    public function videoHeartbeat(Request $request): JsonResponse
+    {
+        [$center, $course, $lesson, $studentProfile, $isAdminPreview] = $this->resolveLearningContext($request);
+        abort_unless(! $isAdminPreview && $studentProfile instanceof StudentProfile, 403, 'Video playback tracking is only available to students.');
+
+        $stepParam = (string) $request->route('step');
+        abort_unless(ctype_digit($stepParam), 404, 'Learning step not found.');
+        $step = LessonRevisionStep::query()
+            ->where('center_id', $center->id)
+            ->where('lesson_id', $lesson->id)
+            ->where('lesson_revision_id', $lesson->published_revision_id)
+            ->whereKey((int) $stepParam)
+            ->firstOrFail();
+
+        $validated = $request->validate([
+            'tracking_token' => ['required', 'uuid'],
+            'current_time_seconds' => ['required', 'numeric', 'min:0', 'max:86400'],
+            'is_playing' => ['required', 'boolean'],
+        ]);
+
+        $progress = $this->progression->recordVideoPlaybackHeartbeat(
+            $center,
+            $course,
+            $lesson,
+            $step,
+            $studentProfile,
+            $validated['tracking_token'],
+            (float) $validated['current_time_seconds'],
+            (bool) $validated['is_playing']
+        );
+
+        return response()->json(['data' => $progress]);
+    }
+
     /**
      * Resolve and authorize the requested course and lesson.
      *

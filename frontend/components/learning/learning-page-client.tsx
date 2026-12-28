@@ -25,6 +25,7 @@ import {
   getLearningLesson,
   getLearningOverview,
   completeLearningStep,
+  recordVideoPlaybackHeartbeat,
   LearningApiError,
   type LearningLessonData,
   type LearningOverview,
@@ -312,6 +313,18 @@ export default function LearningPageClient({
       pendingViewEvents.current.delete(stepId);
     }
   }, [currentPath, lessonData?.access_mode, overview?.access_mode, refreshProgressData, routeParams, router]);
+
+  const recordVideoHeartbeat = useCallback(async (
+    stepId: number,
+    trackingToken: string,
+    currentTimeSeconds: number,
+    isPlaying: boolean
+  ) => {
+    if (overview?.access_mode !== "student" || lessonData?.access_mode !== "student") {
+      throw new Error("Video playback tracking is only available to students.");
+    }
+    return recordVideoPlaybackHeartbeat(routeParams, stepId, trackingToken, currentTimeSeconds, isPlaying);
+  }, [lessonData?.access_mode, overview?.access_mode, routeParams]);
 
   if (isLoading) {
     return <LearningPageSkeleton />;
@@ -603,6 +616,12 @@ export default function LearningPageClient({
                             onStepViewed={(stepId, event, trackingToken) =>
                               void recordStepView(stepId, event, trackingToken)
                             }
+                            onVideoHeartbeat={(trackingToken, currentTimeSeconds, isPlaying) => {
+                              if (!activeMediaStep?.id) {
+                                return Promise.reject(new Error("The video is not attached to an active lesson step."));
+                              }
+                              return recordVideoHeartbeat(activeMediaStep.id, trackingToken, currentTimeSeconds, isPlaying);
+                            }}
                           />
                         );
                       }

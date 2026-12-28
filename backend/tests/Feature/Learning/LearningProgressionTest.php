@@ -26,10 +26,12 @@ use App\Models\Question;
 use App\Models\QuestionOption;
 use App\Models\Role;
 use App\Models\StudentProfile;
+use App\Models\VideoPlaybackSession;
 use App\Models\User;
 use App\Services\Learning\LearningProgressionService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use PHPOpenSourceSaver\JWTAuth\JWTGuard;
 use Tests\TestCase;
 
@@ -803,9 +805,9 @@ class LearningProgressionTest extends TestCase
         ]);
     }
 
-    public function test_pr03_supported_video_completion_requires_elapsed_server_issued_tracking_session(): void
+    public function test_supported_video_completion_requires_server_heartbeats_and_consumes_session_idempotently(): void
     {
-        [$center, $course, , $lesson, , $token] = $this->context('free');
+        [$center, $course, $student, $lesson, , $token] = $this->context('free');
         $asset = LessonAsset::factory()->forLesson($lesson)->create([
             'asset_type' => LessonAsset::TYPE_VIDEO,
             'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
@@ -835,13 +837,152 @@ class LearningProgressionTest extends TestCase
         ]);
         $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
         $headers = ['Authorization' => "Bearer {$token}"];
-
         $access = $this->withHeaders($headers)
-            ->getJson("{$base}/lessons/{$lesson->id}/assets/{$asset->id}/access")
+            ->getJson("{$base}/lessons/{$lesson->id}/assets/{$asset->id}/access?step_id={$step->id}")
             ->assertOk();
         $trackingToken = $access->json('data.tracking_token');
         $this->assertIsString($trackingToken);
         $this->assertNotEmpty($trackingToken);
+        $this->assertDatabaseHas('video_playback_sessions', [
+            'id' => $trackingToken,
+            'center_id' => $center->id,
+            'student_profile_id' => $student->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_step_id' => $step->id,
+            'lesson_asset_id' => $asset->id,
+        ]);
+
+        $completionUrl = "{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete";
+        $heartbeatUrl = "{$base}/lessons/{$lesson->id}/steps/{$step->id}/video-heartbeats";
+
+        // Elapsed wall-clock time alone must not complete the video step.
+        $this->travel(60)->seconds();
+        $this->withHeaders($headers)
+            ->postJson($completionUrl, [
+                'event' => 'video_watched',
+                'tracking_token' => $trackingToken,
+            ])
+            ->assertUnprocessable();
+        $this->assertDatabaseMissing('lesson_step_progresses', [
+            'center_id' => $center->id,
+            'student_profile_id' => $student->id,
+            'lesson_revision_step_id' => $step->id,
+        ]);
+
+        // The first heartbeat after the long gap resets the server baseline.
+        $this->withHeaders($headers)
+            ->postJson($heartbeatUrl, [
+                'tracking_token' => $trackingToken,
+                'current_time_seconds' => 5,
+                'is_playing' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.eligible', false);
+
+        // Plausible forward progress at five-second intervals earns server-side watch time.
+        for ($position = 10; $position <= 65; $position += 5) {
+            $this->travel(5)->seconds();
+            $heartbeat = $this->withHeaders($headers)->postJson($heartbeatUrl, [
+                'tracking_token' => $trackingToken,
+                'current_time_seconds' => $position,
+                'is_playing' => true,
+            ]);
+            $heartbeat->assertOk();
+            if ($position < 65) {
+                $heartbeat->assertJsonPath('data.eligible', false);
+            } else {
+                $heartbeat->assertJsonPath('data.eligible', true);
+                $this->assertEqualsWithDelta(60.0, (float) $heartbeat->json('data.accumulated_watched_seconds'), 0.01);
+            }
+        }
+
+        $this->withHeaders($headers)
+            ->postJson($completionUrl, [
+                'event' => 'video_watched',
+                'tracking_token' => $trackingToken,
+            ])
+            ->assertOk();
+
+        // A retry after a lost response is idempotent for the same completed step.
+        $this->withHeaders($headers)
+            ->postJson($completionUrl, [
+                'event' => 'video_watched',
+                'tracking_token' => $trackingToken,
+            ])
+            ->assertOk();
+
+        $this->assertDatabaseHas('lesson_step_progresses', [
+            'center_id' => $center->id,
+            'student_profile_id' => $student->id,
+            'lesson_revision_step_id' => $step->id,
+            'status' => LessonStepProgress::STATUS_COMPLETED,
+            'completion_source' => 'video_watched',
+        ]);
+        $this->assertDatabaseMissing('video_playback_sessions', [
+            'id' => $trackingToken,
+            'completed_at' => null,
+        ]);
+    }
+
+    public function test_video_playback_heartbeat_deduplicates_replayed_content_ranges(): void
+    {
+        [$center, $course, $student, $lesson, , $token] = $this->context('free');
+        $asset = LessonAsset::factory()->forLesson($lesson)->create([
+            'asset_type' => LessonAsset::TYPE_VIDEO,
+            'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+            'provider_asset_id' => 'dQw4w9WgXcQ',
+            'external_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'duration_seconds' => 120,
+            'status' => LessonAsset::STATUS_ACTIVE,
+        ]);
+        $block = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_MEDIA,
+            'sort_order' => 1,
+            'lesson_asset_id' => $asset->id,
+        ]);
+        $step = LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_block_id' => $block->id,
+            'step_type' => 'media',
+            'node_index' => null,
+            'sort_order' => 3,
+            'is_required' => true,
+        ]);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+        $headers = ['Authorization' => "Bearer {$token}"];
+        $access = $this->withHeaders($headers)
+            ->getJson("{$base}/lessons/{$lesson->id}/assets/{$asset->id}/access?step_id={$step->id}")
+            ->assertOk();
+        $trackingToken = $access->json('data.tracking_token');
+
+        $heartbeatUrl = "{$base}/lessons/{$lesson->id}/steps/{$step->id}/video-heartbeats";
+        $sendHeartbeat = function (float $position, bool $playing) use ($headers, $heartbeatUrl, $trackingToken) {
+            return $this->withHeaders($headers)->postJson($heartbeatUrl, [
+                'tracking_token' => $trackingToken,
+                'current_time_seconds' => $position,
+                'is_playing' => $playing,
+            ])->assertOk();
+        };
+
+        $sendHeartbeat(0, true);
+        $this->travel(5)->seconds();
+        $sendHeartbeat(5, true)->assertJsonPath('data.accumulated_watched_seconds', 5);
+        $this->travel(5)->seconds();
+        $sendHeartbeat(10, true)->assertJsonPath('data.accumulated_watched_seconds', 10);
+
+        // A backward seek and a replay of the same five-second range add no new coverage.
+        $sendHeartbeat(5, false)->assertJsonPath('data.accumulated_watched_seconds', 10);
+        $sendHeartbeat(5, true)->assertJsonPath('data.accumulated_watched_seconds', 10);
+        $this->travel(5)->seconds();
+        $replayed = $sendHeartbeat(10, true);
+        $replayed->assertJsonPath('data.accumulated_watched_seconds', 10);
+        $replayed->assertJsonPath('data.eligible', false);
 
         $this->withHeaders($headers)
             ->postJson("{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete", [
@@ -850,14 +991,144 @@ class LearningProgressionTest extends TestCase
             ])
             ->assertUnprocessable();
 
-        $this->travel(60)->seconds();
+        $this->assertDatabaseMissing('lesson_step_progresses', [
+            'center_id' => $center->id,
+            'student_profile_id' => $student->id,
+            'lesson_revision_step_id' => $step->id,
+        ]);
+    }
 
-        $this->withHeaders($headers)
-            ->postJson("{$base}/lessons/{$lesson->id}/steps/{$step->id}/complete", [
-                'event' => 'video_watched',
-                'tracking_token' => $trackingToken,
-            ])
+    public function test_video_playback_session_cannot_be_reused_by_another_student(): void
+    {
+        [$center, $course, $student, $lesson, , $ownerToken] = $this->context('free');
+        $asset = LessonAsset::factory()->forLesson($lesson)->create([
+            'asset_type' => LessonAsset::TYPE_VIDEO,
+            'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+            'provider_asset_id' => 'dQw4w9WgXcQ',
+            'external_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'duration_seconds' => 120,
+            'status' => LessonAsset::STATUS_ACTIVE,
+        ]);
+        $block = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_MEDIA,
+            'sort_order' => 1,
+            'lesson_asset_id' => $asset->id,
+        ]);
+        $step = LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_block_id' => $block->id,
+            'step_type' => 'media',
+            'node_index' => null,
+            'sort_order' => 3,
+            'is_required' => true,
+        ]);
+        $base = "/api/centers/{$center->slug}/courses/{$course->slug}/learn";
+        $access = $this->withHeader('Authorization', "Bearer {$ownerToken}")
+            ->getJson("{$base}/lessons/{$lesson->id}/assets/{$asset->id}/access?step_id={$step->id}")
             ->assertOk();
+        $trackingToken = $access->json('data.tracking_token');
+
+        $otherUser = User::factory()->create(['email_verified_at' => now()]);
+        $membership = CenterUser::query()->create([
+            'center_id' => $center->id,
+            'user_id' => $otherUser->id,
+            'status' => 'active',
+        ]);
+        $membership->roles()->attach(Role::query()->where('key', 'student')->firstOrFail()->id);
+        $otherStudent = StudentProfile::factory()->forMembership($membership)->create();
+        $cohort = Cohort::factory()->forCourse($course)->inProgress()->create([
+            'starts_at' => now()->subDay(),
+            'ends_at' => now()->addMonth(),
+        ]);
+        Enrollment::factory()->forStudentProfile($otherStudent)->forCohort($cohort)->create([
+            'start_at' => now()->subDay(),
+            'end_at' => now()->addMonth(),
+        ]);
+        $otherToken = auth('api')->login($otherUser);
+
+        $heartbeatUrl = "{$base}/lessons/{$lesson->id}/steps/{$step->id}/video-heartbeats";
+        $this->withHeader('Authorization', "Bearer {$otherToken}")
+            ->postJson($heartbeatUrl, [
+                'tracking_token' => $trackingToken,
+                'current_time_seconds' => 5,
+                'is_playing' => true,
+            ])
+            ->assertNotFound();
+
+        $this->assertDatabaseHas('video_playback_sessions', [
+            'id' => $trackingToken,
+            'student_profile_id' => $student->id,
+            'accumulated_watched_seconds' => 0,
+        ]);
+        $this->assertDatabaseMissing('lesson_step_progresses', [
+            'center_id' => $center->id,
+            'student_profile_id' => $otherStudent->id,
+            'lesson_revision_step_id' => $step->id,
+        ]);
+    }
+
+    public function test_expired_video_playback_sessions_are_retained_for_seven_days_then_pruned(): void
+    {
+        [$center, $course, $student, $lesson] = $this->context('free');
+        $asset = LessonAsset::factory()->forLesson($lesson)->create([
+            'asset_type' => LessonAsset::TYPE_VIDEO,
+            'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+            'provider_asset_id' => 'dQw4w9WgXcQ',
+            'external_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'duration_seconds' => 120,
+            'status' => LessonAsset::STATUS_ACTIVE,
+        ]);
+        $block = LessonBlock::query()->create([
+            'center_id' => $center->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'block_type' => LessonBlock::TYPE_MEDIA,
+            'sort_order' => 1,
+            'lesson_asset_id' => $asset->id,
+        ]);
+        $step = LessonRevisionStep::query()->create([
+            'center_id' => $center->id,
+            'course_id' => $course->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_block_id' => $block->id,
+            'step_type' => 'media',
+            'node_index' => null,
+            'sort_order' => 3,
+            'is_required' => true,
+        ]);
+
+        $makeSession = fn (string $id, $expiresAt) => VideoPlaybackSession::query()->create([
+            'id' => $id,
+            'center_id' => $center->id,
+            'student_profile_id' => $student->id,
+            'lesson_id' => $lesson->id,
+            'lesson_revision_id' => $lesson->published_revision_id,
+            'lesson_revision_step_id' => $step->id,
+            'lesson_asset_id' => $asset->id,
+            'provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+            'duration_seconds' => 120,
+            'required_watch_seconds' => 60,
+            'accumulated_watched_seconds' => 0,
+            'last_position_seconds' => 0,
+            'watched_ranges' => [],
+            'last_playback_state' => false,
+            'last_heartbeat_at' => now(),
+            'expires_at' => $expiresAt,
+        ]);
+
+        $expiredBeyondRetention = $makeSession((string) Str::uuid(), now()->subDays(8));
+        $expiredWithinRetention = $makeSession((string) Str::uuid(), now()->subDay());
+        $prunableIds = (new VideoPlaybackSession())->prunable()->pluck('id')->all();
+
+        $this->assertContains($expiredBeyondRetention->id, $prunableIds);
+        $this->assertNotContains($expiredWithinRetention->id, $prunableIds);
     }
 
     private function completeLessonSteps(Center $center, StudentProfile $student, array $lessons): void

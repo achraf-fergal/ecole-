@@ -16,11 +16,13 @@ use App\Models\Question;
 use App\Models\StudentProfile;
 use App\Models\User;
 use App\Services\Learning\ExerciseAttemptService;
+use App\Services\Learning\PlacementItemBankService;
 use App\Services\Learning\PlacementTestService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class CenterAdminPlacementTestController extends Controller
 {
@@ -63,7 +65,7 @@ class CenterAdminPlacementTestController extends Controller
         $center = $this->center($request);
         $test = $this->findTest($center, (int) $placementTest);
         $data = $this->validateDefinition($request, $center, false);
-        $updated = $placements->update($center, $test, $data);
+        $updated = $placements->update($center, $test, $data, $request->user());
 
         return response()->json(['data' => $this->testPayload($updated, true)]);
     }
@@ -80,12 +82,28 @@ class CenterAdminPlacementTestController extends Controller
     {
         $center = $this->center($request);
         $test = $this->findTest($center, (int) $placementTest);
+        $timezone = $center->timezone ?: 'UTC';
+        $test->loadMissing('language', 'publishedRevision');
         $assignments = PlacementTestAssignment::query()->forCenter((int) $center->id)
-            ->where('placement_test_id', $test->id)->with('studentProfile.user', 'sourceEnrollment', 'placementTest.language')
-            ->withCount('results')->orderByDesc('assigned_at')->get()
-            ->map(fn (PlacementTestAssignment $assignment): array => $this->assignmentPayload($assignment));
+            ->where('placement_test_id', $test->id)
+            ->with([
+                'studentProfile.user',
+                'sourceEnrollment',
+                'placementTest.language',
+                'revision',
+                'latestAttempt:id,placement_test_assignment_id,attempt_number,status,started_at,submitted_at,deadline_at',
+            ])
+            ->withCount(['results', 'attempts as attempts_used_count'])
+            ->orderByDesc('assigned_at')->orderByDesc('id')->get()
+            ->map(fn (PlacementTestAssignment $assignment): array => $this->assignmentPayload($assignment, $timezone));
 
-        return response()->json(['data' => $assignments]);
+        return response()->json([
+            'data' => $assignments,
+            'meta' => [
+                'center_timezone' => $timezone,
+                'test_policy' => $this->assignmentTestPolicyPayload($test, $timezone),
+            ],
+        ]);
     }
 
     public function assign(Request $request, string $centerSlug, string $placementTest, PlacementTestService $placements): JsonResponse
@@ -94,12 +112,92 @@ class CenterAdminPlacementTestController extends Controller
         $data = $request->validate([
             'student_profile_id' => ['required', 'integer', 'min:1'],
             'source_enrollment_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'max_attempts' => ['required', 'integer', 'min:1', 'max:20'],
+            'access_starts_at' => ['required', 'date_format:Y-m-d\\TH:i'],
+            'access_ends_at' => ['required', 'date_format:Y-m-d\\TH:i', 'after:access_starts_at'],
         ]);
         $test = $this->findTest($center, (int) $placementTest);
         $student = StudentProfile::query()->forCenter((int) $center->id)->whereKey($data['student_profile_id'])->firstOrFail();
-        $assignment = $placements->assign($center, $test, $student, $request->user(), $data['source_enrollment_id'] ?? null);
+        $accessPolicy = array_intersect_key($data, array_flip(['max_attempts', 'access_starts_at', 'access_ends_at']));
+        $assignment = $placements->assign($center, $test, $student, $request->user(), $data['source_enrollment_id'] ?? null, $accessPolicy);
 
-        return response()->json(['data' => $this->assignmentPayload($assignment->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language'))], 201);
+        $assignment->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision', 'latestAttempt')
+            ->loadCount(['results', 'attempts as attempts_used_count']);
+
+        return response()->json(['data' => $this->assignmentPayload($assignment, $center->timezone ?: 'UTC')], 201);
+    }
+
+    public function bulkAssign(Request $request, string $centerSlug, string $placementTest, PlacementTestService $placements): JsonResponse
+    {
+        $center = $this->center($request);
+        $data = $request->validate([
+            'student_profile_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'student_profile_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'max_attempts' => ['required', 'integer', 'min:1', 'max:20'],
+            'access_starts_at' => ['required', 'date_format:Y-m-d\\TH:i'],
+            'access_ends_at' => ['required', 'date_format:Y-m-d\\TH:i', 'after:access_starts_at'],
+        ]);
+        $test = $this->findTest($center, (int) $placementTest);
+        $entries = $placements->assignMany(
+            $center,
+            $test,
+            array_map('intval', $data['student_profile_ids']),
+            $request->user(),
+            array_intersect_key($data, array_flip(['max_attempts', 'access_starts_at', 'access_ends_at']))
+        );
+
+        $createdCount = collect($entries)->where('created', true)->count();
+        $assignments = collect($entries)->map(function (array $entry) use ($center): array {
+            /** @var PlacementTestAssignment $assignment */
+            $assignment = $entry['assignment'];
+            $assignment->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision', 'latestAttempt')
+                ->loadCount(['results', 'attempts as attempts_used_count']);
+
+            return $this->assignmentPayload($assignment, $center->timezone ?: 'UTC');
+        })->values();
+
+        return response()->json([
+            'data' => [
+                'assignments' => $assignments,
+                'created_count' => $createdCount,
+                'already_assigned_count' => count($entries) - $createdCount,
+            ],
+        ]);
+    }
+
+    public function updateAssignment(Request $request, string $centerSlug, string $placementTest, string $assignment, PlacementTestService $placements): JsonResponse
+    {
+        $center = $this->center($request);
+        $test = $this->findTest($center, (int) $placementTest);
+        $data = $request->validate([
+            'max_attempts' => ['required', 'integer', 'min:1', 'max:20'],
+            'access_starts_at' => ['required', 'date_format:Y-m-d\\TH:i'],
+            'access_ends_at' => ['required', 'date_format:Y-m-d\\TH:i', 'after:access_starts_at'],
+        ]);
+        $record = PlacementTestAssignment::query()->forCenter((int) $center->id)
+            ->where('placement_test_id', $test->id)
+            ->whereKey((int) $assignment)
+            ->firstOrFail();
+        $updated = $placements->updateAssignmentAccess($center, $test, $record, $data);
+        $updated->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision', 'latestAttempt')
+            ->loadCount(['results', 'attempts as attempts_used_count']);
+
+        return response()->json(['data' => $this->assignmentPayload($updated, $center->timezone ?: 'UTC')]);
+    }
+
+    public function revokeAssignment(Request $request, string $centerSlug, string $placementTest, string $assignment, PlacementTestService $placements): JsonResponse
+    {
+        $center = $this->center($request);
+        $test = $this->findTest($center, (int) $placementTest);
+        $record = PlacementTestAssignment::query()->forCenter((int) $center->id)
+            ->where('placement_test_id', $test->id)
+            ->whereKey((int) $assignment)
+            ->firstOrFail();
+        $revoked = $placements->revokeAssignment($center, $test, $record, $request->user());
+        $revoked->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision', 'latestAttempt')
+            ->loadCount(['results', 'attempts as attempts_used_count']);
+
+        return response()->json(['data' => $this->assignmentPayload($revoked, $center->timezone ?: 'UTC')]);
     }
 
     public function results(Request $request, string $centerSlug, string $placementTest, ExerciseAttemptService $attempts): JsonResponse
@@ -159,9 +257,19 @@ class CenterAdminPlacementTestController extends Controller
             ->with(['exerciseAttempt:id,submitted_at', 'confirmedCefrLevel:id,code,name', 'confirmedLevel.template', 'confirmedCenterLevel:id,code,name'])
             ->latest('id')->first();
 
+        $activeAttempt = ExerciseAttempt::query()->forCenter((int) $center->id)
+            ->where('placement_test_assignment_id', $record->id)
+            ->where('status', ExerciseAttempt::STATUS_IN_PROGRESS)
+            ->first();
+
         return response()->json([
             'data' => $this->assignmentPayload($record),
             'test' => $this->testPayload($record->placementTest, $record->revision !== null, false, false, $record->revision, false),
+            'active_attempt' => $activeAttempt ? [
+                'id' => $activeAttempt->id,
+                'started_at' => $activeAttempt->started_at?->toIso8601String(),
+                'deadline_at' => $activeAttempt->deadline_at?->toIso8601String(),
+            ] : null,
             'latest_result' => $latestResult ? $this->studentResultSummary($latestResult) : null,
         ]);
     }
@@ -253,8 +361,18 @@ class CenterAdminPlacementTestController extends Controller
         $student = StudentProfile::query()->forCenter((int) $center->id)->where('user_id', $user->id)
             ->where('status', StudentProfile::STATUS_ACTIVE)->firstOrFail();
 
-        return PlacementTestAssignment::query()->forCenter((int) $center->id)->where('student_profile_id', $student->id)
+        $assignment = PlacementTestAssignment::query()->forCenter((int) $center->id)->where('student_profile_id', $student->id)
             ->whereKey($id)->with('studentProfile')->firstOrFail();
+
+        if ($assignment->revoked_at !== null) {
+            $hasActiveAttempt = ExerciseAttempt::query()->forCenter((int) $center->id)
+                ->where('placement_test_assignment_id', $assignment->id)
+                ->where('status', ExerciseAttempt::STATUS_IN_PROGRESS)
+                ->exists();
+            abort_unless($hasActiveAttempt, 403, 'Access to this placement test has been revoked.');
+        }
+
+        return $assignment;
     }
 
     /** @return array<string, mixed> */
@@ -265,23 +383,40 @@ class CenterAdminPlacementTestController extends Controller
             'title' => [$create ? 'required' : 'sometimes', 'string', 'max:255'],
             'instructions' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'max_attempts' => [$create ? 'required' : 'sometimes', 'integer', 'min:1', 'max:20'],
+            'time_limit_minutes' => ['sometimes', 'integer', 'min:1', 'max:1440'],
+            'availability_mode' => ['sometimes', 'string', Rule::in(['always', 'single_date', 'date_range', 'duration'])],
+            'availability_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'availability_start_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'availability_end_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'availability_starts_at' => ['sometimes', 'nullable', 'date'],
+            'availability_duration_minutes' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:43200'],
             'scoring_rules' => [$create ? 'required' : 'sometimes', 'array:bands'],
             'scoring_rules.bands' => [$create ? 'required' : 'required_with:scoring_rules', 'array', 'min:1', 'max:100'],
             'scoring_rules.bands.*' => ['required', 'array:min_score,max_score,level_template_id'],
             'scoring_rules.bands.*.min_score' => ['required', 'numeric', 'min:0', 'max:100'],
             'scoring_rules.bands.*.max_score' => ['required', 'numeric', 'min:0', 'max:100'],
             'scoring_rules.bands.*.level_template_id' => ['required', 'integer', 'exists:level_templates,id'],
-            'blueprint' => [$create ? 'required' : 'sometimes', 'array:skills'],
+            'blueprint' => [$create ? 'required' : 'sometimes', 'array:version,skills,cells'],
             'blueprint.skills' => ['required_with:blueprint', 'array'],
             'blueprint.skills.*' => ['required', 'array:required,min_questions'],
             'blueprint.skills.*.required' => ['required', 'accepted'],
             'blueprint.skills.*.min_questions' => ['required', 'integer', 'min:1', 'max:100'],
+            'blueprint.version' => ['sometimes', 'integer', Rule::in([1, 2])],
+            'blueprint.cells' => ['sometimes', 'array', 'max:100'],
+            'blueprint.cells.*' => ['required', 'array:skill,cefr_code,task_type,question_type,stimulus_policy,target_count'],
+            'blueprint.cells.*.skill' => ['required', Rule::in(Question::ASSESSMENT_SKILLS)],
+            'blueprint.cells.*.cefr_code' => ['required', 'string', 'max:16'],
+            'blueprint.cells.*.task_type' => ['required', Rule::in(PlacementItemBankService::taskTypes())],
+            'blueprint.cells.*.question_type' => ['required', Rule::in(Question::TYPES)],
+            'blueprint.cells.*.stimulus_policy' => ['required', Rule::in(["none", PlacementStimulus::READING, PlacementStimulus::LISTENING])],
+            'blueprint.cells.*.target_count' => ['required', 'integer', 'min:1', 'max:100'],
             'questions' => ['sometimes', 'array', 'max:100'],
-            'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,target_cefr_level_template_id,placement_stimulus_id,answer_config,explanation,points,sort_order,options'],
+            'questions.*' => ['required', 'array:id,prompt,question_type,assessment_skill,placement_task_type,target_cefr_level_template_id,placement_stimulus_id,answer_config,explanation,points,sort_order,options'],
             'questions.*.id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'questions.*.prompt' => ['required', 'string', 'max:10000'],
             'questions.*.question_type' => ['required', Rule::in(Question::TYPES)],
             'questions.*.assessment_skill' => ['required', Rule::in(Question::ASSESSMENT_SKILLS)],
+            'questions.*.placement_task_type' => ['sometimes', 'nullable', Rule::in(PlacementItemBankService::taskTypes())],
             'questions.*.target_cefr_level_template_id' => ['sometimes', 'nullable', 'integer', 'exists:level_templates,id'],
             'questions.*.placement_stimulus_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'questions.*.answer_config' => ['sometimes', 'nullable', 'array:accepted_answers,normalization,blanks'],
@@ -297,13 +432,32 @@ class CenterAdminPlacementTestController extends Controller
         ];
         $validator = Validator::make($request->all(), $rules);
         $validator->after(function ($validator) use ($request): void {
-            if (! $request->exists('blueprint') || $request->input('blueprint') === null) {
-                return;
+            if ($request->exists('blueprint') && $request->input('blueprint') !== null) {
+                $skills = $request->input('blueprint.skills');
+                if (! is_array($skills) || array_diff(Question::ASSESSMENT_SKILLS, array_keys($skills)) !== []
+                    || array_diff(array_keys($skills), Question::ASSESSMENT_SKILLS) !== []) {
+                    $validator->errors()->add('blueprint.skills', 'Blueprint must contain exactly grammar, vocabulary, reading and listening.');
+                }
             }
-            $skills = $request->input('blueprint.skills');
-            if (! is_array($skills) || array_diff(Question::ASSESSMENT_SKILLS, array_keys($skills)) !== []
-                || array_diff(array_keys($skills), Question::ASSESSMENT_SKILLS) !== []) {
-                $validator->errors()->add('blueprint.skills', 'Blueprint must contain exactly grammar, vocabulary, reading and listening.');
+
+            $mode = $request->input('availability_mode', 'always');
+            if ($mode === 'single_date' && ! $request->filled('availability_date')) {
+                $validator->errors()->add('availability_date', 'Choose the date on which the exam is available.');
+            }
+            if ($mode === 'date_range') {
+                if (! $request->filled('availability_start_date') || ! $request->filled('availability_end_date')) {
+                    $validator->errors()->add('availability_start_date', 'Choose both the first and last available dates.');
+                } elseif ($request->input('availability_end_date') < $request->input('availability_start_date')) {
+                    $validator->errors()->add('availability_end_date', 'The last available date must be on or after the first date.');
+                }
+            }
+            if ($mode === 'duration') {
+                if (! $request->filled('availability_starts_at')) {
+                    $validator->errors()->add('availability_starts_at', 'Choose when the availability window begins.');
+                }
+                if (! $request->filled('availability_duration_minutes')) {
+                    $validator->errors()->add('availability_duration_minutes', 'Choose how long the exam remains available.');
+                }
             }
         });
         $validated = $validator->validate();
@@ -340,12 +494,28 @@ class CenterAdminPlacementTestController extends Controller
     ): array {
         $revision = $revisionOverride ?? ($useDraftRevision ? $test->draftRevision : null);
         $exercise = $test->relationLoaded('exercise') ? $test->exercise : null;
+        $centerTimezone = $test->center()->value('timezone') ?: 'UTC';
+        $availabilityMode = $revision ? $revision->availability_mode : ($test->availability_mode ?? 'always');
+        $availabilityDate = $revision ? $revision->availability_date : $test->availability_date;
+        $availabilityStartDate = $revision ? $revision->availability_start_date : $test->availability_start_date;
+        $availabilityEndDate = $revision ? $revision->availability_end_date : $test->availability_end_date;
+        $availabilityStartsAt = $revision ? $revision->availability_starts_at : $test->availability_starts_at;
+        $availabilityDurationMinutes = $revision ? $revision->availability_duration_minutes : $test->availability_duration_minutes;
         $payload = [
             'id' => $test->id, 'center_id' => $test->center_id, 'language_id' => $test->language_id,
             'language' => $test->language ? ['id' => $test->language->id, 'code' => $test->language->code, 'name' => $test->language->name] : null,
             'exercise_id' => $test->exercise_id, 'title' => $revision?->title ?? $test->title,
             'status' => $revisionOverride ? PlacementTest::STATUS_PUBLISHED : $test->status,
             'max_attempts' => $revision?->max_attempts ?? $test->max_attempts,
+            'time_limit_minutes' => $revision?->time_limit_minutes ?? $test->time_limit_minutes ?? 60,
+            'availability_mode' => $availabilityMode,
+            'availability_date' => $availabilityDate?->format('Y-m-d'),
+            'availability_start_date' => $availabilityStartDate?->format('Y-m-d'),
+            'availability_end_date' => $availabilityEndDate?->format('Y-m-d'),
+            'availability_starts_at' => $availabilityStartsAt?->copy()->timezone($centerTimezone)->format('Y-m-d\\TH:i'),
+            'availability_duration_minutes' => $availabilityDurationMinutes,
+            'availability_timezone' => $centerTimezone,
+            'availability_status' => $revision ? $revision->availabilityStatusAt(now(), $centerTimezone) : 'available',
             'draft_revision' => $revision && $revisionOverride === null ? [
                 'id' => $revision->id, 'version_number' => $revision->version_number,
                 'status' => $revision->status, 'approved_at' => $revision->approved_at?->toIso8601String(),
@@ -369,6 +539,7 @@ class CenterAdminPlacementTestController extends Controller
             $payload['questions'] = is_array($revisionQuestions) ? collect($revisionQuestions)->map(fn ($question): array => [
                 'id' => $question['id'], 'question_type' => $question['question_type'],
                 'assessment_skill' => $question['assessment_skill'],
+                'placement_task_type' => $question['placement_task_type'] ?? null,
                 'placement_stimulus_id' => $question['placement_stimulus_id'] ?? null,
                 ...($includeKeys ? ['target_cefr_level_template_id' => $question['target_cefr_level_template_id'] ?? null, 'target_cefr_level' => $question['target_cefr_code'] ?? null] : []),
                 'prompt' => $question['prompt'],
@@ -413,12 +584,65 @@ class CenterAdminPlacementTestController extends Controller
     }
 
     /** @return array<string, mixed> */
-    private function assignmentPayload(PlacementTestAssignment $assignment): array
+    private function assignmentPayload(PlacementTestAssignment $assignment, ?string $timezone = null): array
     {
+        $test = $assignment->placementTest;
+        $revision = $assignment->relationLoaded('revision') ? $assignment->getRelation('revision') : null;
+        $timezone = $timezone ?: 'UTC';
+        $maxAttempts = (int) ($assignment->max_attempts ?? $revision?->max_attempts ?? $test?->max_attempts ?? 1);
+        $timeLimitMinutes = (int) ($revision?->time_limit_minutes ?? $test?->time_limit_minutes ?? 60);
+        $attemptsUsed = isset($assignment->attempts_used_count)
+            ? (int) $assignment->attempts_used_count
+            : (int) $assignment->attempts()->count();
+        $attemptsRemaining = max(0, $maxAttempts - $attemptsUsed);
+        $latestAttempt = $assignment->relationLoaded('latestAttempt')
+            ? $assignment->getRelation('latestAttempt')
+            : null;
+        $availabilityMode = $revision?->availability_mode ?? $test?->availability_mode ?? 'always';
+        $availabilityDate = $revision?->availability_date ?? $test?->availability_date;
+        $availabilityStartDate = $revision?->availability_start_date ?? $test?->availability_start_date;
+        $availabilityEndDate = $revision?->availability_end_date ?? $test?->availability_end_date;
+        $availabilityStartsAt = $revision?->availability_starts_at ?? $test?->availability_starts_at;
+        $availabilityDurationMinutes = $revision?->availability_duration_minutes ?? $test?->availability_duration_minutes;
+        if ($assignment->revoked_at !== null) {
+            $availabilityStatus = 'revoked';
+        } elseif ($assignment->access_starts_at !== null && now()->lessThan($assignment->access_starts_at)) {
+            $availabilityStatus = 'scheduled';
+        } elseif ($assignment->access_ends_at !== null && now()->greaterThanOrEqualTo($assignment->access_ends_at)) {
+            $availabilityStatus = 'expired';
+        } elseif ($assignment->access_starts_at !== null && $assignment->access_ends_at !== null) {
+            $availabilityStatus = 'available';
+        } else {
+            $availabilityStatus = $revision?->availabilityStatusAt(now(), $timezone) ?? 'available';
+        }
+
+        if ($assignment->revoked_at !== null) {
+            $assignmentStatus = 'revoked';
+        } elseif ($latestAttempt?->status === ExerciseAttempt::STATUS_IN_PROGRESS) {
+            $assignmentStatus = $latestAttempt->deadline_at !== null && now()->greaterThanOrEqualTo($latestAttempt->deadline_at)
+                ? 'time_expired'
+                : 'in_progress';
+        } elseif ($attemptsUsed === 0 && $availabilityStatus === 'scheduled') {
+            $assignmentStatus = 'scheduled';
+        } elseif ($attemptsUsed === 0 && $availabilityStatus === 'expired') {
+            $assignmentStatus = 'availability_expired';
+        } elseif ($attemptsUsed === 0) {
+            $assignmentStatus = 'not_started';
+        } elseif ($attemptsRemaining === 0) {
+            $assignmentStatus = 'attempts_exhausted';
+        } elseif ($availabilityStatus === 'scheduled') {
+            $assignmentStatus = 'scheduled';
+        } elseif ($availabilityStatus === 'expired') {
+            $assignmentStatus = 'availability_expired';
+        } else {
+            $assignmentStatus = 'retake_available';
+        }
+
         return [
             'id' => $assignment->id, 'placement_test_id' => $assignment->placement_test_id,
             'student_profile_id' => $assignment->student_profile_id,
             'revision_id' => $assignment->placement_test_revision_id,
+            'revision_version' => $revision?->version_number,
             'pilot_run_id' => $assignment->placement_pilot_run_id,
             'student_name' => $assignment->studentProfile?->user?->name,
             'source_enrollment_id' => $assignment->source_enrollment_id,
@@ -427,11 +651,46 @@ class CenterAdminPlacementTestController extends Controller
             'revision_state' => $assignment->placement_test_revision_id === null ? 'legacy_unversioned' : 'pinned',
             'is_legacy_unversioned' => $assignment->placement_test_revision_id === null,
             'results_count' => $assignment->results_count ?? $assignment->results()->count(),
-            'placement_test' => $assignment->placementTest ? [
-                'id' => $assignment->placementTest->id, 'title' => $assignment->placementTest->title,
-                'status' => $assignment->placementTest->status,
-                'language' => $assignment->placementTest->language?->only(['id', 'code', 'name']),
+            'attempts_used' => $attemptsUsed,
+            'attempts_remaining' => $attemptsRemaining,
+            'max_attempts' => $maxAttempts,
+            'time_limit_minutes' => $timeLimitMinutes,
+            'access_starts_at' => $assignment->access_starts_at?->copy()->timezone($timezone)->toIso8601String(),
+            'access_ends_at' => $assignment->access_ends_at?->copy()->timezone($timezone)->toIso8601String(),
+            'access_starts_at_local' => $assignment->access_starts_at?->copy()->timezone($timezone)->format('Y-m-d\\TH:i'),
+            'access_ends_at_local' => $assignment->access_ends_at?->copy()->timezone($timezone)->format('Y-m-d\\TH:i'),
+            'access_timezone' => $timezone,
+            'access_status' => $availabilityStatus,
+            'revoked_at' => $assignment->revoked_at?->toIso8601String(),
+            'assignment_status' => $assignmentStatus,
+            'latest_attempt' => $latestAttempt ? [
+                'id' => $latestAttempt->id,
+                'attempt_number' => $latestAttempt->attempt_number,
+                'status' => $latestAttempt->status,
+                'started_at' => $latestAttempt->started_at?->toIso8601String(),
+                'submitted_at' => $latestAttempt->submitted_at?->toIso8601String(),
+                'deadline_at' => $latestAttempt->deadline_at?->toIso8601String(),
             ] : null,
+            'placement_test' => $test ? [
+                'id' => $test->id, 'title' => $revision?->title ?? $test->title,
+                'status' => $test->status,
+                'language' => $test->language?->only(['id', 'code', 'name']),
+            ] : null,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function assignmentTestPolicyPayload(PlacementTest $test, string $timezone): array
+    {
+        $revision = $test->publishedRevision;
+
+        return [
+            'id' => $test->id,
+            'revision_id' => $revision?->id,
+            'revision_version' => $revision?->version_number,
+            'title' => $revision?->title ?? $test->title,
+            'time_limit_minutes' => (int) ($revision?->time_limit_minutes ?? $test->time_limit_minutes ?? 60),
+            'timezone' => $timezone,
         ];
     }
 
@@ -462,6 +721,7 @@ class CenterAdminPlacementTestController extends Controller
             'total_score' => (float) $result->total_score,
             'overall_percentage' => $result->overall_percentage === null ? null : (float) $result->overall_percentage,
             'skill_scores' => $result->skill_scores,
+            'skill_score_spread_percentage_points' => $this->skillScoreSpread($result->skill_scores),
             'scoring_version' => $result->scoring_version,
             'blueprint_version' => $result->blueprint_version,
             'recommended_level' => $result->recommendedCefrLevel?->only(['id', 'code', 'name'])
@@ -477,21 +737,73 @@ class CenterAdminPlacementTestController extends Controller
         ];
     }
 
+    private function skillScoreSpread(?array $skillScores): ?float
+    {
+        $percentages = collect($skillScores ?? [])->pluck('percentage')
+            ->filter(fn ($value): bool => $value !== null)->map(fn ($value): float => (float) $value)->values();
+
+        if ($percentages->count() !== count(Question::ASSESSMENT_SKILLS)) {
+            return null;
+        }
+
+        return round((float) $percentages->max() - (float) $percentages->min(), 2);
+    }
+
     /** @return array<string, mixed> */
     private function studentResultSummary(PlacementTestResult $result): array
     {
+        $confirmedLevel = $result->reviewed_at !== null
+            ? ($result->confirmedCefrLevel?->only(['id', 'code', 'name'])
+                ?? $result->confirmedLevel?->template?->only(['id', 'code', 'name']))
+            : null;
+        $performanceSummary = null;
+
+        // Candidate-facing performance is withheld until an authorised centre
+        // reviewer has confirmed a placement level. Never expose staff scoring
+        // weights, score bands, recommendations, answer keys or review notes.
+        if ($confirmedLevel !== null) {
+            $skillScores = is_array($result->skill_scores) ? $result->skill_scores : [];
+            $skills = [];
+
+            foreach (Question::ASSESSMENT_SKILLS as $skill) {
+                $score = $skillScores[$skill] ?? null;
+                $maxScore = is_array($score) && is_numeric($score['max_score'] ?? null)
+                    ? (float) $score['max_score']
+                    : 0.0;
+
+                if (! is_array($score) || $maxScore <= 0) {
+                    $skills[$skill] = null;
+
+                    continue;
+                }
+
+                $skills[$skill] = [
+                    'points_earned' => round((float) ($score['score'] ?? 0), 2),
+                    'points_available' => round($maxScore, 2),
+                    'percentage' => is_numeric($score['percentage'] ?? null)
+                        ? round((float) $score['percentage'], 2)
+                        : null,
+                ];
+            }
+
+            $performanceSummary = [
+                'overall_percentage' => $result->overall_percentage !== null
+                    ? (float) $result->overall_percentage
+                    : null,
+                'skills' => $skills,
+            ];
+        }
+
         return [
             'id' => $result->id,
             'exercise_attempt_id' => $result->exercise_attempt_id,
             'submitted_at' => $result->exerciseAttempt?->submitted_at?->toIso8601String(),
             'review_status' => $result->review_status,
-            'confirmed_level' => $result->reviewed_at !== null
-                ? ($result->confirmedCefrLevel?->only(['id', 'code', 'name'])
-                    ?? $result->confirmedLevel?->template?->only(['id', 'code', 'name']))
-                : null,
+            'confirmed_level' => $confirmedLevel,
             'confirmed_center_level' => $result->reviewed_at !== null
                 ? $result->confirmedCenterLevel?->only(['id', 'code', 'name'])
                 : null,
+            'performance_summary' => $performanceSummary,
         ];
     }
 

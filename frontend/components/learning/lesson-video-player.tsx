@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { CloudflareVideoAccess, ExternalVideoAccess } from "@/lib/learning";
+import type {
+  CloudflareVideoAccess,
+  ExternalVideoAccess,
+  VideoPlaybackHeartbeatResult,
+} from "@/lib/learning";
 
 type VideoAccess = CloudflareVideoAccess | ExternalVideoAccess;
 
@@ -11,15 +15,18 @@ interface LessonVideoPlayerProps {
   caption: string | null;
   posterUrl?: string | null;
   locale?: "en" | "fr";
+  onHeartbeat?: (
+    trackingToken: string,
+    currentTimeSeconds: number,
+    isPlaying: boolean
+  ) => Promise<VideoPlaybackHeartbeatResult>;
   onWatched?: (trackingToken: string) => void;
   onSelfAttested?: () => void;
 }
 
 interface PlaybackTracker {
-  isPlaying: boolean;
-  lastTime: number | null;
-  watchedSeconds: number;
   completed: boolean;
+  heartbeatInFlight: boolean;
 }
 
 interface YouTubePlayer {
@@ -33,6 +40,7 @@ interface YouTubeApi {
     events: {
       onReady: () => void;
       onStateChange: (event: { data: number; target: YouTubePlayer }) => void;
+      onError: (event: { data: number }) => void;
     };
   }) => YouTubePlayer;
   PlayerState: { PLAYING: number };
@@ -51,6 +59,8 @@ declare global {
     Stream?: (iframe: HTMLIFrameElement) => CloudflarePlayer;
   }
 }
+
+const HEARTBEAT_INTERVAL_MS = 5_000;
 
 function loadPlayerApi(src: string, isReady: () => boolean): Promise<void> {
   if (isReady()) return Promise.resolve();
@@ -101,18 +111,33 @@ function isTrustedEmbedUrl(access: VideoAccess): boolean {
     && /^\/file\/d\/[A-Za-z0-9_-]{10,200}\/preview$/.test(url.pathname);
 }
 
-export default function LessonVideoPlayer({ access, title, caption, posterUrl, locale = "en", onWatched, onSelfAttested }: LessonVideoPlayerProps) {
+export default function LessonVideoPlayer({
+  access,
+  title,
+  caption,
+  posterUrl,
+  locale = "en",
+  onHeartbeat,
+  onWatched,
+  onSelfAttested,
+}: LessonVideoPlayerProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [trackingUnavailable, setTrackingUnavailable] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const trackerRef = useRef<PlaybackTracker>({ isPlaying: false, lastTime: null, watchedSeconds: 0, completed: false });
-  const onWatchedRef = useRef(onWatched);
-  useEffect(() => { onWatchedRef.current = onWatched; }, [onWatched]);
-  const t = (text: string) => locale === "fr" ? (text === "Loading video…" ? "Chargement de la vidéo…" : text) : text;
-
   const [markedWatched, setMarkedWatched] = useState(false);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const trackerRef = useRef<PlaybackTracker>({ completed: false, heartbeatInFlight: false });
+  const onHeartbeatRef = useRef(onHeartbeat);
+  const onWatchedRef = useRef(onWatched);
+
+  useEffect(() => { onHeartbeatRef.current = onHeartbeat; }, [onHeartbeat]);
+  useEffect(() => { onWatchedRef.current = onWatched; }, [onWatched]);
+
+  const t = (text: string) => locale === "fr"
+    ? (text === "Loading video…" ? "Chargement de la vidéo…" : text)
+    : text;
+
   const iframeUrl = access.provider === "cloudflare_stream" ? access.player_url : access.embed_url;
   const externalVideo = access.provider === "youtube" || access.provider === "google_drive";
   const openUrl = externalVideo ? access.open_url : null;
@@ -127,24 +152,34 @@ export default function LessonVideoPlayer({ access, title, caption, posterUrl, l
     let cancelled = false;
     let timer: number | null = null;
     let cleanup: (() => void) | null = null;
-    trackerRef.current = { isPlaying: false, lastTime: null, watchedSeconds: 0, completed: false };
+    trackerRef.current = { completed: false, heartbeatInFlight: false };
 
-    const countPlayback = (currentTime: number, duration: number) => {
-      const tracker = trackerRef.current;
-      if (!tracker.isPlaying || !Number.isFinite(currentTime) || !Number.isFinite(duration) || duration <= 0) return;
-      if (tracker.lastTime !== null) {
-        const elapsed = currentTime - tracker.lastTime;
-        if (elapsed > 0 && elapsed <= 2.5) tracker.watchedSeconds += elapsed;
-      }
-      tracker.lastTime = currentTime;
-      if (!tracker.completed && tracker.watchedSeconds >= duration * 0.5) {
-        const trackingToken = access.tracking_token;
-        if (!trackingToken) {
-          setTrackingUnavailable(true);
-          return;
+    const sendHeartbeat = async (currentTime: number, isPlaying: boolean): Promise<void> => {
+      const trackingToken = access.tracking_token;
+      const heartbeat = onHeartbeatRef.current;
+      if (!trackingToken || !heartbeat || trackerRef.current.completed || trackerRef.current.heartbeatInFlight) return;
+      if (!Number.isFinite(currentTime) || currentTime < 0) return;
+
+      trackerRef.current.heartbeatInFlight = true;
+      try {
+        const result = await heartbeat(trackingToken, currentTime, isPlaying);
+        if (cancelled) return;
+        setTrackingUnavailable(false);
+        if (result.eligible && !trackerRef.current.completed) {
+          trackerRef.current.completed = true;
+          onWatchedRef.current?.(trackingToken);
         }
-        tracker.completed = true;
-        onWatchedRef.current?.(trackingToken);
+      } catch {
+        if (!cancelled) setTrackingUnavailable(true);
+      } finally {
+        trackerRef.current.heartbeatInFlight = false;
+      }
+    };
+
+    const stopTimer = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
       }
     };
 
@@ -154,47 +189,98 @@ export default function LessonVideoPlayer({ access, title, caption, posterUrl, l
           if (cancelled || !window.YT) return;
           const player = new window.YT.Player(iframe, {
             events: {
-              onReady: () => { setIsLoading(false); setTrackingUnavailable(false); },
+              onReady: () => { if (!cancelled) setIsLoading(false); },
               onStateChange: (event) => {
-                trackerRef.current.isPlaying = event.data === window.YT?.PlayerState.PLAYING;
-                trackerRef.current.lastTime = null;
-                if (timer !== null) window.clearInterval(timer);
-                timer = trackerRef.current.isPlaying
-                  ? window.setInterval(() => countPlayback(player.getCurrentTime(), player.getDuration()), 1000)
-                  : null;
+                const isPlaying = event.data === window.YT?.PlayerState.PLAYING;
+                stopTimer();
+                if (isPlaying) {
+                  void sendHeartbeat(player.getCurrentTime(), true);
+                  timer = window.setInterval(() => {
+                    void sendHeartbeat(player.getCurrentTime(), true);
+                  }, HEARTBEAT_INTERVAL_MS);
+                } else {
+                  void sendHeartbeat(player.getCurrentTime(), false);
+                }
+              },
+              onError: () => {
+                stopTimer();
+                if (!cancelled) {
+                  setHasError(true);
+                  setIsLoading(false);
+                }
               },
             },
           });
-          cleanup = () => player.destroy();
+          cleanup = () => {
+            stopTimer();
+            player.destroy();
+          };
         })
-        .catch(() => { if (!cancelled) { setTrackingUnavailable(true); setIsLoading(false); } });
+        .catch(() => {
+          if (!cancelled) {
+            setTrackingUnavailable(true);
+            setIsLoading(false);
+          }
+        });
     } else {
       void loadPlayerApi("https://embed.cloudflarestream.com/embed/sdk.latest.js", () => Boolean(window.Stream))
         .then(() => {
           if (cancelled || !window.Stream) return;
           const player = window.Stream(iframe);
-          setTrackingUnavailable(false);
-          const onPlay = () => { trackerRef.current.isPlaying = true; trackerRef.current.lastTime = null; };
-          const onPause = () => { trackerRef.current.isPlaying = false; trackerRef.current.lastTime = null; };
-          const onSeeking = () => { trackerRef.current.lastTime = null; };
-          const onTimeUpdate = () => countPlayback(player.currentTime, player.duration);
+          setIsLoading(false);
+          const onPlay = () => {
+            stopTimer();
+            void sendHeartbeat(player.currentTime, true);
+            timer = window.setInterval(() => {
+              void sendHeartbeat(player.currentTime, true);
+            }, HEARTBEAT_INTERVAL_MS);
+          };
+          const onPause = () => {
+            stopTimer();
+            void sendHeartbeat(player.currentTime, false);
+          };
+          const onEnded = () => {
+            stopTimer();
+            void sendHeartbeat(player.currentTime, false);
+          };
+          const onWaiting = () => {
+            stopTimer();
+            void sendHeartbeat(player.currentTime, false);
+          };
+          const onError = () => {
+            stopTimer();
+            if (!cancelled) {
+              setHasError(true);
+              setIsLoading(false);
+            }
+          };
           player.addEventListener("play", onPlay);
+          player.addEventListener("playing", onPlay);
           player.addEventListener("pause", onPause);
-          player.addEventListener("seeking", onSeeking);
-          player.addEventListener("timeupdate", onTimeUpdate);
+          player.addEventListener("waiting", onWaiting);
+          player.addEventListener("ended", onEnded);
+          player.addEventListener("error", onError);
           cleanup = () => {
+            stopTimer();
             player.removeEventListener("play", onPlay);
+            player.removeEventListener("playing", onPlay);
             player.removeEventListener("pause", onPause);
-            player.removeEventListener("seeking", onSeeking);
-            player.removeEventListener("timeupdate", onTimeUpdate);
+            player.removeEventListener("waiting", onWaiting);
+            player.removeEventListener("ended", onEnded);
+            player.removeEventListener("error", onError);
           };
         })
-        .catch(() => { if (!cancelled) { setTrackingUnavailable(true); setIsLoading(false); } });
+        .catch(() => {
+          if (!cancelled) {
+            setTrackingUnavailable(true);
+            setIsLoading(false);
+          }
+        });
     }
 
     return () => {
       cancelled = true;
-      if (timer !== null) window.clearInterval(timer);
+      stopTimer();
       cleanup?.();
     };
   }, [access, hasError, iframeUrl, retryCount]);
@@ -235,15 +321,15 @@ export default function LessonVideoPlayer({ access, title, caption, posterUrl, l
         )}
       </div>
       {caption && <p className="mt-3 text-sm leading-6 text-slate-600">{caption}</p>}
-      {trackingUnavailable && access.provider !== "google_drive" && (
+      {trackingUnavailable && access.provider !== "google_drive" && onHeartbeat && (
         <div role="status" className="mt-3 flex flex-wrap items-center gap-3 text-xs text-amber-800">
           <span>
-            Playback progress could not be verified automatically. This video step will remain incomplete until playback tracking succeeds.
-            <button type="button" onClick={() => { setTrackingUnavailable(false); setRetryCount((count) => count + 1); }} className="ml-1 font-semibold underline">Retry tracking</button>
+            Playback progress could not be confirmed by the learning server. This step remains incomplete until a new tracking session is started.
+            <button type="button" onClick={() => window.location.reload()} className="ml-1 font-semibold underline">Reload lesson and retry</button>
           </span>
         </div>
       )}
-      {access.provider === "youtube" && <p className="mt-3 text-xs leading-5 text-slate-500">Playback progress is tracked through YouTube’s IFrame API. Some videos cannot be embedded because of the owner’s settings or YouTube restrictions.{openUrl && <> <a href={openUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Open on YouTube</a>.</>}</p>}
+      {access.provider === "youtube" && <p className="mt-3 text-xs leading-5 text-slate-500">{onHeartbeat && access.tracking_token ? "Playback progress is tracked using YouTube’s IFrame API and server-received heartbeats. This reduces simple completion bypasses but does not prove human attention." : "This video is available as a resource and is not connected to a required lesson-progress step."} Some videos cannot be embedded because of the owner’s settings or YouTube restrictions.{openUrl && <> <a href={openUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Open on YouTube</a>.</>}</p>}
       {access.provider === "google_drive" && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs leading-5 text-slate-500">
           <span>Google Drive playback does not expose automatic watched progress.</span>

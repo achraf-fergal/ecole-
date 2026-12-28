@@ -154,10 +154,24 @@ class PlacementPilotController extends Controller
         $allowedDecisions = $data['stage'] === PlacementItemReview::STAGE_PRE_PILOT
             ? ['approved_for_pilot', 'needs_revision', 'rejected'] : ['retain', 'revise', 'retire', 'insufficient_evidence'];
         abort_unless(in_array($data['decision'], $allowedDecisions, true), 422, 'Decision is not valid for the selected review stage.');
+        if ($data['stage'] === PlacementItemReview::STAGE_PRE_PILOT) {
+            if ($data['decision'] === 'approved_for_pilot') {
+                foreach (['target_alignment', 'objective_alignment', 'linguistic_clarity', 'answer_key', 'fairness_accessibility', 'stimulus_rights_quality'] as $criterion) {
+                    abort_unless(($data['checklist'][$criterion] ?? null) === 'satisfied', 422, "The {$criterion} criterion must be marked satisfied before approving an item for pilot.");
+                }
+            }
+        }
         $review = DB::transaction(function () use ($center, $test, $revision, $data, $request): PlacementItemReview {
             $revisionModel = PlacementTestRevision::query()->where('center_id', $center->id)
                 ->where('placement_test_id', $test->id)->whereKey((int) $revision)->lockForUpdate()->firstOrFail();
-            abort_unless(collect($revisionModel->questions_snapshot ?? [])->contains(fn (array $question): bool => (int) $question['id'] === (int) $data['question_id']), 422, 'Question is not part of this immutable revision.');
+            $questionSnapshot = collect($revisionModel->questions_snapshot ?? [])->first(fn (array $question): bool => (int) $question['id'] === (int) $data['question_id']);
+            abort_unless(is_array($questionSnapshot), 422, 'Question is not part of this immutable revision.');
+            $itemAuthorId = (int) ($questionSnapshot['item_author_user_id'] ?? $test->created_by_user_id ?? 0);
+            abort_if($itemAuthorId > 0 && (int) $request->user()->id === $itemAuthorId, 403, 'An item author cannot review their own question.');
+            if ($data['stage'] === PlacementItemReview::STAGE_PRE_PILOT && $data['decision'] === 'approved_for_pilot'
+                && ! empty($questionSnapshot['options'])) {
+                abort_unless(($data['checklist']['distractors'] ?? null) === 'satisfied', 422, 'The distractors criterion must be marked satisfied for items with response options.');
+            }
 
             if ($data['stage'] === PlacementItemReview::STAGE_PRE_PILOT) {
                 $hasStartedRun = PlacementPilotRun::query()->forCenter((int) $center->id)
@@ -229,20 +243,24 @@ class PlacementPilotController extends Controller
 
     private function assertQuestionsApprovedForPilot(PlacementPilotRun $run, PlacementTestRevision $revision): void
     {
-        $authorId = (int) PlacementTest::query()->forCenter((int) $run->center_id)
+        $testCreatorId = (int) PlacementTest::query()->forCenter((int) $run->center_id)
             ->whereKey($run->placement_test_id)->value('created_by_user_id');
-        $questionIds = collect($revision->questions_snapshot ?? [])->pluck('id')->map(fn ($id): int => (int) $id);
+        $questions = collect($revision->questions_snapshot ?? []);
+        $questionIds = $questions->pluck('id')->map(fn ($id): int => (int) $id);
         $reviews = PlacementItemReview::query()->forCenter((int) $run->center_id)
             ->where('placement_test_revision_id', $run->placement_test_revision_id)
             ->where('stage', PlacementItemReview::STAGE_PRE_PILOT)->whereIn('question_id', $questionIds)
             ->orderBy('round')->orderBy('id')->get()->groupBy('question_id');
-        foreach ($questionIds as $questionId) {
+
+        foreach ($questions as $question) {
+            $questionId = (int) $question['id'];
+            $itemAuthorId = (int) ($question['item_author_user_id'] ?? $testCreatorId);
             $reviewers = ($reviews->get($questionId) ?? collect())->groupBy('reviewer_user_id');
-            $independentReviewers = $reviewers->reject(fn ($rows, $reviewerId): bool => (int) $reviewerId === $authorId);
-            abort_unless($independentReviewers->count() >= 2, 409, 'Every revision question needs approval from two distinct assessment reviewers other than the test creator before a pilot can open.');
-            foreach ($reviewers as $reviewerRows) {
+            $independentReviewers = $reviewers->reject(fn ($rows, $reviewerId): bool => (int) $reviewerId === $itemAuthorId);
+            abort_unless($independentReviewers->count() >= 2, 409, 'Every revision question needs approval from two distinct reviewers other than that question’s author before a pilot can open.');
+            foreach ($independentReviewers as $reviewerRows) {
                 $latest = $reviewerRows->last();
-                abort_unless($latest->decision === 'approved_for_pilot', 409, 'All latest reviewer decisions must approve each question for pilot.');
+                abort_unless($latest->decision === 'approved_for_pilot', 409, 'All latest independent reviewer decisions must approve each question for pilot.');
             }
         }
     }

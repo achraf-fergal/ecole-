@@ -38,8 +38,10 @@ class Question extends Model
         'course_final_exam_revision_id',
         'question_type',
         'assessment_skill',
+        'placement_task_type',
         'target_cefr_level_template_id',
         'placement_stimulus_id',
+        'source_placement_item_bank_revision_id',
         'is_archived',
         'prompt',
         'explanation',
@@ -55,6 +57,7 @@ class Question extends Model
         'explanation',
         'answer_config',
         'target_cefr_level_template_id',
+        'source_placement_item_bank_revision_id',
         'is_archived',
     ];
 
@@ -97,6 +100,11 @@ class Question extends Model
     public function placementStimulus(): BelongsTo
     {
         return $this->belongsTo(PlacementStimulus::class, 'placement_stimulus_id');
+    }
+
+    public function sourcePlacementItemBankRevision(): BelongsTo
+    {
+        return $this->belongsTo(PlacementItemBankRevision::class, 'source_placement_item_bank_revision_id');
     }
 
     /**

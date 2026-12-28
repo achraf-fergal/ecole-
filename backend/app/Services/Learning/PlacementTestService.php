@@ -8,6 +8,7 @@ use App\Models\Exercise;
 use App\Models\ExerciseAttempt;
 use App\Models\Level;
 use App\Models\LevelTemplate;
+use App\Models\PlacementItemBankRevision;
 use App\Models\PlacementMediaAsset;
 use App\Models\PlacementStimulus;
 use App\Models\PlacementTest;
@@ -17,6 +18,7 @@ use App\Models\PlacementTestRevision;
 use App\Models\Question;
 use App\Models\StudentProfile;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -32,6 +34,7 @@ class PlacementTestService
     /** @param array<string, mixed> $data */
     public function create(Center $center, User $actor, array $data): PlacementTest
     {
+        $data = $this->normalizeAvailabilityInput($data, $center);
         if (! isset($data['blueprint']) || ! is_array($data['blueprint'])) {
             throw ValidationException::withMessages(['blueprint' => ['Configure all four mandatory assessment domains before creating a placement test.']]);
         }
@@ -65,6 +68,13 @@ class PlacementTestService
                 'title' => $data['title'],
                 'status' => PlacementTest::STATUS_DRAFT,
                 'max_attempts' => $data['max_attempts'],
+                'time_limit_minutes' => $data['time_limit_minutes'] ?? 60,
+                'availability_mode' => $data['availability_mode'] ?? 'always',
+                'availability_date' => $data['availability_date'] ?? null,
+                'availability_start_date' => $data['availability_start_date'] ?? null,
+                'availability_end_date' => $data['availability_end_date'] ?? null,
+                'availability_starts_at' => $data['availability_starts_at'] ?? null,
+                'availability_duration_minutes' => $data['availability_duration_minutes'] ?? null,
                 'scoring_version' => 1,
                 'scoring_rules_snapshot' => $rules,
                 'blueprint_version' => 1,
@@ -77,7 +87,7 @@ class PlacementTestService
                 $this->assertPlacementQuestionConfiguration($exercise->questions()->with('options')->get());
             }
 
-            $this->createDraftRevision($created, $exercise);
+            $this->createDraftRevision($created, $exercise, $actor);
 
             return $created;
         }, 3);
@@ -86,9 +96,10 @@ class PlacementTestService
     }
 
     /** @param array<string, mixed> $data */
-    public function update(Center $center, PlacementTest $test, array $data): PlacementTest
+    public function update(Center $center, PlacementTest $test, array $data, User $actor): PlacementTest
     {
-        return DB::transaction(function () use ($center, $test, $data): PlacementTest {
+        $data = $this->normalizeAvailabilityInput($data, $center);
+        return DB::transaction(function () use ($center, $test, $data, $actor): PlacementTest {
             $locked = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
             $nextLanguageId = (int) ($data['language_id'] ?? $locked->language_id);
             $rulesChanged = array_key_exists('scoring_rules', $data) && $data['scoring_rules'] !== $locked->scoring_rules_snapshot;
@@ -122,6 +133,16 @@ class PlacementTestService
                 'scoring_rules_snapshot' => $rulesChanged ? $rules : null,
                 'scoring_version' => $rulesChanged ? $locked->scoring_version + 1 : null,
             ], fn (mixed $value): bool => $value !== null);
+            $deliveryFields = [
+                'time_limit_minutes', 'availability_mode', 'availability_date',
+                'availability_start_date', 'availability_end_date', 'availability_starts_at',
+                'availability_duration_minutes',
+            ];
+            foreach ($deliveryFields as $field) {
+                if (array_key_exists($field, $data)) {
+                    $updates[$field] = $data[$field];
+                }
+            }
 
             if ($blueprintChanged) {
                 $updates['blueprint_version'] = $locked->blueprint_version + 1;
@@ -131,7 +152,8 @@ class PlacementTestService
 
             $requiresRepublish = $blueprintChanged || array_key_exists('questions', $data)
                 || $rulesChanged || $languageChanged || array_key_exists('title', $data)
-                || array_key_exists('instructions', $data) || array_key_exists('max_attempts', $data);
+                || array_key_exists('instructions', $data) || array_key_exists('max_attempts', $data)
+                || array_intersect($deliveryFields, array_keys($data)) !== [];
             if ($requiresRepublish) {
                 $updates['status'] = PlacementTest::STATUS_DRAFT;
             }
@@ -160,7 +182,7 @@ class PlacementTestService
             }
 
             if ($requiresRepublish) {
-                $this->createDraftRevision($locked, $locked->exercise()->firstOrFail());
+                $this->createDraftRevision($locked, $locked->exercise()->firstOrFail(), $actor);
             }
 
             return $locked->fresh(['language', 'exercise.questions.options']);
@@ -192,21 +214,21 @@ class PlacementTestService
     }
 
     /** Save a new immutable draft revision after stimulus content has changed. */
-    public function contentChanged(Center $center, PlacementTest $test): PlacementTestRevision
+    public function contentChanged(Center $center, PlacementTest $test, User $actor): PlacementTestRevision
     {
-        return DB::transaction(function () use ($center, $test): PlacementTestRevision {
+        return DB::transaction(function () use ($center, $test, $actor): PlacementTestRevision {
             $locked = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
             $exercise = $locked->exercise()->with('questions.options')->lockForUpdate()->firstOrFail();
             $locked->update(['status' => PlacementTest::STATUS_DRAFT]);
             $exercise->update(['status' => Exercise::STATUS_DRAFT, 'enabled' => false, 'published_at' => null]);
 
-            return $this->createDraftRevision($locked, $exercise);
+            return $this->createDraftRevision($locked, $exercise, $actor);
         }, 3);
     }
 
-    public function assign(Center $center, PlacementTest $test, StudentProfile $student, User $actor, ?int $sourceEnrollmentId): PlacementTestAssignment
+    public function assign(Center $center, PlacementTest $test, StudentProfile $student, User $actor, ?int $sourceEnrollmentId, ?array $accessPolicy = null): PlacementTestAssignment
     {
-        return DB::transaction(function () use ($center, $test, $student, $actor, $sourceEnrollmentId): PlacementTestAssignment {
+        return DB::transaction(function () use ($center, $test, $student, $actor, $sourceEnrollmentId, $accessPolicy): PlacementTestAssignment {
             $lockedTest = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
             abort_unless($lockedTest->status === PlacementTest::STATUS_PUBLISHED, 409, 'Only published placement tests can be assigned.');
             $revision = $lockedTest->publishedRevision()->first();
@@ -225,14 +247,160 @@ class PlacementTestService
                 }
             }
 
-            return PlacementTestAssignment::query()->firstOrCreate(
+            $attributes = [
+                'source_enrollment_id' => $sourceEnrollmentId,
+                'assigned_by_user_id' => $actor->id,
+                'assigned_at' => now(),
+            ];
+            if ($accessPolicy !== null) {
+                $attributes = array_merge($attributes, $this->normalizeAssignmentAccessPolicy($accessPolicy, $center));
+            }
+
+            $assignment = PlacementTestAssignment::query()->firstOrCreate(
                 ['center_id' => $center->id, 'placement_test_id' => $lockedTest->id, 'student_profile_id' => $lockedStudent->id, 'placement_test_revision_id' => $revision->id],
-                [
-                    'source_enrollment_id' => $sourceEnrollmentId,
-                    'assigned_by_user_id' => $actor->id,
-                    'assigned_at' => now(),
-                ]
+                $attributes
             );
+
+            if ($accessPolicy !== null && $assignment->revoked_at !== null) {
+                $assignment->update([
+                    ...$this->normalizeAssignmentAccessPolicy($accessPolicy, $center),
+                    'revoked_at' => null,
+                    'revoked_by_user_id' => null,
+                ]);
+            }
+
+            return $assignment;
+        }, 3);
+    }
+
+    /**
+     * Assign one published revision to multiple active students atomically.
+     *
+     * @param array<int, int> $studentProfileIds
+     * @return array<int, array{assignment: PlacementTestAssignment, created: bool}>
+     */
+    public function assignMany(Center $center, PlacementTest $test, array $studentProfileIds, User $actor, array $accessPolicy): array
+    {
+        return DB::transaction(function () use ($center, $test, $studentProfileIds, $actor, $accessPolicy): array {
+            $ids = array_values(array_unique(array_map('intval', $studentProfileIds)));
+            if ($ids === [] || count($ids) !== count($studentProfileIds)) {
+                throw ValidationException::withMessages([
+                    'student_profile_ids' => ['Select between one and one hundred distinct students.'],
+                ]);
+            }
+
+            $students = StudentProfile::query()->forCenter((int) $center->id)
+                ->whereIn('id', $ids)
+                ->where('status', StudentProfile::STATUS_ACTIVE)
+                ->with('user')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($students->count() !== count($ids)) {
+                throw ValidationException::withMessages([
+                    'student_profile_ids' => ['Every selected student must be active and belong to this centre.'],
+                ]);
+            }
+
+            foreach ($students as $student) {
+                if (! $student->user?->isActive() || ! $student->user->hasRoleInCenter($center, 'student')) {
+                    throw ValidationException::withMessages([
+                        'student_profile_ids' => ['Every selected student must have an active student membership in this centre.'],
+                    ]);
+                }
+            }
+
+            $entries = [];
+            foreach ($students as $student) {
+                $assignment = $this->assign($center, $test, $student, $actor, null, $accessPolicy);
+                $entries[] = [
+                    'assignment' => $assignment,
+                    'created' => (bool) $assignment->wasRecentlyCreated,
+                ];
+            }
+
+            return $entries;
+        }, 3);
+    }
+
+    private function normalizeAssignmentAccessPolicy(array $policy, Center $center): array
+    {
+        $maxAttempts = filter_var($policy['max_attempts'] ?? null, FILTER_VALIDATE_INT);
+        if ($maxAttempts === false || $maxAttempts < 1 || $maxAttempts > 20) {
+            throw ValidationException::withMessages([
+                'max_attempts' => ['Choose between 1 and 20 attempts for this assignment.'],
+            ]);
+        }
+
+        $timezone = $center->timezone ?: 'UTC';
+        try {
+            $startsAt = Carbon::createFromFormat('Y-m-d\\TH:i', (string) ($policy['access_starts_at'] ?? ''), $timezone);
+            $endsAt = Carbon::createFromFormat('Y-m-d\\TH:i', (string) ($policy['access_ends_at'] ?? ''), $timezone);
+        } catch (\Throwable $exception) {
+            $startsAt = false;
+            $endsAt = false;
+        }
+
+        if (! $startsAt || ! $endsAt || ! $endsAt->greaterThan($startsAt)) {
+            throw ValidationException::withMessages([
+                'access_ends_at' => ['The access end date and time must be later than the start date and time.'],
+            ]);
+        }
+
+        return [
+            'max_attempts' => $maxAttempts,
+            'access_starts_at' => $startsAt->utc(),
+            'access_ends_at' => $endsAt->utc(),
+        ];
+    }
+
+    public function updateAssignmentAccess(
+        Center $center,
+        PlacementTest $test,
+        PlacementTestAssignment $assignment,
+        array $accessPolicy
+    ): PlacementTestAssignment {
+        $normalized = $this->normalizeAssignmentAccessPolicy($accessPolicy, $center);
+
+        return DB::transaction(function () use ($center, $test, $assignment, $normalized): PlacementTestAssignment {
+            $locked = PlacementTestAssignment::query()->forCenter((int) $center->id)
+                ->where('placement_test_id', $test->id)
+                ->whereKey($assignment->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $locked->update([
+                ...$normalized,
+                'revoked_at' => null,
+                'revoked_by_user_id' => null,
+            ]);
+
+            return $locked->fresh();
+        }, 3);
+    }
+
+    public function revokeAssignment(
+        Center $center,
+        PlacementTest $test,
+        PlacementTestAssignment $assignment,
+        User $actor
+    ): PlacementTestAssignment {
+        return DB::transaction(function () use ($center, $test, $assignment, $actor): PlacementTestAssignment {
+            $locked = PlacementTestAssignment::query()->forCenter((int) $center->id)
+                ->where('placement_test_id', $test->id)
+                ->whereKey($assignment->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($locked->revoked_at === null) {
+                $locked->update([
+                    'revoked_at' => now(),
+                    'revoked_by_user_id' => $actor->id,
+                ]);
+            }
+
+            return $locked->fresh();
         }, 3);
     }
 
@@ -243,8 +411,16 @@ class PlacementTestService
                 ->whereKey($assignment->id)->lockForUpdate()->firstOrFail();
             $test = PlacementTest::query()->forCenter((int) $center->id)
                 ->whereKey($lockedAssignment->placement_test_id)->lockForUpdate()->firstOrFail();
+            $attempt = $this->attempts->startOrResumePlacementAttempt($user, $center, $lockedAssignment);
 
-            return $this->attempts->startOrResumePlacementAttempt($user, $center, $lockedAssignment);
+            if ($attempt->isInProgress() && $attempt->deadline_at !== null && now()->greaterThanOrEqualTo($attempt->deadline_at)) {
+                $this->submit($user, $center, $lockedAssignment, (int) $attempt->id, [], false);
+
+                return ExerciseAttempt::query()->forCenter((int) $center->id)
+                    ->whereKey($attempt->id)->with('answers')->firstOrFail();
+            }
+
+            return $attempt;
         }, 3);
     }
 
@@ -347,6 +523,8 @@ class PlacementTestService
             $revision = PlacementTestRevision::query()->where('center_id', $center->id)->where('placement_test_id', $lockedTest->id)
                 ->whereKey($revisionId)->lockForUpdate()->firstOrFail();
             abort_unless($revision->status === PlacementTestRevision::DRAFT && (int) $lockedTest->draft_revision_id === (int) $revision->id, 409, 'Only the current draft revision can be approved.');
+            abort_unless($revision->created_by_user_id !== null, 409, 'This draft predates revision authorship tracking. Save a new draft revision before approval.');
+            abort_unless((int) $revision->created_by_user_id !== (int) $reviewer->id, 403, 'The author of this placement revision cannot approve it.');
             $questions = $lockedTest->exercise()->with(['questions.options', 'questions.placementStimulus.mediaAsset'])->firstOrFail()->questions;
             $this->assertPlacementQuestionConfiguration($questions);
             $this->assertPublishableBlueprint($revision, $questions);
@@ -373,7 +551,11 @@ class PlacementTestService
 
     /**
      * @param  array<string, mixed>  $blueprint
-     * @return array{approved: bool, skills: array<string, array{required: bool, min_questions: int}>}
+     * @return array{
+     *     version: 1|2,
+     *     skills: array<string, array{required: bool, min_questions: int}>,
+     *     cells?: list<array{skill: string, cefr_code: string, task_type: string, question_type: string, stimulus_policy: string, target_count: int}>
+     * }
      */
     private function validateBlueprint(array $blueprint): array
     {
@@ -381,15 +563,20 @@ class PlacementTestService
             throw ValidationException::withMessages(['blueprint.approved' => ['Approval is recorded by an authorized reviewer, not by the client.']]);
         }
 
+        $version = filter_var($blueprint['version'] ?? 1, FILTER_VALIDATE_INT);
+        if (! in_array($version, [1, 2], true)) {
+            throw ValidationException::withMessages(['blueprint.version' => ['Supported blueprint versions are 1 and 2.']]);
+        }
+
         $rawSkills = $blueprint['skills'] ?? null;
         if (! is_array($rawSkills)) {
             throw ValidationException::withMessages(['blueprint.skills' => ['Blueprint skills configuration must be an object.']]);
         }
-
         if (array_diff(array_keys($rawSkills), Question::ASSESSMENT_SKILLS) !== []
             || array_diff(Question::ASSESSMENT_SKILLS, array_keys($rawSkills)) !== []) {
             throw ValidationException::withMessages(['blueprint.skills' => ['Blueprint must contain exactly grammar, vocabulary, reading and listening.']]);
         }
+
         $skills = [];
         foreach ($rawSkills as $skill => $config) {
             if (! in_array($skill, Question::ASSESSMENT_SKILLS, true) || ! is_array($config)) {
@@ -400,16 +587,98 @@ class PlacementTestService
             if ($required !== true) {
                 throw ValidationException::withMessages(["blueprint.skills.{$skill}.required" => ['All four assessment domains must be mandatory.']]);
             }
-            if ($minQuestions === false || $minQuestions < 1) {
-                throw ValidationException::withMessages(["blueprint.skills.{$skill}.min_questions" => ['Each mandatory domain must specify a positive integer question count.']]);
+            if ($minQuestions === false || $minQuestions < 1 || $minQuestions > 100) {
+                throw ValidationException::withMessages(["blueprint.skills.{$skill}.min_questions" => ['Each mandatory domain must specify a positive question count no greater than 100.']]);
             }
-            $skills[$skill] = [
-                'required' => true,
-                'min_questions' => (int) $minQuestions,
-            ];
+            $skills[$skill] = ['required' => true, 'min_questions' => (int) $minQuestions];
         }
 
-        return ['skills' => $skills];
+        if ($version === 1) {
+            return ['version' => 1, 'skills' => $skills];
+        }
+
+        $taskTypesBySkill = PlacementAssessmentTaxonomy::taskTypesBySkill();
+        // Drafts may be saved before the assessment specialist finalizes the matrix.
+        // Publication below requires at least one complete cell and exact coverage.
+        $rawCells = $blueprint['cells'] ?? [];
+        if (! is_array($rawCells) || count($rawCells) > 100) {
+            throw ValidationException::withMessages(['blueprint.cells' => ['Blueprint v2 supports at most 100 explicit distribution cells.']]);
+        }
+
+        $cells = [];
+        $seen = [];
+        $targetTotal = 0;
+        foreach ($rawCells as $index => $cell) {
+            if (! is_array($cell)) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}" => ['Each blueprint cell must be an object.']]);
+            }
+            $skill = $cell['skill'] ?? null;
+            $cefrCode = trim((string) ($cell['cefr_code'] ?? ''));
+            $taskType = $cell['task_type'] ?? null;
+            $questionType = $cell['question_type'] ?? null;
+            $stimulusPolicy = $cell['stimulus_policy'] ?? null;
+            $targetCount = filter_var($cell['target_count'] ?? null, FILTER_VALIDATE_INT);
+
+            if (! in_array($skill, Question::ASSESSMENT_SKILLS, true)) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.skill" => ['Cell skill must be one of the four supported domains.']]);
+            }
+            if ($cefrCode === '' || ! LevelTemplate::query()->where('is_active', true)->whereRaw('UPPER(code) = ?', [strtoupper($cefrCode)])->exists()) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.cefr_code" => ['Cell CEFR code must match an active CEFR level template.']]);
+            }
+            if (! in_array($taskType, $taskTypesBySkill[$skill], true)) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.task_type" => ["Task type is not supported for the {$skill} domain."]]);
+            }
+            if (! in_array($questionType, Question::TYPES, true)) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.question_type" => ['Cell response type is unsupported.']]);
+            }
+            if (! PlacementAssessmentTaxonomy::isCompatible((string) $taskType, (string) $questionType)) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.question_type" => ["Response type '{$questionType}' is not compatible with task type '{$taskType}'."]]);
+            }
+            $expectedStimulus = match ($skill) {
+                'grammar', 'vocabulary' => 'none',
+                'reading' => PlacementStimulus::READING,
+                'listening' => PlacementStimulus::LISTENING,
+            };
+            if ($stimulusPolicy !== $expectedStimulus) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.stimulus_policy" => ["The {$skill} domain requires stimulus policy '{$expectedStimulus}'."]]);
+            }
+            if ($targetCount === false || $targetCount < 1 || $targetCount > 100) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}.target_count" => ['Cell target count must be an integer between 1 and 100.']]);
+            }
+
+            $normalized = [
+                'skill' => $skill,
+                'cefr_code' => strtoupper($cefrCode),
+                'task_type' => $taskType,
+                'question_type' => $questionType,
+                'stimulus_policy' => $stimulusPolicy,
+                'target_count' => (int) $targetCount,
+            ];
+            $key = $this->placementBlueprintCellKey($normalized);
+            if (isset($seen[$key])) {
+                throw ValidationException::withMessages(["blueprint.cells.{$index}" => ['Duplicate distribution cells are not allowed.']]);
+            }
+            $seen[$key] = true;
+            $targetTotal += (int) $targetCount;
+            $cells[] = $normalized;
+        }
+
+        if ($targetTotal > 100) {
+            throw ValidationException::withMessages(['blueprint.cells' => ['The sum of target counts cannot exceed 100 questions.']]);
+        }
+
+        return ['version' => 2, 'skills' => $skills, 'cells' => $cells];
+    }
+
+    private function placementBlueprintCellKey(array $cell): string
+    {
+        return implode("\x1F", [
+            (string) ($cell['skill'] ?? ''),
+            strtoupper((string) ($cell['cefr_code'] ?? '')),
+            (string) ($cell['task_type'] ?? ''),
+            (string) ($cell['question_type'] ?? ''),
+            (string) ($cell['stimulus_policy'] ?? ''),
+        ]);
     }
 
     /** @param Collection<int, Question> $questions */
@@ -432,6 +701,17 @@ class PlacementTestService
         }
 
         $counts = [];
+        $version = (int) ($blueprint['version'] ?? 1);
+        $expectedCells = [];
+        $actualCells = [];
+        if ($version === 2) {
+            if (! is_array($blueprint['cells'] ?? null) || ($blueprint['cells'] ?? []) === []) {
+                throw ValidationException::withMessages(['blueprint.cells' => ['Blueprint v2 needs at least one finalized distribution cell before approval or publication.']]);
+            }
+            foreach ($blueprint['cells'] ?? [] as $cell) {
+                $expectedCells[$this->placementBlueprintCellKey($cell)] = (int) $cell['target_count'];
+            }
+        }
         $revisionQuestions = collect($revision->questions_snapshot ?? [])->keyBy(fn (array $question): int => (int) ($question['id'] ?? 0));
         $revisionStimuli = collect($revision->stimuli_snapshot ?? [])->keyBy(fn (array $stimulus): int => (int) ($stimulus['id'] ?? 0));
         foreach ($questions as $question) {
@@ -445,6 +725,23 @@ class PlacementTestService
                 ]);
             }
             $counts[$skill] = ($counts[$skill] ?? 0) + 1;
+            if ($version === 2) {
+                $questionSnapshot = $revisionQuestions->get((int) $question->id);
+                $stimulusId = $questionSnapshot['placement_stimulus_id'] ?? null;
+                $stimulusSnapshot = $stimulusId === null ? null : $revisionStimuli->get((int) $stimulusId);
+                $actualCell = [
+                    'skill' => $skill,
+                    'cefr_code' => strtoupper((string) $targetLevel->code),
+                    'task_type' => (string) ($question->placement_task_type ?? ''),
+                    'question_type' => (string) $question->question_type,
+                    'stimulus_policy' => $stimulusId === null ? 'none' : (string) ($stimulusSnapshot['kind'] ?? 'missing'),
+                ];
+                $cellKey = $this->placementBlueprintCellKey($actualCell);
+                if (! isset($expectedCells[$cellKey])) {
+                    throw ValidationException::withMessages(['blueprint.cells' => ["Question {$question->id} does not match any declared Blueprint v2 cell (skill, CEFR, task, response type and stimulus policy)."]]);
+                }
+                $actualCells[$cellKey] = ($actualCells[$cellKey] ?? 0) + 1;
+            }
             $this->assertQuestionStimulusReady(
                 $question,
                 $revision,
@@ -464,6 +761,17 @@ class PlacementTestService
         foreach (Question::ASSESSMENT_SKILLS as $skill) {
             if (($counts[$skill] ?? 0) < 1) {
                 throw ValidationException::withMessages(['blueprint' => ["At least one {$skill} question is required before publication."]]);
+            }
+        }
+        if ($version === 2) {
+            foreach ($expectedCells as $cellKey => $targetCount) {
+                $actualCount = (int) ($actualCells[$cellKey] ?? 0);
+                if ($actualCount !== $targetCount) {
+                    throw ValidationException::withMessages(['blueprint.cells' => ["Blueprint cell target is {$targetCount}, but {$actualCount} matching question(s) were found."]]);
+                }
+            }
+            if (array_sum($expectedCells) !== $questions->count()) {
+                throw ValidationException::withMessages(['blueprint.cells' => ['Blueprint v2 target counts must equal the complete number of questions in the test.']]);
             }
         }
     }
@@ -715,7 +1023,7 @@ class PlacementTestService
         return null;
     }
 
-    private function createDraftRevision(PlacementTest $test, Exercise $exercise): PlacementTestRevision
+    private function createDraftRevision(PlacementTest $test, Exercise $exercise, User $actor): PlacementTestRevision
     {
         $questions = $exercise->questions()->with(['options', 'targetCefrLevelTemplate', 'placementStimulus'])->orderBy('sort_order')->orderBy('id')->get();
         $referencedStimulusIds = $questions->pluck('placement_stimulus_id')->filter()->map(fn ($id): int => (int) $id)->unique()->values();
@@ -740,23 +1048,39 @@ class PlacementTestService
                 'checksum_sha256' => $stimulus->mediaAsset->checksum_sha256,
             ] : null,
         ])->values()->all();
-        $snapshot = $questions->map(fn (Question $question): array => [
-            'id' => (int) $question->id,
-            'question_type' => $question->question_type,
-            'assessment_skill' => $question->assessment_skill,
-            'target_cefr_level_template_id' => $question->target_cefr_level_template_id,
-            'target_cefr_code' => $question->targetCefrLevelTemplate?->code,
-            'prompt' => $question->prompt,
-            'explanation' => $question->explanation,
-            'answer_config' => $question->answer_config,
-            'points' => $question->points,
-            'sort_order' => $question->sort_order,
-            'placement_stimulus_id' => $question->placement_stimulus_id === null ? null : (int) $question->placement_stimulus_id,
-            'options' => $question->options->map(fn ($option): array => [
-                'id' => (int) $option->id, 'option_text' => $option->option_text,
-                'is_correct' => (bool) $option->is_correct, 'sort_order' => (int) $option->sort_order,
-            ])->values()->all(),
-        ])->values()->all();
+        $sourceRevisionIds = $questions->pluck('source_placement_item_bank_revision_id')
+            ->filter()->map(fn ($id): int => (int) $id)->unique()->values();
+        $sourceAuthors = $sourceRevisionIds->isEmpty()
+            ? collect()
+            : PlacementItemBankRevision::query()->forCenter((int) $test->center_id)
+                ->whereIn('id', $sourceRevisionIds)->pluck('created_by_user_id', 'id');
+        $testCreatorId = (int) $test->created_by_user_id;
+        $snapshot = $questions->map(function (Question $question) use ($sourceAuthors, $testCreatorId): array {
+            $sourceRevisionId = $question->source_placement_item_bank_revision_id === null
+                ? null : (int) $question->source_placement_item_bank_revision_id;
+            $itemAuthorId = $sourceRevisionId === null ? null : $sourceAuthors->get($sourceRevisionId);
+
+            return [
+                'id' => (int) $question->id,
+                'question_type' => $question->question_type,
+                'assessment_skill' => $question->assessment_skill,
+                'placement_task_type' => $question->placement_task_type,
+                'target_cefr_level_template_id' => $question->target_cefr_level_template_id,
+                'target_cefr_code' => $question->targetCefrLevelTemplate?->code,
+                'prompt' => $question->prompt,
+                'explanation' => $question->explanation,
+                'answer_config' => $question->answer_config,
+                'points' => $question->points,
+                'sort_order' => $question->sort_order,
+                'placement_stimulus_id' => $question->placement_stimulus_id === null ? null : (int) $question->placement_stimulus_id,
+                'source_placement_item_bank_revision_id' => $sourceRevisionId,
+                'item_author_user_id' => (int) ($itemAuthorId ?? $testCreatorId),
+                'options' => $question->options->map(fn ($option): array => [
+                    'id' => (int) $option->id, 'option_text' => $option->option_text,
+                    'is_correct' => (bool) $option->is_correct, 'sort_order' => (int) $option->sort_order,
+                ])->values()->all(),
+            ];
+        })->values()->all();
         $version = (int) $test->revisions()->max('version_number') + 1;
         $scoringRules = $this->scoringRulesForCurrentDefinition($test);
         if ($test->scoring_rules_snapshot !== $scoringRules) {
@@ -766,7 +1090,15 @@ class PlacementTestService
         }
         $revision = $test->revisions()->create([
             'center_id' => $test->center_id, 'version_number' => $version, 'status' => PlacementTestRevision::DRAFT,
+            'created_by_user_id' => $actor->id,
             'title' => $test->title, 'instructions' => $exercise->instructions, 'max_attempts' => $test->max_attempts,
+            'time_limit_minutes' => $test->time_limit_minutes ?? 60,
+            'availability_mode' => $test->availability_mode ?? 'always',
+            'availability_date' => $test->availability_date,
+            'availability_start_date' => $test->availability_start_date,
+            'availability_end_date' => $test->availability_end_date,
+            'availability_starts_at' => $test->availability_starts_at,
+            'availability_duration_minutes' => $test->availability_duration_minutes,
             'scoring_version' => $test->scoring_version, 'scoring_rules_snapshot' => $scoringRules,
             'blueprint_version' => $test->blueprint_version, 'blueprint_snapshot' => $test->blueprint_snapshot ?? ['skills' => []],
             'questions_snapshot' => $snapshot,
@@ -775,6 +1107,19 @@ class PlacementTestService
         $test->update(['draft_revision_id' => $revision->id]);
 
         return $revision;
+    }
+
+    /** Normalize administrator wall-clock input using the owning center timezone before UTC persistence. */
+    private function normalizeAvailabilityInput(array $data, Center $center): array
+    {
+        if (array_key_exists('availability_starts_at', $data) && filled($data['availability_starts_at'])) {
+            $data['availability_starts_at'] = Carbon::parse(
+                (string) $data['availability_starts_at'],
+                $center->timezone ?: 'UTC'
+            )->utc();
+        }
+
+        return $data;
     }
 
     /** Convert legacy current-definition level_id bands only when every mapping is unambiguous. */

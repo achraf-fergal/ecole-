@@ -88,7 +88,7 @@ export default function CenterCertificatesClient({ centerSlug }: { centerSlug: s
       alive = false;
       requestSequence.current += 1;
     };
-  }, [allowed, centerSlug, courseId, page, period, ready, refreshVersion, search, status]);
+  }, [allowed, centerSlug, courseId, page, period, ready, refreshVersion, search, status, user]);
 
   async function revokeCertificate(certificateId: number): Promise<void> {
     const reason = window.prompt("Reason for revocation (optional):");

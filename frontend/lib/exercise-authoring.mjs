@@ -17,6 +17,68 @@ export function createClientId(prefix = "cid") {
   return `${prefix}_${Date.now().toString(36)}_${clientIdCounter}`;
 }
 
+const CHOICE_RESPONSE_TYPES = new Set(["single_choice", "multiple_select"]);
+
+function hasNonDefaultShortAnswerNormalization(config) {
+  const settings = { ...DEFAULT_SHORT_ANSWER_NORMALIZATION, ...(config?.normalization ?? {}) };
+  return Object.keys(DEFAULT_SHORT_ANSWER_NORMALIZATION).some(key =>
+    settings[key] !== DEFAULT_SHORT_ANSWER_NORMALIZATION[key]
+  );
+}
+
+/**
+ * Return true when changing response type would omit authored, type-specific data
+ * from the next saved revision. Single-choice/multiple-select conversions retain
+ * their option rows and are therefore not treated as data loss.
+ *
+ * @param {any} question
+ * @param {string} nextType
+ */
+export function hasAuthoredResponseDataBeforeTypeChange(question, nextType) {
+  if (!question || !nextType || question.question_type === nextType) return false;
+
+  const currentType = question.question_type;
+  if (currentType === "true_false") return !CHOICE_RESPONSE_TYPES.has(nextType);
+  if (CHOICE_RESPONSE_TYPES.has(currentType) && CHOICE_RESPONSE_TYPES.has(nextType)) {
+    if (currentType === "multiple_select" && nextType === "single_choice") {
+      const options = Array.isArray(question.options) ? question.options : [];
+      const correctCount = options.filter(option => Boolean(option.is_correct)).length;
+      return options.length > 0 && correctCount !== 1;
+    }
+    return false;
+  }
+
+  if (currentType === "short_answer") {
+    const config = question.answer_config ?? {};
+    const hasAcceptedAnswer = Array.isArray(config.accepted_answers)
+      && config.accepted_answers.some(answer => typeof answer === "string" && answer.trim() !== "");
+    return hasAcceptedAnswer || hasNonDefaultShortAnswerNormalization(config);
+  }
+
+  if (currentType === "fill_in_the_blanks") {
+    const config = question.answer_config ?? {};
+    const defaultPrompt = createQuestionDraft("fill_in_the_blanks").prompt;
+    const promptHasAuthoredPlaceholders = extractPromptPlaceholders(question.prompt ?? "").ids.length > 0
+      && question.prompt !== defaultPrompt;
+    const blanks = Array.isArray(config.blanks) ? config.blanks : [];
+    const hasAuthoredBlankSettings = blanks.some(blank =>
+      (Array.isArray(blank.accepted_answers) && blank.accepted_answers.some(answer => typeof answer === "string" && answer.trim() !== ""))
+      || Number(blank.points ?? 1) !== 1
+      || hasNonDefaultShortAnswerNormalization(blank)
+    );
+    return promptHasAuthoredPlaceholders || hasAuthoredBlankSettings || blanks.length > 1;
+  }
+
+  const defaultQuestion = createQuestionDraft(currentType);
+  const currentOptions = Array.isArray(question.options) ? question.options : [];
+  const defaultOptions = Array.isArray(defaultQuestion.options) ? defaultQuestion.options : [];
+  return currentOptions.length !== defaultOptions.length || currentOptions.some((option, index) => {
+    const baseline = defaultOptions[index] ?? { option_text: "", is_correct: false };
+    return String(option.option_text ?? "").trim() !== String(baseline.option_text ?? "").trim()
+      || Boolean(option.is_correct) !== Boolean(baseline.is_correct);
+  });
+}
+
 /** @param {"single_choice"|"true_false"|"multiple_select"|"short_answer"|"fill_in_the_blanks"} [type] */
 export function createQuestionDraft(type = "single_choice") {
   const question = {
@@ -597,4 +659,314 @@ export function extractFirstErrorQuestionIndex(errors) {
     }
   }
   return minIndex;
+}
+
+
+/**
+ * @typedef {import("../components/admin/lesson-editor/exercise-builder-types").DraftQuestion} DraftQuestion
+ * @typedef {import("../components/admin/lesson-editor/exercise-builder-types").DraftQuestionTypeConfiguration} DraftQuestionTypeConfiguration
+ */
+
+/** @param {unknown} config */
+function cloneQuestionAnswerConfigForTypeSwitch(config) {
+  if (!config || typeof config !== "object") return null;
+  if ("blanks" in config && Array.isArray(config.blanks)) {
+    return {
+      blanks: config.blanks.map((blank) => ({
+        ...blank,
+        accepted_answers: [...(blank.accepted_answers ?? [])],
+        normalization: blank.normalization ? { ...blank.normalization } : undefined,
+      })),
+    };
+  }
+  if ("accepted_answers" in config && Array.isArray(config.accepted_answers)) {
+    return {
+      accepted_answers: [...config.accepted_answers],
+      normalization: config.normalization ? { ...config.normalization } : { ...DEFAULT_SHORT_ANSWER_NORMALIZATION },
+    };
+  }
+  return null;
+}
+
+/** @param {DraftQuestionTypeConfiguration} configuration */
+function cloneQuestionTypeConfigurationForSwitch(configuration) {
+  return {
+    prompt: configuration.prompt,
+    options: (configuration.options ?? []).map((option, index) => ({
+      option_text: option.option_text,
+      is_correct: option.is_correct,
+      sort_order: option.sort_order ?? index,
+      clientId: option.clientId || createClientId("opt"),
+    })),
+    answer_config: cloneQuestionAnswerConfigForTypeSwitch(configuration.answer_config),
+    points: configuration.points,
+    acceptedAnswerClientIds: configuration.acceptedAnswerClientIds
+      ? [...configuration.acceptedAnswerClientIds]
+      : undefined,
+    blankClientIds: configuration.blankClientIds ? [...configuration.blankClientIds] : undefined,
+    blankAnswerClientIds: configuration.blankAnswerClientIds
+      ? Object.fromEntries(
+          Object.entries(configuration.blankAnswerClientIds).map(([index, ids]) => [index, [...ids]])
+        )
+      : undefined,
+  };
+}
+
+/** @param {DraftQuestion} question */
+function captureQuestionTypeConfigurationForSwitch(question) {
+  return cloneQuestionTypeConfigurationForSwitch({
+    prompt: question.prompt,
+    options: question.options ?? [],
+    answer_config: question.answer_config ?? null,
+    points: question.points ?? 1,
+    acceptedAnswerClientIds: question.acceptedAnswerClientIds,
+    blankClientIds: question.blankClientIds,
+    blankAnswerClientIds: question.blankAnswerClientIds,
+  });
+}
+
+/**
+ * Change a draft question response format without discarding its inactive format's authored data.
+ * Configurations are retained in-memory for this editing session; only the active format is sent
+ * to the backend. Database option IDs are intentionally omitted from cached formats because
+ * switching and saving may replace those rows.
+ *
+ * @param {DraftQuestion} question
+ * @param {DraftQuestion["question_type"]} type
+ * @returns {DraftQuestion}
+ */
+/**
+ * Ensure a FITB prompt contains stable placeholders while preserving an author's
+ * visual underscore markers at their original positions.
+ *
+ * @param {string} sourcePrompt
+ * @param {string} fallbackPrompt
+ * @param {Array<{id?: string}>} cachedBlanks
+ * @returns {{prompt: string, blankIds: string[]}}
+ */
+function buildSynchronizedFitbPrompt(sourcePrompt, fallbackPrompt, cachedBlanks) {
+  let prompt = String(sourcePrompt ?? "").trim()
+    || String(fallbackPrompt ?? "").trim()
+    || createQuestionDraft("fill_in_the_blanks").prompt;
+  let blankIds = extractPromptPlaceholders(prompt).ids;
+  if (blankIds.length === 0) {
+    const cachedIds = cachedBlanks.map(blank => String(blank.id ?? "")).filter(Boolean);
+    if (/_{3,}/.test(prompt)) {
+      let index = 0;
+      prompt = prompt.replace(/_{3,}/g, () => {
+        const id = cachedIds[index] ?? `blank_${index + 1}`;
+        index += 1;
+        return `[${id}]`;
+      });
+    } else {
+      const idsToAppend = cachedIds.length > 0 ? cachedIds : ["blank_1"];
+      prompt = `${prompt} ${idsToAppend.map(id => `[${id}]`).join(" ")}`.trim();
+    }
+    blankIds = extractPromptPlaceholders(prompt).ids;
+  }
+  return { prompt, blankIds: [...new Set(blankIds)] };
+}
+
+/**
+ * Synchronize shared prompt text and cached FITB placeholders when restoring a
+ * response-format editor after task exploration.
+ *
+ * @param {DraftQuestion} question
+ * @param {DraftQuestion["question_type"]} type
+ * @param {DraftQuestionTypeConfiguration} configuration
+ * @returns {DraftQuestionTypeConfiguration}
+ */
+function synchronizeQuestionTypeConfiguration(question, type, configuration) {
+  if (type === "fill_in_the_blanks") {
+    const sourcePrompt = String(question.prompt ?? "").trim();
+    const cachedPrompt = String(configuration.prompt ?? "").trim();
+    const cachedBlanks = configuration.answer_config && "blanks" in configuration.answer_config
+      ? configuration.answer_config.blanks
+      : [];
+    const { prompt, blankIds } = buildSynchronizedFitbPrompt(sourcePrompt, cachedPrompt, cachedBlanks);
+
+    const existingById = new Map(cachedBlanks.map(blank => [String(blank.id ?? ""), blank]));
+    const totalPoints = Number(question.points ?? configuration.points ?? 1);
+    const defaultPoints = totalPoints / Math.max(blankIds.length, 1);
+    const blanks = blankIds.map((id, index) => {
+      const existing = existingById.get(id) ?? cachedBlanks[index];
+      return existing
+        ? {
+            ...existing,
+            id,
+            points: Number(existing.points ?? defaultPoints),
+            accepted_answers: [...(existing.accepted_answers ?? [""])],
+            normalization: {
+              ...DEFAULT_SHORT_ANSWER_NORMALIZATION,
+              ...(existing.normalization ?? {}),
+            },
+          }
+        : {
+            id,
+            points: defaultPoints,
+            accepted_answers: [""],
+            normalization: { ...DEFAULT_SHORT_ANSWER_NORMALIZATION },
+          };
+    });
+
+    const priorAnswerIds = configuration.blankAnswerClientIds ?? {};
+    const blankClientIds = blanks.map((_, index) =>
+      configuration.blankClientIds?.[index] ?? createClientId("blk")
+    );
+    const blankAnswerClientIds = Object.fromEntries(
+      blanks.map((blank, index) => [
+        index,
+        (blank.accepted_answers ?? [""]).map((_, answerIndex) =>
+          priorAnswerIds[index]?.[answerIndex] ?? createClientId("ans")
+        ),
+      ])
+    );
+
+    return {
+      ...configuration,
+      prompt,
+      answer_config: { blanks },
+      points: blanks.reduce((sum, blank) => sum + Number(blank.points ?? 0), 0),
+      blankClientIds,
+      blankAnswerClientIds,
+    };
+  }
+
+  const currentPrompt = String(question.prompt ?? "");
+  const cachedTargetPrompt = String(configuration.prompt ?? "").trim();
+  const normalizedCurrentPrompt = currentPrompt.trim();
+  const cachedPromptSuffix = cachedTargetPrompt && normalizedCurrentPrompt.startsWith(cachedTargetPrompt)
+    ? normalizedCurrentPrompt.slice(cachedTargetPrompt.length).trim()
+    : null;
+  // FITB initialization can append one generated placeholder to a prompt that had no gap.
+  // Restore the original only when that placeholder is the entire suffix; preserve author edits.
+  const onlyGeneratedTrailingPlaceholder = cachedPromptSuffix !== null
+    && (cachedPromptSuffix === "" || /^\[[a-zA-Z0-9_-]+\]$/.test(cachedPromptSuffix));
+  const prompt = question.question_type === "fill_in_the_blanks"
+    ? onlyGeneratedTrailingPlaceholder
+      ? cachedTargetPrompt
+      : currentPrompt.replace(/\s*\[([a-zA-Z0-9_-]+)\]/g, " _____").replace(/\s+/g, " ").trim()
+    : currentPrompt;
+
+  return {
+    ...configuration,
+    ...(prompt.trim() ? { prompt } : {}),
+    points: question.points ?? configuration.points,
+  };
+}
+
+export function switchDraftQuestionType(question, type) {
+  if (question.question_type === type) return question;
+
+  /** @type {NonNullable<DraftQuestion["typeConfigurations"]>} */
+  const configurations = {};
+  for (const [cachedType, configuration] of Object.entries(question.typeConfigurations ?? {})) {
+    if (configuration) {
+      configurations[cachedType] = cloneQuestionTypeConfigurationForSwitch(configuration);
+    }
+  }
+
+  configurations[question.question_type] = captureQuestionTypeConfigurationForSwitch(question);
+
+  let targetConfiguration = configurations[type];
+  if (!targetConfiguration) {
+    const replacement = createQuestionDraft(type);
+    if (type !== "fill_in_the_blanks") {
+      replacement.prompt = question.prompt ?? "";
+      replacement.points = question.points ?? replacement.points;
+    }
+
+    if (type === "fill_in_the_blanks") {
+      const { prompt, blankIds } = buildSynchronizedFitbPrompt(question.prompt ?? "", replacement.prompt, []);
+      const pointsPerBlank = blankIds.length > 0
+        ? Number(question.points ?? 1) / blankIds.length
+        : Number(question.points ?? 1);
+      const blanks = blankIds.map((id) => ({
+        id,
+        points: pointsPerBlank,
+        accepted_answers: [""],
+        normalization: { ...DEFAULT_SHORT_ANSWER_NORMALIZATION },
+      }));
+      replacement.prompt = prompt;
+      replacement.answer_config = { blanks };
+      replacement.points = blanks.reduce((total, blank) => total + blank.points, 0);
+    }
+
+    let options = (replacement.options ?? []).map((option, index) => ({
+      ...option,
+      sort_order: index,
+      clientId: createClientId("opt"),
+    }));
+
+    const sourceIsChoice = question.question_type === "single_choice"
+      || question.question_type === "multiple_select"
+      || question.question_type === "true_false";
+    const targetIsChoice = type === "single_choice" || type === "multiple_select";
+    if (sourceIsChoice && targetIsChoice && question.options.length > 0) {
+      let correctSeen = false;
+      options = question.options.map((option, index) => {
+        const isCorrect = Boolean(option.is_correct) && (type !== "single_choice" || !correctSeen);
+        if (isCorrect) correctSeen = true;
+        return {
+          option_text: option.option_text,
+          is_correct: isCorrect,
+          sort_order: index,
+          clientId: createClientId("opt"),
+        };
+      });
+      if (type === "single_choice" && !correctSeen && options.length > 0) {
+        options[0].is_correct = true;
+      }
+    }
+
+    const answerConfig = cloneQuestionAnswerConfigForTypeSwitch(replacement.answer_config ?? null);
+    /** @type {DraftQuestionTypeConfiguration} */
+    const freshConfiguration = {
+      prompt: replacement.prompt,
+      options,
+      answer_config: answerConfig,
+      points: replacement.points ?? question.points ?? 1,
+      acceptedAnswerClientIds: type === "short_answer"
+        ? (answerConfig?.accepted_answers ?? []).map(() => createClientId("ans"))
+        : undefined,
+      blankClientIds: type === "fill_in_the_blanks"
+        ? (answerConfig?.blanks ?? []).map(() => createClientId("blk"))
+        : undefined,
+      blankAnswerClientIds: type === "fill_in_the_blanks"
+        ? Object.fromEntries(
+            (answerConfig?.blanks ?? []).map((blank, index) => [
+              index,
+              (blank.accepted_answers ?? []).map(() => createClientId("ans")),
+            ])
+          )
+        : undefined,
+    };
+    targetConfiguration = freshConfiguration;
+  }
+
+  targetConfiguration = synchronizeQuestionTypeConfiguration(question, type, targetConfiguration);
+  const restored = cloneQuestionTypeConfigurationForSwitch(targetConfiguration);
+  configurations[type] = cloneQuestionTypeConfigurationForSwitch(restored);
+  const blankPoints = restored.answer_config && "blanks" in restored.answer_config
+    ? restored.answer_config.blanks.reduce((total, blank) => total + Number(blank.points ?? 0), 0)
+    : restored.points;
+
+  return {
+    ...question,
+    question_type: type,
+    prompt: restored.prompt,
+    options: restored.options.map((option) => ({ ...option })),
+    answer_config: restored.answer_config,
+    points: type === "fill_in_the_blanks" ? blankPoints : restored.points,
+    acceptedAnswerClientIds: restored.acceptedAnswerClientIds
+      ? [...restored.acceptedAnswerClientIds]
+      : undefined,
+    blankClientIds: restored.blankClientIds ? [...restored.blankClientIds] : undefined,
+    blankAnswerClientIds: restored.blankAnswerClientIds
+      ? Object.fromEntries(
+          Object.entries(restored.blankAnswerClientIds).map(([index, ids]) => [index, [...ids]])
+        )
+      : undefined,
+    typeConfigurations: configurations,
+  };
 }

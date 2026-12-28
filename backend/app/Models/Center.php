@@ -20,11 +20,20 @@ class Center extends Model
         'status',
         'timezone',
         'default_locale',
+        'timetable_availability',
     ];
 
     public function memberships(): HasMany
     {
         return $this->hasMany(CenterUser::class);
+    }
+
+    protected function casts(): array
+    {
+        return [
+            'timetable_availability' => 'array',
+            'timetable_availability_revision' => 'integer',
+        ];
     }
 
     /**

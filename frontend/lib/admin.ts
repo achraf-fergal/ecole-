@@ -1,5 +1,75 @@
 import { authFetch } from "@/lib/auth";
+export type ScheduleDeliveryMode = "in_person" | "online";
 
+export interface CohortScheduleSlot {
+  id: number;
+  slot_key: string;
+  day_of_week: number;
+  start_time: string;
+  end_time: string;
+  location_label: string | null;
+  delivery_mode: ScheduleDeliveryMode;
+}
+
+export interface ScheduleVersion {
+  id: number;
+  cohort_id: number;
+  version_number: number;
+  status: "draft" | "published" | "withdrawn" | "discarded";
+  lock_version: number;
+  timezone_snapshot: string;
+  effective_from_date: string | null;
+  effective_until_date: string | null;
+  slots: CohortScheduleSlot[];
+}
+
+export interface ScheduleTimeline {
+  current: ScheduleVersion | null;
+  upcoming: ScheduleVersion[];
+  draft: ScheduleVersion | null;
+  historical: ScheduleVersion[];
+}
+
+export interface CohortTimetableEvent {
+  id: string;
+  center_id: number;
+  course_id: number;
+  course_title: string;
+  cohort_id: number;
+  cohort_name: string;
+  cohort_code: string | null;
+  schedule_version_id: number;
+  schedule_slot_id: number;
+  date: string;
+  day_of_week: number;
+  start_time: string;
+  end_time: string;
+  starts_at: string;
+  ends_at: string;
+  timezone: string;
+  location: string | null;
+  delivery_mode: ScheduleDeliveryMode;
+  teachers: Array<{ id: number; name: string | null; role: string }>;
+}
+
+export interface CohortTimetableWeek {
+  center: { id: number; name: string; slug: string; timezone: string };
+  week_start: string;
+  week_end: string;
+  events: CohortTimetableEvent[];
+}
+
+export interface CenterTimetableAvailability {
+  version: 1;
+  timezone: string;
+  days: Record<
+    string,
+    Array<{
+      start: string;
+      end: string;
+    }>
+  >;
+}
 export interface CenterRole {
   id: number;
   key: string;
@@ -52,7 +122,7 @@ export interface TrainingAssignmentCohort {
   starts_at: string | null;
   ends_at: string | null;
   location_label: string | null;
-  schedules: { day_of_week: number; start_time: string; end_time: string; location_label: string | null }[];
+  schedules: { day_of_week: number; start_time: string; end_time: string; location_label: string | null; delivery_mode: "in_person" | "online" }[];
   active_enrollment_count: number;
   teacher: { id: number; name: string; email: string } | null;
 }
@@ -184,6 +254,29 @@ export async function apiGetTrainingAssignments(centerSlug: string): Promise<Tra
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(data?.message || "Failed to load training assignments.");
   return data as TrainingAssignmentData;
+}
+
+export async function apiGetCohortTimetableWeek(
+  centerSlug: string,
+  cohortId: number,
+  weekDate: string,
+): Promise<CohortTimetableWeek> {
+  const query = new URLSearchParams({
+    week_date: weekDate,
+    cohort_id: String(cohortId),
+  });
+  const response = await authFetch(
+    `/api/centers/${encodeURIComponent(centerSlug)}/admin/timetable?${query.toString()}`,
+    { cache: "no-store" },
+  );
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(data?.message || "Could not load this week's timetable.");
+  }
+  if (!data?.data || !Array.isArray(data.data.events)) {
+    throw new Error("The selected week's timetable response is invalid.");
+  }
+  return data.data as CohortTimetableWeek;
 }
 
 export interface CourseEnrollmentRow {

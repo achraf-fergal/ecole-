@@ -14,6 +14,7 @@ import {
   type LearningRouteParams,
   type LearningAccessMode,
   type LessonAssetAccess,
+  type VideoPlaybackHeartbeatResult,
   type StoredAssetAccess,
 } from "@/lib/learning";
 import LessonVideoPlayer from "@/components/learning/lesson-video-player";
@@ -43,6 +44,7 @@ interface LessonAssetViewerProps {
   locale?: "en" | "fr";
   stepId?: number;
   onStepViewed?: (stepId: number, event: "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested", trackingToken?: string) => void;
+  onVideoHeartbeat?: (trackingToken: string, currentTimeSeconds: number, isPlaying: boolean) => Promise<VideoPlaybackHeartbeatResult>;
 }
 
 const ASSET_VIEWER_FR: Record<string, string> = {
@@ -105,6 +107,7 @@ export default function LessonAssetViewer({
   locale = "en",
   stepId,
   onStepViewed,
+  onVideoHeartbeat,
 }: LessonAssetViewerProps) {
   const t = (text: string) => assetViewerText(locale, text);
   const { centerSlug, courseSlug, lessonId } = params;
@@ -213,7 +216,7 @@ export default function LessonAssetViewer({
     if (!shouldAutoPreview || isArchived || access || error) return;
 
     let cancelled = false;
-    getLessonAssetAccess({ centerSlug, courseSlug, lessonId }, asset.id, accessMode)
+    getLessonAssetAccess({ centerSlug, courseSlug, lessonId }, asset.id, accessMode, stepId)
       .then((result) => {
         if (!cancelled) {
           setImageLoadFailed(false);
@@ -239,7 +242,7 @@ export default function LessonAssetViewer({
     return () => {
       cancelled = true;
     };
-  }, [access, accessMode, asset.id, centerSlug, courseSlug, error, isArchived, lessonId, locale, shouldAutoPreview]);
+  }, [access, accessMode, asset.id, centerSlug, courseSlug, error, isArchived, lessonId, locale, shouldAutoPreview, stepId]);
 
   async function handleOpen() {
     if (isArchived || isLoading || access) return;
@@ -251,7 +254,8 @@ export default function LessonAssetViewer({
       const result = await getLessonAssetAccess(
         params,
         asset.id,
-        accessMode
+        accessMode,
+        stepId
       );
 
       setImageLoadFailed(false);
@@ -660,6 +664,7 @@ export default function LessonAssetViewer({
                   caption={asset.caption}
                   posterUrl={asset.video_thumbnail_url}
                   locale={locale}
+                  onHeartbeat={stepId && onVideoHeartbeat ? onVideoHeartbeat : undefined}
                   onWatched={(trackingToken) => {
                     if (stepId && onStepViewed && !viewedEventRef.current) {
                       viewedEventRef.current = true;

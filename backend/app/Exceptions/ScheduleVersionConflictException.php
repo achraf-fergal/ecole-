@@ -3,6 +3,7 @@
 namespace App\Exceptions;
 
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use RuntimeException;
 
 class ScheduleVersionConflictException extends RuntimeException
@@ -19,7 +20,7 @@ class ScheduleVersionConflictException extends RuntimeException
         parent::__construct($message, $statusCode);
     }
 
-    public function render(): JsonResponse
+    public function render(Request $request): JsonResponse
     {
         return response()->json(array_merge([
             'message' => $this->getMessage(),

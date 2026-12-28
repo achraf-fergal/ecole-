@@ -85,7 +85,7 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
   }, []);
 
   const canManage = Boolean(
-    user && hasCenterRole(user.centers.find((center) => center.slug === centerSlug), "center_admin")
+    user && (user.is_platform_admin || hasCenterRole(user.centers.find((center) => center.slug === centerSlug), "center_admin"))
   );
 
   const openEnrollModal = useCallback(
@@ -414,6 +414,7 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
                               <span>{student.user?.email ?? "—"}</span>
                               {student.phone && <span>· {student.phone}</span>}
                             </div>
+                            {student.schedule_conflicts?.length ? <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900">Schedule conflict {student.schedule_conflicts[0].date}: {student.schedule_conflicts[0].first_course} ({student.schedule_conflicts[0].first_start_time}–{student.schedule_conflicts[0].first_end_time}) overlaps {student.schedule_conflicts[0].second_course} ({student.schedule_conflicts[0].second_start_time}–{student.schedule_conflicts[0].second_end_time}){student.schedule_conflicts.length > 1 ? ` · +${student.schedule_conflicts.length - 1} more` : ""}</p> : null}
                           </td>
                           <td className="px-4 py-4">
                             <div className="flex flex-col items-start gap-1">
@@ -509,6 +510,7 @@ export default function StudentsManagementClient({ centerSlug }: { centerSlug: s
                           </span>
                         )}
                       </div>
+                      {student.schedule_conflicts?.length ? <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950"><p className="font-bold">Schedule overlap this week</p>{student.schedule_conflicts.map((conflict, index) => <p key={`${conflict.date}:${index}`} className="mt-1">{conflict.date}: {conflict.first_course} ({conflict.first_start_time}–{conflict.first_end_time}) overlaps {conflict.second_course} ({conflict.second_start_time}–{conflict.second_end_time}).</p>)}</div> : null}
 
                       <div className="mt-4 flex flex-wrap gap-2">
                         <Link

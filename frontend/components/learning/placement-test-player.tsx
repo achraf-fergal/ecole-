@@ -11,17 +11,16 @@ import {
   submitPlacementAttempt,
   getPlacementAudioAccess,
   type PlacementTest,
+  type PlacementSkill,
+  type PlacementStudentResultSummary,
 } from "@/lib/placement-tests";
 import type { ExerciseAttemptData, SaveAttemptAnswerPayload } from "@/lib/learning";
 
 type PlacementAssignmentInfo = {
   data: { id: number; results_count?: number; placement_test?: { title: string } };
+  active_attempt: { id: number; started_at: string; deadline_at: string | null } | null;
   test: PlacementTest;
-  latest_result: {
-    review_status: string;
-    submitted_at: string | null;
-    confirmed_level: { name: string; code: string } | null;
-  } | null;
+  latest_result: PlacementStudentResultSummary | null;
 };
 
 type Locale = "en" | "fr" | "ar";
@@ -31,9 +30,12 @@ const copy = {
   en: {
     back: "Back to My Learning", intro: "This assessment helps your center understand your current skills. It has no pass or fail result.",
     instructions: "Read each task carefully and choose or enter your answer. You can leave and resume later.",
-    start: "Start or resume attempt", nextAttempt: "Start next attempt", submitted: "Submitted for review",
-    submittedHelp: "Your answers are recorded. A center administrator will review your placement result.",
-    confirmed: "Confirmed placement", pending: "Your result is awaiting review. Your center will confirm a placement level after review.",
+    start: "Start or resume attempt", nextAttempt: "Start next attempt", submitted: "Submitted for review", reviewed: "Review completed",
+    submittedHelp: "Your answers are recorded. Your center will review and confirm your placement result.", confirmedHelp: "Your center has reviewed your result and confirmed this placement level.",
+    confirmed: "Confirmed placement", pending: "Your result is awaiting review.",
+    performanceTitle: "Performance in this attempt", overallPerformance: "Overall performance", skillPerformance: "Performance by skill",
+    point: "point", points: "points", notAvailable: "Not available",
+    performanceDisclaimer: "These figures describe your performance in this attempt only. They are not separately calibrated CEFR levels for each skill or an official certificate. This assessment covers Grammar, Vocabulary, Reading and Listening only.",
     remaining: "Attempts remaining", remainingAfter: "Remaining after this attempt", saved: "All answers saved", saving: "Saving your answers…", saveFailed: "Some answers could not be saved",
     question: "Question", of: "of", previous: "Previous", next: "Next", reviewSubmit: "Review submission", reviewTitle: "Review before submitting",
     answered: "answered", unanswered: "unanswered", return: "Return to questions", submit: "Submit for review",
@@ -42,13 +44,17 @@ const copy = {
     submitError: "Submission could not be confirmed. Your attempt remains available to retry.", refreshWarning: "Your submission succeeded, but the latest status could not be refreshed. Try refreshing this page.",
     noAttempts: "No attempts remain for this placement test.", language: "Language", selectAll: "Select all that apply.", yourAnswer: "Your answer", reading: "Reading passage", listening: "Listening audio", audioLoading: "Loading secure audio…", audioError: "Audio could not be loaded. Try again.", attribution: "Source and attribution",
     shortHelp: "Enter a short answer.", blankHelp: "Fill in each blank field.", blankIncomplete: "Some blanks are empty. Fill them in to complete this question.", option: "option", blank: "blank",
+    timeRemaining: "Time remaining", timeExpired: "Time is up. Your saved answers were submitted.", scheduled: "This exam is not available yet.", availabilityExpired: "The exam availability window has ended."
   },
   fr: {
     back: "Retour à Mon apprentissage", intro: "Cette évaluation aide votre centre à comprendre vos compétences actuelles. Elle ne comporte ni réussite ni échec.",
     instructions: "Lisez chaque consigne attentivement, puis choisissez ou saisissez votre réponse. Vous pourrez reprendre plus tard.",
-    start: "Commencer ou reprendre", nextAttempt: "Commencer une nouvelle tentative", submitted: "Envoyé pour révision",
-    submittedHelp: "Vos réponses sont enregistrées. Un administrateur du centre examinera votre résultat de placement.",
-    confirmed: "Placement confirmé", pending: "Votre résultat attend une révision. Le centre confirmera votre niveau après examen.",
+    start: "Commencer ou reprendre", nextAttempt: "Commencer une nouvelle tentative", submitted: "Envoyé pour révision", reviewed: "Révision terminée",
+    submittedHelp: "Vos réponses sont enregistrées. Votre centre examinera et confirmera votre résultat de placement.", confirmedHelp: "Votre centre a examiné votre résultat et confirmé ce niveau de placement.",
+    confirmed: "Placement confirmé", pending: "Votre résultat est en attente de révision.",
+    performanceTitle: "Performance pendant cette tentative", overallPerformance: "Performance globale", skillPerformance: "Performance par compétence",
+    point: "point", points: "points", notAvailable: "Non disponible",
+    performanceDisclaimer: "Ces chiffres décrivent uniquement votre performance pendant cette tentative. Ils ne constituent pas des niveaux CECRL étalonnés séparément pour chaque compétence ni un certificat officiel. Cette évaluation couvre la grammaire, le vocabulaire, la lecture et l’écoute.",
     remaining: "Tentatives restantes", remainingAfter: "Tentatives restantes après celle-ci", saved: "Toutes les réponses sont enregistrées", saving: "Enregistrement des réponses…", saveFailed: "Certaines réponses n’ont pas été enregistrées",
     question: "Question", of: "sur", previous: "Précédent", next: "Suivant", reviewSubmit: "Vérifier l’envoi", reviewTitle: "Vérifiez vos réponses avant l’envoi",
     answered: "répondues", unanswered: "sans réponse", return: "Revenir aux questions", submit: "Envoyer pour révision",
@@ -57,13 +63,17 @@ const copy = {
     submitError: "L’envoi n’a pas pu être confirmé. Vous pouvez réessayer cette tentative.", refreshWarning: "L’envoi a réussi, mais son statut n’a pas pu être actualisé. Actualisez cette page.",
     noAttempts: "Il ne reste aucune tentative pour cette évaluation.", language: "Langue", selectAll: "Sélectionnez toutes les réponses applicables.", yourAnswer: "Votre réponse", reading: "Texte de lecture", listening: "Audio d’écoute", audioLoading: "Chargement de l’audio sécurisé…", audioError: "Impossible de charger l’audio. Réessayez.", attribution: "Source et attribution",
     shortHelp: "Saisissez une réponse courte.", blankHelp: "Remplissez chaque champ.", blankIncomplete: "Certains champs sont vides. Remplissez-les pour terminer cette question.", option: "option", blank: "champ",
+    timeRemaining: "Temps restant", timeExpired: "Le temps est écoulé. Vos réponses enregistrées ont été envoyées.", scheduled: "Cette évaluation n’est pas encore disponible.", availabilityExpired: "La période de disponibilité de cette évaluation est terminée."
   },
   ar: {
     back: "العودة إلى مساحة التعلم", intro: "يساعد هذا التقييم المركز على فهم مهاراتك الحالية. لا توجد نتيجة نجاح أو رسوب.",
     instructions: "اقرأ كل مهمة بعناية ثم اختر إجابتك أو اكتبها. يمكنك المغادرة ومتابعة الاختبار لاحقًا.",
-    start: "ابدأ المحاولة أو تابعها", nextAttempt: "ابدأ محاولة جديدة", submitted: "تم الإرسال للمراجعة",
-    submittedHelp: "تم حفظ إجاباتك. سيراجع مسؤول المركز نتيجة تحديد المستوى.",
-    confirmed: "المستوى المؤكد", pending: "نتيجتك بانتظار المراجعة. سيؤكد المركز المستوى بعد مراجعة النتيجة.",
+    start: "ابدأ المحاولة أو تابعها", nextAttempt: "ابدأ محاولة جديدة", submitted: "تم الإرسال للمراجعة", reviewed: "اكتملت المراجعة",
+    submittedHelp: "تم حفظ إجاباتك. سيراجع المركز نتيجة تحديد المستوى ويؤكدها.", confirmedHelp: "راجع المركز نتيجتك وأكد مستوى تحديد المستوى هذا.",
+    confirmed: "المستوى المؤكد", pending: "نتيجتك بانتظار المراجعة.",
+    performanceTitle: "الأداء في هذه المحاولة", overallPerformance: "الأداء الإجمالي", skillPerformance: "الأداء حسب المهارة",
+    point: "نقطة", points: "نقاط", notAvailable: "غير متاح",
+    performanceDisclaimer: "تعكس هذه الأرقام أداءك في هذه المحاولة فقط. وهي لا تمثل مستويات CEFR معايرة لكل مهارة على حدة، ولا تشكل شهادة رسمية. يغطي هذا التقييم القواعد والمفردات والقراءة والاستماع فقط.",
     remaining: "المحاولات المتبقية", remainingAfter: "المحاولات المتبقية بعد هذه المحاولة", saved: "تم حفظ جميع الإجابات", saving: "جارٍ حفظ الإجابات…", saveFailed: "تعذر حفظ بعض الإجابات",
     question: "السؤال", of: "من", previous: "السابق", next: "التالي", reviewSubmit: "مراجعة الإرسال", reviewTitle: "راجع إجاباتك قبل الإرسال",
     answered: "تمت الإجابة", unanswered: "بلا إجابة", return: "العودة إلى الأسئلة", submit: "إرسال للمراجعة",
@@ -72,8 +82,20 @@ const copy = {
     submitError: "تعذر تأكيد الإرسال. يمكنك إعادة محاولة إرسال هذه المحاولة.", refreshWarning: "تم الإرسال بنجاح، لكن تعذر تحديث الحالة. حدّث هذه الصفحة.",
     noAttempts: "لا توجد محاولات متبقية لهذا التقييم.", language: "اللغة", selectAll: "اختر جميع الإجابات المناسبة.", yourAnswer: "إجابتك", reading: "نص القراءة", listening: "المادة الصوتية", audioLoading: "جارٍ تحميل الصوت الآمن…", audioError: "تعذر تحميل الصوت. حاول مرة أخرى.", attribution: "المصدر والإسناد",
     shortHelp: "اكتب إجابة قصيرة.", blankHelp: "املأ كل حقل فارغ.", blankIncomplete: "توجد حقول فارغة. أكملها للإجابة عن هذا السؤال.", option: "الخيار", blank: "الفراغ",
+    timeRemaining: "الوقت المتبقي", timeExpired: "انتهى الوقت. تم إرسال الإجابات المحفوظة.", scheduled: "لم يحن موعد إتاحة الامتحان بعد.", availabilityExpired: "انتهت فترة إتاحة الامتحان."
   },
 } satisfies Record<Locale, Record<string, string>>;
+
+const placementSkills: PlacementSkill[] = ["grammar", "vocabulary", "reading", "listening"];
+const skillLabels: Record<Locale, Record<PlacementSkill, string>> = {
+  en: { grammar: "Grammar", vocabulary: "Vocabulary", reading: "Reading", listening: "Listening" },
+  fr: { grammar: "Grammaire", vocabulary: "Vocabulaire", reading: "Lecture", listening: "Compréhension orale" },
+  ar: { grammar: "القواعد", vocabulary: "المفردات", reading: "القراءة", listening: "الاستماع" },
+};
+
+function formatPoints(value: number, locale: Locale): string {
+  return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
+}
 
 function toAnswerPayload(values: Record<number, QuestionResponseValue>): SaveAttemptAnswerPayload[] {
   return Object.entries(values).map(([id, value]) => ({
@@ -101,6 +123,8 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
   const [audioResult, setAudioResult] = useState<{ stimulusId: number; url?: string; failed?: boolean } | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const latest = useRef<Record<number, QuestionResponseValue>>({});
+  const expiryTriggered = useRef<number | null>(null);
+  const [clockNow, setClockNow] = useState(() => Date.now());
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -145,7 +169,14 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     setNotice("");
     try {
       const active = await startPlacementAttempt(center, assignmentId);
+      if (active.status !== "in_progress") {
+        setAttempt(null);
+        await load(true);
+        setNotice(t.timeExpired);
+        return;
+      }
       setAttempt(active);
+      setInfo(previous => previous ? { ...previous, active_attempt: { id: active.id, started_at: active.started_at, deadline_at: active.deadline_at ?? null } } : previous);
       setIndex(0);
       const values: Record<number, QuestionResponseValue> = {};
       active.questions.forEach(q => { values[q.id] = q.selected_option_ids ?? q.selected_option_id ?? q.text_answer ?? q.blank_answers ?? null; });
@@ -194,26 +225,30 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     if (saved) setIndex(Math.max(0, Math.min(nextIndex, (attempt?.questions.length ?? 1) - 1)));
   };
 
-  const submit = async () => {
+  const submit = useCallback(async (expired = false) => {
     if (!attempt || !info) return;
     setBusy(true);
     setError("");
     window.clearTimeout(timer.current);
     try {
-      if (!(await persist(latest.current))) throw new Error(t.saveError);
+      // The server atomically accepts these answers before the deadline, or discards them after it.
+      // Avoid a separate autosave request racing the deadline and blocking the final submission.
       const response = await submitPlacementAttempt(center, assignmentId, attempt.id, toAnswerPayload(latest.current));
       setAttempt(null);
       setConfirmSubmit(false);
       setInfo(previous => previous ? {
         ...previous,
         data: { ...previous.data, results_count: (previous.data.results_count ?? 0) + 1 },
+        active_attempt: null,
         latest_result: {
           review_status: response.data.review_status,
           submitted_at: response.data.submitted_at ?? new Date().toISOString(),
           confirmed_level: null,
+          confirmed_center_level: null,
+          performance_summary: null,
         },
       } : previous);
-      setNotice(t.submittedHelp);
+      setNotice(expired || Boolean(attempt.deadline_at && Date.now() >= Date.parse(attempt.deadline_at)) ? t.timeExpired : t.submittedHelp);
       try {
         await load(true);
       } catch {
@@ -225,7 +260,24 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     } finally {
       setBusy(false);
     }
-  };
+  }, [attempt, info, center, assignmentId, load, t.submitError, t.timeExpired, t.submittedHelp, t.refreshWarning]);
+
+  useEffect(() => {
+    if (!attempt?.deadline_at || attempt.status !== 'in_progress') return;
+    const interval = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [attempt?.deadline_at, attempt?.status]);
+
+  const remainingTimeSeconds = attempt?.deadline_at
+    ? Math.max(0, Math.ceil((Date.parse(attempt.deadline_at) - clockNow) / 1000))
+    : null;
+
+  useEffect(() => {
+    if (remainingTimeSeconds === 0 && attempt?.status === 'in_progress' && !busy && expiryTriggered.current !== attempt.id) {
+      expiryTriggered.current = attempt.id;
+      void submit(true);
+    }
+  }, [remainingTimeSeconds, attempt?.id, attempt?.status, busy, submit]);
 
   if (loading) return <main className="mx-auto max-w-3xl p-6" aria-live="polite">{t.loading}</main>;
   if (!info) return <main className="mx-auto max-w-3xl p-6"><p role="alert">{error || t.loadError}</p><button onClick={() => void load().catch(() => undefined)} className="mt-3 min-h-11 rounded-lg bg-slate-900 px-4 py-2 text-white">{t.retry}</button></main>;
@@ -237,6 +289,8 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     : undefined;
   const remaining = Math.max(0, test.max_attempts - (info.data.results_count ?? 0));
   const remainingAfterCurrent = Math.max(0, remaining - 1);
+  const canStartAttempt = remaining > 0 && (test.availability_status === 'available' || info.active_attempt !== null);
+  const availabilityMessage = test.availability_status === 'scheduled' ? t.scheduled : t.availabilityExpired;
   const submitted = Boolean(info.latest_result?.submitted_at);
   const isFinished = submitted && !attempt;
   const answeredCount = attempt?.questions.filter(q => {
@@ -259,25 +313,47 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     {notice && <p role="status" className="mb-4 rounded-xl border border-teal-200 bg-teal-50 p-4 text-sm text-teal-900">{notice}</p>}
 
     {isFinished ? <section className="rounded-2xl border border-teal-200 bg-white p-6 shadow-sm sm:p-8">
-      <div className="flex items-start gap-4"><span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-teal-100 text-xl text-teal-800">✓</span><div><p className="text-xs font-bold uppercase tracking-widest text-teal-800">{t.submitted}</p><h2 className="mt-1 text-2xl font-black text-[#102b4c]">{info.latest_result?.confirmed_level ? t.confirmed : t.pending}</h2><p className="mt-2 text-sm leading-6 text-slate-600">{info.latest_result?.confirmed_level ? t.submittedHelp : t.pending}</p></div></div>
-      {info.latest_result?.confirmed_level && <div className="mt-5 rounded-xl border border-teal-200 bg-teal-50 p-5"><p className="text-xs font-bold uppercase tracking-wide text-teal-800">{t.confirmed}</p><p className="mt-1 text-xl font-black text-[#102b4c]">{info.latest_result.confirmed_level.name} <span className="text-base font-bold">({info.latest_result.confirmed_level.code})</span></p></div>}
+      <div className="flex items-start gap-4"><span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-teal-100 text-xl text-teal-800">✓</span><div><p className="text-xs font-bold uppercase tracking-widest text-teal-800">{info.latest_result?.confirmed_level ? t.reviewed : t.submitted}</p><h2 className="mt-1 text-2xl font-black text-[#102b4c]">{info.latest_result?.confirmed_level ? t.confirmed : t.pending}</h2><p className="mt-2 text-sm leading-6 text-slate-600">{info.latest_result?.confirmed_level ? t.confirmedHelp : t.submittedHelp}</p></div></div>
+      {info.latest_result?.confirmed_level && <div className="mt-5 rounded-xl border border-teal-200 bg-teal-50 p-5"><p className="text-xs font-bold uppercase tracking-wide text-teal-800">{t.confirmed}</p><p className="mt-1 text-xl font-black text-[#102b4c]">{info.latest_result.confirmed_level.name}{info.latest_result.confirmed_level.code !== info.latest_result.confirmed_level.name && <span className="text-base font-bold"> ({info.latest_result.confirmed_level.code})</span>}</p></div>}
+      {info.latest_result?.performance_summary && <section aria-labelledby="placement-performance-heading" className="mt-5 rounded-xl border border-slate-200 bg-white p-5">
+        <h3 id="placement-performance-heading" className="text-base font-black text-[#102b4c]">{t.performanceTitle}</h3>
+        {info.latest_result.performance_summary.overall_percentage !== null && <div className="mt-3 rounded-lg bg-slate-50 p-3">
+          <p className="text-xs font-semibold text-slate-600">{t.overallPerformance}</p>
+          <p className="mt-1 text-2xl font-black text-[#102b4c]">{info.latest_result.performance_summary.overall_percentage.toFixed(1)}%</p>
+        </div>}
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          {placementSkills.map(skill => {
+            const performance = info.latest_result?.performance_summary?.skills[skill] ?? null;
+            return <div key={skill} className="rounded-lg border border-slate-200 p-3">
+              <p className="text-sm font-bold text-[#102b4c]">{skillLabels[locale][skill]}</p>
+              {performance ? <>
+                <p className="mt-1 text-sm text-slate-700">{formatPoints(performance.points_earned, locale)} / {formatPoints(performance.points_available, locale)} {performance.points_available === 1 ? t.point : t.points}</p>
+                <p className="mt-1 text-lg font-black text-teal-800">{performance.percentage === null ? t.notAvailable : `${performance.percentage.toFixed(1)}%`}</p>
+              </> : <p className="mt-2 text-sm text-slate-500">{t.notAvailable}</p>}
+            </div>;
+          })}
+        </div>
+        <p className="mt-3 text-xs leading-5 text-slate-600">{t.performanceDisclaimer}</p>
+      </section>}
       <p className="mt-5 border-t pt-4 text-sm font-semibold text-slate-700">{t.remaining}: {remaining}</p>
-      {remaining > 0 && <button disabled={busy} onClick={() => void start()} className="mt-4 min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.nextAttempt}</button>}
+      {canStartAttempt && <button disabled={busy} onClick={() => void start()} className="mt-4 min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.nextAttempt}</button>}
+      {!canStartAttempt && remaining > 0 && <p className="mt-3 text-sm text-slate-600">{availabilityMessage}</p>}
       {remaining === 0 && <p className="mt-3 text-sm text-slate-500">{t.noAttempts}</p>}
     </section> : !attempt ? <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
       <p className="text-sm leading-6 text-slate-700">{test.instructions || t.instructions}</p>
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-slate-50 p-4"><p className="text-sm font-bold text-[#102b4c]">{t.remaining}: <span className="text-teal-800">{remaining}</span></p>{remaining > 0 && <button disabled={busy} onClick={() => void start()} className="min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.start}</button>}</div>
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl bg-slate-50 p-4"><p className="text-sm font-bold text-[#102b4c]">{t.remaining}: <span className="text-teal-800">{remaining}</span></p>{canStartAttempt && <button disabled={busy} onClick={() => void start()} className="min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.start}</button>}</div>
+      {!canStartAttempt && remaining > 0 && info.active_attempt === null && <p className="mt-4 text-sm text-slate-600">{availabilityMessage}</p>}
       {remaining === 0 && <p className="mt-4 text-sm text-slate-600">{t.noAttempts}</p>}
     </section> : <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-bold"><span>{t.question} {index + 1} {t.of} {attempt.questions.length}</span><span className="text-slate-600">{t.remainingAfter}: {remainingAfterCurrent}</span></div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-bold"><span>{t.question} {index + 1} {t.of} {attempt.questions.length}</span><span className="text-slate-600">{t.remainingAfter}: {remainingAfterCurrent}</span>{remainingTimeSeconds !== null && <span role="timer" aria-live="off" className={remainingTimeSeconds <= 60 ? "rounded-lg bg-rose-50 px-3 py-1 text-rose-700" : "rounded-lg bg-slate-100 px-3 py-1 text-slate-700"}>{t.timeRemaining}: {String(Math.floor(remainingTimeSeconds / 60)).padStart(2, '0')}:{String(remainingTimeSeconds % 60).padStart(2, '0')}</span>}</div>
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={`${t.question} ${index + 1} ${t.of} ${attempt.questions.length}`} aria-valuenow={index + 1} aria-valuemin={0} aria-valuemax={attempt.questions.length}><div className="h-full rounded-full bg-teal-600 transition-[width]" style={{ width: `${((index + 1) / Math.max(1, attempt.questions.length)) * 100}%` }} /></div>
       <p aria-live="polite" className={`mt-2 text-end text-xs ${saveState === "failed" ? "text-rose-700" : "text-slate-500"}`}>{saveState === "saved" ? t.saved : saveState === "failed" ? t.saveFailed : t.saving}</p>
       {currentStimulus?.kind === "reading_passage" && currentStimulus.reading_content && <section aria-label={t.reading} className="mt-6 rounded-xl border border-teal-200 bg-teal-50/40 p-4 sm:p-5"><h2 className="text-sm font-black text-[#102b4c]">{currentStimulus.title || t.reading}</h2><div className="mt-3 space-y-3 text-sm leading-7 text-slate-800">{currentStimulus.reading_content.blocks.map((block, blockIndex) => block.type === "heading" ? <h3 key={blockIndex} className="text-base font-bold">{block.text}</h3> : block.type === "list" ? <ul key={blockIndex} className="list-inside list-disc space-y-1">{block.items.map((item, itemIndex) => <li key={itemIndex}>{item}</li>)}</ul> : <p key={blockIndex}>{block.text}</p>)}</div><p className="mt-3 border-t border-teal-200 pt-2 text-xs text-slate-600">{t.attribution}: {currentStimulus.attribution}</p></section>}
       {currentStimulus?.kind === "listening_audio" && <section aria-label={t.listening} className="mt-6 rounded-xl border border-teal-200 bg-teal-50/40 p-4"><h2 className="text-sm font-black text-[#102b4c]">{currentStimulus.title || t.listening}</h2>{audioResult?.stimulusId !== currentStimulus.id && <p role="status" className="mt-3 text-sm text-slate-600">{t.audioLoading}</p>}{audioResult?.stimulusId === currentStimulus.id && audioResult.failed && <button type="button" onClick={() => { setAudioResult(null); void getPlacementAudioAccess(currentStimulus.access_route ?? "").then(access => setAudioResult({ stimulusId: currentStimulus.id, url: access.url })).catch(() => setAudioResult({ stimulusId: currentStimulus.id, failed: true })); }} className="mt-3 min-h-10 rounded border px-3 text-sm font-bold">{t.audioError}</button>}{audioResult?.stimulusId === currentStimulus.id && audioResult.url && <audio controls preload="none" src={audioResult.url} aria-label={currentStimulus.title || t.listening} className="mt-3 w-full">Your browser does not support audio playback.</audio>}<p className="mt-3 text-xs text-slate-600">{t.attribution}: {currentStimulus.attribution}</p></section>}
       {question && <div className="mt-7"><QuestionResponseRenderer questionType={question.question_type} prompt={question.prompt} options={question.options.map(option => ({ id: option.id, option_text: option.option_text }))} value={answers[question.id] ?? null} onChange={change} questionNumber={index + 1} idPrefix={`placement-${question.id}`} labels={{ selectAll: t.selectAll, yourAnswer: t.yourAnswer, shortAnswerHelp: t.shortHelp, blankHelp: t.blankHelp, blankIncomplete: t.blankIncomplete, questionLabel: t.question, optionLabel: t.option, blankLabel: t.blank }} /></div>}
-      <div className="mt-8 flex flex-wrap justify-between gap-3"><button disabled={index === 0 || busy} onClick={() => void navigateQuestion(index - 1)} className="min-h-11 rounded-lg border px-4 disabled:opacity-50">{t.previous}</button>{index < attempt.questions.length - 1 ? <button disabled={busy} onClick={() => void navigateQuestion(index + 1)} className="min-h-11 rounded-lg bg-[#092443] px-5 font-bold text-white disabled:opacity-50">{t.next}</button> : <button disabled={busy} onClick={() => setConfirmSubmit(true)} className="min-h-11 rounded-lg bg-[#0e8988] px-5 font-bold text-white disabled:opacity-50">{t.reviewSubmit}</button>}</div>
+      <div className="mt-8 flex flex-wrap justify-between gap-3"><button disabled={index === 0 || busy} onClick={() => void navigateQuestion(index - 1)} className="min-h-11 rounded-lg border px-4 disabled:opacity-50">{t.previous}</button>{index < attempt.questions.length - 1 ? <button disabled={busy} onClick={() => void navigateQuestion(index + 1)} className="min-h-11 rounded-lg bg-[#092443] px-5 font-bold text-white disabled:opacity-50">{t.next}</button> : <button disabled={busy} onClick={() => setConfirmSubmit(true)} className="min-h-11 rounded-lg bg-teal-700 px-5 font-bold text-white disabled:opacity-50">{t.reviewSubmit}</button>}</div>
     </section>}
 
-    {confirmSubmit && attempt && <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4"><section role="dialog" aria-modal="true" aria-labelledby="placement-submit-title" className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"><p className="text-xs font-bold uppercase tracking-widest text-teal-800">{t.reviewSubmit}</p><h2 id="placement-submit-title" className="mt-1 text-xl font-black text-[#102b4c]">{t.reviewTitle}</h2><p className="mt-3 text-sm text-slate-600">{answeredCount} {t.answered} · {attempt.questions.length - answeredCount} {t.unanswered}</p><p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm leading-6 text-amber-900">{t.confirmNote}</p><div className="mt-5 flex flex-wrap justify-end gap-3"><button disabled={busy} onClick={() => { const firstUnanswered = attempt.questions.findIndex(item => { const value = answers[item.id]; return !(typeof value === "number" || (Array.isArray(value) && value.length > 0) || (typeof value === "string" && value.trim()) || (value !== null && typeof value === "object" && Object.values(value).some(answer => answer.trim()))); }); if (firstUnanswered >= 0) setIndex(firstUnanswered); setConfirmSubmit(false); }} className="min-h-11 rounded-lg border px-4 font-bold">{t.return}</button><button disabled={busy} onClick={() => void submit()} className="min-h-11 rounded-lg bg-[#0e8988] px-4 font-bold text-white disabled:opacity-50">{busy ? "…" : t.submit}</button></div></section></div>}
+    {confirmSubmit && attempt && <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4"><section role="dialog" aria-modal="true" aria-labelledby="placement-submit-title" className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"><p className="text-xs font-bold uppercase tracking-widest text-teal-800">{t.reviewSubmit}</p><h2 id="placement-submit-title" className="mt-1 text-xl font-black text-[#102b4c]">{t.reviewTitle}</h2><p className="mt-3 text-sm text-slate-600">{answeredCount} {t.answered} · {attempt.questions.length - answeredCount} {t.unanswered}</p><p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm leading-6 text-amber-900">{t.confirmNote}</p><div className="mt-5 flex flex-wrap justify-end gap-3"><button disabled={busy} onClick={() => { const firstUnanswered = attempt.questions.findIndex(item => { const value = answers[item.id]; return !(typeof value === "number" || (Array.isArray(value) && value.length > 0) || (typeof value === "string" && value.trim()) || (value !== null && typeof value === "object" && Object.values(value).some(answer => answer.trim()))); }); if (firstUnanswered >= 0) setIndex(firstUnanswered); setConfirmSubmit(false); }} className="min-h-11 rounded-lg border px-4 font-bold">{t.return}</button><button disabled={busy} onClick={() => void submit()} className="min-h-11 rounded-lg bg-teal-700 px-4 font-bold text-white disabled:opacity-50">{busy ? "…" : t.submit}</button></div></section></div>}
   </main>;
 }

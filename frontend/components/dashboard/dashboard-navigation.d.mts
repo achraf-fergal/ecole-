@@ -25,6 +25,7 @@ export interface DashboardNavModel {
   showPayments: boolean;
   showCertificates: boolean;
   certificatesHref: string | null;
+  timetableHref: string;
   trainingAssignmentsHref: string;
   showManageCourses: boolean;
   manageCoursesHref: string | null;

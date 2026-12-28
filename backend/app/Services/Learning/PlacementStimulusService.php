@@ -28,9 +28,9 @@ class PlacementStimulusService
         'webm' => ['audio/webm'],
     ];
 
-    public function save(Center $center, PlacementTest $test, array $data, ?int $id = null): PlacementStimulus
+    public function save(Center $center, PlacementTest $test, array $data, User $actor, ?int $id = null): PlacementStimulus
     {
-        return DB::transaction(function () use ($center, $test, $data, $id): PlacementStimulus {
+        return DB::transaction(function () use ($center, $test, $data, $actor, $id): PlacementStimulus {
             $lockedTest = PlacementTest::query()->forCenter((int) $center->id)->whereKey($test->id)->lockForUpdate()->firstOrFail();
             $exercise = Exercise::query()->forCenter((int) $center->id)->whereKey($lockedTest->exercise_id)
                 ->where('assessment_type', Exercise::TYPE_PLACEMENT)->firstOrFail();
@@ -59,7 +59,7 @@ class PlacementStimulusService
                     'center_id' => $center->id,
                     'exercise_id' => $exercise->id,
                 ]);
-                $this->placements->contentChanged($center, $lockedTest);
+                $this->placements->contentChanged($center, $lockedTest, $actor);
 
                 return $created;
             }
@@ -69,7 +69,7 @@ class PlacementStimulusService
                 abort(409, 'A stimulus kind cannot change while questions reference it.');
             }
             $stimulus->update($attributes);
-            $this->placements->contentChanged($center, $lockedTest);
+            $this->placements->contentChanged($center, $lockedTest, $actor);
 
             return $stimulus->fresh('mediaAsset');
         }, 3);
@@ -111,7 +111,7 @@ class PlacementStimulusService
                     'status' => PlacementMediaAsset::STATUS_ACTIVE, 'uploaded_by_user_id' => $actor->id,
                 ]);
                 $lockedStimulus->update(['media_asset_id' => $asset->id]);
-                $this->placements->contentChanged($center, $lockedTest);
+                $this->placements->contentChanged($center, $lockedTest, $actor);
 
                 return $asset;
             }, 3);

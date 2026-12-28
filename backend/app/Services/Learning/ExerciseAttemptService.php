@@ -603,13 +603,32 @@ class ExerciseAttemptService
             $revision = $lockedAssignment->revision()->where('center_id', $center->id)->first();
             abort_unless($revision && $revision->approved_at
                 && in_array($revision->status, [PlacementTestRevision::PUBLISHED, PlacementTestRevision::SUPERSEDED], true), 409, 'This legacy assignment has no pinned revision and cannot start. Ask a center administrator to issue a fresh assignment against the current approved revision.');
+            abort_unless($lockedAssignment->revoked_at === null, 403, 'Access to this placement test has been revoked.');
+
+            if ($lockedAssignment->access_starts_at !== null || $lockedAssignment->access_ends_at !== null) {
+                abort_unless(
+                    $lockedAssignment->access_starts_at !== null
+                        && $lockedAssignment->access_ends_at !== null
+                        && now()->greaterThanOrEqualTo($lockedAssignment->access_starts_at)
+                        && now()->lessThan($lockedAssignment->access_ends_at),
+                    409,
+                    'This assignment is outside its administrator-defined access window.'
+                );
+            } else {
+                abort_unless(
+                    $revision->availabilityStatusAt(now(), $center->timezone ?: 'UTC') === 'available',
+                    409,
+                    'This placement test is not currently available for new attempts.'
+                );
+            }
             $exercise = Exercise::query()->forCenter((int) $center->id)->whereKey($test->exercise_id)
                 ->where('assessment_type', Exercise::TYPE_PLACEMENT)->lockForUpdate()->firstOrFail();
 
             $completedQuery = ExerciseAttempt::query()->forCenter((int) $center->id)
                 ->where('placement_test_assignment_id', $lockedAssignment->id)->completed();
             $completedCount = $completedQuery->count();
-            if ($completedCount >= (int) $revision->max_attempts) {
+            $maxAttempts = (int) ($lockedAssignment->max_attempts ?? $revision->max_attempts);
+            if ($completedCount >= $maxAttempts) {
                 throw ValidationException::withMessages(['attempt' => ['Maximum number of attempts reached for this placement test.']]);
             }
             // The shared exercise attempt table enforces unique attempt numbers
@@ -640,6 +659,7 @@ class ExerciseAttemptService
 
             $maxMinor = array_sum(array_map(fn (array $question): int => $this->decimalToMinorUnits($question['points'] ?? 0), $questionSnapshots));
             $settings = $exercise->resolvedResultSettings();
+            $startedAt = now();
             $attempt = ExerciseAttempt::query()->create([
                 'center_id' => $center->id,
                 'exercise_id' => $exercise->id,
@@ -656,6 +676,8 @@ class ExerciseAttemptService
                 'status' => ExerciseAttempt::STATUS_IN_PROGRESS,
                 'passing_score_snapshot' => $exercise->passing_score,
                 'max_attempts_snapshot' => $revision->max_attempts,
+                'time_limit_minutes_snapshot' => $revision->time_limit_minutes,
+                'deadline_at' => $startedAt->copy()->addMinutes((int) $revision->time_limit_minutes),
                 'show_correct_answers_after_submission_snapshot' => false,
                 'result_settings_snapshot' => array_replace($settings, [
                     'release_timing' => Exercise::RELEASE_TIMING_AFTER_FINAL_ATTEMPT,
@@ -664,7 +686,7 @@ class ExerciseAttemptService
                     'show_explanations' => false,
                 ]),
                 'max_score' => $this->minorUnitsToDecimalString($maxMinor),
-                'started_at' => now(),
+                'started_at' => $startedAt,
             ]);
 
             foreach ($questionSnapshots as $question) {
@@ -709,6 +731,9 @@ class ExerciseAttemptService
                 throw ValidationException::withMessages([
                     'attempt' => ['Cannot save answers for an attempt that is already completed.'],
                 ]);
+            }
+            if ($lockedAttempt->deadline_at !== null && now()->greaterThanOrEqualTo($lockedAttempt->deadline_at)) {
+                abort(409, 'The time limit for this attempt has expired.');
             }
 
             $attemptAnswers = $lockedAttempt->answers()->get();
@@ -761,6 +786,18 @@ class ExerciseAttemptService
                 ->lockForUpdate()
                 ->firstOrFail();
 
+            $deadlineExpiredSubmission = $lockedAttempt->deadline_at !== null && (
+                ($lockedAttempt->isInProgress() && now()->greaterThanOrEqualTo($lockedAttempt->deadline_at))
+                || ($lockedAttempt->isFinished()
+                    && $lockedAttempt->submitted_at !== null
+                    && $lockedAttempt->submitted_at->greaterThanOrEqualTo($lockedAttempt->deadline_at))
+            );
+            if ($deadlineExpiredSubmission) {
+                // Grade only answers persisted before the server-side deadline.
+                // Normalize retries of an auto-expired submission to the same fingerprint.
+                $answers = [];
+                $answersWereProvided = false;
+            }
             $fingerprint = $this->submissionFingerprint($answers, $answersWereProvided);
 
             if (! $lockedAttempt->isInProgress()) {
@@ -920,6 +957,8 @@ class ExerciseAttemptService
             'exercise_id' => $attempt->exercise_id,
             'course_final_exam_revision_id' => $attempt->course_final_exam_revision_id,
             'max_attempts_snapshot' => $attempt->max_attempts_snapshot,
+            'time_limit_minutes_snapshot' => $attempt->time_limit_minutes_snapshot,
+            'deadline_at' => $attempt->deadline_at?->toIso8601String(),
             'exam_revision' => $attempt->courseFinalExamRevision ? [
                 'version_number' => $attempt->courseFinalExamRevision->version_number,
                 'title' => $attempt->courseFinalExamRevision->title,
