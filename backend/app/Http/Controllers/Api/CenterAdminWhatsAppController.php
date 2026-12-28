@@ -27,7 +27,8 @@ class CenterAdminWhatsAppController extends Controller
                 'display_phone_number' => $channel->display_phone_number,
                 'status' => $channel->status,
                 'registered_at' => $channel->registered_at,
-            'verified_at' => $channel->verified_at,
+            'registered_at' => $channel->registered_at,
+                'verified_at' => $channel->verified_at,
             ] : null,
         ]);
     }
@@ -77,6 +78,7 @@ class CenterAdminWhatsAppController extends Controller
                 'phone_number_id' => $channel->phone_number_id,
                 'display_phone_number' => $channel->display_phone_number,
                 'status' => $channel->status,
+                'registered_at' => $channel->registered_at,
                 'verified_at' => $channel->verified_at,
             ],
         ], $existing ? 200 : 201);
@@ -115,6 +117,7 @@ class CenterAdminWhatsAppController extends Controller
             'data' => [
                 'registered' => (bool) ($result['success'] ?? false),
                 'status' => $channel->fresh()->status,
+                'registered_at' => $channel->fresh()->registered_at,
             ],
         ]);
     }
