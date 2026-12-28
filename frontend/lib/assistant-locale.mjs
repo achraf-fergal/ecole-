@@ -22,8 +22,6 @@ const ENGLISH_WORDS = new Set([
   "registration", "register", "want", "need",
 ]);
 
-export type AssistantLocale = "en" | "fr" | "ar";
-
 export function detectAssistantLocale(
   message: string,
   fallback: AssistantLocale = "en",
