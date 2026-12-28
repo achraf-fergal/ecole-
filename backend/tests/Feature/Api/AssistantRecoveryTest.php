@@ -1,14 +1,15 @@
 <?php
 
-namespace Tests\\Feature\\Api;
+namespace Tests\Feature\Api;
 
-use App\\Jobs\\ProcessInboundWhatsAppMessage;
-use App\\Models\\AssistantConversation;
-use App\\Models\\AssistantMessage;
-use App\\Models\\Center;
-use Illuminate\\Foundation\\Testing\\RefreshDatabase;
-use Illuminate\\Support\\Facades\\Queue;
-use Tests\\TestCase;
+use App\Jobs\ProcessInboundWhatsAppMessage;
+use App\Models\AssistantConversation;
+use App\Models\AssistantMessage;
+use App\Models\Center;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Tests\TestCase;
 
 class AssistantRecoveryTest extends TestCase
 {
@@ -63,6 +64,10 @@ class AssistantRecoveryTest extends TestCase
             'updated_at' => now()->subMinutes(20),
         ]);
 
+        DB::table('assistant_messages')->where('id', $staleOutbound->id)->update([
+            'updated_at' => now()->subMinutes(20),
+        ]);
+
         $recentOutbound = AssistantMessage::query()->create([
             'center_id' => $center->id,
             'conversation_id' => $conversation->id,
@@ -71,6 +76,10 @@ class AssistantRecoveryTest extends TestCase
             'text' => 'A recent send',
             'status' => AssistantMessage::STATUS_SENDING,
             'processing_status' => AssistantMessage::PROCESSING_PROCESSED,
+            'updated_at' => now()->subMinute(),
+        ]);
+
+        DB::table('assistant_messages')->where('id', $recentOutbound->id)->update([
             'updated_at' => now()->subMinute(),
         ]);
 

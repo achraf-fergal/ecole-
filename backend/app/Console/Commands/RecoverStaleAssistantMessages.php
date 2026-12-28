@@ -1,10 +1,10 @@
 <?php
 
-namespace App\\Console\\Commands;
+namespace App\Console\Commands;
 
-use App\\Jobs\\ProcessInboundWhatsAppMessage;
-use App\\Models\\AssistantMessage;
-use Illuminate\\Console\\Command;
+use App\Jobs\ProcessInboundWhatsAppMessage;
+use App\Models\AssistantMessage;
+use Illuminate\Console\Command;
 
 class RecoverStaleAssistantMessages extends Command
 {
@@ -25,13 +25,13 @@ class RecoverStaleAssistantMessages extends Command
             ->whereNotNull('processing_started_at')
             ->where('processing_started_at', '<=', $cutoff)
             ->orderBy('id')
-            ->chunkById(100, function ($messages) use (&$requeued): void {
+            ->chunkById(100, function ($messages) use (&$requeued, $cutoff): void {
                 foreach ($messages as $message) {
                     $updated = AssistantMessage::query()
                         ->whereKey($message->id)
                         ->where('direction', AssistantMessage::DIRECTION_INBOUND)
                         ->where('processing_status', AssistantMessage::PROCESSING)
-                        ->where('processing_started_at', '<=', now()->subMinutes(max(1, (int) $this->option('minutes'))))
+                        ->where('processing_started_at', '<=', $cutoff)
                         ->update([
                             'processing_status' => AssistantMessage::PROCESSING_PENDING,
                             'processing_started_at' => null,
@@ -49,13 +49,13 @@ class RecoverStaleAssistantMessages extends Command
             ->where('status', AssistantMessage::STATUS_SENDING)
             ->where('updated_at', '<=', $cutoff)
             ->orderBy('id')
-            ->chunkById(100, function ($messages) use (&$unknown): void {
+            ->chunkById(100, function ($messages) use (&$unknown, $cutoff): void {
                 foreach ($messages as $message) {
                     $unknown += AssistantMessage::query()
                         ->whereKey($message->id)
                         ->where('direction', AssistantMessage::DIRECTION_OUTBOUND)
                         ->where('status', AssistantMessage::STATUS_SENDING)
-                        ->where('updated_at', '<=', now()->subMinutes(max(1, (int) $this->option('minutes'))))
+                        ->where('updated_at', '<=', $cutoff)
                         ->update([
                             'status' => AssistantMessage::STATUS_UNKNOWN,
                             'failure_code' => 'whatsapp_send_outcome_unknown',
