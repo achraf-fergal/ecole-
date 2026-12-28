@@ -5,6 +5,9 @@ namespace Tests\Feature\Api;
 use App\Contracts\AssistantModel;
 use App\Models\Center;
 use App\Models\CenterFaq;
+use App\Models\Course;
+use App\Models\Language;
+use App\Models\Level;
 use App\Models\AssistantMessage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -111,6 +114,55 @@ class PublicAssistantTest extends TestCase
             AssistantMessage::DIRECTION_INBOUND,
             AssistantMessage::query()->where('direction', AssistantMessage::DIRECTION_INBOUND)->value('direction')
         );
+    }
+
+    public function test_course_follow_up_uses_the_recent_conversation_to_resolve_the_course(): void
+    {
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+
+        $course = Course::factory()->create([
+            'center_id' => $center->id,
+            'language_id' => $language->id,
+            'level_id' => $level->id,
+            'source_locale' => 'en',
+            'title' => 'General English A1',
+            'slug' => 'general-english-a1',
+            'short_description' => 'A beginner English course.',
+            'status' => 'published',
+            'published_at' => now(),
+            'pricing_mode' => Course::PRICING_FIXED,
+            'price' => '1200.00',
+            'currency' => 'MAD',
+        ]);
+
+        app()->instance(AssistantModel::class, new class implements AssistantModel {
+            public function generate(string $prompt): array
+            {
+                return [
+                    'answer' => 'The course price is 1200 MAD.',
+                    'answered' => true,
+                ];
+            }
+        });
+
+        $first = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Tell me about the course General English A1.',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $conversationId = $first->json('data.conversation_id');
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'What is its price?',
+            'locale' => 'en',
+            'conversation_id' => $conversationId,
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'answered')
+            ->assertJsonPath('data.sources.0.type', 'course')
+            ->assertJsonPath('data.sources.0.id', $course->id);
     }
 
     public function test_public_assistant_abstains_when_no_verified_information_matches(): void
