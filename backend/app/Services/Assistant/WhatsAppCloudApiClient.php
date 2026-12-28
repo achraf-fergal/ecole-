@@ -25,7 +25,7 @@ class WhatsAppCloudApiClient
 
         $result = $response->json();
 
-        if (! is_array($result) || ($result['success'] ?? null) !== true) {
+        if (! is_array($result) || ! in_array($result['success'] ?? null, [true, 'true'], true)) {
             throw new RuntimeException('Meta did not confirm WhatsApp phone-number registration.');
         }
 
@@ -60,8 +60,31 @@ class WhatsAppCloudApiClient
     }
 
     /**
-     * WhatsApp WABA subscribed_apps is a read edge in the current Graph API.
-     * Webhook callback and the messages field must be configured in Meta App Dashboard.
+     * Subscribe this Meta app to receive WhatsApp webhook events for the WABA.
+     * Meta's official Cloud API collection documents POST /{WABA_ID}/subscribed_apps.
+     * The success value may be returned as the string "true".
+     */
+    public function subscribeAppToWaba(CenterWhatsAppChannel $channel): void
+    {
+        $response = Http::withToken($channel->access_token)
+            ->acceptJson()
+            ->connectTimeout(5)
+            ->timeout(10)
+            ->post($this->wabaUrl($channel).'/subscribed_apps');
+
+        if (! $response->successful()) {
+            throw new RuntimeException('WhatsApp WABA app-subscription request failed with status '.$response->status().'.');
+        }
+
+        $result = $response->json();
+
+        if (! is_array($result) || ! in_array($result['success'] ?? null, [true, 'true'], true)) {
+            throw new RuntimeException('Meta did not confirm the WhatsApp WABA app subscription.');
+        }
+    }
+
+    /**
+     * Read-after-write verification for the WABA subscription.
      */
     public function isAppSubscribedToWaba(CenterWhatsAppChannel $channel): bool
     {

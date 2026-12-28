@@ -15,7 +15,7 @@ import {
   apiSetAssistantFaqPublished,
   apiUpdateAssistantFaq,
   apiVerifyWhatsAppChannel,
-  apiVerifyWhatsAppSubscription,
+  apiSubscribeAndVerifyWhatsAppWaba,
   apiConfirmWhatsAppWebhookSetup,
   type CenterFaq,
   type CenterWhatsAppChannel,
@@ -230,7 +230,7 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
     try {
       const verified = await apiVerifyWhatsAppSubscription(centerSlug);
       setChannel(verified);
-      setNotice("Meta confirmed the WABA app subscription. Confirm the App Dashboard webhook setup to activate this channel.");
+      setNotice("Meta subscribed this app to the WABA and verified the app ID. Confirm the App Dashboard webhook setup to activate this channel.");
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : "WABA subscription check failed.";
       await load();
@@ -405,12 +405,12 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
               </label>
               <button type="button" disabled={!channel || Boolean(channel.registered_at) || registeringChannel || registrationPin.length !== 6} onClick={() => void registerChannel()} className="w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-40">{registeringChannel ? "Registering with Meta…" : channel?.registered_at ? "Phone number registered" : "Register phone number with Meta"}</button>
               <button type="button" disabled={!channel || !channel.registered_at || verifyingChannel} onClick={() => void verifyChannel()} className="w-full rounded-xl border border-[#0e8988] px-4 py-2.5 text-sm font-bold text-[#0e8988] disabled:opacity-40">{verifyingChannel ? "Verifying with Meta…" : "Verify phone number with Meta"}</button>
-              <button type="button" disabled={!channel || !channel.verified_at || verifyingSubscription} onClick={() => void verifySubscription()} className="w-full rounded-xl border border-[#0e8988] px-4 py-2.5 text-sm font-bold text-[#0e8988] disabled:opacity-40">{verifyingSubscription ? "Checking WABA app subscription…" : "Verify this app is subscribed to the WABA"}</button>
+              <button type="button" disabled={!channel || !channel.verified_at || verifyingSubscription} onClick={() => void verifySubscription()} className="w-full rounded-xl border border-[#0e8988] px-4 py-2.5 text-sm font-bold text-[#0e8988] disabled:opacity-40">{verifyingSubscription ? "Subscribing and verifying this app…" : "Subscribe and verify this app on the WABA"}</button>
               <button type="button" disabled={!channel || !channel.subscribed_at || confirmingWebhookSetup} onClick={() => void confirmWebhookSetup()} className="w-full rounded-xl border border-[#0e8988] px-4 py-2.5 text-sm font-bold text-[#0e8988] disabled:opacity-40">{confirmingWebhookSetup ? "Confirming dashboard setup…" : "Confirm Meta App Dashboard webhook setup"}</button>
 
               <div className="rounded-xl bg-slate-50 p-3 text-[11px] leading-5 text-slate-600">
                 <p className="font-bold text-slate-700">Required Meta App Dashboard steps</p>
-                <p>Set the HTTPS callback URL to /api/webhooks/whatsapp, complete the GET challenge, and subscribe the WhatsApp Business Account to the messages field in Meta App Dashboard. The WABA subscription check is read-only. After these steps are complete, confirm them below; this records an administrator attestation rather than an automatic Meta API verification.</p>
+                <p>In Meta App Dashboard, set the HTTPS callback URL to /api/webhooks/whatsapp, complete the GET challenge, and subscribe the messages webhook field. Then subscribe and verify this app on the WABA with the button above. Finally, confirm the Dashboard setup below; that last step records an administrator attestation because Graph API does not expose a check for the configured callback URL and messages field.</p>
               </div>
               <p className="text-[11px] leading-5 text-slate-500">The token is encrypted by Laravel and never returned to this page. Keep WHATSAPP_APP_ID, WHATSAPP_APP_SECRET and WHATSAPP_WEBHOOK_VERIFY_TOKEN on the backend only.</p>
             </div>

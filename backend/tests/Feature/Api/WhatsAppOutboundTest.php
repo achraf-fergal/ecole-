@@ -75,7 +75,7 @@ class WhatsAppOutboundTest extends TestCase
         config()->set('services.whatsapp.graph_version', 'v27.0');
 
         Http::fake([
-            'graph.facebook.com/*' => Http::response(['success' => true], 200),
+            'graph.facebook.com/*' => Http::response(['success' => 'true'], 200),
         ]);
 
         $result = app(WhatsAppCloudApiClient::class)->registerPhoneNumber($channel, '123456');

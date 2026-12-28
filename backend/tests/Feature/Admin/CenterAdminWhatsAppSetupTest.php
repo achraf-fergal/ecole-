@@ -34,10 +34,14 @@ class CenterAdminWhatsAppSetupTest extends TestCase
             $path = (string) parse_url($request->url(), PHP_URL_PATH);
 
             if (str_ends_with($path, '/register')) {
-                return Http::response(['success' => true], 200);
+                return Http::response(['success' => 'true'], 200);
             }
 
             if (str_ends_with($path, '/subscribed_apps')) {
+                if ($request->method() === 'POST') {
+                    return Http::response(['success' => 'true'], 200);
+                }
+
                 return Http::response(['data' => [['id' => 'app-ecole-123']]], 200);
             }
 
@@ -91,6 +95,14 @@ class CenterAdminWhatsAppSetupTest extends TestCase
         $this->assertNull($channel->webhook_setup_confirmed_at);
         $this->assertFalse($channel->isActive());
 
+        $this->postJson($base.'/verify')
+            ->assertOk()
+            ->assertJsonPath('data.status', CenterWhatsAppChannel::STATUS_PENDING);
+
+        $channel->refresh();
+        $this->assertNull($channel->webhook_setup_confirmed_at);
+        $this->assertFalse($channel->isActive());
+
         $this->postJson($base.'/confirm-webhook-setup')
             ->assertOk()
             ->assertJsonPath('data.status', CenterWhatsAppChannel::STATUS_ACTIVE);
@@ -103,6 +115,11 @@ class CenterAdminWhatsAppSetupTest extends TestCase
         $this->assertNotNull($channel->webhook_setup_confirmed_at);
         $this->assertTrue($channel->isActive());
 
+        Http::assertSent(fn (ClientRequest $request): bool =>
+            str_contains($request->url(), '/v27.0/123456789/subscribed_apps')
+            && $request->hasHeader('Authorization', 'Bearer test-access-token-1234567890')
+            && $request->method() === 'POST'
+        );
         Http::assertSent(fn (ClientRequest $request): bool =>
             str_contains($request->url(), '/v27.0/123456789/subscribed_apps')
             && $request->hasHeader('Authorization', 'Bearer test-access-token-1234567890')
@@ -119,7 +136,7 @@ class CenterAdminWhatsAppSetupTest extends TestCase
             $path = (string) parse_url($request->url(), PHP_URL_PATH);
 
             if (str_ends_with($path, '/register')) {
-                return Http::response(['success' => true], 200);
+                return Http::response(['success' => 'true'], 200);
             }
 
             if (str_ends_with($path, '/987654321')) {
@@ -168,11 +185,15 @@ class CenterAdminWhatsAppSetupTest extends TestCase
             'verified_at' => now()->subMinutes(2),
         ]);
 
-        Http::fake([
-            'graph.facebook.com/*/123456789/subscribed_apps' => Http::response([
+        Http::fake(function (ClientRequest $request) {
+            if ($request->method() === 'POST') {
+                return Http::response(['success' => 'true'], 200);
+            }
+
+            return Http::response([
                 'data' => [['id' => 'another-meta-app']],
-            ], 200),
-        ]);
+            ], 200);
+        });
 
         $this->postJson("/api/centers/{$center->slug}/admin/assistant/whatsapp-channel/verify-subscription")
             ->assertStatus(409)
@@ -228,6 +249,48 @@ class CenterAdminWhatsAppSetupTest extends TestCase
 
         $this->postJson("/api/centers/{$center->slug}/admin/assistant/whatsapp-channel/confirm-webhook-setup")
             ->assertStatus(409);
+    }
+
+    public function test_failed_waba_subscribe_response_does_not_record_a_subscription(): void
+    {
+        [$center, $admin] = $this->createCenterAdmin();
+        $this->authenticateAs($admin);
+
+        $channel = CenterWhatsAppChannel::query()->create([
+            'center_id' => $center->id,
+            'waba_id' => '123456789',
+            'phone_number_id' => '987654321',
+            'display_phone_number' => '+212600000000',
+            'access_token' => 'test-access-token-1234567890',
+            'status' => CenterWhatsAppChannel::STATUS_PENDING,
+            'registered_at' => now()->subMinutes(3),
+            'verified_at' => now()->subMinutes(2),
+        ]);
+
+        Http::fake([
+            'graph.facebook.com/*/123456789/subscribed_apps' => Http::response([
+                'success' => false,
+            ], 200),
+        ]);
+
+        $this->postJson("/api/centers/{$center->slug}/admin/assistant/whatsapp-channel/verify-subscription")
+            ->assertUnprocessable()
+            ->assertJsonPath('code', 'whatsapp_app_subscription_failed');
+
+        $channel->refresh();
+        $this->assertNull($channel->subscribed_at);
+        $this->assertNull($channel->subscribed_app_id);
+        $this->assertNull($channel->webhook_setup_confirmed_at);
+        $this->assertFalse($channel->isActive());
+
+        Http::assertSent(fn (ClientRequest $request): bool =>
+            $request->method() === 'POST'
+            && str_contains($request->url(), '/v27.0/123456789/subscribed_apps')
+        );
+        Http::assertNotSent(fn (ClientRequest $request): bool =>
+            $request->method() === 'GET'
+            && str_contains($request->url(), '/v27.0/123456789/subscribed_apps')
+        );
     }
 
     private function createCenterAdmin(): array

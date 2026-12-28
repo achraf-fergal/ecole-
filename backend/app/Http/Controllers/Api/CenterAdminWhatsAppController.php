@@ -180,10 +180,15 @@ class CenterAdminWhatsAppController extends Controller
         $channel->update([
             'display_phone_number' => $details['display_phone_number'] ?? $channel->display_phone_number,
             'verified_at' => now(),
-            'status' => $channel->subscribed_at !== null
+        ]);
+
+        $channel->refresh();
+        $channel->update([
+            'status' => $this->canActivate($channel)
                 ? CenterWhatsAppChannel::STATUS_ACTIVE
                 : CenterWhatsAppChannel::STATUS_PENDING,
         ]);
+        $channel->refresh();
 
         return response()->json([
             'data' => [
@@ -223,13 +228,15 @@ class CenterAdminWhatsAppController extends Controller
         }
 
         try {
+            $client->subscribeAppToWaba($channel);
+            // Read-after-write verification confirms this specific Meta app ID is present.
             $isSubscribed = $client->isAppSubscribedToWaba($channel);
         } catch (Throwable $exception) {
             report($exception);
 
             return response()->json([
-                'message' => 'Meta could not verify the app subscription for this WABA. Check the access token and whatsapp_business_management permission.',
-                'code' => 'whatsapp_app_subscription_lookup_failed',
+                'message' => 'Meta could not subscribe or verify this app on the WABA. Check the access token and whatsapp_business_management permission.',
+                'code' => 'whatsapp_app_subscription_failed',
             ], 422);
         }
 
@@ -242,7 +249,7 @@ class CenterAdminWhatsAppController extends Controller
             ]);
 
             return response()->json([
-                'message' => 'This Meta app is not subscribed to the WABA. Configure the WhatsApp webhook in the Meta App Dashboard, subscribe the messages field, then check again.',
+                'message' => 'Meta did not return this app in the WABA subscribed-app list after the subscribe request. Check the WABA ID, app ID, and access token.',
                 'code' => 'whatsapp_app_not_subscribed_to_waba',
             ], 409);
         }

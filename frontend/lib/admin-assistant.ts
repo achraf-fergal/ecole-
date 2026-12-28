@@ -140,7 +140,7 @@ export async function apiVerifyWhatsAppChannel(centerSlug: string): Promise<Cent
   return result.data;
 }
 
-export async function apiVerifyWhatsAppSubscription(centerSlug: string): Promise<CenterWhatsAppChannel> {
+export async function apiSubscribeAndVerifyWhatsAppWaba(centerSlug: string): Promise<CenterWhatsAppChannel> {
   const response = await authFetch(centerAdminPath(centerSlug, "whatsapp-channel/verify-subscription"), {
     method: "POST",
     body: JSON.stringify({}),

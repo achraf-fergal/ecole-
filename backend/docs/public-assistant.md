@@ -69,11 +69,11 @@ The response includes conversation_id, answer, status, and sources.
 2. Add a dedicated business phone number to the WABA and copy its Phone Number ID from WhatsApp Manager. Meta's current WABA `phone_numbers` collection is not a read edge; the app therefore cannot independently enumerate this list from the WABA endpoint.
 3. Create a System User access token with the required WhatsApp permissions. Keep the token on the backend; never paste it into a frontend environment variable.
 4. In the Meta App Dashboard, configure the HTTPS webhook callback as `https://<backend-host>/api/webhooks/whatsapp`, set the verify token, complete Meta's GET challenge, and subscribe the WhatsApp webhook `messages` field.
-5. Set backend `WHATSAPP_APP_ID`, `WHATSAPP_APP_SECRET`, and `WHATSAPP_WEBHOOK_VERIFY_TOKEN`.
+5. Set backend `WHATSAPP_APP_ID`, `WHATSAPP_APP_SECRET`, and `WHATSAPP_WEBHOOK_VERIFY_TOKEN`. The System User token must have the `whatsapp_business_management` and `whatsapp_business_messaging` permissions.
 6. Save `waba_id`, `phone_number_id`, display phone number, and access token through the center-admin channel settings.
 7. Register the phone number with Meta using its existing six-digit two-step verification PIN.
 8. Verify the phone number. The API reads the configured phone-number node and requires the returned `id` to match the saved `phone_number_id`.
-9. Click **Verify this app is subscribed to the WABA**. The backend reads `GET /{WABA_ID}/subscribed_apps` and checks for the configured `WHATSAPP_APP_ID`. It does not try to POST to this edge: Meta's current v27.0 WhatsApp documentation exposes this edge as read-only, and WhatsApp webhook setup is done in the App Dashboard.
+9. Click **Subscribe and verify this app on the WABA**. The backend sends `POST /{WABA_ID}/subscribed_apps` using the stored System User token, accepts Meta's documented `success: "true"` response (and boolean `true`), then performs `GET /{WABA_ID}/subscribed_apps` and requires the returned app list to contain the configured `WHATSAPP_APP_ID`. The read-after-write check ensures the correct app is linked to this WABA.
 10. After the Meta GET challenge succeeds and the App Dashboard `messages` webhook field is subscribed, click **Confirm Meta App Dashboard webhook setup**. This stores a timestamped administrator attestation; it is not a Graph API check of the callback URL or webhook field.
 11. The channel becomes active only after phone registration, phone-node verification, WABA app-subscription verification, and the administrator's webhook-setup confirmation.
 
