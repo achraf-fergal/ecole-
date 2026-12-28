@@ -55,6 +55,7 @@ class WhatsAppOutboundTest extends TestCase
             'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
             'registered_at' => now(),
             'verified_at' => now(),
+            'subscribed_at' => now(),
         ]);
     }
 

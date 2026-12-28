@@ -28,6 +28,7 @@ class CenterAdminWhatsAppController extends Controller
                 'status' => $channel->status,
                 'registered_at' => $channel->registered_at,
                 'verified_at' => $channel->verified_at,
+                'subscribed_at' => $channel->subscribed_at,
             ] : null,
         ]);
     }
@@ -56,6 +57,14 @@ class CenterAdminWhatsAppController extends Controller
         $channel = $existing ?? new CenterWhatsAppChannel();
         $previousPhoneNumberId = $channel->exists ? $channel->phone_number_id : null;
         $previousWabaId = $channel->exists ? $channel->waba_id : null;
+        $previousAccessToken = $channel->exists ? (string) $channel->access_token : null;
+        $phoneNumberChanged = $previousPhoneNumberId !== null
+            && $previousPhoneNumberId !== $validated['phone_number_id'];
+        $wabaChanged = $previousWabaId !== null
+            && $previousWabaId !== $validated['waba_id'];
+        $tokenChanged = filled($validated['access_token'] ?? null)
+            && ($previousAccessToken === null || ! hash_equals($previousAccessToken, $validated['access_token']));
+
         $channel->center_id = $center->id;
         $channel->waba_id = $validated['waba_id'];
         $channel->phone_number_id = $validated['phone_number_id'];
@@ -65,14 +74,17 @@ class CenterAdminWhatsAppController extends Controller
             $channel->access_token = $validated['access_token'];
         }
 
-        $channel->status = CenterWhatsAppChannel::STATUS_PENDING;
-        if (
-            $previousPhoneNumberId !== null
-            && ($previousPhoneNumberId !== $channel->phone_number_id || $previousWabaId !== $channel->waba_id)
-        ) {
+        if ($phoneNumberChanged || $wabaChanged) {
             $channel->registered_at = null;
+            $channel->verified_at = null;
+            $channel->status = CenterWhatsAppChannel::STATUS_PENDING;
         }
-        $channel->verified_at = null;
+
+        if ($wabaChanged || $tokenChanged) {
+            $channel->subscribed_at = null;
+            $channel->status = CenterWhatsAppChannel::STATUS_PENDING;
+        }
+
         $channel->save();
 
         return response()->json([
@@ -157,8 +169,10 @@ class CenterAdminWhatsAppController extends Controller
 
         $channel->update([
             'display_phone_number' => $details['display_phone_number'] ?? $channel->display_phone_number,
-            'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
             'verified_at' => now(),
+            'status' => $channel->subscribed_at !== null
+                ? CenterWhatsAppChannel::STATUS_ACTIVE
+                : CenterWhatsAppChannel::STATUS_PENDING,
         ]);
 
         return response()->json([
@@ -169,6 +183,72 @@ class CenterAdminWhatsAppController extends Controller
                 'status' => $channel->status,
                 'registered_at' => $channel->registered_at,
                 'verified_at' => $channel->verified_at,
+            ],
+        ]);
+    }
+
+    public function verifySubscription(Request $request, WhatsAppCloudApiClient $client): JsonResponse
+    {
+        $center = $this->center($request);
+        abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
+
+        $channel = CenterWhatsAppChannel::query()
+            ->where('center_id', $center->id)
+            ->firstOrFail();
+
+        abort_unless(
+            $channel->registered_at !== null && $channel->verified_at !== null,
+            409,
+            'Register and verify the phone number before checking the WABA app subscription.'
+        );
+
+        if (trim((string) config('services.whatsapp.app_id')) === '') {
+            return response()->json([
+                'message' => 'Set WHATSAPP_APP_ID on the backend before checking the WABA app subscription.',
+                'code' => 'whatsapp_app_id_not_configured',
+            ], 503);
+        }
+
+        try {
+            $isSubscribed = $client->isAppSubscribedToWaba($channel);
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return response()->json([
+                'message' => 'Meta could not verify the app subscription for this WABA. Check the access token and whatsapp_business_management permission.',
+                'code' => 'whatsapp_app_subscription_lookup_failed',
+            ], 422);
+        }
+
+        if (! $isSubscribed) {
+            $channel->update([
+                'subscribed_at' => null,
+                'status' => CenterWhatsAppChannel::STATUS_PENDING,
+            ]);
+
+            return response()->json([
+                'message' => 'This Meta app is not subscribed to the WABA. Configure the WhatsApp webhook in the Meta App Dashboard, subscribe the messages field, then check again.',
+                'code' => 'whatsapp_app_not_subscribed_to_waba',
+            ], 409);
+        }
+
+        $channel->update([
+            'subscribed_at' => now(),
+            'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
+        ]);
+
+        $channel = $channel->fresh();
+
+        return response()->json([
+            'message' => 'Meta confirmed that this app is subscribed to the WABA.',
+            'data' => [
+                'waba_id' => $channel->waba_id,
+                'phone_number_id' => $channel->phone_number_id,
+                'display_phone_number' => $channel->display_phone_number,
+                'status' => $channel->status,
+                'registered_at' => $channel->registered_at,
+                'verified_at' => $channel->verified_at,
+                'subscribed_at' => $channel->subscribed_at,
             ],
         ]);
     }

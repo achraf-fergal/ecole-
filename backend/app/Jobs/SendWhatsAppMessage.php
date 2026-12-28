@@ -50,6 +50,7 @@ class SendWhatsAppMessage implements ShouldQueue
             ->where('status', CenterWhatsAppChannel::STATUS_ACTIVE)
             ->whereNotNull('registered_at')
             ->whereNotNull('verified_at')
+            ->whereNotNull('subscribed_at')
             ->first();
 
         $canSend = DB::transaction(function () use ($message, $conversation, $channel): bool {

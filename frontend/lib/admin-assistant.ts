@@ -21,6 +21,7 @@ export interface CenterWhatsAppChannel {
   status: "pending" | "active" | "paused";
   registered_at?: string | null;
   verified_at: string | null;
+  subscribed_at: string | null;
 }
 
 async function parseResponse<T>(response: Response, fallback: string): Promise<T> {
@@ -134,5 +135,14 @@ export async function apiVerifyWhatsAppChannel(centerSlug: string): Promise<Cent
     body: JSON.stringify({}),
   });
   const result = await parseResponse<{ data: CenterWhatsAppChannel }>(response, "WhatsApp verification failed.");
+  return result.data;
+}
+
+export async function apiVerifyWhatsAppSubscription(centerSlug: string): Promise<CenterWhatsAppChannel> {
+  const response = await authFetch(centerAdminPath(centerSlug, "whatsapp-channel/verify-subscription"), {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  const result = await parseResponse<{ data: CenterWhatsAppChannel }>(response, "WhatsApp WABA subscription check failed.");
   return result.data;
 }

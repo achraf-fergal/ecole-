@@ -22,6 +22,7 @@ Backend environment:
 - GEMINI_MODEL
 - GEMINI_BASE_URL
 - ASSISTANT_RETENTION_DAYS (defaults to 30)
+- WHATSAPP_APP_ID
 - WHATSAPP_APP_SECRET
 - WHATSAPP_WEBHOOK_VERIFY_TOKEN
 - WHATSAPP_GRAPH_VERSION
@@ -64,15 +65,18 @@ The response includes conversation_id, answer, status, and sources.
 
 ## WhatsApp Cloud API setup
 
-1. Create a Meta Business Portfolio, WABA, and Meta app.
-2. Add a dedicated phone number for the first pilot.
-3. Configure a permanent/system-user access token with the minimum WhatsApp permissions required to manage the number and send messages.
-4. Configure the app's webhook callback as https://<backend-host>/api/webhooks/whatsapp.
-5. Set the webhook verify token and subscribe the WhatsApp Business Account to the messages field.
-6. Save waba_id, phone_number_id, display phone number, and access token through the center-admin channel endpoint.
+1. Create a Meta Business Portfolio, WABA, and Meta app. Add the WhatsApp product to the app.
+2. Add a dedicated business phone number to the WABA and copy its Phone Number ID from WhatsApp Manager. Meta's current WABA `phone_numbers` collection is not a read edge; the app therefore cannot independently enumerate this list from the WABA endpoint.
+3. Create a System User access token with the required WhatsApp permissions. Keep the token on the backend; never paste it into a frontend environment variable.
+4. In the Meta App Dashboard, configure the HTTPS webhook callback as `https://<backend-host>/api/webhooks/whatsapp`, set the verify token, complete Meta's GET challenge, and subscribe the WhatsApp webhook `messages` field.
+5. Set backend `WHATSAPP_APP_ID`, `WHATSAPP_APP_SECRET`, and `WHATSAPP_WEBHOOK_VERIFY_TOKEN`.
+6. Save `waba_id`, `phone_number_id`, display phone number, and access token through the center-admin channel settings.
 7. Register the phone number with Meta using its existing six-digit two-step verification PIN.
-8. Verify the phone number from the center-admin endpoint.
-9. Keep WHATSAPP_APP_SECRET on the backend only.
+8. Verify the phone number. The API reads the configured phone-number node and requires the returned `id` to match the saved `phone_number_id`.
+9. Click **Verify this app is subscribed to the WABA**. The backend reads `GET /{WABA_ID}/subscribed_apps` and checks for the configured `WHATSAPP_APP_ID`. It does not try to POST to this edge: Meta's current v27.0 WhatsApp documentation exposes this edge as read-only, and WhatsApp webhook setup is done in the App Dashboard.
+10. The channel becomes active only after phone registration, phone-node verification, and WABA app-subscription verification have all succeeded.
+
+This WABA-level check verifies that the app is attached to the WABA. It does not replace App Dashboard webhook callback verification or subscribing the `messages` field there.
 
 Webhook verification uses GET /api/webhooks/whatsapp. Webhook events use POST /api/webhooks/whatsapp and are authenticated using X-Hub-Signature-256 with the raw request body and Meta App Secret.
 
@@ -82,6 +86,7 @@ Admin routes:
 - PUT /api/centers/{center}/admin/assistant/whatsapp-channel
 - POST /api/centers/{center}/admin/assistant/whatsapp-channel/register
 - POST /api/centers/{center}/admin/assistant/whatsapp-channel/verify
+- POST /api/centers/{center}/admin/assistant/whatsapp-channel/verify-subscription
 
 Never expose the encrypted access token in an API response or frontend bundle.
 
@@ -116,7 +121,7 @@ Run manually:
 
 - Review applicable Meta and AI provider terms for the actual audience. Gemini API age restrictions can prohibit a public service likely to be accessed by under-18s.
 - Complete Moroccan personal-data/privacy review, including CNDP obligations and any cross-border processing.
-- Provide and verify the actual Meta Business Account, phone number, token, webhook, TLS endpoint, and worker process.
+- Provide and verify the actual Meta Business Account, phone number, token, App ID, webhook callback and messages-field subscription in Meta App Dashboard, TLS endpoint, and worker process.
 - Confirm message pricing, payment method, approved templates if out-of-window messaging is needed, and user opt-in before future proactive messages.
 - Configure logs and alerts for failed jobs and outbound message failures.
 

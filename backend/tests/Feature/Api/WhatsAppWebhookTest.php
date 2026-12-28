@@ -94,6 +94,7 @@ class WhatsAppWebhookTest extends TestCase
             'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
             'registered_at' => now()->subMinutes(10),
             'verified_at' => now()->subMinutes(9),
+            'subscribed_at' => now()->subMinutes(8),
         ]);
 
         $rawBody = json_encode($payload, JSON_THROW_ON_ERROR);
@@ -126,6 +127,7 @@ class WhatsAppWebhookTest extends TestCase
             'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
             'registered_at' => now()->subMinute(),
             'verified_at' => now(),
+            'subscribed_at' => now(),
         ]);
 
         $send = function (string $id, int $timestamp) use ($center): void {

@@ -22,6 +22,7 @@ class CenterWhatsAppChannel extends Model
         'status',
         'registered_at',
         'verified_at',
+        'subscribed_at',
     ];
 
     protected $hidden = [
@@ -34,6 +35,7 @@ class CenterWhatsAppChannel extends Model
             'access_token' => 'encrypted',
             'registered_at' => 'datetime',
             'verified_at' => 'datetime',
+            'subscribed_at' => 'datetime',
         ];
     }
 
@@ -46,6 +48,7 @@ class CenterWhatsAppChannel extends Model
     {
         return $this->status === self::STATUS_ACTIVE
             && $this->registered_at !== null
-            && $this->verified_at !== null;
+            && $this->verified_at !== null
+            && $this->subscribed_at !== null;
     }
 }

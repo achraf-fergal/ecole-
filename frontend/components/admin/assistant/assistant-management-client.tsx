@@ -15,6 +15,7 @@ import {
   apiSetAssistantFaqPublished,
   apiUpdateAssistantFaq,
   apiVerifyWhatsAppChannel,
+  apiVerifyWhatsAppSubscription,
   type CenterFaq,
   type CenterWhatsAppChannel,
 } from "@/lib/admin-assistant";
@@ -45,6 +46,7 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
   const [savingFaq, setSavingFaq] = useState(false);
   const [savingChannel, setSavingChannel] = useState(false);
   const [verifyingChannel, setVerifyingChannel] = useState(false);
+  const [verifyingSubscription, setVerifyingSubscription] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -219,6 +221,22 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
     }
   }
 
+  async function verifySubscription() {
+    setVerifyingSubscription(true);
+    setError("");
+    setNotice("");
+    try {
+      const verified = await apiVerifyWhatsAppSubscription(centerSlug);
+      setChannel(verified);
+      setNotice("Meta confirmed that this app is subscribed to the WABA. The channel is active.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "WABA subscription check failed.");
+      await load();
+    } finally {
+      setVerifyingSubscription(false);
+    }
+  }
+
   if (!authResolved || loading && canManage) {
     return <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm font-semibold text-slate-500">Loading assistant settings…</div>;
   }
@@ -336,7 +354,8 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
 
               <div className={channel?.status === "active" ? "rounded-xl bg-emerald-50 p-3 text-xs text-emerald-800" : "rounded-xl bg-amber-50 p-3 text-xs text-amber-800"}>
                 Channel status: <strong>{channel?.status ?? "not configured"}</strong>
-                {channel?.verified_at && <span> · Verified {new Date(channel.verified_at).toLocaleString()}</span>}
+                {channel?.verified_at && <span> · Phone verified {new Date(channel.verified_at).toLocaleString()}</span>}
+                {channel?.subscribed_at && <span> · WABA app subscription checked {new Date(channel.subscribed_at).toLocaleString()}</span>}
               </div>
 
               <form onSubmit={saveChannel} className="space-y-3">
@@ -364,9 +383,14 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
                 <input type="password" inputMode="numeric" maxLength={6} value={registrationPin} onChange={(event) => setRegistrationPin(event.target.value.replace(/\\D/g, "").slice(0, 6))} placeholder="••••••" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800" />
               </label>
               <button type="button" disabled={!channel || Boolean(channel.registered_at) || registeringChannel || registrationPin.length !== 6} onClick={() => void registerChannel()} className="w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-40">{registeringChannel ? "Registering with Meta…" : channel?.registered_at ? "Phone number registered" : "Register phone number with Meta"}</button>
-              <button type="button" disabled={!channel || verifyingChannel} onClick={() => void verifyChannel()} className="w-full rounded-xl border border-[#0e8988] px-4 py-2.5 text-sm font-bold text-[#0e8988] disabled:opacity-40">{verifyingChannel ? "Verifying with Meta…" : "Verify phone number with Meta"}</button>
+              <button type="button" disabled={!channel || !channel.registered_at || verifyingChannel} onClick={() => void verifyChannel()} className="w-full rounded-xl border border-[#0e8988] px-4 py-2.5 text-sm font-bold text-[#0e8988] disabled:opacity-40">{verifyingChannel ? "Verifying with Meta…" : "Verify phone number with Meta"}</button>
+              <button type="button" disabled={!channel || !channel.verified_at || verifyingSubscription} onClick={() => void verifySubscription()} className="w-full rounded-xl border border-[#0e8988] px-4 py-2.5 text-sm font-bold text-[#0e8988] disabled:opacity-40">{verifyingSubscription ? "Checking WABA app subscription…" : "Verify this app is subscribed to the WABA"}</button>
 
-              <p className="text-[11px] leading-5 text-slate-500">The token is encrypted by Laravel and never returned to this page. The backend webhook URL is /api/webhooks/whatsapp. Configure the Meta App Secret and webhook verify token in the backend environment, not here.</p>
+              <div className="rounded-xl bg-slate-50 p-3 text-[11px] leading-5 text-slate-600">
+                <p className="font-bold text-slate-700">Required Meta App Dashboard steps</p>
+                <p>Set the HTTPS callback URL to /api/webhooks/whatsapp, enter the webhook verify token, and subscribe the WhatsApp Business Account to the messages field in the Meta App Dashboard. This screen only verifies that the configured Meta App ID appears in the WABA subscribed-app list; Meta's current WhatsApp subscribed_apps edge is read-only.</p>
+              </div>
+              <p className="text-[11px] leading-5 text-slate-500">The token is encrypted by Laravel and never returned to this page. Keep WHATSAPP_APP_ID, WHATSAPP_APP_SECRET and WHATSAPP_WEBHOOK_VERIFY_TOKEN on the backend only.</p>
             </div>
           </section>
         </div>

@@ -39,14 +39,63 @@ class WhatsAppCloudApiClient
             ->connectTimeout(5)
             ->timeout(10)
             ->get($this->phoneNumberUrl($channel), [
-                'fields' => 'display_phone_number,verified_name,quality_rating',
+                'fields' => 'id,display_phone_number,verified_name,quality_rating',
             ]);
 
         if (! $response->successful()) {
             throw new RuntimeException('WhatsApp phone-number verification failed with status '.$response->status().'.');
         }
 
-        return $response->json() ?? [];
+        $details = $response->json();
+
+        if (
+            ! is_array($details)
+            || ! is_string($details['id'] ?? null)
+            || ! hash_equals((string) $channel->phone_number_id, $details['id'])
+        ) {
+            throw new RuntimeException('Meta returned a different phone-number ID than the one configured for this center.');
+        }
+
+        return $details;
+    }
+
+    /**
+     * WhatsApp WABA subscribed_apps is a read edge in the current Graph API.
+     * Webhook callback and the messages field must be configured in Meta App Dashboard.
+     */
+    public function isAppSubscribedToWaba(CenterWhatsAppChannel $channel): bool
+    {
+        $appId = trim((string) config('services.whatsapp.app_id'));
+
+        if ($appId === '') {
+            throw new RuntimeException('WHATSAPP_APP_ID is required to verify the WABA app subscription.');
+        }
+
+        $response = Http::withToken($channel->access_token)
+            ->acceptJson()
+            ->connectTimeout(5)
+            ->timeout(10)
+            ->get($this->wabaUrl($channel).'/subscribed_apps');
+
+        if (! $response->successful()) {
+            throw new RuntimeException('WhatsApp WABA app-subscription lookup failed with status '.$response->status().'.');
+        }
+
+        $apps = $response->json('data');
+
+        if (! is_array($apps)) {
+            throw new RuntimeException('Meta returned an invalid WABA app-subscription response.');
+        }
+
+        foreach ($apps as $app) {
+            $subscribedAppId = is_array($app) ? ($app['id'] ?? null) : null;
+
+            if (is_string($subscribedAppId) && hash_equals($appId, $subscribedAppId)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -93,5 +142,12 @@ class WhatsAppCloudApiClient
         $version = trim((string) config('services.whatsapp.graph_version', 'v27.0'), '/');
 
         return 'https://graph.facebook.com/'.$version.'/'.$channel->phone_number_id;
+    }
+
+    private function wabaUrl(CenterWhatsAppChannel $channel): string
+    {
+        $version = trim((string) config('services.whatsapp.graph_version', 'v27.0'), '/');
+
+        return 'https://graph.facebook.com/'.$version.'/'.$channel->waba_id;
     }
 }

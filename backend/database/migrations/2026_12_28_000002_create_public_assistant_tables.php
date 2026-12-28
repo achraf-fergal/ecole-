@@ -42,6 +42,7 @@ return new class extends Migration
             $table->string('status', 20)->default('pending');
             $table->timestamp('registered_at')->nullable();
             $table->timestamp('verified_at')->nullable();
+            $table->timestamp('subscribed_at')->nullable();
             $table->timestamps();
 
             $table->unique('center_id', 'center_whatsapp_channels_center_unique');
