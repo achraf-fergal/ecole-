@@ -50,7 +50,7 @@ class AssistantKnowledgeResolver
             ->take(5)
             ->values();
 
-        $courseFacts = $this->courseFacts($center, $question, $searchText, $tokens, $locales);
+        $courseFacts = $this->courseFacts($center, $question, $tokens, $locales);
 
         $faqContext = $faqs->map(fn (array $row): array => [
             'id' => (int) $row['record']->id,
@@ -82,7 +82,7 @@ class AssistantKnowledgeResolver
      * @param array<int, string> $tokens
      * @return array<int, array<string, mixed>>
      */
-    private function courseFacts(Center $center, string $question, string $searchText, array $tokens, array $locales): array
+    private function courseFacts(Center $center, string $question, array $tokens, array $locales): array
     {
         $courseRelated = $this->containsAny($question, [
             'course', 'courses', 'cours', 'programme', 'programmes',
@@ -115,11 +115,7 @@ class AssistantKnowledgeResolver
             ->get();
 
         $ranked = $courses->map(function (Course $course) use ($tokens, $locales): array {
-            $translation = $course->translations->first(
-                fn ($item): bool => in_array($item->locale, $locales, true)
-            );
-            $isSource = in_array($course->source_locale, $locales, true);
-            $content = $translation ?? ($isSource ? $course : null);
+            $content = $this->preferredCourseContent($course, $locales);
 
             if ($content === null) {
                 return ['course' => $course, 'content' => null, 'score' => 0];
@@ -148,10 +144,7 @@ class AssistantKnowledgeResolver
 
         if ($ranked->isEmpty() && $this->isGeneralCatalogueRequest($question)) {
             $ranked = $courses->take(4)->map(function (Course $course) use ($locales): ?array {
-                $translation = $course->translations->first(
-                    fn ($item): bool => in_array($item->locale, $locales, true)
-                );
-                $content = $translation ?? (in_array($course->source_locale, $locales, true) ? $course : null);
+                $content = $this->preferredCourseContent($course, $locales);
 
                 return $content === null ? null : [
                     'course' => $course,
@@ -206,6 +199,27 @@ class AssistantKnowledgeResolver
         }
 
         return $score;
+    }
+
+    private function preferredCourseContent(Course $course, array $locales): Course|\\App\\Models\\CourseTranslation|null
+    {
+        foreach ($locales as $locale) {
+            $translation = $course->translations->first(
+                fn ($item): bool => strcasecmp($item->locale, $locale) === 0
+            );
+
+            if ($translation !== null) {
+                return $translation;
+            }
+        }
+
+        foreach ($locales as $locale) {
+            if (strcasecmp($course->source_locale, $locale) === 0) {
+                return $course;
+            }
+        }
+
+        return null;
     }
 
     private function isGeneralCatalogueRequest(string $question): bool
