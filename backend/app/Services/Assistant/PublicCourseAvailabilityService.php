@@ -91,6 +91,7 @@ class PublicCourseAvailabilityService
                 'start_date' => $cohort->starts_at?->toIso8601String(),
                 'end_date' => $cohort->ends_at?->toIso8601String(),
                 'location_label' => $cohort->location_label,
+                'room_label' => null,
                 'enrollment_status' => 'open',
                 'schedules' => $slots->map(static fn (CohortSchedule $schedule): array => [
                     'day_of_week' => CohortSchedule::DAYS_OF_WEEK[$schedule->day_of_week] ?? null,
