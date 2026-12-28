@@ -70,7 +70,8 @@ The response includes conversation_id, answer, status, and sources.
 4. Configure the app's webhook callback as https://<backend-host>/api/webhooks/whatsapp.
 5. Set the webhook verify token and subscribe the WhatsApp Business Account to the messages field.
 6. Save waba_id, phone_number_id, display phone number, and access token through the center-admin channel endpoint.
-7. Verify the phone number from the center-admin endpoint.
+7. Register the phone number with Meta using its existing six-digit two-step verification PIN.
+8. Verify the phone number from the center-admin endpoint.
 8. Keep WHATSAPP_APP_SECRET on the backend only.
 
 Webhook verification uses GET /api/webhooks/whatsapp. Webhook events use POST /api/webhooks/whatsapp and are authenticated using X-Hub-Signature-256 with the raw request body and Meta App Secret.
