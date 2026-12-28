@@ -1830,10 +1830,13 @@ class PlacementTestTest extends TestCase
         $base = "/api/centers/{$center->slug}";
         $adminToken = $this->tokenFor($admin);
         $studentToken = $this->tokenFor($student);
+        $secondStudent = $this->userWithRole($center, 'student');
+        $secondProfile = StudentProfile::query()->where('center_id', $center->id)
+            ->where('user_id', $secondStudent->id)->firstOrFail();
         $endpoint = "{$base}/admin/placement-tests/{$test->id}/assignments/bulk";
 
         $this->withHeader('Authorization', "Bearer {$adminToken}")
-            ->postJson($endpoint, ['student_profile_ids' => [$profile->id]])
+            ->postJson($endpoint, ['student_profile_ids' => [$profile->id, $secondProfile->id]])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['max_attempts', 'access_starts_at', 'access_ends_at']);
 
@@ -1842,19 +1845,25 @@ class PlacementTestTest extends TestCase
         $end = Carbon::parse('2027-02-01 17:00:00', $timezone)->utc();
         $granted = $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson($endpoint, [
-                'student_profile_ids' => [$profile->id],
+                'student_profile_ids' => [$profile->id, $secondProfile->id],
                 'max_attempts' => 3,
                 'access_starts_at' => '2027-02-01T09:00',
                 'access_ends_at' => '2027-02-01T17:00',
             ])->assertOk()
-            ->assertJsonPath('data.created_count', 1)
+            ->assertJsonPath('data.created_count', 2)
             ->assertJsonPath('data.assignments.0.max_attempts', 3)
             ->assertJsonPath('data.assignments.0.is_revoked', false);
 
-        $assignmentId = (int) $granted->json('data.assignments.0.id');
+        $assignmentId = (int) PlacementTestAssignment::query()
+            ->where('placement_test_id', $test->id)->where('student_profile_id', $profile->id)->value('id');
+        $secondAssignment = PlacementTestAssignment::query()
+            ->where('placement_test_id', $test->id)->where('student_profile_id', $secondProfile->id)->firstOrFail();
         $assignment = PlacementTestAssignment::query()->findOrFail($assignmentId);
         $this->assertTrue($assignment->access_starts_at->equalTo($start));
         $this->assertTrue($assignment->access_ends_at->equalTo($end));
+        $this->assertSame(3, (int) $secondAssignment->max_attempts);
+        $this->assertTrue($secondAssignment->access_starts_at->equalTo($start));
+        $this->assertTrue($secondAssignment->access_ends_at->equalTo($end));
 
         $studentAccess = "{$base}/placement-tests/{$assignmentId}/attempts";
         $this->travelTo(Carbon::parse('2027-02-01 08:59:00', $timezone)->utc());
@@ -1862,7 +1871,6 @@ class PlacementTestTest extends TestCase
             ->postJson($studentAccess)->assertStatus(409);
 
         $this->travelTo(Carbon::parse('2027-02-01 10:00:00', $timezone)->utc());
-
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$assignmentId}", [
                 'max_attempts' => 2,
@@ -1875,6 +1883,13 @@ class PlacementTestTest extends TestCase
 
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson($studentAccess)->assertStatus(409);
+
+        // Updating one student's policy must not alter the group policy for another student.
+        $secondAssignment->refresh();
+        $this->assertSame(3, (int) $secondAssignment->max_attempts);
+        $this->assertTrue($secondAssignment->access_starts_at->equalTo($start));
+        $this->assertTrue($secondAssignment->access_ends_at->equalTo($end));
+        $this->assertNull($secondAssignment->revoked_at);
 
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$assignmentId}", [
@@ -1892,15 +1907,25 @@ class PlacementTestTest extends TestCase
 
         $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$assignmentId}", [
-                'max_attempts' => 2,
-                'access_starts_at' => '2027-02-01T09:00',
-                'access_ends_at' => '2027-02-01T17:00',
                 'is_revoked' => true,
-            ])->assertOk();
+            ])->assertOk()->assertJsonPath('data.is_revoked', true);
 
         // Revocation prevents new attempts but does not strand an attempt already in progress.
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson($studentAccess)->assertOk()->assertJsonPath('data.id', $attemptId);
+
+        $attempt = ExerciseAttempt::query()->with('answers')->findOrFail($attemptId);
+        $answers = $attempt->answers->map(fn (ExerciseAttemptAnswer $answer): array => [
+            'question_id' => $answer->question_id,
+            'selected_option_id' => $answer->correct_option_id_snapshot,
+        ])->all();
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts/{$attemptId}/submit", ['answers' => $answers])
+            ->assertOk();
+
+        $this->travelTo(Carbon::parse('2027-02-01 17:00:00', $timezone)->utc());
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson($studentAccess)->assertStatus(409);
     }
 
     public function test_expired_attempt_rejects_late_saves_and_submits_only_previously_saved_answers(): void
