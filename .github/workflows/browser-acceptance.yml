@@ -7,10 +7,12 @@ on:
       - feat/placement-assessment-integrated
       - feat/shared-placement-item-bank
       - feat/placement-student-exam-rules
+      - feat/placement-student-access-dashboard
   pull_request:
     branches:
       - main
       - feat/ops-integration-ci-stabilization
+      - feat/placement-student-exam-rules
   workflow_dispatch:
 
 permissions:

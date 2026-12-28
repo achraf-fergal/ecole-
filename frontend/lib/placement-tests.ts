@@ -9,7 +9,58 @@ export interface PlacementQuestion { id: number; question_type: QuestionType; as
 export interface PlacementStimulus { id: number; kind: "reading_passage" | "listening_audio"; title: string; reading_content: { blocks: ({ type: "paragraph" | "heading"; text: string } | { type: "list"; items: string[] })[] } | null; transcript?: string | null; source_url?: string | null; attribution: string; content_license: string; media_asset?: { id: number; original_filename: string; mime_type: string; size_bytes: number; checksum_sha256: string; status: "active" | "retained" } | null }
 export interface PlacementAttemptStimulus { id: number; kind: PlacementStimulus["kind"]; title: string; reading_content: PlacementStimulus["reading_content"]; attribution: string; content_license: string; access_route?: string }
 export interface PlacementTest { id: number; title: string; status: "draft" | "published"; language_id: number; language: { id: number; code: string; name: string } | null; exercise_id: number; max_attempts: number; time_limit_minutes: number; availability_mode: "always" | "single_date" | "date_range" | "duration"; availability_date?: string | null; availability_start_date?: string | null; availability_end_date?: string | null; availability_starts_at?: string | null; availability_duration_minutes?: number | null; availability_timezone?: string; availability_status?: "scheduled" | "available" | "expired"; blueprint_version?: number; blueprint_approved?: boolean; draft_revision?: { id: number; version_number: number; status: string; approved_at: string | null; approved_by_user_id: number | null } | null; published_revision?: { id: number; version_number: number } | null; blueprint?: PlacementBlueprintSnapshot | null; instructions?: string | null; questions?: PlacementQuestion[]; scoring_rules?: { bands: { min_score: number; max_score: number; level_template_id: number }[] } }
-export interface PlacementAssignment { id: number; placement_test_id: number; student_profile_id: number; revision_id?: number | null; pilot_run_id?: number | null; student_name?: string | null; assigned_at: string; results_count?: number; placement_test?: { id: number; title: string; status: string; language: PlacementTest["language"] }; }
+export type PlacementAssignmentStatus = "not_started" | "in_progress" | "time_expired" | "attempts_exhausted" | "retake_available" | "availability_closed";
+
+export interface PlacementAssignmentPolicy {
+  id: number;
+  revision_id: number | null;
+  revision_version: number | null;
+  title: string;
+  max_attempts: number;
+  time_limit_minutes: number;
+  availability_mode: PlacementTest["availability_mode"];
+  availability_date: string | null;
+  availability_start_date: string | null;
+  availability_end_date: string | null;
+  availability_starts_at: string | null;
+  availability_duration_minutes: number | null;
+  availability_status: "scheduled" | "available" | "expired";
+  timezone: string;
+}
+
+export interface PlacementAssignment {
+  id: number;
+  placement_test_id: number;
+  student_profile_id: number;
+  revision_id?: number | null;
+  pilot_run_id?: number | null;
+  student_name?: string | null;
+  assigned_at: string;
+  results_count?: number;
+  attempts_used?: number;
+  attempts_remaining?: number;
+  max_attempts?: number;
+  time_limit_minutes?: number;
+  availability_mode?: PlacementTest["availability_mode"];
+  availability_date?: string | null;
+  availability_start_date?: string | null;
+  availability_end_date?: string | null;
+  availability_starts_at?: string | null;
+  availability_duration_minutes?: number | null;
+  availability_timezone?: string;
+  availability_status?: "scheduled" | "available" | "expired";
+  assignment_status?: PlacementAssignmentStatus;
+  latest_attempt?: { id: number; attempt_number: number; status: string; started_at: string | null; submitted_at: string | null; deadline_at: string | null } | null;
+  placement_test?: { id: number; title: string; status: string; language: PlacementTest["language"] };
+}
+
+export interface PlacementAssignmentManagement {
+  assignments: PlacementAssignment[];
+  policy: PlacementAssignmentPolicy;
+  centerTimezone: string;
+  createdCount?: number;
+  alreadyAssignedCount?: number;
+}
 export interface PlacementSkillScore { score: number; max_score: number; percentage: number | null; weight_percentage?: number }
 export interface PlacementStudentSkillPerformance { points_earned: number; points_available: number; percentage: number | null }
 export interface PlacementStudentPerformanceSummary {
@@ -63,6 +114,30 @@ export async function uploadPlacementAudio(center: string, testId: number, stimu
 export const getPlacementAudioPreview = (center: string, testId: number, stimulusId: number) => request<{ url: string; expires_at: string }>(`${base(center)}/${testId}/stimuli/${stimulusId}/preview`);
 export const assignPlacementTest = (center: string, testId: number, student_profile_id: number) => request<PlacementAssignment>(`${base(center)}/${testId}/assignments`, json("POST", { student_profile_id }));
 export const listPlacementAssignments = (center: string, testId: number) => request<PlacementAssignment[]>(`${base(center)}/${testId}/assignments`);
+
+export async function getPlacementAssignmentManagement(center: string, testId: number): Promise<PlacementAssignmentManagement> {
+  const response = await authFetch(`${base(center)}/${testId}/assignments`, { cache: "no-store" });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const validation = Object.values(body.errors ?? {}).flat().filter((message): message is string => typeof message === "string");
+    throw new Error(validation.length ? validation.join("\\n") : body.message ?? "Could not load student access records.");
+  }
+  if (!Array.isArray(body.data) || !body.meta?.test_policy) {
+    throw new Error("The student access response is missing its assignment policy.");
+  }
+  return {
+    assignments: body.data as PlacementAssignment[],
+    policy: body.meta.test_policy as PlacementAssignmentPolicy,
+    centerTimezone: String(body.meta.center_timezone ?? body.meta.test_policy.timezone ?? "UTC"),
+  };
+}
+
+export async function assignPlacementTestToStudents(center: string, testId: number, studentProfileIds: number[]) {
+  return request<{ assignments: PlacementAssignment[]; created_count: number; already_assigned_count: number }>(
+    `${base(center)}/${testId}/assignments/bulk`,
+    json("POST", { student_profile_ids: studentProfileIds }),
+  );
+}
 export const listStudentPlacementAssignments = (center: string) => request<PlacementAssignment[]>(`/api/centers/${encodeURIComponent(center)}/placement-tests/assignments`);
 export async function getStudentPlacementAssignment(center: string, assignment: number) {
   const response = await authFetch(`/api/centers/${encodeURIComponent(center)}/placement-tests/assignments/${assignment}`);
