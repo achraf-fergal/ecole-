@@ -73,9 +73,17 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
 
   useEffect(() => {
     let active = true;
+
     void apiGetMe()
       .then((currentUser) => {
-        if (active) setUser(currentUser);
+        if (!active) return;
+
+        setUser(currentUser);
+
+        const center = currentUser.centers.find((item) => item.slug === centerSlug);
+        if (hasCenterRole(center, "center_admin")) {
+          void load();
+        }
       })
       .catch((reason: unknown) => {
         if (active) setError(reason instanceof Error ? reason.message : "Authentication required.");
@@ -83,16 +91,11 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
       .finally(() => {
         if (active) setAuthResolved(true);
       });
+
     return () => {
       active = false;
     };
-  }, []);
-
-  useEffect(() => {
-    if (authResolved && user && canManage) {
-      void load();
-    }
-  }, [authResolved, canManage, load, user]);
+  }, [centerSlug, load]);
 
   function editFaq(faq: CenterFaq) {
     setEditingId(faq.id);

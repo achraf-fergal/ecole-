@@ -296,7 +296,16 @@ function CurrentYear() {
 export default function HomePage({ centerSlug }: { centerSlug: string }) {
   const [locale, setLocale] = useState<Locale>("en");
   const [menuOpen, setMenuOpen] = useState(false);
-  const [faqs, setFaqs] = useState<{ q: string; a: string }[]>(content.en.faqs);
+  const [faqOverride, setFaqOverride] = useState<{
+    centerSlug: string;
+    locale: Locale;
+    faqs: { q: string; a: string }[];
+  } | null>(null);
+
+  const faqs =
+    faqOverride?.centerSlug === centerSlug && faqOverride.locale === locale
+      ? faqOverride.faqs
+      : content[locale].faqs;
 
   const t = content[locale];
 
@@ -305,13 +314,9 @@ export default function HomePage({ centerSlug }: { centerSlug: string }) {
   }, [locale]);
 
   useEffect(() => {
-    if (!centerSlug) {
-      setFaqs(content[locale].faqs);
-      return;
-    }
+    if (!centerSlug) return;
 
     const controller = new AbortController();
-    setFaqs(content[locale].faqs);
 
     fetch(
       "/api/public/centers/" + encodeURIComponent(centerSlug) + "/faqs?locale=" + encodeURIComponent(locale),
@@ -323,14 +328,18 @@ export default function HomePage({ centerSlug }: { centerSlug: string }) {
       })
       .then((payload: { data?: Array<{ question?: string; answer?: string }> }) => {
         if (!Array.isArray(payload.data)) return;
+
         const publishedFaqs = payload.data
           .filter((faq) => typeof faq.question === "string" && typeof faq.answer === "string")
           .map((faq) => ({ q: faq.question as string, a: faq.answer as string }));
-        if (publishedFaqs.length > 0) setFaqs(publishedFaqs);
+
+        if (publishedFaqs.length > 0) {
+          setFaqOverride({ centerSlug, locale, faqs: publishedFaqs });
+        }
       })
       .catch((error: unknown) => {
         if (error instanceof Error && error.name === "AbortError") return;
-        // Keep the reviewed fallback copy if the FAQ service is unavailable.
+        // The locale-specific reviewed fallback FAQ remains visible.
       });
 
     return () => controller.abort();

@@ -1,4 +1,4 @@
-import { authFetch, type AuthUser } from "@/lib/auth";
+import { authFetch } from "@/lib/auth";
 
 export interface CenterFaq {
   id: number;
