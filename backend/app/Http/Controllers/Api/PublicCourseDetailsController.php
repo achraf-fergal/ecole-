@@ -4,16 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Center;
-use App\Models\Cohort;
-use App\Models\CohortSchedule;
 use App\Models\Course;
 use App\Models\CourseModule;
 use App\Models\Lesson;
-use App\Models\TeachingAssignment;
 use App\Services\Assistant\PublicCourseAvailabilityService;
 use App\Services\Assistant\PublicCoursePricingResolver;
-use App\Services\Learning\EffectiveCohortScheduleResolver;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
