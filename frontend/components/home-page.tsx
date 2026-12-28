@@ -323,9 +323,10 @@ export default function HomePage({ centerSlug }: { centerSlug: string }) {
       })
       .then((payload: { data?: Array<{ question?: string; answer?: string }> }) => {
         if (!Array.isArray(payload.data)) return;
-        setFaqs(payload.data
+        const publishedFaqs = payload.data
           .filter((faq) => typeof faq.question === "string" && typeof faq.answer === "string")
-          .map((faq) => ({ q: faq.question as string, a: faq.answer as string })));
+          .map((faq) => ({ q: faq.question as string, a: faq.answer as string }));
+        if (publishedFaqs.length > 0) setFaqs(publishedFaqs);
       })
       .catch((error: unknown) => {
         if (error instanceof Error && error.name === "AbortError") return;
