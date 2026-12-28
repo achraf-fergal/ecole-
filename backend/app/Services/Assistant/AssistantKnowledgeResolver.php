@@ -1,0 +1,205 @@
+<?php
+
+namespace App\Services\Assistant;
+
+use App\Models\Center;
+use App\Models\CenterFaq;
+use App\Models\Course;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
+
+class AssistantKnowledgeResolver
+{
+    public function __construct(
+        private PublicCoursePricingResolver $pricing,
+        private PublicCourseAvailabilityService $availability,
+    ) {}
+
+    /**
+     * @return array{faqs: array<int, array<string, mixed>>, courses: array<int, array<string, mixed>>, sources: array<int, array<string, mixed>>}
+     */
+    public function resolve(Center $center, string $question, string $locale): array
+    {
+        $tokens = $this->tokens($question);
+
+        if ($tokens === []) {
+            return ['faqs' => [], 'courses' => [], 'sources' => []];
+        }
+
+        $locales = array_values(array_unique([$locale, Str::before($locale, '-'), $center->default_locale]));
+
+        $faqs = CenterFaq::query()
+            ->forCenter($center->id)
+            ->published()
+            ->whereIn('locale', $locales)
+            ->latest('published_at')
+            ->limit(150)
+            ->get()
+            ->map(fn (CenterFaq $faq): array => [
+                'record' => $faq,
+                'score' => $this->score($tokens, $faq->question.' '.($faq->category ?? '').' '.implode(' ', $faq->keywords ?? [])),
+            ])
+            ->filter(fn (array $row): bool => $row['score'] > 0)
+            ->sortByDesc('score')
+            ->take(5)
+            ->values();
+
+        $courseFacts = $this->courseFacts($center, $question, $tokens, $locales);
+
+        $faqContext = $faqs->map(fn (array $row): array => [
+            'id' => (int) $row['record']->id,
+            'locale' => $row['record']->locale,
+            'question' => $row['record']->question,
+            'answer' => $row['record']->answer,
+        ])->all();
+
+        $sources = $faqs->map(fn (array $row): array => [
+            'type' => 'faq',
+            'id' => (int) $row['record']->id,
+            'label' => $row['record']->question,
+        ])->merge(collect($courseFacts)->map(fn (array $course): array => [
+            'type' => 'course',
+            'id' => $course['id'],
+            'label' => $course['title'],
+            'slug' => $course['slug'],
+            'href' => '/courses/'.$course['slug'],
+        ]))->values()->all();
+
+        return [
+            'faqs' => $faqContext,
+            'courses' => $courseFacts,
+            'sources' => $sources,
+        ];
+    }
+
+    /**
+     * @param array<int, string> $tokens
+     * @return array<int, array<string, mixed>>
+     */
+    private function courseFacts(Center $center, string $question, array $tokens, array $locales): array
+    {
+        $courseRelated = $this->containsAny($question, [
+            'course', 'courses', 'cours', 'programme', 'programmes',
+            'price', 'prices', 'fee', 'fees', 'cost', 'prix', 'tarif',
+            'schedule', 'schedules', 'horaire', 'horaires', 'level',
+            'niveau', 'دورة', 'دورات', 'برنامج', 'السعر', 'الثمن',
+            'مواعيد', 'جدول', 'مستوى',
+        ]);
+
+        if (! $courseRelated) {
+            return [];
+        }
+
+        $courses = Course::query()
+            ->where('center_id', $center->id)
+            ->published()
+            ->whereHas('language', fn ($query) => $query->where('is_active', true))
+            ->whereHas('level', fn ($query) => $query->where('is_active', true))
+            ->with([
+                'language:id,center_id,code,name,native_name',
+                'level:id,center_id,code,name',
+                'translations' => fn ($query) => $query
+                    ->published()
+                    ->whereIn('locale', $locales)
+                    ->orderBy('locale'),
+            ])
+            ->orderBy('sort_order')
+            ->orderByDesc('published_at')
+            ->limit(50)
+            ->get();
+
+        $ranked = $courses->map(function (Course $course) use ($tokens, $locales): array {
+            $translation = $course->translations->first(
+                fn ($item): bool => in_array($item->locale, $locales, true)
+            );
+            $isSource = in_array($course->source_locale, $locales, true);
+            $content = $translation ?? ($isSource ? $course : null);
+
+            if ($content === null) {
+                return ['course' => $course, 'content' => null, 'score' => 0];
+            }
+
+            $haystack = implode(' ', [
+                $content->title,
+                $content->short_description,
+                $content->description,
+                $course->language?->name,
+                $course->language?->native_name,
+                $course->level?->name,
+                $course->slug,
+            ]);
+
+            return [
+                'course' => $course,
+                'content' => $content,
+                'score' => $this->score($tokens, $haystack),
+            ];
+        })
+            ->filter(fn (array $row): bool => $row['content'] !== null && $row['score'] > 0)
+            ->sortByDesc('score')
+            ->take(4)
+            ->values();
+
+        return $ranked->map(function (array $row) use ($center): array {
+            /** @var Course $course */
+            $course = $row['course'];
+            $content = $row['content'];
+
+            return [
+                'id' => (int) $course->id,
+                'slug' => $course->slug,
+                'title' => $content->title,
+                'description' => $content->short_description,
+                'language' => $course->language?->name,
+                'level' => $course->level?->name,
+                'study_format' => $course->study_format,
+                'duration_hours' => $course->duration_hours,
+                'pricing' => $this->pricing->resolve($course),
+                'available_groups' => $this->availability->groups($center, $course),
+            ];
+        })->all();
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function tokens(string $text): array
+    {
+        $parts = preg_split('/[^\pL\pN]+/u', mb_strtolower($text), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        return array_values(array_unique(array_filter($parts, fn (string $part): bool => mb_strlen($part) >= 2)));
+    }
+
+    /**
+     * @param array<int, string> $tokens
+     */
+    private function score(array $tokens, string $text): int
+    {
+        $haystack = mb_strtolower($text);
+        $score = 0;
+
+        foreach ($tokens as $token) {
+            if (mb_strpos($haystack, $token) !== false) {
+                $score += mb_strlen($token) >= 5 ? 2 : 1;
+            }
+        }
+
+        return $score;
+    }
+
+    /**
+     * @param array<int, string> $needles
+     */
+    private function containsAny(string $haystack, array $needles): bool
+    {
+        $haystack = mb_strtolower($haystack);
+
+        foreach ($needles as $needle) {
+            if (mb_strpos($haystack, mb_strtolower($needle)) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
