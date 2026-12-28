@@ -239,6 +239,13 @@ class WhatsAppWebhookController extends Controller
         ];
 
         if ($newStatus === 'failed') {
+            if (in_array($message->status, [
+                AssistantMessage::STATUS_DELIVERED,
+                AssistantMessage::STATUS_READ,
+            ], true)) {
+                return;
+            }
+
             $error = $status['errors'][0] ?? [];
 
             $message->update([

@@ -92,8 +92,8 @@ class AssistantKnowledgeResolver
             'course', 'courses', 'cours', 'programme', 'programmes',
             'price', 'prices', 'fee', 'fees', 'cost', 'prix', 'tarif', 'tuition', 'how much', 'combien', 'بكم', 'duration', 'durée', 'length', 'how long', 'مدة',
             'schedule', 'schedules', 'horaire', 'horaires', 'level',
-            'niveau', 'دورة', 'دورات', 'برنامج', 'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش',
-            'مواعيد', 'جدول', 'مستوى',
+            'niveau', 'دورة', 'دورات', 'برنامج', 'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'شحال كيدير', 'الثمن ديال',
+            'مواعيد', 'جدول', 'مستوى', 'وقتاش', 'فاش', 'اشمن نهار', 'اشمن ساعة', 'وقتاش كيبدا', 'نهار شحال',
         ]);
 
         if (! $courseRelated) {
@@ -244,7 +244,7 @@ class AssistantKnowledgeResolver
             'price', 'prices', 'cost', 'costs', 'fee', 'fees', 'tuition', 'how much', 'duration', 'durée', 'length', 'level', 'niveau',
             'schedule', 'schedules', 'timetable', 'when are classes', 'class times',
             'prix', 'tarif', 'tarifs', 'combien', 'horaire', 'horaires', 'emploi du temps',
-            'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'مواعيد', 'جدول', 'أوقات', 'امتى', 'متى', 'موعد', 'توقيت',
+            'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'شحال كيدير', 'الثمن ديال', 'مواعيد', 'جدول', 'أوقات', 'امتى', 'متى', 'موعد', 'توقيت', 'وقتاش', 'فاش', 'اشمن نهار', 'اشمن ساعة', 'وقتاش كيبدا', 'نهار شحال',
             'duration', 'durée', 'مدة', 'level', 'niveau', 'مستوى',
         ]);
     }

@@ -35,6 +35,82 @@ class WhatsAppWebhookTest extends TestCase
         $this->assertDatabaseCount('assistant_messages', 0);
     }
 
+    public function test_late_failed_status_does_not_downgrade_a_read_message(): void
+    {
+        config()->set('services.whatsapp.app_secret', 'test-app-secret');
+
+        $center = Center::factory()->create();
+        $conversation = \App\Models\AssistantConversation::query()->create([
+            'center_id' => $center->id,
+            'channel' => \App\Models\AssistantConversation::CHANNEL_WHATSAPP,
+            'external_user_hash' => hash_hmac('sha256', '212611111111', (string) config('app.key')),
+            'external_user_id' => '212611111111',
+            'status' => \App\Models\AssistantConversation::STATUS_BOT,
+            'last_user_message_at' => now()->subHour(),
+            'service_window_expires_at' => now()->addHours(23),
+            'last_activity_at' => now(),
+        ]);
+
+        $message = AssistantMessage::query()->create([
+            'center_id' => $center->id,
+            'conversation_id' => $conversation->id,
+            'direction' => AssistantMessage::DIRECTION_OUTBOUND,
+            'message_type' => 'text',
+            'text' => 'Hello',
+            'provider_message_id' => 'wamid.STATUSREAD001',
+            'status' => AssistantMessage::STATUS_READ,
+            'processing_status' => AssistantMessage::PROCESSING_PROCESSED,
+            'sent_at' => now()->subMinutes(5),
+            'delivered_at' => now()->subMinutes(4),
+            'read_at' => now()->subMinutes(3),
+        ]);
+
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [[
+                'id' => '123456789',
+                'changes' => [[
+                    'field' => 'messages',
+                    'value' => [
+                        'metadata' => ['phone_number_id' => '987654321'],
+                        'statuses' => [[
+                            'id' => 'wamid.STATUSREAD001',
+                            'status' => 'failed',
+                            'timestamp' => (string) now()->timestamp,
+                            'errors' => [['code' => 131000, 'title' => 'Temporary failure']],
+                        ]],
+                    ],
+                ]],
+            ]],
+        ];
+
+        // The channel must be active so the status callback is processed.
+        CenterWhatsAppChannel::query()->create([
+            'center_id' => $center->id,
+            'waba_id' => '123456789',
+            'phone_number_id' => '987654321',
+            'display_phone_number' => '+212600000000',
+            'access_token' => 'test-access-token-1234567890',
+            'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
+            'registered_at' => now()->subMinutes(10),
+            'verified_at' => now()->subMinutes(9),
+        ]);
+
+        $rawBody = json_encode($payload, JSON_THROW_ON_ERROR);
+        $signature = 'sha256='.hash_hmac('sha256', $rawBody, 'test-app-secret');
+
+        $this->call('POST', '/api/webhooks/whatsapp', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => $signature,
+        ], $rawBody)->assertOk();
+
+        $this->assertDatabaseHas('assistant_messages', [
+            'id' => $message->id,
+            'status' => AssistantMessage::STATUS_READ,
+            'failure_code' => null,
+        ]);
+    }
+
     public function test_out_of_order_inbound_webhook_does_not_reduce_the_service_window(): void
     {
         Queue::fake();

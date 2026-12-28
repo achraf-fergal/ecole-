@@ -239,15 +239,18 @@ class PublicAssistantTest extends TestCase
             }
         });
 
-        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
             'message' => 'What is the price of General English A1?',
             'locale' => 'en',
-        ])
+        ]);
+
+        $response
             ->assertOk()
             ->assertJsonPath('data.status', 'answered_from_catalogue')
             ->assertJsonPath('data.sources.0.type', 'course')
-            ->assertJsonPath('data.sources.0.id', $course->id)
-            ->assertJsonFragment(['Price: 1200.00 MAD']);
+            ->assertJsonPath('data.sources.0.id', $course->id);
+
+        $this->assertStringContainsString('Price: 1200.00 MAD', $response->json('data.answer'));
     }
 
     public function test_disabled_provider_uses_the_current_intent_for_course_follow_ups(): void
@@ -299,6 +302,66 @@ class PublicAssistantTest extends TestCase
             $second->json('data.answer')
         );
         $this->assertStringNotContainsString('1200.00 MAD', $second->json('data.answer'));
+    }
+
+    public function test_disabled_provider_resolves_darija_price_and_schedule_follow_ups(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+
+        Course::factory()->create([
+            'center_id' => $center->id,
+            'language_id' => $language->id,
+            'level_id' => $level->id,
+            'source_locale' => 'en',
+            'title' => 'General English A1',
+            'slug' => 'general-english-a1',
+            'short_description' => 'A beginner English course.',
+            'status' => 'published',
+            'published_at' => now(),
+            'pricing_mode' => Course::PRICING_FIXED,
+            'price' => '1200.00',
+            'currency' => 'MAD',
+        ]);
+
+        app()->instance(AssistantModel::class, new class implements AssistantModel {
+            public function generate(string $prompt): array
+            {
+                throw new \RuntimeException('The model must not be called when the provider is disabled.');
+            }
+        });
+
+        $first = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Tell me about General English A1.',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $conversationId = $first->json('data.conversation_id');
+
+        $price = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'شحال؟',
+            'locale' => 'ar',
+            'conversation_id' => $conversationId,
+        ])->assertOk();
+
+        $price->assertJsonPath('data.status', 'answered_from_catalogue');
+        $this->assertStringContainsString('1200.00 MAD', $price->json('data.answer'));
+
+        $schedule = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'وقتاش؟',
+            'locale' => 'ar',
+            'conversation_id' => $conversationId,
+        ])->assertOk();
+
+        $schedule->assertJsonPath('data.status', 'answered_from_catalogue');
+        $this->assertStringContainsString(
+            'لا يوجد حالياً جدول منشور لمجموعة مفتوحة.',
+            $schedule->json('data.answer')
+        );
+        $this->assertStringNotContainsString('1200.00 MAD', $schedule->json('data.answer'));
     }
 
     public function test_disabled_provider_does_not_return_an_faq_answer_in_a_different_language(): void
