@@ -51,4 +51,17 @@ class AssistantHandoffServiceTest extends TestCase
         self::assertStringContainsString('+212600000123', $closed);
         self::assertStringContainsString('البريد الإلكتروني', $closed);
     }
+
+    public function test_does_not_trigger_handoff_for_general_french_or_arabic_course_content(): void
+    {
+        foreach ([
+            'Je voudrais parler du planning du cours.',
+            'موظف الاستقبال يشرح شروط التسجيل.',
+            'خدمة العملاء متاحة من التاسعة صباحاً.',
+            'The lesson explains how to speak in public.',
+        ] as $message) {
+            self::assertFalse($this->handoff->isHandoffRequest($message), $message);
+        }
+    }
+
 }

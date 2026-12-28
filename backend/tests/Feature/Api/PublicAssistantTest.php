@@ -568,4 +568,121 @@ class PublicAssistantTest extends TestCase
         ]);
     }
 
+
+    public function test_faq_retrieval_does_not_match_a_short_query_token_inside_an_unrelated_word(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'en',
+            'question' => 'What is the starting time for the evening course?',
+            'answer' => 'The evening course starts at 18:00.',
+            'keywords' => ['starting', 'evening course'],
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Is art required?',
+            'locale' => 'en',
+        ])->assertOk();
+
+        self::assertNotSame('answered_from_faq', $response->json('data.status'));
+        self::assertSame([], $response->json('data.sources'));
+        self::assertStringNotContainsString('18:00', $response->json('data.answer'));
+    }
+
+    public function test_tell_me_about_coffee_does_not_get_misclassified_as_a_price_question(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+
+        $course = Course::factory()->create([
+            'center_id' => $center->id,
+            'language_id' => $language->id,
+            'level_id' => $level->id,
+            'source_locale' => 'en',
+            'title' => 'Coffee Barista',
+            'slug' => 'coffee-barista',
+            'short_description' => 'A practical course in espresso preparation and cafe service.',
+            'description' => 'Students learn coffee extraction, milk steaming, and safe cafe operations.',
+            'status' => 'published',
+            'published_at' => now(),
+            'pricing_mode' => Course::PRICING_FIXED,
+            'price' => '850.00',
+            'currency' => 'MAD',
+        ]);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Tell me about the Coffee Barista course.',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'answered_from_catalogue')
+            ->assertJsonPath('data.sources.0.type', 'course')
+            ->assertJsonPath('data.sources.0.id', $course->id);
+
+        self::assertStringContainsString('A practical course in espresso preparation', $response->json('data.answer'));
+    }
+
+    public function test_ai_result_is_replaced_when_website_conversation_is_handed_off_during_generation(): void
+    {
+        config()->set('services.assistant.provider', 'gemini');
+
+        $center = Center::factory()->create([
+            'default_locale' => 'en',
+            'phone' => '+212600000555',
+        ]);
+
+        CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'en',
+            'question' => 'Tell me about the registration process.',
+            'answer' => 'The registration team reviews each application.',
+            'keywords' => ['registration', 'process', 'application'],
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        $model = new class((int) $center->id) implements AssistantModel {
+            public int $calls = 0;
+
+            public function __construct(private readonly int $centerId) {}
+
+            public function generate(string $prompt): array
+            {
+                $this->calls++;
+                AssistantConversation::query()
+                    ->where('center_id', $this->centerId)
+                    ->where('channel', AssistantConversation::CHANNEL_WEBSITE)
+                    ->latest('id')
+                    ->firstOrFail()
+                    ->update(['status' => AssistantConversation::STATUS_HUMAN_HANDOFF]);
+
+                return [
+                    'answer' => 'This generated answer must be discarded after handoff.',
+                    'answered' => true,
+                ];
+            }
+        };
+        app()->instance(AssistantModel::class, $model);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Tell me about the registration process.',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', AssistantConversation::STATUS_HUMAN_HANDOFF)
+            ->assertJsonPath('data.sources', []);
+
+        self::assertSame(1, $model->calls);
+        self::assertStringContainsString('+212600000555', $response->json('data.answer'));
+        self::assertStringNotContainsString('This generated answer must be discarded', $response->json('data.answer'));
+    }
+
 }

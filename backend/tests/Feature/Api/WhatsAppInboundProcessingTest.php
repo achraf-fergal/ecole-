@@ -145,4 +145,75 @@ class WhatsAppInboundProcessingTest extends TestCase
         self::assertSame(AssistantMessage::STATUS_QUEUED, $outbound->status);
         self::assertStringContainsString('+212600000444', $outbound->text);
     }
+
+    public function test_ai_reply_is_suppressed_when_whatsapp_conversation_enters_handoff_during_generation(): void
+    {
+        Queue::fake();
+        config()->set('services.assistant.provider', 'gemini');
+
+        $center = Center::factory()->create([
+            'default_locale' => 'en',
+            'phone' => '+212600000777',
+        ]);
+
+        $conversation = AssistantConversation::query()->create([
+            'center_id' => $center->id,
+            'channel' => AssistantConversation::CHANNEL_WHATSAPP,
+            'external_user_hash' => hash_hmac('sha256', '212600000777', (string) config('app.key')),
+            'external_user_id' => '212600000777',
+            'locale' => 'en',
+            'status' => AssistantConversation::STATUS_BOT,
+            'last_user_message_at' => now()->subMinute(),
+            'service_window_expires_at' => now()->addHours(23),
+            'last_activity_at' => now(),
+        ]);
+
+        $message = AssistantMessage::query()->create([
+            'center_id' => $center->id,
+            'conversation_id' => $conversation->id,
+            'direction' => AssistantMessage::DIRECTION_INBOUND,
+            'message_type' => 'text',
+            'text' => 'What are the current course prices?',
+            'status' => AssistantMessage::STATUS_RECEIVED,
+            'processing_status' => AssistantMessage::PROCESSING_PENDING,
+        ]);
+
+        $model = new class((int) $conversation->id) implements AssistantModel {
+            public int $calls = 0;
+
+            public function __construct(private readonly int $conversationId) {}
+
+            public function generate(string $prompt): array
+            {
+                $this->calls++;
+                AssistantConversation::query()
+                    ->whereKey($this->conversationId)
+                    ->update(['status' => AssistantConversation::STATUS_HUMAN_HANDOFF]);
+
+                return [
+                    'answer' => 'This generated answer must be suppressed after handoff.',
+                    'answered' => true,
+                ];
+            }
+        };
+        app()->instance(AssistantModel::class, $model);
+
+        (new ProcessInboundWhatsAppMessage((int) $message->id))->handle(
+            app(AssistantEngine::class),
+            app(AssistantLocaleResolver::class),
+            app(AssistantHandoffService::class)
+        );
+
+        self::assertSame(1, $model->calls);
+        self::assertSame(AssistantConversation::STATUS_HUMAN_HANDOFF, $conversation->fresh()->status);
+        self::assertSame(
+            AssistantMessage::PROCESSING_PROCESSED,
+            $message->fresh()->processing_status
+        );
+        self::assertDatabaseMissing('assistant_messages', [
+            'reply_to_message_id' => $message->id,
+        ]);
+        Queue::assertNotPushed(SendWhatsAppMessage::class);
+    }
+
 }
