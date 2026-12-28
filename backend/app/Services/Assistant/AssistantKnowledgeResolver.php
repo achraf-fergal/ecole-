@@ -5,6 +5,7 @@ namespace App\Services\Assistant;
 use App\Models\Center;
 use App\Models\CenterFaq;
 use App\Models\Course;
+use App\Models\CourseTranslation;
 use Illuminate\Support\Str;
 
 class AssistantKnowledgeResolver
@@ -201,7 +202,7 @@ class AssistantKnowledgeResolver
         return $score;
     }
 
-    private function preferredCourseContent(Course $course, array $locales): Course|\\App\\Models\\CourseTranslation|null
+    private function preferredCourseContent(Course $course, array $locales): Course|CourseTranslation|null
     {
         foreach ($locales as $locale) {
             $translation = $course->translations->first(
