@@ -983,6 +983,7 @@ async function main() {
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
     await student.getByRole("paragraph").filter({ hasText: "Your answers are recorded." }).waitFor();
     assert.equal(await student.getByText(/100%/).count(), 0, "Student does not see internal score bands or provisional score.");
+    await student.getByText("Attempts remaining: 2", { exact: true }).waitFor();
 
     await student.getByRole("button", { name: "Start next attempt" }).click();
     for (let index = 0; index < 8; index += 1) {
@@ -1000,6 +1001,7 @@ async function main() {
     await retakeSubmissionDialog.getByText("8 answered · 0 unanswered", { exact: true }).waitFor({ state: "visible" });
     await retakeSubmissionDialog.getByRole("button", { name: "Submit for review" }).click();
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
+    await student.getByText("Attempts remaining: 1", { exact: true }).waitFor();
 
     // The third attempt scores 25% (one of four equally weighted skills).
     // The configured 21–49.99 gap must not produce an automatic CEFR level.
@@ -1019,6 +1021,9 @@ async function main() {
     await manualReviewSubmissionDialog.getByText("8 answered · 0 unanswered", { exact: true }).waitFor({ state: "visible" });
     await manualReviewSubmissionDialog.getByRole("button", { name: "Submit for review" }).click();
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
+    await student.getByText("Attempts remaining: 0", { exact: true }).waitFor();
+    assert.equal(await student.getByRole("button", { name: "Start next attempt" }).count(), 0,
+      "The student cannot start a fourth attempt when the configured total is three.");
     assert.equal(
       await student.getByText(/25%|manual review|required/i).count(),
       0,
