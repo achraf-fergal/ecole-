@@ -165,11 +165,14 @@ class CenterAdminPlacementTestController extends Controller
         $center = $this->center($request);
         $test = $this->findTest($center, (int) $placementTest);
         $data = $request->validate([
-            'max_attempts' => ['required', 'integer', 'min:1', 'max:100'],
-            'access_starts_at' => ['required', 'date_format:Y-m-d\\TH:i'],
-            'access_ends_at' => ['required', 'date_format:Y-m-d\\TH:i', 'after:access_starts_at'],
+            'max_attempts' => ['sometimes', 'required_with:access_starts_at,access_ends_at', 'integer', 'min:1', 'max:100'],
+            'access_starts_at' => ['sometimes', 'required_with:max_attempts,access_ends_at', 'date_format:Y-m-d\\TH:i'],
+            'access_ends_at' => ['sometimes', 'required_with:max_attempts,access_starts_at', 'date_format:Y-m-d\\TH:i', 'after:access_starts_at'],
             'is_revoked' => ['required', 'boolean'],
         ]);
+        if (! array_key_exists('max_attempts', $data) && ! array_key_exists('is_revoked', $data)) {
+            abort(422, 'Provide updated access settings or a revocation state.');
+        }
 
         $record = $placements->updateAssignmentAccess($center, $test, (int) $assignment, $request->user(), $data);
         $record->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision', 'latestAttempt')

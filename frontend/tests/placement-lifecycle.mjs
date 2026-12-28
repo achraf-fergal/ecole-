@@ -782,9 +782,12 @@ async function main() {
     const accessDashboardResponse = await admin.goto(accessDashboardUrl, { waitUntil: "networkidle" });
     assert.equal(accessDashboardResponse.status(), 200, "Student access dashboard route loads.");
     await admin.getByRole("heading", { name: "Student exam access", exact: true }).waitFor();
-    await admin.getByText("Total attempts per student", { exact: true }).waitFor();
+    await admin.getByLabel("Total attempts allowed", { exact: true }).waitFor();
     assert.equal(await admin.getByTestId("placement-assignment-row").count(), 1, "The existing assigned student appears in the access registry.");
     await admin.locator(`[data-student-profile-id="${fixture.incompleteStudentProfileId}"]`).check();
+    await admin.getByLabel("Total attempts allowed", { exact: true }).fill("2");
+    await admin.getByLabel("Access starts at (centre time)", { exact: true }).fill("2027-02-01T09:00");
+    await admin.getByLabel("Access ends at (centre time)", { exact: true }).fill("2027-02-01T17:00");
     const bulkAssignPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments/bulk`) && response.request().method() === "POST",
     { timeout: 15000 });
@@ -797,6 +800,8 @@ async function main() {
     const assignmentRoster = await api(admin, `${center}/admin/placement-tests/${testId}/assignments`);
     assert.equal(assignmentRoster.status, 200, "The access registry API is available after bulk assignment.");
     assert.equal(assignmentRoster.body.data.length, 2, "Both eligible students are listed in the access registry.");
+    assert.equal(assignmentRoster.body.data.find(item => item.student_profile_id === fixture.incompleteStudentProfileId).max_attempts, 2, "The administrator-selected attempt limit is stored for the student.");
+    assert.ok(assignmentRoster.body.data.every(item => item.access_starts_at && item.access_ends_at), "The same explicit access window is stored for every selected student.");
     const incompleteAssignment = assignmentRoster.body.data.find(item => item.student_profile_id === fixture.incompleteStudentProfileId);
     const incompleteAssignmentId = Number(incompleteAssignment?.id);
     assert.ok(incompleteAssignmentId > 0, "Incomplete-pilot candidate assignment is persisted.");

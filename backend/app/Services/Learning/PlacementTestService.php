@@ -268,8 +268,6 @@ class PlacementTestService
      */
     public function assignMany(Center $center, PlacementTest $test, array $studentProfileIds, User $actor, array $accessPolicy): array
     {
-        $accessPolicy = $this->normalizeAssignmentAccessPolicy($center, $accessPolicy);
-
         return DB::transaction(function () use ($center, $test, $studentProfileIds, $actor, $accessPolicy): array {
             $ids = array_values(array_unique(array_map('intval', $studentProfileIds)));
             if ($ids === [] || count($ids) !== count($studentProfileIds)) {
@@ -325,7 +323,10 @@ class PlacementTestService
         User $actor,
         array $data
     ): PlacementTestAssignment {
-        $policy = $this->normalizeAssignmentAccessPolicy($center, $data);
+        $hasPolicy = array_key_exists('max_attempts', $data)
+            || array_key_exists('access_starts_at', $data)
+            || array_key_exists('access_ends_at', $data);
+        $policy = $hasPolicy ? $this->normalizeAssignmentAccessPolicy($center, $data) : [];
 
         return DB::transaction(function () use ($center, $test, $assignmentId, $actor, $data, $policy): PlacementTestAssignment {
             $assignment = PlacementTestAssignment::query()->forCenter((int) $center->id)
