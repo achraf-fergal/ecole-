@@ -1,0 +1,339 @@
+"use client";
+
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import DashboardLayout from "@/components/dashboard/dashboard-layout";
+import { hasCenterRole } from "@/components/dashboard/dashboard-navigation.mjs";
+import { apiGetMe, type AuthUser } from "@/lib/auth";
+import {
+  apiCreateAssistantFaq,
+  apiGetAssistantFaqs,
+  apiGetWhatsAppChannel,
+  apiSaveWhatsAppChannel,
+  apiSetAssistantFaqPublished,
+  apiUpdateAssistantFaq,
+  apiVerifyWhatsAppChannel,
+  type CenterFaq,
+  type CenterWhatsAppChannel,
+} from "@/lib/admin-assistant";
+
+const emptyFaq = {
+  locale: "en",
+  category: "",
+  question: "",
+  answer: "",
+  keywords: "",
+};
+
+export default function AssistantManagementClient({ centerSlug }: { centerSlug: string }) {
+  const router = useRouter();
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authResolved, setAuthResolved] = useState(false);
+  const [faqs, setFaqs] = useState<CenterFaq[]>([]);
+  const [form, setForm] = useState(emptyFaq);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [channel, setChannel] = useState<CenterWhatsAppChannel | null>(null);
+  const [wabaId, setWabaId] = useState("");
+  const [phoneNumberId, setPhoneNumberId] = useState("");
+  const [displayPhoneNumber, setDisplayPhoneNumber] = useState("");
+  const [accessToken, setAccessToken] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [savingFaq, setSavingFaq] = useState(false);
+  const [savingChannel, setSavingChannel] = useState(false);
+  const [verifyingChannel, setVerifyingChannel] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const canManage = Boolean(
+    user && hasCenterRole(user.centers.find((center) => center.slug === centerSlug), "center_admin")
+  );
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [faqRows, channelData] = await Promise.all([
+        apiGetAssistantFaqs(centerSlug),
+        apiGetWhatsAppChannel(centerSlug),
+      ]);
+      setFaqs(faqRows);
+      setChannel(channelData);
+      setWabaId(channelData?.waba_id ?? "");
+      setPhoneNumberId(channelData?.phone_number_id ?? "");
+      setDisplayPhoneNumber(channelData?.display_phone_number ?? "");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Failed to load assistant settings.");
+    } finally {
+      setLoading(false);
+    }
+  }, [centerSlug]);
+
+  useEffect(() => {
+    let active = true;
+    void apiGetMe()
+      .then((currentUser) => {
+        if (active) setUser(currentUser);
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : "Authentication required.");
+      })
+      .finally(() => {
+        if (active) setAuthResolved(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (authResolved && user && canManage) {
+      void load();
+    }
+  }, [authResolved, canManage, load, user]);
+
+  function editFaq(faq: CenterFaq) {
+    setEditingId(faq.id);
+    setForm({
+      locale: faq.locale,
+      category: faq.category ?? "",
+      question: faq.question,
+      answer: faq.answer,
+      keywords: (faq.keywords ?? []).join(", "),
+    });
+    setNotice("");
+  }
+
+  function resetFaqForm() {
+    setEditingId(null);
+    setForm(emptyFaq);
+  }
+
+  async function saveFaq(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSavingFaq(true);
+    setError("");
+    setNotice("");
+
+    const payload = {
+      locale: form.locale.trim(),
+      category: form.category.trim(),
+      question: form.question.trim(),
+      answer: form.answer.trim(),
+      keywords: form.keywords.split(",").map((item) => item.trim()).filter(Boolean),
+    };
+
+    try {
+      if (editingId) {
+        await apiUpdateAssistantFaq(centerSlug, editingId, payload);
+        setNotice("FAQ updated and returned to draft for review.");
+      } else {
+        await apiCreateAssistantFaq(centerSlug, payload);
+        setNotice("FAQ saved as a draft.");
+      }
+      resetFaqForm();
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Failed to save FAQ.");
+    } finally {
+      setSavingFaq(false);
+    }
+  }
+
+  async function toggleFaqPublication(faq: CenterFaq) {
+    setError("");
+    setNotice("");
+    try {
+      await apiSetAssistantFaqPublished(centerSlug, faq.id, faq.status !== "published");
+      setNotice(faq.status === "published" ? "FAQ unpublished." : "FAQ published.");
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Failed to change FAQ publication.");
+    }
+  }
+
+  async function saveChannel(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSavingChannel(true);
+    setError("");
+    setNotice("");
+    try {
+      const saved = await apiSaveWhatsAppChannel(centerSlug, {
+        waba_id: wabaId.trim(),
+        phone_number_id: phoneNumberId.trim(),
+        display_phone_number: displayPhoneNumber.trim(),
+        access_token: accessToken.trim() || undefined,
+      });
+      setChannel(saved);
+      setAccessToken("");
+      setNotice("WhatsApp configuration saved as pending. Verify the number before using it.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Failed to save WhatsApp configuration.");
+    } finally {
+      setSavingChannel(false);
+    }
+  }
+
+  async function verifyChannel() {
+    setVerifyingChannel(true);
+    setError("");
+    setNotice("");
+    try {
+      const verified = await apiVerifyWhatsAppChannel(centerSlug);
+      setChannel(verified);
+      setDisplayPhoneNumber(verified.display_phone_number ?? "");
+      setNotice("WhatsApp phone number verified and activated.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "WhatsApp verification failed.");
+    } finally {
+      setVerifyingChannel(false);
+    }
+  }
+
+  if (!authResolved || loading && canManage) {
+    return <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm font-semibold text-slate-500">Loading assistant settings…</div>;
+  }
+
+  if (!user) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
+        <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <h1 className="text-lg font-black text-[#102b4c]">Sign in required</h1>
+          <p className="mt-2 text-sm text-slate-600">{error || "Please sign in as a center administrator."}</p>
+          <a href="/login" className="mt-5 inline-flex rounded-xl bg-[#092443] px-5 py-2.5 text-sm font-bold text-white">Go to login</a>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <DashboardLayout
+      user={user}
+      activeCenterSlug={centerSlug}
+      onCenterChange={(slug) => router.push("/admin/centers/" + encodeURIComponent(slug) + "/assistant")}
+    >
+      {!canManage ? (
+        <section className="rounded-2xl border border-amber-200 bg-white p-8 text-center">
+          <h1 className="text-xl font-black text-[#102b4c]">Assistant settings restricted</h1>
+          <p className="mt-2 text-sm text-slate-600">Only center administrators can manage assistant knowledge and WhatsApp configuration.</p>
+        </section>
+      ) : (
+        <div className="space-y-6">
+          <header>
+            <p className="text-xs font-extrabold uppercase tracking-widest text-[#0e8988]">{centerSlug}</p>
+            <h1 className="mt-1 text-2xl font-black text-[#102b4c]">Public Assistant</h1>
+            <p className="mt-1 text-sm text-slate-600">Manage approved public answers and connect the center’s WhatsApp number.</p>
+          </header>
+
+          {(error || notice) && (
+            <div role={error ? "alert" : "status"} className={error ? "rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700" : "rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"}>
+              {error || notice}
+            </div>
+          )}
+
+          <section className="grid gap-6 xl:grid-cols-[minmax(0,1.25fr)_minmax(340px,0.75fr)]">
+            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-black text-[#102b4c]">FAQ knowledge</h2>
+                  <p className="text-xs text-slate-500">Only published entries are visible to visitors and the assistant.</p>
+                </div>
+                <button type="button" onClick={resetFaqForm} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">New FAQ</button>
+              </div>
+
+              <div className="space-y-2">
+                {faqs.length === 0 ? (
+                  <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No FAQ entries yet.</p>
+                ) : faqs.map((faq) => (
+                  <article key={faq.id} className="rounded-xl border border-slate-200 p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] font-bold uppercase text-slate-600">{faq.locale}</span>
+                          <span className={faq.status === "published" ? "rounded-md bg-emerald-50 px-2 py-1 text-[10px] font-bold uppercase text-emerald-700" : "rounded-md bg-amber-50 px-2 py-1 text-[10px] font-bold uppercase text-amber-700"}>{faq.status}</span>
+                          {faq.category && <span className="text-[11px] text-slate-500">{faq.category}</span>}
+                        </div>
+                        <h3 className="mt-2 text-sm font-bold text-[#102b4c]">{faq.question}</h3>
+                        <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-slate-600">{faq.answer}</p>
+                      </div>
+                      <div className="flex shrink-0 flex-col gap-2">
+                        <button type="button" onClick={() => editFaq(faq)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700">Edit</button>
+                        <button type="button" onClick={() => void toggleFaqPublication(faq)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700">{faq.status === "published" ? "Unpublish" : "Publish"}</button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+
+              <form onSubmit={saveFaq} className="space-y-3 border-t border-slate-200 pt-5">
+                <h3 className="font-bold text-[#102b4c]">{editingId ? "Edit FAQ" : "Add FAQ"}</h3>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="text-xs font-semibold text-slate-600">
+                    Locale
+                    <input value={form.locale} onChange={(event) => setForm({ ...form, locale: event.target.value })} required maxLength={35} placeholder="en, fr, ar-MA" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800" />
+                  </label>
+                  <label className="text-xs font-semibold text-slate-600">
+                    Category
+                    <input value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })} maxLength={80} placeholder="Registration, courses…" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800" />
+                  </label>
+                </div>
+                <label className="block text-xs font-semibold text-slate-600">
+                  Question
+                  <input value={form.question} onChange={(event) => setForm({ ...form, question: event.target.value })} required minLength={5} maxLength={500} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800" />
+                </label>
+                <label className="block text-xs font-semibold text-slate-600">
+                  Official answer
+                  <textarea value={form.answer} onChange={(event) => setForm({ ...form, answer: event.target.value })} required minLength={5} maxLength={5000} rows={4} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800" />
+                </label>
+                <label className="block text-xs font-semibold text-slate-600">
+                  Keywords (comma-separated)
+                  <input value={form.keywords} onChange={(event) => setForm({ ...form, keywords: event.target.value })} placeholder="registration, enrolment, sign up" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800" />
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <button disabled={savingFaq} type="submit" className="rounded-xl bg-[#092443] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{savingFaq ? "Saving…" : "Save as draft"}</button>
+                  {editingId && <button type="button" onClick={resetFaqForm} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700">Cancel edit</button>}
+                </div>
+                <p className="text-[11px] text-slate-500">Editing a published FAQ returns it to draft so it must be reviewed and published again.</p>
+              </form>
+            </div>
+
+            <div className="h-fit space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
+              <div>
+                <h2 className="text-lg font-black text-[#102b4c]">WhatsApp Cloud API</h2>
+                <p className="text-xs text-slate-500">Connect one WhatsApp Business phone number for this center.</p>
+              </div>
+
+              <div className={channel?.status === "active" ? "rounded-xl bg-emerald-50 p-3 text-xs text-emerald-800" : "rounded-xl bg-amber-50 p-3 text-xs text-amber-800"}>
+                Channel status: <strong>{channel?.status ?? "not configured"}</strong>
+                {channel?.verified_at && <span> · Verified {new Date(channel.verified_at).toLocaleString()}</span>}
+              </div>
+
+              <form onSubmit={saveChannel} className="space-y-3">
+                <label className="block text-xs font-semibold text-slate-600">
+                  WhatsApp Business Account ID (WABA ID)
+                  <input value={wabaId} onChange={(event) => setWabaId(event.target.value)} required maxLength={64} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800" />
+                </label>
+                <label className="block text-xs font-semibold text-slate-600">
+                  Phone Number ID
+                  <input value={phoneNumberId} onChange={(event) => setPhoneNumberId(event.target.value)} required maxLength={64} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800" />
+                </label>
+                <label className="block text-xs font-semibold text-slate-600">
+                  Display phone number
+                  <input value={displayPhoneNumber} onChange={(event) => setDisplayPhoneNumber(event.target.value)} maxLength={40} placeholder="+212…" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800" />
+                </label>
+                <label className="block text-xs font-semibold text-slate-600">
+                  System User access token
+                  <input type="password" autoComplete="new-password" value={accessToken} onChange={(event) => setAccessToken(event.target.value)} placeholder={channel ? "Leave blank to keep the stored token" : "Paste the Meta access token"} className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800" />
+                </label>
+                <button disabled={savingChannel} type="submit" className="w-full rounded-xl bg-[#092443] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{savingChannel ? "Saving…" : "Save WhatsApp configuration"}</button>
+              </form>
+
+              <button type="button" disabled={!channel || verifyingChannel} onClick={() => void verifyChannel()} className="w-full rounded-xl border border-[#0e8988] px-4 py-2.5 text-sm font-bold text-[#0e8988] disabled:opacity-40">{verifyingChannel ? "Verifying with Meta…" : "Verify phone number with Meta"}</button>
+
+              <p className="text-[11px] leading-5 text-slate-500">The token is encrypted by Laravel and never returned to this page. The backend webhook URL is /api/webhooks/whatsapp. Configure the Meta App Secret and webhook verify token in the backend environment, not here.</p>
+            </div>
+          </section>
+        </div>
+      )}
+    </DashboardLayout>
+  );
+}
