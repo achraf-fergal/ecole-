@@ -1823,6 +1823,82 @@ class PlacementTestTest extends TestCase
             ->assertStatus(409);
     }
 
+    public function test_admin_grants_explicit_access_window_and_attempt_limit_and_can_edit_revoke_and_restore_student_access(): void
+    {
+        [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
+        $test = $this->createPublishedTest($center, $admin, $language, $lower, $upper);
+        $base = "/api/centers/{$center->slug}";
+        $adminToken = $this->tokenFor($admin);
+        $studentToken = $this->tokenFor($student);
+        $endpoint = "{$base}/admin/placement-tests/{$test->id}/assignments/bulk";
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson($endpoint, ['student_profile_ids' => [$profile->id]])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['max_attempts', 'access_starts_at', 'access_ends_at']);
+
+        $timezone = $center->timezone ?: 'UTC';
+        $start = Carbon::parse('2027-02-01 09:00:00', $timezone)->utc();
+        $end = Carbon::parse('2027-02-01 17:00:00', $timezone)->utc();
+        $granted = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson($endpoint, [
+                'student_profile_ids' => [$profile->id],
+                'max_attempts' => 3,
+                'access_starts_at' => '2027-02-01T09:00',
+                'access_ends_at' => '2027-02-01T17:00',
+            ])->assertOk()
+            ->assertJsonPath('data.created_count', 1)
+            ->assertJsonPath('data.assignments.0.max_attempts', 3)
+            ->assertJsonPath('data.assignments.0.is_revoked', false);
+
+        $assignmentId = (int) $granted->json('data.assignments.0.id');
+        $assignment = PlacementTestAssignment::query()->findOrFail($assignmentId);
+        $this->assertTrue($assignment->access_starts_at->equalTo($start));
+        $this->assertTrue($assignment->access_ends_at->equalTo($end));
+
+        $this->travelTo(Carbon::parse('2027-02-01 10:00:00', $timezone)->utc());
+        $studentAccess = "{$base}/placement-tests/{$assignmentId}/attempts";
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$assignmentId}", [
+                'max_attempts' => 2,
+                'access_starts_at' => '2027-02-01T09:00',
+                'access_ends_at' => '2027-02-01T17:00',
+                'is_revoked' => true,
+            ])->assertOk()
+            ->assertJsonPath('data.max_attempts', 2)
+            ->assertJsonPath('data.is_revoked', true);
+
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson($studentAccess)->assertStatus(409);
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$assignmentId}", [
+                'max_attempts' => 2,
+                'access_starts_at' => '2027-02-01T09:00',
+                'access_ends_at' => '2027-02-01T17:00',
+                'is_revoked' => false,
+            ])->assertOk()
+            ->assertJsonPath('data.is_revoked', false);
+
+        $started = $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson($studentAccess)->assertCreated()
+            ->assertJsonPath('data.max_attempts_snapshot', 2);
+        $attemptId = (int) $started->json('data.id');
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$assignmentId}", [
+                'max_attempts' => 2,
+                'access_starts_at' => '2027-02-01T09:00',
+                'access_ends_at' => '2027-02-01T17:00',
+                'is_revoked' => true,
+            ])->assertOk();
+
+        // Revocation prevents new attempts but does not strand an attempt already in progress.
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->postJson($studentAccess)->assertOk()->assertJsonPath('data.id', $attemptId);
+    }
+
     public function test_expired_attempt_rejects_late_saves_and_submits_only_previously_saved_answers(): void
     {
         [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
