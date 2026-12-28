@@ -1774,6 +1774,8 @@ class PlacementTestTest extends TestCase
     {
         [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
         $base = "/api/centers/{$center->slug}";
+        // Resolve the JWT factory only after applying the longer test-only TTL.
+        config(['jwt.ttl' => 10080]);
         $adminToken = $this->tokenFor($admin);
         $definition = $this->definitionPayload($language, $lower, $upper);
         $definition['max_attempts'] = 2;
@@ -1792,8 +1794,6 @@ class PlacementTestTest extends TestCase
             ->postJson("{$base}/admin/placement-tests/{$testId}/assignments", ['student_profile_id' => $profile->id])
             ->assertCreated()->json('data.id');
 
-        // JWT timestamps use the package clock, so keep the test's frozen clock within a test-only token TTL.
-        config(['jwt.ttl' => 10080]);
         $this->travelTo(Carbon::parse("{$availabilityDate} 23:30:00", $timezone)->utc());
         $studentToken = $this->tokenFor($student);
         $started = $this->withHeader('Authorization', "Bearer {$studentToken}")
@@ -1830,6 +1830,8 @@ class PlacementTestTest extends TestCase
     {
         [$center, $admin, $student, $profile, $language, $lower, $upper] = $this->context();
         $base = "/api/centers/{$center->slug}";
+        // Resolve the JWT factory only after applying the longer test-only TTL.
+        config(['jwt.ttl' => 10080]);
         $adminToken = $this->tokenFor($admin);
         $definition = $this->definitionPayload($language, $lower, $upper);
         $definition['time_limit_minutes'] = 1;
@@ -1843,7 +1845,6 @@ class PlacementTestTest extends TestCase
             ->assertCreated()->json('data.id');
 
         $timezone = $center->timezone ?: 'UTC';
-        config(['jwt.ttl' => 10080]);
         $attemptStartsAt = Carbon::now($timezone)->addDay()->startOfDay()->setTime(10, 0);
         $this->travelTo($attemptStartsAt->copy()->utc());
         $studentToken = $this->tokenFor($student);
