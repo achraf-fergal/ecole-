@@ -78,6 +78,8 @@ class PublicAssistantTest extends TestCase
 
     public function test_public_assistant_answers_from_published_faq_and_returns_its_source(): void
     {
+        config()->set('services.assistant.provider', 'gemini');
+
         $center = Center::factory()->create(['default_locale' => 'en']);
 
         $faq = CenterFaq::query()->create([
@@ -158,6 +160,8 @@ class PublicAssistantTest extends TestCase
 
     public function test_course_follow_up_uses_the_recent_conversation_to_resolve_the_course(): void
     {
+        config()->set('services.assistant.provider', 'gemini');
+
         $center = Center::factory()->create(['default_locale' => 'en']);
         $language = Language::factory()->for($center)->create();
         $level = Level::factory()->for($center)->create();

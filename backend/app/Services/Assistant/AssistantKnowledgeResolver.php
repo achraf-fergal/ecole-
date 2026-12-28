@@ -90,7 +90,7 @@ class AssistantKnowledgeResolver
     {
         $courseRelated = $this->containsAny(implode(' ', $tokens), [
             'course', 'courses', 'cours', 'programme', 'programmes',
-            'price', 'prices', 'fee', 'fees', 'cost', 'prix', 'tarif',
+            'price', 'prices', 'fee', 'fees', 'cost', 'prix', 'tarif', 'duration', 'durée', 'length', 'مدة',
             'schedule', 'schedules', 'horaire', 'horaires', 'level',
             'niveau', 'دورة', 'دورات', 'برنامج', 'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش',
             'مواعيد', 'جدول', 'مستوى',
@@ -241,10 +241,10 @@ class AssistantKnowledgeResolver
     private function isGeneralCourseDataRequest(string $question): bool
     {
         return $this->containsAny($question, [
-            'price', 'prices', 'cost', 'costs', 'fee', 'fees', 'tuition', 'how much',
+            'price', 'prices', 'cost', 'costs', 'fee', 'fees', 'tuition', 'how much', 'duration', 'durée', 'length', 'level', 'niveau',
             'schedule', 'schedules', 'timetable', 'when are classes', 'class times',
             'prix', 'tarif', 'tarifs', 'combien', 'horaire', 'horaires', 'emploi du temps',
-            'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'مواعيد', 'جدول', 'أوقات', 'امتى',
+            'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'مواعيد', 'جدول', 'أوقات', 'امتى', 'متى', 'موعد', 'توقيت',
             'duration', 'durée', 'مدة', 'level', 'niveau', 'مستوى',
         ]);
     }
