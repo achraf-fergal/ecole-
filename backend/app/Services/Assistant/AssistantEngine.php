@@ -20,7 +20,7 @@ class AssistantEngine
      */
     public function answer(Center $center, string $question, string $locale, array $history = []): array
     {
-        $context = $this->knowledge->resolve($center, $question, $locale);
+        $context = $this->knowledge->resolve($center, $question, $locale, $history);
 
         if ($context['faqs'] === [] && $context['courses'] === []) {
             return [
