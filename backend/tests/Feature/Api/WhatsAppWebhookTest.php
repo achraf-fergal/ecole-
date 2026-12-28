@@ -1,0 +1,101 @@
+<?php
+
+namespace Tests\Feature\Api;
+
+use App\Jobs\ProcessInboundWhatsAppMessage;
+use App\Models\AssistantMessage;
+use App\Models\Center;
+use App\Models\CenterWhatsAppChannel;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
+use Tests\TestCase;
+
+class WhatsAppWebhookTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_webhook_verification_returns_meta_challenge_for_the_configured_token(): void
+    {
+        config()->set('services.whatsapp.webhook_verify_token', 'ecole-test-verify-token');
+
+        $this->get('/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=ecole-test-verify-token&hub.challenge=challenge-123')
+            ->assertOk()
+            ->assertSeeText('challenge-123');
+    }
+
+    public function test_webhook_rejects_an_invalid_signature_without_creating_messages(): void
+    {
+        config()->set('services.whatsapp.app_secret', 'test-app-secret');
+
+        $this->call('POST', '/api/webhooks/whatsapp', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.str_repeat('0', 64),
+        ], '{"object":"whatsapp_business_account","entry":[]}')->assertUnauthorized();
+
+        $this->assertDatabaseCount('assistant_messages', 0);
+    }
+
+    public function test_webhook_stores_a_message_once_and_dispatches_one_processing_job(): void
+    {
+        Queue::fake();
+        config()->set('services.whatsapp.app_secret', 'test-app-secret');
+
+        $center = Center::factory()->create();
+        CenterWhatsAppChannel::query()->create([
+            'center_id' => $center->id,
+            'waba_id' => '123456789',
+            'phone_number_id' => '987654321',
+            'display_phone_number' => '+212600000000',
+            'access_token' => 'test-access-token-1234567890',
+            'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
+            'verified_at' => now(),
+        ]);
+
+        $providerMessageId = 'wamid.TESTMESSAGE001';
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [[
+                'id' => '123456789',
+                'changes' => [[
+                    'field' => 'messages',
+                    'value' => [
+                        'messaging_product' => 'whatsapp',
+                        'metadata' => [
+                            'display_phone_number' => '+212600000000',
+                            'phone_number_id' => '987654321',
+                        ],
+                        'contacts' => [[
+                            'profile' => ['name' => 'Visitor'],
+                            'wa_id' => '212611111111',
+                        ]],
+                        'messages' => [[
+                            'from' => '212611111111',
+                            'id' => $providerMessageId,
+                            'timestamp' => (string) now()->timestamp,
+                            'type' => 'text',
+                            'text' => ['body' => 'What courses do you offer?'],
+                        ]],
+                    ],
+                ]],
+            ]],
+        ];
+
+        $rawBody = json_encode($payload, JSON_THROW_ON_ERROR);
+        $signature = 'sha256='.hash_hmac('sha256', $rawBody, 'test-app-secret');
+
+        for ($i = 0; $i < 2; $i++) {
+            $this->call('POST', '/api/webhooks/whatsapp', [], [], [], [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_X_HUB_SIGNATURE_256' => $signature,
+            ], $rawBody)->assertOk();
+        }
+
+        $this->assertDatabaseCount('assistant_messages', 1);
+        $this->assertDatabaseHas('assistant_messages', [
+            'provider_message_id' => $providerMessageId,
+            'direction' => AssistantMessage::DIRECTION_INBOUND,
+            'processing_status' => AssistantMessage::PROCESSING_PENDING,
+        ]);
+        Queue::assertPushed(ProcessInboundWhatsAppMessage::class, 1);
+    }
+}

@@ -1,0 +1,135 @@
+<?php
+
+namespace Tests\Feature\Api;
+
+use App\Contracts\AssistantModel;
+use App\Models\Center;
+use App\Models\CenterFaq;
+use App\Models\AssistantMessage;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class PublicAssistantTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_public_faq_endpoint_returns_only_published_faqs_for_the_requested_center_and_locale(): void
+    {
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $otherCenter = Center::factory()->create();
+
+        CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'en',
+            'question' => 'What is the registration process?',
+            'answer' => 'Submit the registration request and wait for the center team.',
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'fr',
+            'question' => 'Comment s’inscrire ?',
+            'answer' => 'Contactez le centre.',
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'en',
+            'question' => 'Draft FAQ',
+            'answer' => 'This must remain private.',
+            'status' => CenterFaq::STATUS_DRAFT,
+            'published_at' => null,
+        ]);
+
+        CenterFaq::query()->create([
+            'center_id' => $otherCenter->id,
+            'locale' => 'en',
+            'question' => 'Foreign center FAQ',
+            'answer' => 'This must not leak.',
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        $this->getJson("/api/public/centers/{$center->slug}/faqs?locale=en")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.question', 'What is the registration process?')
+            ->assertJsonMissing(['Foreign center FAQ'])
+            ->assertJsonMissing(['Draft FAQ']);
+    }
+
+    public function test_public_faq_endpoint_does_not_expose_inactive_centers(): void
+    {
+        $center = Center::factory()->inactive()->create();
+
+        $this->getJson("/api/public/centers/{$center->slug}/faqs")
+            ->assertNotFound();
+    }
+
+    public function test_public_assistant_answers_from_published_faq_and_returns_its_source(): void
+    {
+        $center = Center::factory()->create(['default_locale' => 'en']);
+
+        $faq = CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'en',
+            'category' => 'registration',
+            'question' => 'Does pre-registration guarantee my place?',
+            'answer' => 'No. The center team confirms availability and the next steps.',
+            'keywords' => ['pre-registration', 'place', 'availability'],
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        app()->instance(AssistantModel::class, new class implements AssistantModel {
+            public function generate(string $prompt): array
+            {
+                return [
+                    'answer' => 'No. Pre-registration is a request; the center confirms availability.',
+                    'answered' => true,
+                ];
+            }
+        });
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Does pre-registration guarantee my place?',
+            'locale' => 'en',
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('data.status', 'answered')
+            ->assertJsonPath('data.answer', 'No. Pre-registration is a request; the center confirms availability.')
+            ->assertJsonPath('data.sources.0.type', 'faq')
+            ->assertJsonPath('data.sources.0.id', $faq->id);
+
+        $this->assertDatabaseCount('assistant_messages', 2);
+        $this->assertSame(
+            AssistantMessage::DIRECTION_INBOUND,
+            AssistantMessage::query()->where('direction', AssistantMessage::DIRECTION_INBOUND)->value('direction')
+        );
+    }
+
+    public function test_public_assistant_abstains_when_no_verified_information_matches(): void
+    {
+        $center = Center::factory()->create(['default_locale' => 'en']);
+
+        app()->instance(AssistantModel::class, new class implements AssistantModel {
+            public function generate(string $prompt): array
+            {
+                throw new \RuntimeException('The model must not be called without verified context.');
+            }
+        });
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Can you guarantee me a job after this course?',
+            'locale' => 'en',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'no_verified_match')
+            ->assertJsonPath('data.sources', []);
+    }
+}
