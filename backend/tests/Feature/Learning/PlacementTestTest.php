@@ -64,6 +64,17 @@ class PlacementTestTest extends TestCase
         $adminToken = $this->tokenFor($admin);
         $firstStudentToken = $this->tokenFor($student);
         $secondStudentToken = $this->tokenFor($secondProfile->user);
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments", [
+                'student_profile_id' => $profile->id,
+            ])->assertUnprocessable();
+
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments/bulk", [
+                'student_profile_ids' => [$profile->id],
+            ])->assertUnprocessable();
+
         $bulk = $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments/bulk", [
                 'student_profile_ids' => [$profile->id, $secondProfile->id],
@@ -138,6 +149,20 @@ class PlacementTestTest extends TestCase
         ]);
         $this->withHeader('Authorization', "Bearer {$secondStudentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$secondAssignmentId}/attempts")->assertForbidden();
+
+        // Regranting uses the same assignment record but replaces its access policy.
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->patchJson("{$base}/admin/placement-tests/{$test->id}/assignments/{$secondAssignmentId}", [
+                'max_attempts' => 4,
+                'access_starts_at' => '2027-01-02T09:00',
+                'access_ends_at' => '2027-01-02T13:00',
+            ])->assertOk()
+            ->assertJsonPath('data.access_status', 'available')
+            ->assertJsonPath('data.max_attempts', 4);
+
+        $this->withHeader('Authorization', "Bearer {$secondStudentToken}")
+            ->postJson("{$base}/placement-tests/assignments/{$secondAssignmentId}/attempts")
+            ->assertCreated();
     }
 
     public function test_blueprint_v2_approves_exact_skill_cefr_task_response_and_stimulus_cells(): void

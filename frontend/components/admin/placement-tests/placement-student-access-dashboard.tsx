@@ -355,7 +355,7 @@ export default function PlacementStudentAccessDashboard({
               <table className="w-full min-w-[1250px] text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="p-3">Student / revision</th><th className="p-3">Status</th><th className="p-3">Attempts</th><th className="p-3">Time / attempt</th><th className="p-3">Access window</th><th className="p-3">Assigned at</th><th className="p-3">Latest attempt</th><th className="p-3">Deadline</th><th className="p-3">Actions</th></tr></thead>
                 <tbody className="divide-y">
-                  {assignments.map(assignment => <tr key={assignment.id} data-testid="placement-assignment-row">
+                  {assignments.map(assignment => <tr key={assignment.id} data-testid="placement-assignment-row" data-assignment-id={assignment.id}>
                     <td className="p-3"><p className="font-bold text-[#102b4c]">{assignment.student_name ?? `Student #${assignment.student_profile_id}`}</p><p className="text-xs text-slate-500">Profile #{assignment.student_profile_id} · {assignment.revision_version ? `Revision v${assignment.revision_version}` : "Legacy revision"}</p></td>
                     <td className="p-3"><span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-bold">{statusLabels[assignment.assignment_status ?? "not_started"] ?? "Unknown"}</span></td>
                     <td className="p-3 tabular-nums">{assignment.attempts_used ?? 0} / {assignment.max_attempts ?? "—"}<p className="text-xs text-slate-500">{assignment.attempts_remaining ?? "—"} remaining</p></td>

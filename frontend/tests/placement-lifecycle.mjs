@@ -806,6 +806,43 @@ async function main() {
     const incompleteAssignment = assignmentRoster.body.data.find(item => item.student_profile_id === fixture.incompleteStudentProfileId);
     const incompleteAssignmentId = Number(incompleteAssignment?.id);
     assert.ok(incompleteAssignmentId > 0, "Incomplete-pilot candidate assignment is persisted.");
+
+    const incompleteRow = admin.locator(`[data-assignment-id="${incompleteAssignmentId}"]`);
+    await incompleteRow.getByRole("button", { name: "Edit access", exact: true }).click();
+    await incompleteRow.locator('input[type="number"]').fill("4");
+    await incompleteRow.locator('input[type="datetime-local"]').nth(0).fill("2020-01-01T00:00");
+    await incompleteRow.locator('input[type="datetime-local"]').nth(1).fill("2035-01-01T00:00");
+    const editResponsePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments/${incompleteAssignmentId}`) && response.request().method() === "PATCH",
+    { timeout: 15000 });
+    await incompleteRow.getByRole("button", { name: "Save / restore", exact: true }).click();
+    const editResponse = await editResponsePromise;
+    assert.equal(editResponse.status(), 200, `Admin can edit access for one student: ${await editResponse.text()}`);
+    assert.equal((await editResponse.json()).data.max_attempts, 4, "The individual attempt limit is updated.");
+
+    const revokeResponsePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments/${incompleteAssignmentId}/revoke`) && response.request().method() === "POST",
+    { timeout: 15000 });
+    admin.once("dialog", dialog => dialog.accept());
+    await incompleteRow.getByRole("button", { name: "Revoke", exact: true }).click();
+    const revokeResponse = await revokeResponsePromise;
+    assert.equal(revokeResponse.status(), 200, `Admin can revoke one student's access: ${await revokeResponse.text()}`);
+    assert.equal((await revokeResponse.json()).data.access_status, "revoked", "The assignment is marked revoked.");
+
+    await incompleteRow.getByRole("button", { name: "Edit / regrant", exact: true }).click();
+    await incompleteRow.locator('input[type="number"]').fill("5");
+    await incompleteRow.locator('input[type="datetime-local"]').nth(0).fill("2020-01-01T00:00");
+    await incompleteRow.locator('input[type="datetime-local"]').nth(1).fill("2035-01-01T00:00");
+    const regrantResponsePromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments/${incompleteAssignmentId}`) && response.request().method() === "PATCH",
+    { timeout: 15000 });
+    await incompleteRow.getByRole("button", { name: "Save / restore", exact: true }).click();
+    const regrantResponse = await regrantResponsePromise;
+    assert.equal(regrantResponse.status(), 200, `Admin can restore access for one student: ${await regrantResponse.text()}`);
+    const regrantBody = await regrantResponse.json();
+    assert.equal(regrantBody.data.access_status, "available", "The regranted assignment is active again.");
+    assert.equal(regrantBody.data.max_attempts, 5, "The regranted policy replaces only this student's prior settings.");
+
     const linkAssignment = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}/assignments`, "POST", { assignment_ids: [assignmentId, incompleteAssignmentId] });
     assert.equal(linkAssignment.status, 200, `Both assignments are linked to the pinned pilot revision: ${JSON.stringify(linkAssignment.body)}`);
     assert.equal((linkAssignment.body.data ?? linkAssignment.body).linked_count, 2, "Two isolated candidates are linked to the pilot.");
