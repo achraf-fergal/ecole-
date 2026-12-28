@@ -250,6 +250,57 @@ class PublicAssistantTest extends TestCase
             ->assertJsonFragment(['Price: 1200.00 MAD']);
     }
 
+    public function test_disabled_provider_uses_the_current_intent_for_course_follow_ups(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+
+        Course::factory()->create([
+            'center_id' => $center->id,
+            'language_id' => $language->id,
+            'level_id' => $level->id,
+            'source_locale' => 'en',
+            'title' => 'General English A1',
+            'slug' => 'general-english-a1',
+            'short_description' => 'A beginner English course.',
+            'status' => 'published',
+            'published_at' => now(),
+            'pricing_mode' => Course::PRICING_FIXED,
+            'price' => '1200.00',
+            'currency' => 'MAD',
+        ]);
+
+        app()->instance(AssistantModel::class, new class implements AssistantModel {
+            public function generate(string $prompt): array
+            {
+                throw new \RuntimeException('The model must not be called when the provider is disabled.');
+            }
+        });
+
+        $first = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'What is the price of General English A1?',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $this->assertStringContainsString('1200.00 MAD', $first->json('data.answer'));
+        $conversationId = $first->json('data.conversation_id');
+
+        $second = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'When are classes scheduled?',
+            'locale' => 'en',
+            'conversation_id' => $conversationId,
+        ])->assertOk();
+
+        $this->assertStringContainsString(
+            'No currently published open-group schedule is listed.',
+            $second->json('data.answer')
+        );
+        $this->assertStringNotContainsString('1200.00 MAD', $second->json('data.answer'));
+    }
+
     public function test_disabled_provider_does_not_return_an_faq_answer_in_a_different_language(): void
     {
         config()->set('services.assistant.provider', 'disabled');

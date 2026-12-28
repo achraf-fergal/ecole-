@@ -90,7 +90,7 @@ class AssistantKnowledgeResolver
     {
         $courseRelated = $this->containsAny(implode(' ', $tokens), [
             'course', 'courses', 'cours', 'programme', 'programmes',
-            'price', 'prices', 'fee', 'fees', 'cost', 'prix', 'tarif', 'duration', 'durée', 'length', 'مدة',
+            'price', 'prices', 'fee', 'fees', 'cost', 'prix', 'tarif', 'tuition', 'how much', 'combien', 'بكم', 'duration', 'durée', 'length', 'how long', 'مدة',
             'schedule', 'schedules', 'horaire', 'horaires', 'level',
             'niveau', 'دورة', 'دورات', 'برنامج', 'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش',
             'مواعيد', 'جدول', 'مستوى',

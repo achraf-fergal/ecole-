@@ -99,7 +99,7 @@ class AssistantEngine
             ->take(-4)
             ->implode(' '));
 
-        $courseIntent = $this->courseIntent($searchText);
+        $courseIntent = $this->courseIntent($question);
 
         if ($courseIntent !== null && $context['courses'] !== []) {
             $courseSources = collect($context['sources'])
