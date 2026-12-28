@@ -42,6 +42,8 @@ class CenterWhatsAppChannel extends Model
 
     public function isActive(): bool
     {
-        return $this->status === self::STATUS_ACTIVE && $this->verified_at !== null;
+        return $this->status === self::STATUS_ACTIVE
+            && $this->registered_at !== null
+            && $this->verified_at !== null;
     }
 }
