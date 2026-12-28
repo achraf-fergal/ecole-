@@ -41,6 +41,19 @@ function formatAvailability(policy: PlacementAssignmentPolicy, timezone: string)
   return `${formatDateTime(policy.availability_starts_at, timezone)} · ${durationLabel}`;
 }
 
+function formatAssignmentAvailability(assignment: PlacementAssignment, timezone: string): string {
+  const mode = assignment.availability_mode ?? "always";
+  if (mode === "always") return "No scheduled window";
+  if (mode === "single_date") return assignment.availability_date ?? "Date not configured";
+  if (mode === "date_range") {
+    return `${assignment.availability_start_date ?? "—"} → ${assignment.availability_end_date ?? "—"}`;
+  }
+  const duration = assignment.availability_duration_minutes ?? 0;
+  const hours = duration / 60;
+  const durationLabel = Number.isInteger(hours) ? `${hours} h` : `${duration} min`;
+  return `${formatDateTime(assignment.availability_starts_at, timezone)} · ${durationLabel}`;
+}
+
 const statusLabels: Record<string, string> = {
   scheduled: "Scheduled",
   not_started: "Not started",
@@ -200,7 +213,7 @@ export default function PlacementStudentAccessDashboard({
             <div>
               <p className="text-xs font-bold uppercase tracking-widest text-teal-800">Published revision</p>
               <h2 id="exam-policy-heading" className="mt-1 text-xl font-black text-[#102b4c]">{policy?.title ?? `Placement test #${placementTestId}`}</h2>
-              <p className="mt-1 text-xs text-slate-500">All assigned students inherit the same published revision rules. Per-student overrides are not enabled.</p>
+              <p className="mt-1 text-xs text-slate-500">New assignments inherit the current published revision. Existing assignments keep their pinned revision rules; per-student overrides are not enabled.</p>
             </div>
             {policy?.revision_version !== null && policy?.revision_version !== undefined && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold">Revision v{policy.revision_version}</span>}
           </div>
@@ -259,7 +272,10 @@ export default function PlacementStudentAccessDashboard({
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-            <p className="text-sm text-slate-600">{selectedIds.length} selected across loaded pages</p>
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-sm text-slate-600">{selectedIds.length} selected across loaded pages</p>
+              {selectedIds.length > 0 && <button type="button" disabled={busy} onClick={() => setSelectedIds([])} className="text-sm font-bold text-slate-600 underline">Clear selection</button>}
+            </div>
             <button type="button" disabled={busy || selectedIds.length === 0 || selectedIds.length > 100} onClick={() => void assignSelected()} className="min-h-11 rounded-lg bg-[#092443] px-5 font-bold text-white disabled:opacity-50">
               {busy ? "Assigning…" : `Grant access to ${selectedIds.length} student(s)`}
             </button>
@@ -275,13 +291,14 @@ export default function PlacementStudentAccessDashboard({
             : assignments.length === 0 ? <p className="rounded-xl border border-dashed p-6 text-center text-sm text-slate-500">No students are assigned to this exam yet.</p>
             : <div className="overflow-x-auto rounded-xl border">
               <table className="w-full min-w-[1050px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="p-3">Student</th><th className="p-3">Status</th><th className="p-3">Attempts</th><th className="p-3">Time / attempt</th><th className="p-3">Assigned at</th><th className="p-3">Latest attempt</th><th className="p-3">Deadline</th></tr></thead>
+                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="p-3">Student / revision</th><th className="p-3">Status</th><th className="p-3">Attempts</th><th className="p-3">Time / attempt</th><th className="p-3">Access window</th><th className="p-3">Assigned at</th><th className="p-3">Latest attempt</th><th className="p-3">Deadline</th></tr></thead>
                 <tbody className="divide-y">
                   {assignments.map(assignment => <tr key={assignment.id} data-testid="placement-assignment-row">
-                    <td className="p-3"><p className="font-bold text-[#102b4c]">{assignment.student_name ?? `Student #${assignment.student_profile_id}`}</p><p className="text-xs text-slate-500">Profile #{assignment.student_profile_id}</p></td>
+                    <td className="p-3"><p className="font-bold text-[#102b4c]">{assignment.student_name ?? `Student #${assignment.student_profile_id}`}</p><p className="text-xs text-slate-500">Profile #{assignment.student_profile_id} · {assignment.revision_version ? `Revision v${assignment.revision_version}` : "Legacy revision"}</p></td>
                     <td className="p-3"><span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-bold">{statusLabels[assignment.assignment_status ?? "not_started"] ?? "Unknown"}</span></td>
                     <td className="p-3 tabular-nums">{assignment.attempts_used ?? 0} / {assignment.max_attempts ?? policy?.max_attempts ?? "—"}<p className="text-xs text-slate-500">{assignment.attempts_remaining ?? "—"} remaining</p></td>
                     <td className="p-3 tabular-nums">{assignment.time_limit_minutes ?? policy?.time_limit_minutes ?? "—"} min</td>
+                    <td className="p-3 text-xs">{formatAssignmentAvailability(assignment, assignment.availability_timezone ?? timezone)}<p className="mt-1 text-slate-500">{assignment.availability_status ?? "—"}</p></td>
                     <td className="p-3 whitespace-nowrap">{formatDateTime(assignment.assigned_at, timezone)}</td>
                     <td className="p-3"><p>{assignment.latest_attempt ? `Attempt #${assignment.latest_attempt.attempt_number} · ${assignment.latest_attempt.status.replaceAll("_", " ")}` : "Not started"}</p><p className="text-xs text-slate-500">Started: {formatDateTime(assignment.latest_attempt?.started_at, timezone)}</p><p className="text-xs text-slate-500">Submitted: {formatDateTime(assignment.latest_attempt?.submitted_at, timezone)}</p></td>
                     <td className="p-3 whitespace-nowrap">{formatDateTime(assignment.latest_attempt?.deadline_at, timezone)}</td>

@@ -33,6 +33,7 @@ export interface PlacementAssignment {
   placement_test_id: number;
   student_profile_id: number;
   revision_id?: number | null;
+  revision_version?: number | null;
   pilot_run_id?: number | null;
   student_name?: string | null;
   assigned_at: string;

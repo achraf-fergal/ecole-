@@ -116,7 +116,10 @@ class CenterAdminPlacementTestController extends Controller
         $student = StudentProfile::query()->forCenter((int) $center->id)->whereKey($data['student_profile_id'])->firstOrFail();
         $assignment = $placements->assign($center, $test, $student, $request->user(), $data['source_enrollment_id'] ?? null);
 
-        return response()->json(['data' => $this->assignmentPayload($assignment->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language'))], 201);
+        $assignment->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision', 'latestAttempt')
+            ->loadCount(['results', 'attempts as attempts_used_count']);
+
+        return response()->json(['data' => $this->assignmentPayload($assignment, $center->timezone ?: 'UTC')], 201);
     }
 
     public function bulkAssign(Request $request, string $centerSlug, string $placementTest, PlacementTestService $placements): JsonResponse
@@ -573,6 +576,7 @@ class CenterAdminPlacementTestController extends Controller
             'id' => $assignment->id, 'placement_test_id' => $assignment->placement_test_id,
             'student_profile_id' => $assignment->student_profile_id,
             'revision_id' => $assignment->placement_test_revision_id,
+            'revision_version' => $revision?->version_number,
             'pilot_run_id' => $assignment->placement_pilot_run_id,
             'student_name' => $assignment->studentProfile?->user?->name,
             'source_enrollment_id' => $assignment->source_enrollment_id,
