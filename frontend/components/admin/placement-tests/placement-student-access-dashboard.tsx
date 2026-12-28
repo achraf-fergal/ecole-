@@ -42,12 +42,14 @@ function formatAvailability(policy: PlacementAssignmentPolicy, timezone: string)
 }
 
 const statusLabels: Record<string, string> = {
+  scheduled: "Scheduled",
   not_started: "Not started",
   in_progress: "In progress",
   time_expired: "Time expired",
   attempts_exhausted: "Attempts exhausted",
   retake_available: "Retake available",
   availability_closed: "Availability closed",
+  availability_expired: "Availability expired",
 };
 
 export default function PlacementStudentAccessDashboard({
@@ -102,6 +104,7 @@ export default function PlacementStudentAccessDashboard({
   useEffect(() => {
     if (!authResolved || !canManage) return;
     let active = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoadingRoster(true);
     refreshAssignments()
       .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : "Could not load assignment records."); })

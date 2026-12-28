@@ -552,12 +552,20 @@ class CenterAdminPlacementTestController extends Controller
             $assignmentStatus = $latestAttempt->deadline_at !== null && now()->greaterThanOrEqualTo($latestAttempt->deadline_at)
                 ? 'time_expired'
                 : 'in_progress';
+        } elseif ($attemptsUsed === 0 && $availabilityStatus === 'scheduled') {
+            $assignmentStatus = 'scheduled';
+        } elseif ($attemptsUsed === 0 && $availabilityStatus === 'expired') {
+            $assignmentStatus = 'availability_expired';
         } elseif ($attemptsUsed === 0) {
             $assignmentStatus = 'not_started';
         } elseif ($attemptsRemaining === 0) {
             $assignmentStatus = 'attempts_exhausted';
+        } elseif ($availabilityStatus === 'scheduled') {
+            $assignmentStatus = 'scheduled';
+        } elseif ($availabilityStatus === 'expired') {
+            $assignmentStatus = 'availability_expired';
         } else {
-            $assignmentStatus = $availabilityStatus === 'available' ? 'retake_available' : 'availability_closed';
+            $assignmentStatus = 'retake_available';
         }
 
         return [
