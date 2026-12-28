@@ -48,7 +48,7 @@ const copy = {
     examRules: "Exam rules", timeLimit: "Time allowed per attempt", availability: "Availability", attemptsTotal: "Attempts remaining / total",
     availableAnytime: "Any time after assignment", availableOn: "On", availableFrom: "From", through: "to", durationFor: "For",
     startingAt: "starting", hour: "hour", hours: "hours", minute: "minute", minutes: "minutes",
-    windowNote: "The countdown starts only when you begin. Once started, an active attempt can be completed even if the availability window closes."
+    centerTimezone: "Centre time zone", windowNote: "Calendar dates and availability start times use the centre time zone shown below. The countdown starts only when you begin. Once started, an active attempt can be completed even if the availability window closes."
   },
   fr: {
     back: "Retour à Mon apprentissage", intro: "Cette évaluation aide votre centre à comprendre vos compétences actuelles. Elle ne comporte ni réussite ni échec.",
@@ -71,7 +71,7 @@ const copy = {
     examRules: "Règles de l’évaluation", timeLimit: "Durée autorisée par tentative", availability: "Disponibilité", attemptsTotal: "Tentatives restantes / total",
     availableAnytime: "À tout moment après l’attribution", availableOn: "Le", availableFrom: "Du", through: "au", durationFor: "Pendant",
     startingAt: "à partir du", hour: "heure", hours: "heures", minute: "minute", minutes: "minutes",
-    windowNote: "Le compte à rebours commence uniquement lorsque vous démarrez. Une tentative commencée peut être terminée même si la période de disponibilité prend fin."
+    centerTimezone: "Fuseau horaire du centre", windowNote: "Les dates et heures de disponibilité suivent le fuseau horaire du centre indiqué ci-dessous. Le compte à rebours commence uniquement lorsque vous démarrez. Une tentative commencée peut être terminée même si la période de disponibilité prend fin."
   },
   ar: {
     back: "العودة إلى مساحة التعلم", intro: "يساعد هذا التقييم المركز على فهم مهاراتك الحالية. لا توجد نتيجة نجاح أو رسوب.",
@@ -94,7 +94,7 @@ const copy = {
     examRules: "قواعد الامتحان", timeLimit: "المدة المسموحة لكل محاولة", availability: "فترة الإتاحة", attemptsTotal: "المحاولات المتبقية / الإجمالي",
     availableAnytime: "في أي وقت بعد إسناد الامتحان", availableOn: "في", availableFrom: "من", through: "إلى", durationFor: "لمدة",
     startingAt: "ابتداءً من", hour: "ساعة", hours: "ساعات", minute: "دقيقة", minutes: "دقائق",
-    windowNote: "يبدأ العد التنازلي عند بدء المحاولة فقط. ويمكنك إكمال المحاولة التي بدأتَها حتى لو انتهت فترة إتاحة الامتحان."
+    centerTimezone: "التوقيت المعتمد للمركز", windowNote: "تُحتسب التواريخ وأوقات الإتاحة وفق المنطقة الزمنية للمركز الموضحة أدناه. يبدأ العد التنازلي عند بدء المحاولة فقط، ويمكنك إكمال المحاولة التي بدأتَها حتى لو انتهت فترة الإتاحة."
   },
 } satisfies Record<Locale, Record<string, string>>;
 
@@ -329,11 +329,12 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
   const canStartAttempt = remaining > 0 && (test.availability_status === 'available' || info.active_attempt !== null);
   const availabilityMessage = test.availability_status === 'scheduled' ? t.scheduled : t.availabilityExpired;
   const availabilitySummary = (() => {
+    const timezone = test.availability_timezone ?? "UTC";
     if (test.availability_mode === "single_date" && test.availability_date) {
-      return `${t.availableOn} ${formatCalendarDate(test.availability_date, locale)}`;
+      return `${t.availableOn} ${formatCalendarDate(test.availability_date, locale)} (${t.centerTimezone}: ${timezone})`;
     }
     if (test.availability_mode === "date_range" && test.availability_start_date && test.availability_end_date) {
-      return `${t.availableFrom} ${formatCalendarDate(test.availability_start_date, locale)} ${t.through} ${formatCalendarDate(test.availability_end_date, locale)}`;
+      return `${t.availableFrom} ${formatCalendarDate(test.availability_start_date, locale)} ${t.through} ${formatCalendarDate(test.availability_end_date, locale)} (${t.centerTimezone}: ${timezone})`;
     }
     if (test.availability_mode === "duration" && test.availability_starts_at && test.availability_duration_minutes) {
       return `${t.durationFor} ${formatExamDuration(test.availability_duration_minutes, locale, t)} ${t.startingAt} ${test.availability_starts_at.replace("T", " ")} (${test.availability_timezone ?? "UTC"})`;
