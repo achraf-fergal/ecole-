@@ -205,6 +205,78 @@ class PublicAssistantTest extends TestCase
             ->assertJsonPath('data.sources.0.id', $course->id);
     }
 
+    public function test_disabled_provider_answers_course_price_from_live_published_course_data(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+
+        $course = Course::factory()->create([
+            'center_id' => $center->id,
+            'language_id' => $language->id,
+            'level_id' => $level->id,
+            'source_locale' => 'en',
+            'title' => 'General English A1',
+            'slug' => 'general-english-a1',
+            'short_description' => 'A beginner English course.',
+            'status' => 'published',
+            'published_at' => now(),
+            'pricing_mode' => Course::PRICING_FIXED,
+            'price' => '1200.00',
+            'currency' => 'MAD',
+        ]);
+
+        app()->instance(AssistantModel::class, new class implements AssistantModel {
+            public function generate(string $prompt): array
+            {
+                throw new \RuntimeException('The model must not be called when the provider is disabled.');
+            }
+        });
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'What is the price of General English A1?',
+            'locale' => 'en',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'answered_from_catalogue')
+            ->assertJsonPath('data.sources.0.type', 'course')
+            ->assertJsonPath('data.sources.0.id', $course->id)
+            ->assertJsonFragment(['Price: 1200.00 MAD']);
+    }
+
+    public function test_disabled_provider_does_not_return_an_faq_answer_in_a_different_language(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'en',
+            'question' => 'What documents are required for registration?',
+            'answer' => 'Please provide your identity document.',
+            'keywords' => ['documents', 'registration'],
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        app()->instance(AssistantModel::class, new class implements AssistantModel {
+            public function generate(string $prompt): array
+            {
+                throw new \RuntimeException('The model must not be called when the provider is disabled.');
+            }
+        });
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Quels documents sont nécessaires pour l’inscription ?',
+            'locale' => 'fr',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'no_verified_answer')
+            ->assertJsonPath('data.sources', []);
+    }
+
     public function test_public_assistant_abstains_when_no_verified_information_matches(): void
     {
         $center = Center::factory()->create(['default_locale' => 'en']);

@@ -31,7 +31,7 @@ class AssistantEngine
         }
 
         if (config('services.assistant.provider', 'disabled') === 'disabled') {
-            return $this->answerFromApprovedFaq($center, $context, $locale);
+            return $this->answerFromVerifiedData($center, $context, $question, $locale, $history);
         }
 
         try {
@@ -60,7 +60,7 @@ class AssistantEngine
             $generated = $this->model->generate($prompt);
 
             if (! $generated['answered'] || trim($generated['answer']) === '') {
-                return $this->answerFromApprovedFaq($center, $context, $locale);
+                return $this->answerFromVerifiedData($center, $context, $question, $locale, $history);
             }
 
             return [
@@ -74,38 +74,56 @@ class AssistantEngine
                 'exception' => $exception::class,
             ]);
 
-            return $this->answerFromApprovedFaq($center, $context, $locale);
+            return $this->answerFromVerifiedData($center, $context, $question, $locale, $history);
         }
     }
 
     /**
-     * Serve only a single high-confidence published FAQ, verbatim.
+     * Use exact FAQ copy or format published course data. No model is called here.
      *
      * @param array{faqs: array<int, array<string, mixed>>, courses: array<int, array<string, mixed>>, sources: array<int, array<string, mixed>>} $context
+     * @param array<int, array{direction: string, text: string|null}> $history
      * @return array{answer: string, status: string, sources: array<int, array<string, mixed>>}
      */
-    private function answerFromApprovedFaq(Center $center, array $context, string $locale): array
-    {
-        $faqs = collect($context['faqs'])
-            ->filter(fn (array $faq): bool => (int) ($faq['match_score'] ?? 0) >= 2)
-            ->sortByDesc('match_score')
-            ->values();
+    private function answerFromVerifiedData(
+        Center $center,
+        array $context,
+        string $question,
+        string $locale,
+        array $history
+    ): array {
+        $searchText = trim($question.' '.collect($history)
+            ->where('direction', 'inbound')
+            ->pluck('text')
+            ->filter(fn ($text): bool => is_string($text) && trim($text) !== '')
+            ->take(-4)
+            ->implode(' '));
 
-        $best = $faqs->first();
-        $second = $faqs->get(1);
+        $courseIntent = $this->courseIntent($searchText);
 
-        // Do not guess when more than one approved answer has the same retrieval score.
-        if (
-            $best !== null
-            && ($second === null || (int) $best['match_score'] > (int) $second['match_score'])
-        ) {
+        if ($courseIntent !== null && $context['courses'] !== []) {
+            $courseSources = collect($context['sources'])
+                ->where('type', 'course')
+                ->values()
+                ->all();
+
             return [
-                'answer' => (string) $best['answer'],
+                'answer' => $this->formatCourses($context['courses'], $courseIntent, $locale),
+                'status' => 'answered_from_catalogue',
+                'sources' => $courseSources,
+            ];
+        }
+
+        $faq = $this->bestApprovedFaq($context['faqs'], $locale);
+
+        if ($faq !== null) {
+            return [
+                'answer' => (string) $faq['answer'],
                 'status' => 'answered_from_faq',
                 'sources' => [[
                     'type' => 'faq',
-                    'id' => (int) $best['id'],
-                    'label' => (string) $best['question'],
+                    'id' => (int) $faq['id'],
+                    'label' => (string) $faq['question'],
                 ]],
             ];
         }
@@ -117,6 +135,252 @@ class AssistantEngine
         ];
     }
 
+    /**
+     * @param array<int, array<string, mixed>> $faqs
+     * @return array<string, mixed>|null
+     */
+    private function bestApprovedFaq(array $faqs, string $locale): ?array
+    {
+        $requestedLocale = strtolower($locale);
+        $baseLocale = explode('-', $requestedLocale)[0];
+
+        $matches = collect($faqs)
+            ->filter(function (array $faq) use ($requestedLocale, $baseLocale): bool {
+                $faqLocale = strtolower((string) ($faq['locale'] ?? ''));
+
+                return $faqLocale === $requestedLocale
+                    || explode('-', $faqLocale)[0] === $baseLocale;
+            })
+            ->filter(fn (array $faq): bool => (int) ($faq['match_score'] ?? 0) >= 2)
+            ->sortByDesc('match_score')
+            ->values();
+
+        $best = $matches->first();
+        $second = $matches->get(1);
+
+        // Do not guess when more than one approved answer has the same retrieval score.
+        if (
+            $best === null
+            || ($second !== null && (int) $best['match_score'] <= (int) $second['match_score'])
+        ) {
+            return null;
+        }
+
+        return $best;
+    }
+
+    /**
+     * @return 'catalogue'|'price'|'schedule'|'details'|null
+     */
+    private function courseIntent(string $text): ?string
+    {
+        if ($this->containsAny($text, [
+            'price', 'prices', 'cost', 'costs', 'fee', 'fees', 'tuition', 'how much',
+            'prix', 'tarif', 'tarifs', 'combien',
+            'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'بكم',
+        ])) {
+            return 'price';
+        }
+
+        if ($this->containsAny($text, [
+            'schedule', 'schedules', 'timetable', 'class time', 'class times', 'when are classes',
+            'horaire', 'horaires', 'emploi du temps', 'quand ont lieu',
+            'مواعيد', 'جدول', 'أوقات', 'امتى', 'وقت الحصص',
+        ])) {
+            return 'schedule';
+        }
+
+        if ($this->containsAny($text, [
+            'what courses', 'which courses', 'available courses', 'all courses', 'list courses',
+            'nos cours', 'quels cours', 'cours disponibles', 'catalogue des cours',
+            'الدورات المتاحة', 'ما هي الدورات', 'شنو من دورات', 'كورسات',
+        ])) {
+            return 'catalogue';
+        }
+
+        if ($this->containsAny($text, [
+            'tell me about', 'more about', 'course details', 'course description',
+            'détails du cours', 'parlez-moi du cours', 'معلومات عن الدورة', 'حدثني عن الدورة',
+            'duration', 'durée', 'مدة', 'level', 'niveau', 'مستوى',
+        ])) {
+            return 'details';
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $courses
+     */
+    private function formatCourses(array $courses, string $intent, string $locale): string
+    {
+        $language = strtolower(substr($locale, 0, 2));
+        $parts = [];
+
+        $parts[] = match ($language) {
+            'fr' => match ($intent) {
+                'price' => 'Voici les tarifs publiés pour les cours correspondants :',
+                'schedule' => 'Voici les horaires actuellement publiés :',
+                default => 'Voici les informations publiées sur les cours :',
+            },
+            'ar' => match ($intent) {
+                'price' => 'هذه هي الأسعار المنشورة للدورات المطابقة:',
+                'schedule' => 'هذه هي المواعيد المنشورة حالياً:',
+                default => 'هذه هي المعلومات المنشورة حول الدورات:',
+            },
+            default => match ($intent) {
+                'price' => 'Here are the published prices for the matching courses:',
+                'schedule' => 'Here are the currently published class schedules:',
+                default => 'Here is the published course information:',
+            },
+        };
+
+        foreach ($courses as $course) {
+            $lines = [(string) $course['title']];
+
+            if ($intent !== 'price' && $intent !== 'schedule' && filled($course['description'] ?? null)) {
+                $lines[] = (string) $course['description'];
+            }
+
+            if ($intent !== 'price' && filled($course['language'] ?? null)) {
+                $lines[] = $this->label($language, 'language').': '.$course['language'];
+            }
+
+            if ($intent !== 'price' && filled($course['level'] ?? null)) {
+                $lines[] = $this->label($language, 'level').': '.$course['level'];
+            }
+
+            if ($intent !== 'price' && filled($course['duration_hours'] ?? null)) {
+                $lines[] = $this->label($language, 'duration').': '.$course['duration_hours'].' '.$this->hoursLabel($language);
+            }
+
+            if ($intent === 'price' || $intent === 'catalogue' || $intent === 'details') {
+                $lines[] = $this->label($language, 'price').': '.$this->formatPrice($course['pricing'] ?? [], $language);
+            }
+
+            if ($intent === 'schedule') {
+                $groups = $course['available_groups'] ?? [];
+
+                if ($groups === []) {
+                    $lines[] = $this->label($language, 'no_schedule');
+                } else {
+                    foreach ($groups as $group) {
+                        $groupName = filled($group['name'] ?? null) ? $group['name'] : $this->label($language, 'group');
+                        $lines[] = $groupName;
+
+                        foreach ($group['schedules'] ?? [] as $schedule) {
+                            $day = $this->localizedDay((string) ($schedule['day_of_week'] ?? ''), $language);
+                            $lines[] = $day.' '.$schedule['start_time'].'–'.$schedule['end_time'];
+                        }
+                    }
+                }
+            }
+
+            $parts[] = implode("\n", array_filter($lines, static fn ($line): bool => $line !== ''));
+        }
+
+        return implode("\n\n", $parts);
+    }
+
+    /**
+     * @param array<string, mixed> $pricing
+     */
+    private function formatPrice(array $pricing, string $language): string
+    {
+        $mode = $pricing['mode'] ?? 'upon_request';
+        $amount = $pricing['amount'] ?? null;
+        $currency = trim((string) ($pricing['currency'] ?? ''));
+
+        if ($mode === 'free') {
+            return $this->label($language, 'free');
+        }
+
+        if (in_array($mode, ['fixed', 'from'], true) && $amount !== null) {
+            $value = ($mode === 'from' ? $this->label($language, 'from').' ' : '').$amount;
+            return trim($value.' '.$currency);
+        }
+
+        return $this->label($language, 'contact_for_price');
+    }
+
+    private function label(string $language, string $key): string
+    {
+        $labels = [
+            'en' => [
+                'language' => 'Language',
+                'level' => 'Level',
+                'duration' => 'Duration',
+                'price' => 'Price',
+                'no_schedule' => 'No currently published open-group schedule is listed. Please contact the center for the next intake.',
+                'group' => 'Group',
+                'free' => 'Free',
+                'from' => 'From',
+                'contact_for_price' => 'Contact the center for pricing',
+            ],
+            'fr' => [
+                'language' => 'Langue',
+                'level' => 'Niveau',
+                'duration' => 'Durée',
+                'price' => 'Tarif',
+                'no_schedule' => 'Aucun horaire de groupe ouvert n’est actuellement publié. Contactez le centre pour la prochaine session.',
+                'group' => 'Groupe',
+                'free' => 'Gratuit',
+                'from' => 'À partir de',
+                'contact_for_price' => 'Contactez le centre pour connaître le tarif',
+            ],
+            'ar' => [
+                'language' => 'اللغة',
+                'level' => 'المستوى',
+                'duration' => 'المدة',
+                'price' => 'السعر',
+                'no_schedule' => 'لا يوجد حالياً جدول منشور لمجموعة مفتوحة. يرجى التواصل مع المركز لمعرفة الدورة القادمة.',
+                'group' => 'المجموعة',
+                'free' => 'مجاني',
+                'from' => 'ابتداءً من',
+                'contact_for_price' => 'يرجى التواصل مع المركز لمعرفة السعر',
+            ],
+        ];
+
+        return $labels[$language][$key] ?? $labels['en'][$key];
+    }
+
+    private function hoursLabel(string $language): string
+    {
+        return match ($language) {
+            'fr' => 'heures',
+            'ar' => 'ساعة',
+            default => 'hours',
+        };
+    }
+
+    private function localizedDay(string $day, string $language): string
+    {
+        $translations = [
+            'Monday' => ['fr' => 'Lundi', 'ar' => 'الاثنين'],
+            'Tuesday' => ['fr' => 'Mardi', 'ar' => 'الثلاثاء'],
+            'Wednesday' => ['fr' => 'Mercredi', 'ar' => 'الأربعاء'],
+            'Thursday' => ['fr' => 'Jeudi', 'ar' => 'الخميس'],
+            'Friday' => ['fr' => 'Vendredi', 'ar' => 'الجمعة'],
+            'Saturday' => ['fr' => 'Samedi', 'ar' => 'السبت'],
+            'Sunday' => ['fr' => 'Dimanche', 'ar' => 'الأحد'],
+        ];
+
+        return $translations[$day][$language] ?? $day;
+    }
+
+    private function containsAny(string $haystack, array $needles): bool
+    {
+        $haystack = mb_strtolower($haystack);
+
+        foreach ($needles as $needle) {
+            if (mb_strpos($haystack, mb_strtolower($needle)) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function fallback(Center $center, string $locale): string
     {
         $contact = $this->contactDetails($center);
@@ -125,17 +389,6 @@ class AssistantEngine
             'fr' => 'Je ne dispose pas d’une information vérifiée pour répondre à cette question. Veuillez contacter le centre directement. '.$contact,
             'ar' => 'لا تتوفر لدي حالياً معلومة موثوقة للإجابة عن هذا السؤال. يرجى التواصل مباشرة مع المركز. '.$contact,
             default => 'I do not have verified information to answer this question. Please contact the center directly. '.$contact,
-        };
-    }
-
-    private function unavailable(Center $center, string $locale): string
-    {
-        $contact = $this->contactDetails($center);
-
-        return match (strtolower(substr($locale, 0, 2))) {
-            'fr' => 'Le service de réponse automatique est temporairement indisponible. Veuillez contacter le centre. '.$contact,
-            'ar' => 'خدمة الإجابة الآلية غير متاحة مؤقتاً. يرجى التواصل مع المركز. '.$contact,
-            default => 'The automated assistant is temporarily unavailable. Please contact the center. '.$contact,
         };
     }
 

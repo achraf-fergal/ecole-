@@ -51,7 +51,7 @@ class AssistantKnowledgeResolver
             ->take(5)
             ->values();
 
-        $courseFacts = $this->courseFacts($center, $question, $tokens, $locales);
+        $courseFacts = $this->courseFacts($center, $searchText, $tokens, $locales);
 
         $faqContext = $faqs->map(fn (array $row): array => [
             'id' => (int) $row['record']->id,
@@ -146,7 +146,10 @@ class AssistantKnowledgeResolver
             ->take(4)
             ->values();
 
-        if ($ranked->isEmpty() && $this->isGeneralCatalogueRequest($question)) {
+        if (
+            $ranked->isEmpty()
+            && ($this->isGeneralCatalogueRequest($question) || $this->isGeneralCourseDataRequest($question))
+        ) {
             $ranked = $courses->take(4)->map(function (Course $course) use ($locales): ?array {
                 $content = $this->preferredCourseContent($course, $locales);
 
@@ -232,6 +235,17 @@ class AssistantKnowledgeResolver
             'what courses', 'which courses', 'available courses', 'all courses',
             'nos cours', 'quels cours', 'cours disponibles', 'les cours',
             'الدورات المتاحة', 'ما هي الدورات', 'شنو من دورات', 'كورسات',
+        ]);
+    }
+
+    private function isGeneralCourseDataRequest(string $question): bool
+    {
+        return $this->containsAny($question, [
+            'price', 'prices', 'cost', 'costs', 'fee', 'fees', 'tuition', 'how much',
+            'schedule', 'schedules', 'timetable', 'when are classes', 'class times',
+            'prix', 'tarif', 'tarifs', 'combien', 'horaire', 'horaires', 'emploi du temps',
+            'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'مواعيد', 'جدول', 'أوقات', 'امتى',
+            'duration', 'durée', 'مدة', 'level', 'niveau', 'مستوى',
         ]);
     }
 
