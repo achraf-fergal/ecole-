@@ -10,6 +10,19 @@ const FIXTURE = path.join(ROOT, "backend/tests/fixtures/E2EFixtureManager.php");
 const BASE_URL = process.env.BASE_URL || "http://127.0.0.1:3000";
 const CENTER_PATH = (slug) => `/api/centers/${encodeURIComponent(slug)}`;
 
+function dateTimeLocalInTimeZone(date, timeZone) {
+  const values = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date).map(part => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
+}
+
 function fixtureCommand(operation, centerId) {
   const command = operation === "setup"
     ? `php "${FIXTURE}" setup`
@@ -786,8 +799,13 @@ async function main() {
     assert.equal(await admin.getByTestId("placement-assignment-row").count(), 1, "The existing assigned student appears in the access registry.");
     await admin.locator(`[data-student-profile-id="${fixture.incompleteStudentProfileId}"]`).check();
     await admin.getByLabel("Total attempts allowed", { exact: true }).fill("2");
-    await admin.getByLabel("Access starts at (centre time)", { exact: true }).fill("2027-02-01T09:00");
-    await admin.getByLabel("Access ends at (centre time)", { exact: true }).fill("2027-02-01T17:00");
+    const accessRegistryBeforeGrant = await api(admin, `${center}/admin/placement-tests/${testId}/assignments`);
+    assert.equal(accessRegistryBeforeGrant.status, 200, "The exam access policy exposes the centre timezone before granting access.");
+    const centerTimezone = accessRegistryBeforeGrant.body.meta?.center_timezone ?? "Africa/Casablanca";
+    const accessStartsAt = dateTimeLocalInTimeZone(new Date(Date.now() - 60 * 60 * 1000), centerTimezone);
+    const accessEndsAt = dateTimeLocalInTimeZone(new Date(Date.now() + 24 * 60 * 60 * 1000), centerTimezone);
+    await admin.getByLabel("Access starts at (centre time)", { exact: true }).fill(accessStartsAt);
+    await admin.getByLabel("Access ends at (centre time)", { exact: true }).fill(accessEndsAt);
     const bulkAssignPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments/bulk`) && response.request().method() === "POST",
     { timeout: 15000 });
