@@ -78,6 +78,11 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
       .then((currentUser) => {
         if (!active) return;
 
+        if (!currentUser) {
+          setError("Unauthenticated. Please sign in again.");
+          return;
+        }
+
         setUser(currentUser);
 
         const center = currentUser.centers.find((item) => item.slug === centerSlug);
