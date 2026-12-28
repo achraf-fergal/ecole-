@@ -40,6 +40,7 @@ return new class extends Migration
             $table->string('display_phone_number', 40)->nullable();
             $table->text('access_token');
             $table->string('status', 20)->default('pending');
+            $table->timestamp('registered_at')->nullable();
             $table->timestamp('verified_at')->nullable();
             $table->timestamps();
 
