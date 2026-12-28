@@ -23,9 +23,9 @@ const ENGLISH_WORDS = new Set([
 ]);
 
 export function detectAssistantLocale(
-  message: string,
-  fallback: AssistantLocale = "en",
-): AssistantLocale {
+  message,
+  fallback = "en",
+) {
   if (/[\u0600-\u06FF]/u.test(message)) return "ar";
 
   const tokens = message.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
