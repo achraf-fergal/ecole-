@@ -804,6 +804,13 @@ async function main() {
     const playerResponse = await student.goto(playerUrl, { waitUntil: "networkidle" });
     assert.equal(playerResponse.status(), 200, "Student placement player route loads.");
     await student.getByRole("heading", { name: "E2E Four-Skill Placement Lifecycle", level: 1 }).waitFor();
+    await student.getByTestId("placement-exam-rules").waitFor({ state: "visible" });
+    assert.match(await student.getByTestId("placement-time-limit").innerText(), /1 hour/i,
+      "The student sees the configured time limit before starting.");
+    assert.match(await student.getByTestId("placement-availability").innerText(), /Any time after assignment/i,
+      "The student sees the configured availability policy before starting.");
+    assert.match(await student.getByTestId("placement-attempts-remaining").innerText(), /3\\s*\\/\\s*3/,
+      "The student sees the remaining and total attempt count before starting.");
     await student.screenshot({ path: "playwright-placement-lifecycle-student-intro.png", fullPage: true });
     const overflow = await student.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
     assert.equal(overflow, false, "Student placement intro has no horizontal overflow.");
