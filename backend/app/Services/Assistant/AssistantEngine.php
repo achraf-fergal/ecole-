@@ -92,13 +92,6 @@ class AssistantEngine
         string $locale,
         array $history
     ): array {
-        $searchText = trim($question.' '.collect($history)
-            ->where('direction', 'inbound')
-            ->pluck('text')
-            ->filter(fn ($text): bool => is_string($text) && trim($text) !== '')
-            ->take(-4)
-            ->implode(' '));
-
         $courseIntent = $this->courseIntent($question);
 
         if ($courseIntent !== null && $context['courses'] !== []) {
@@ -186,6 +179,7 @@ class AssistantEngine
             'schedule', 'schedules', 'timetable', 'class time', 'class times', 'when are classes',
             'horaire', 'horaires', 'emploi du temps', 'quand ont lieu',
             'مواعيد', 'جدول', 'أوقات', 'امتى', 'وقت الحصص',
+            'وقتاش', 'فاش', 'اشمن نهار', 'اشمن ساعة', 'وقتاش كيبدا', 'نهار شحال',
         ])) {
             return 'schedule';
         }
