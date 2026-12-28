@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Contracts\AssistantModel;
+use App\Services\Assistant\DisabledAssistantModel;
 use App\Models\User;
 use App\Services\Assistant\GeminiAssistantModel;
 use Illuminate\Auth\Notifications\ResetPassword;
@@ -19,6 +20,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(AssistantModel::class, function ($app): AssistantModel {
             return match (config('services.assistant.provider', 'gemini')) {
                 'gemini' => $app->make(GeminiAssistantModel::class),
+                'disabled' => $app->make(DisabledAssistantModel::class),
                 default => throw new \InvalidArgumentException('Unsupported assistant provider.'),
             };
         });
