@@ -58,7 +58,7 @@ class PlacementTestTest extends TestCase
         $test = $this->createPublishedTest($center, $admin, $language, $lower, $upper);
         $base = "/api/centers/{$center->slug}";
         $timezone = $center->timezone ?: 'UTC';
-        $this->travelTo(Carbon::parse('2027-01-02 09:00:00', $timezone)->utc());
+        $this->travelTo(Carbon::parse('2027-01-02 09:25:00', $timezone)->utc());
 
         // Issue tokens after time travel so the short-lived JWTs are not expired at request time.
         $adminToken = $this->tokenFor($admin);
