@@ -31,23 +31,29 @@ class PublicAssistantController extends Controller
             'conversation_id' => ['nullable', 'uuid'],
         ]);
 
-        $publicId = $validated['conversation_id'] ?? (string) Str::uuid();
-        $existing = AssistantConversation::query()
-            ->where('center_id', $center->id)
-            ->where('channel', AssistantConversation::CHANNEL_WEBSITE)
-            ->where('public_id', $publicId)
-            ->exists();
+        $conversation = null;
 
-        if (! $existing) {
-            AssistantConversation::query()->create([
+        if (! empty($validated['conversation_id'])) {
+            $conversation = AssistantConversation::query()
+                ->where('center_id', $center->id)
+                ->where('channel', AssistantConversation::CHANNEL_WEBSITE)
+                ->where('public_id', $validated['conversation_id'])
+                ->first();
+        }
+
+        // Never reuse a caller-supplied UUID when it is not owned by this center.
+        if (! $conversation) {
+            $conversation = AssistantConversation::query()->create([
                 'center_id' => $center->id,
                 'channel' => AssistantConversation::CHANNEL_WEBSITE,
-                'public_id' => $publicId,
+                'public_id' => (string) Str::uuid(),
                 'locale' => $validated['locale'] ?? $center->default_locale,
                 'status' => AssistantConversation::STATUS_BOT,
                 'last_activity_at' => now(),
             ]);
         }
+
+        $publicId = $conversation->public_id;
 
         $submission = DB::transaction(function () use ($center, $publicId, $validated, $locales, $handoff): array {
             $conversation = AssistantConversation::query()

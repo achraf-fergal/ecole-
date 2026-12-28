@@ -97,7 +97,7 @@ class AssistantHandoffService
                 : 'تم تحويل هذه المحادثة إلى قائمة المتابعة البشرية لدى المركز. للتواصل مباشرة مع فريق المركز:',
             default => $closed
                 ? 'This conversation is closed. To contact the center again, use the center details below:'
-                : 'This conversation has been placed in the center team’s human follow-up queue. To contact the center directly:',
+                : 'This conversation has been marked for human follow-up in the center inbox. To contact the center directly:',
         };
 
         $contacts = collect([
