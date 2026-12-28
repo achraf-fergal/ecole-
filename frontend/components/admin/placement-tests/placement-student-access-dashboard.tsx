@@ -129,6 +129,7 @@ export default function PlacementStudentAccessDashboard({
     return () => { active = false; };
   }, [authResolved, canManage, refreshAssignments]);
 
+  /* eslint-disable react-hooks/set-state-in-effect -- Apply one-time URL selection after the assignment roster has loaded. */
   useEffect(() => {
     if (!initialStudentProfileId || loadingRoster || initialStudentSelectionApplied.current) return;
     initialStudentSelectionApplied.current = true;
@@ -145,6 +146,7 @@ export default function PlacementStudentAccessDashboard({
       setNotice(`Student #${initialStudentProfileId} is selected. Enter the access settings below before granting access.`);
     }
   }, [initialStudentProfileId, loadingRoster, assignments, timezone]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
