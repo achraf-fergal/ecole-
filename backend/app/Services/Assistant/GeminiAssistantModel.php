@@ -19,9 +19,10 @@ class GeminiAssistantModel implements AssistantModel
         }
 
         $response = Http::acceptJson()
+            ->withHeaders(['x-goog-api-key' => $apiKey])
             ->connectTimeout(5)
             ->timeout(25)
-            ->post("{$baseUrl}/v1beta/models/{$model}:generateContent?key=".urlencode($apiKey), [
+            ->post("{$baseUrl}/v1beta/models/{$model}:generateContent", [
                 'contents' => [
                     [
                         'role' => 'user',
