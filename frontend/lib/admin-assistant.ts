@@ -19,6 +19,7 @@ export interface CenterWhatsAppChannel {
   phone_number_id: string;
   display_phone_number: string | null;
   status: "pending" | "active" | "paused";
+  registered_at?: string | null;
   verified_at: string | null;
 }
 
@@ -118,13 +119,13 @@ export async function apiSaveWhatsAppChannel(
   return result.data;
 }
 
-export async function apiRegisterWhatsAppPhoneNumber(centerSlug: string, pin: string): Promise<boolean> {
+export async function apiRegisterWhatsAppPhoneNumber(centerSlug: string, pin: string): Promise<{ registered: boolean; registered_at: string | null }> {
   const response = await authFetch(centerAdminPath(centerSlug, "whatsapp-channel/register"), {
     method: "POST",
     body: JSON.stringify({ pin }),
   });
-  const result = await parseResponse<{ data: { registered: boolean } }>(response, "WhatsApp phone registration failed.");
-  return result.data.registered;
+  const result = await parseResponse<{ data: { registered: boolean; registered_at: string | null } }>(response, "WhatsApp phone registration failed.");
+  return result.data;
 }
 
 export async function apiVerifyWhatsAppChannel(centerSlug: string): Promise<CenterWhatsAppChannel> {
