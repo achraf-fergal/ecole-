@@ -118,6 +118,15 @@ export async function apiSaveWhatsAppChannel(
   return result.data;
 }
 
+export async function apiRegisterWhatsAppPhoneNumber(centerSlug: string, pin: string): Promise<boolean> {
+  const response = await authFetch(centerAdminPath(centerSlug, "whatsapp-channel/register"), {
+    method: "POST",
+    body: JSON.stringify({ pin }),
+  });
+  const result = await parseResponse<{ data: { registered: boolean } }>(response, "WhatsApp phone registration failed.");
+  return result.data.registered;
+}
+
 export async function apiVerifyWhatsAppChannel(centerSlug: string): Promise<CenterWhatsAppChannel> {
   const response = await authFetch(centerAdminPath(centerSlug, "whatsapp-channel/verify"), {
     method: "POST",
