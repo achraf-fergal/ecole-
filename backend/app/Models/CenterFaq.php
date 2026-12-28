@@ -37,6 +37,11 @@ class CenterFaq extends Model
         return $this->belongsTo(Center::class);
     }
 
+    public function scopeForCenter(Builder $query, int $centerId): Builder
+    {
+        return $query->where('center_id', $centerId);
+    }
+
     public function scopePublished(Builder $query): Builder
     {
         return $query
