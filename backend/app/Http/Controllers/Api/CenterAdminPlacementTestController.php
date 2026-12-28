@@ -109,23 +109,16 @@ class CenterAdminPlacementTestController extends Controller
     public function assign(Request $request, string $centerSlug, string $placementTest, PlacementTestService $placements): JsonResponse
     {
         $center = $this->center($request);
-        $policyKeys = ['max_attempts', 'access_starts_at', 'access_ends_at'];
-        $providedPolicyKeys = array_filter($policyKeys, fn (string $key): bool => $request->exists($key));
-        if ($providedPolicyKeys !== [] && count($providedPolicyKeys) !== count($policyKeys)) {
-            throw ValidationException::withMessages([
-                'access_policy' => ['Maximum attempts, access start and access end must be supplied together.'],
-            ]);
-        }
         $data = $request->validate([
             'student_profile_id' => ['required', 'integer', 'min:1'],
             'source_enrollment_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
-            'max_attempts' => ['sometimes', 'required', 'integer', 'min:1', 'max:20'],
-            'access_starts_at' => ['sometimes', 'required', 'date_format:Y-m-d\\TH:i'],
-            'access_ends_at' => ['sometimes', 'required', 'date_format:Y-m-d\\TH:i', 'after:access_starts_at'],
+            'max_attempts' => ['required', 'integer', 'min:1', 'max:20'],
+            'access_starts_at' => ['required', 'date_format:Y-m-d\\TH:i'],
+            'access_ends_at' => ['required', 'date_format:Y-m-d\\TH:i', 'after:access_starts_at'],
         ]);
         $test = $this->findTest($center, (int) $placementTest);
         $student = StudentProfile::query()->forCenter((int) $center->id)->whereKey($data['student_profile_id'])->firstOrFail();
-        $accessPolicy = array_key_exists('max_attempts', $data) ? array_intersect_key($data, array_flip($policyKeys)) : null;
+        $accessPolicy = array_intersect_key($data, array_flip(['max_attempts', 'access_starts_at', 'access_ends_at']));
         $assignment = $placements->assign($center, $test, $student, $request->user(), $data['source_enrollment_id'] ?? null, $accessPolicy);
 
         $assignment->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision', 'latestAttempt')

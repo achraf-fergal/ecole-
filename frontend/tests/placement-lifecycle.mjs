@@ -771,8 +771,8 @@ async function main() {
       new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments`) && response.request().method() === "POST",
     { timeout: 15000 });
     await admin.getByLabel("Student maximum attempts").fill("2");
-    await admin.getByLabel("Student access starts at").fill("2027-01-02T08:00");
-    await admin.getByLabel("Student access ends at").fill("2027-01-02T12:00");
+    await admin.getByLabel("Student access starts at").fill("2020-01-01T00:00");
+    await admin.getByLabel("Student access ends at").fill("2035-01-01T00:00");
     const assignButton = admin.getByRole("button", { name: "Grant access to E2E Four-Skill Placement Lifecycle", exact: true });
     await assignButton.focus();
     await admin.keyboard.press("Enter");
@@ -789,8 +789,8 @@ async function main() {
     assert.equal(await admin.getByTestId("placement-assignment-row").count(), 1, "The existing assigned student appears in the access registry.");
     await admin.locator(`[data-student-profile-id="${fixture.incompleteStudentProfileId}"]`).check();
     await admin.getByLabel("Group maximum attempts").fill("2");
-    await admin.getByLabel("Group access starts at").fill("2027-01-02T08:00");
-    await admin.getByLabel("Group access ends at").fill("2027-01-02T12:00");
+    await admin.getByLabel("Group access starts at").fill("2020-01-01T00:00");
+    await admin.getByLabel("Group access ends at").fill("2035-01-01T00:00");
     const bulkAssignPromise = admin.waitForResponse(response =>
       new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments/bulk`) && response.request().method() === "POST",
     { timeout: 15000 });
