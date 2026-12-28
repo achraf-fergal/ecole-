@@ -5,7 +5,6 @@ namespace App\Services\Assistant;
 use App\Contracts\AssistantModel;
 use App\Models\Center;
 use Illuminate\Support\Facades\Log;
-use JsonException;
 use Throwable;
 
 class AssistantEngine
@@ -69,7 +68,7 @@ class AssistantEngine
                 'status' => 'answered',
                 'sources' => $context['sources'],
             ];
-        } catch (JsonException|Throwable $exception) {
+        } catch (Throwable $exception) {
             Log::warning('Public assistant generation failed.', [
                 'center_id' => $center->id,
                 'exception' => $exception::class,
