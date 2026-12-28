@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import DashboardLayout from "@/components/dashboard/dashboard-layout";
 import { hasCenterRole, resolveActiveCenter } from "@/components/dashboard/dashboard-navigation.mjs";
@@ -62,9 +62,11 @@ const statusLabels: Record<string, string> = {
 export default function PlacementStudentAccessDashboard({
   centerSlug,
   placementTestId,
+  initialStudentProfileId = null,
 }: {
   centerSlug: string;
   placementTestId: number;
+  initialStudentProfileId?: number | null;
 }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
@@ -78,6 +80,7 @@ export default function PlacementStudentAccessDashboard({
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const initialStudentSelectionApplied = useRef(false);
   const [loadingRoster, setLoadingRoster] = useState(true);
   const [loadingStudents, setLoadingStudents] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -125,6 +128,23 @@ export default function PlacementStudentAccessDashboard({
       .finally(() => { if (active) setLoadingRoster(false); });
     return () => { active = false; };
   }, [authResolved, canManage, refreshAssignments]);
+
+  useEffect(() => {
+    if (!initialStudentProfileId || loadingRoster || initialStudentSelectionApplied.current) return;
+    initialStudentSelectionApplied.current = true;
+    const existingAssignment = assignments.find(item => item.student_profile_id === initialStudentProfileId);
+    if (existingAssignment) {
+      setSelectedIds([]);
+      setEditingAssignmentId(existingAssignment.id);
+      setEditMaxAttempts(String(existingAssignment.max_attempts ?? ""));
+      setEditStartsAt(toDateTimeLocal(existingAssignment.access_starts_at, existingAssignment.availability_timezone ?? timezone));
+      setEditEndsAt(toDateTimeLocal(existingAssignment.access_ends_at, existingAssignment.availability_timezone ?? timezone));
+      setNotice(`Student #${initialStudentProfileId} already has an assignment. Their individual access settings are open below.`);
+    } else {
+      setSelectedIds([initialStudentProfileId]);
+      setNotice(`Student #${initialStudentProfileId} is selected. Enter the access settings below before granting access.`);
+    }
+  }, [initialStudentProfileId, loadingRoster, assignments, timezone]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

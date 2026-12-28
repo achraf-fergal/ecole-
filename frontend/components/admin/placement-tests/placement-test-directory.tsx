@@ -8,7 +8,7 @@ import { hasCenterRole, resolveActiveCenter } from "@/components/dashboard/dashb
 import { apiGetCenterAdminCourses } from "@/lib/admin";
 import {
   listPlacementTests, createPlacementTest, updatePlacementTest, publishPlacementTest,
-  getPlacementResults, reviewPlacementResult, assignPlacementTest, getPlacementTest,
+  getPlacementResults, reviewPlacementResult, getPlacementTest,
   getPlacementLevelTemplates, approvePlacementRevision,
   listPlacementStimuli,
   type PlacementTest, type PlacementResult, type PlacementSkill, type PlacementStimulus, type PlacementTaskType,
@@ -471,7 +471,7 @@ export default function PlacementTestDirectory({ centerSlug, studentId }: { cent
     {errors.length > 0 && <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-900"><h2 className="font-black">Please review these issues</h2><ul className="mt-2 list-inside list-disc space-y-1 text-sm">{errors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}</ul></section>}
     {notice && <p role="status" className="rounded-xl bg-teal-50 p-4 text-sm text-teal-900">{notice}</p>}
 
-    {studentId && <section className="rounded-2xl border bg-white p-5"><h2 className="text-lg font-black">Assign a published test to student #{studentId}</h2><div className="mt-3 flex flex-wrap gap-2">{tests.filter(test => test.status === "published").map(test => <button key={test.id} disabled={busy} onClick={async () => { try { await assignPlacementTest(centerSlug, test.id, studentId); setNotice(`${test.title} assigned.`); } catch (error) { setErrors(errorLines(error)); } }} className="rounded-lg border px-4 py-2 text-sm font-bold">Assign {test.title}</button>)}</div>{tests.every(test => test.status !== "published") && <p className="mt-2 text-sm text-slate-500">Publish a test before it can be assigned.</p>}</section>}
+     {studentId && <section className="rounded-2xl border bg-white p-5"><h2 className="text-lg font-black">Manage exam access for student #{studentId}</h2><p className="mt-2 text-sm text-slate-600">Granting and editing access requires an explicit attempt limit and access window. Continue to the access-control page for the selected exam.</p><div className="mt-3 flex flex-wrap gap-2">{tests.filter(test => test.status === "published").map(test => <Link key={test.id} href={`/admin/centers/${encodeURIComponent(centerSlug)}/placement-tests/${test.id}/assignments?studentProfileId=${studentId}`} className="rounded-lg border px-4 py-2 text-sm font-bold">Manage {test.title}</Link>)}</div>{tests.every(test => test.status !== "published") && <p className="mt-2 text-sm text-slate-500">Publish a test before it can be assigned.</p>}</section>}
 
     {!studentId && !selected && !isCreating && (tests.length > 0 ? <div className="grid gap-3 md:grid-cols-2">{tests.map(test => <article key={test.id} className="rounded-2xl border bg-white p-4 transition hover:border-teal-400 hover:shadow-sm">
         <button type="button" onClick={() => void begin(test)} className="w-full rounded-xl p-1 text-start">
