@@ -1883,6 +1883,9 @@ class PlacementTestTest extends TestCase
 
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson($studentAccess)->assertStatus(409);
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->getJson("{$base}/placement-tests/assignments/{$assignmentId}")
+            ->assertOk()->assertJsonMissingPath('test.questions');
 
         // Updating one student's policy must not alter the group policy for another student.
         $secondAssignment->refresh();
@@ -1913,6 +1916,10 @@ class PlacementTestTest extends TestCase
         // Revocation prevents new attempts but does not strand an attempt already in progress.
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson($studentAccess)->assertOk()->assertJsonPath('data.id', $attemptId);
+        $this->withHeader('Authorization', "Bearer {$studentToken}")
+            ->getJson("{$base}/placement-tests/assignments/{$assignmentId}")
+            ->assertOk()->assertJsonPath('active_attempt.id', $attemptId)
+            ->assertJsonMissingPath('test.questions');
 
         $attempt = ExerciseAttempt::query()->with('answers')->findOrFail($attemptId);
         $answers = $attempt->answers->map(fn (ExerciseAttemptAnswer $answer): array => [

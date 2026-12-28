@@ -245,7 +245,8 @@ class CenterAdminPlacementTestController extends Controller
 
         return response()->json([
             'data' => $this->assignmentPayload($record, $center->timezone ?: 'UTC'),
-            'test' => $this->testPayload($record->placementTest, $record->revision !== null, false, false, $record->revision, false),
+            // A revoked assignment may retain attempt history, but must not expose exam prompts again.
+            'test' => $this->testPayload($record->placementTest, $record->revision !== null && $record->revoked_at === null, false, false, $record->revision, false),
             'active_attempt' => $activeAttempt ? [
                 'id' => $activeAttempt->id,
                 'started_at' => $activeAttempt->started_at?->toIso8601String(),
