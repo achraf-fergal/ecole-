@@ -175,7 +175,7 @@ class WhatsAppWebhookController extends Controller
                     'last_activity_at' => $timestamp,
                 ]);
 
-                ProcessInboundWhatsAppMessage::dispatch($inbound->id)->afterCommit();
+                ProcessInboundWhatsAppMessage::dispatch($inbound->id)->onQueue('whatsapp')->afterCommit();
             });
         } catch (QueryException $exception) {
             // A concurrent delivery may have inserted the same provider message ID.
