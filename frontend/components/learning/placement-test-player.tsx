@@ -232,9 +232,9 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
     setError("");
     window.clearTimeout(timer.current);
     try {
-      const deadlinePassed = expired || Boolean(attempt.deadline_at && Date.now() >= Date.parse(attempt.deadline_at));
-      if (!deadlinePassed && !(await persist(latest.current))) throw new Error(t.saveError);
-      const response = await submitPlacementAttempt(center, assignmentId, attempt.id, deadlinePassed ? [] : toAnswerPayload(latest.current));
+      // The server atomically accepts these answers before the deadline, or discards them after it.
+      // Avoid a separate autosave request racing the deadline and blocking the final submission.
+      const response = await submitPlacementAttempt(center, assignmentId, attempt.id, toAnswerPayload(latest.current));
       setAttempt(null);
       setConfirmSubmit(false);
       setInfo(previous => previous ? {
@@ -249,7 +249,7 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
           performance_summary: null,
         },
       } : previous);
-      setNotice(deadlinePassed ? t.timeExpired : t.submittedHelp);
+      setNotice(expired || Boolean(attempt.deadline_at && Date.now() >= Date.parse(attempt.deadline_at)) ? t.timeExpired : t.submittedHelp);
       try {
         await load(true);
       } catch {
@@ -339,7 +339,8 @@ export default function PlacementTestPlayer({ assignmentId, center, locale }: { 
         <p className="mt-3 text-xs leading-5 text-slate-600">{t.performanceDisclaimer}</p>
       </section>}
       <p className="mt-5 border-t pt-4 text-sm font-semibold text-slate-700">{t.remaining}: {remaining}</p>
-      {remaining > 0 && <button disabled={busy} onClick={() => void start()} className="mt-4 min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.nextAttempt}</button>}
+      {canStartAttempt && <button disabled={busy} onClick={() => void start()} className="mt-4 min-h-11 rounded-xl bg-[#092443] px-5 py-3 font-bold text-white disabled:opacity-50">{busy ? "…" : t.nextAttempt}</button>}
+      {!canStartAttempt && remaining > 0 && <p className="mt-3 text-sm text-slate-600">{availabilityMessage}</p>}
       {remaining === 0 && <p className="mt-3 text-sm text-slate-500">{t.noAttempts}</p>}
     </section> : !attempt ? <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
       <p className="text-sm leading-6 text-slate-700">{test.instructions || t.instructions}</p>

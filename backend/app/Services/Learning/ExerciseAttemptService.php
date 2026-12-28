@@ -772,12 +772,15 @@ class ExerciseAttemptService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (
-                $lockedAttempt->isInProgress()
-                && $lockedAttempt->deadline_at !== null
-                && now()->greaterThanOrEqualTo($lockedAttempt->deadline_at)
-            ) {
+            $deadlineExpiredSubmission = $lockedAttempt->deadline_at !== null && (
+                ($lockedAttempt->isInProgress() && now()->greaterThanOrEqualTo($lockedAttempt->deadline_at))
+                || ($lockedAttempt->isFinished()
+                    && $lockedAttempt->submitted_at !== null
+                    && $lockedAttempt->submitted_at->greaterThanOrEqualTo($lockedAttempt->deadline_at))
+            );
+            if ($deadlineExpiredSubmission) {
                 // Grade only answers persisted before the server-side deadline.
+                // Normalize retries of an auto-expired submission to the same fingerprint.
                 $answers = [];
                 $answersWereProvided = false;
             }

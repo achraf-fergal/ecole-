@@ -1792,7 +1792,7 @@ class PlacementTestTest extends TestCase
             ->assertCreated()->json('data.id');
 
         $timezone = $center->timezone ?: 'UTC';
-        $this->travelTo(Carbon::parse('2027-01-02 23:00:00', $timezone)->utc());
+        $this->travelTo(Carbon::parse('2027-01-02 23:30:00', $timezone)->utc());
         $started = $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson("{$base}/placement-tests/assignments/{$assignmentId}/attempts")
             ->assertCreated()
