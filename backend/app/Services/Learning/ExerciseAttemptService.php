@@ -677,7 +677,7 @@ class ExerciseAttemptService
                 'attempt_number' => $nextAttemptNumber,
                 'status' => ExerciseAttempt::STATUS_IN_PROGRESS,
                 'passing_score_snapshot' => $exercise->passing_score,
-                'max_attempts_snapshot' => $revision->max_attempts,
+                'max_attempts_snapshot' => $maxAttempts,
                 'time_limit_minutes_snapshot' => $revision->time_limit_minutes,
                 'deadline_at' => $startedAt->copy()->addMinutes((int) $revision->time_limit_minutes),
                 'show_correct_answers_after_submission_snapshot' => false,
