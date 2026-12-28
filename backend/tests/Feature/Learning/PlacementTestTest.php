@@ -57,12 +57,13 @@ class PlacementTestTest extends TestCase
         $secondProfile = $this->profileWithRole($center, 'student');
         $test = $this->createPublishedTest($center, $admin, $language, $lower, $upper);
         $base = "/api/centers/{$center->slug}";
+        $timezone = $center->timezone ?: 'UTC';
+        $this->travelTo(Carbon::parse('2027-01-02 09:00:00', $timezone)->utc());
+
+        // Issue tokens after time travel so the short-lived JWTs are not expired at request time.
         $adminToken = $this->tokenFor($admin);
         $firstStudentToken = $this->tokenFor($student);
         $secondStudentToken = $this->tokenFor($secondProfile->user);
-        $timezone = $center->timezone ?: 'UTC';
-
-        $this->travelTo(Carbon::parse('2027-01-02 09:00:00', $timezone)->utc());
         $bulk = $this->withHeader('Authorization', "Bearer {$adminToken}")
             ->postJson("{$base}/admin/placement-tests/{$test->id}/assignments/bulk", [
                 'student_profile_ids' => [$profile->id, $secondProfile->id],
@@ -1970,7 +1971,7 @@ class PlacementTestTest extends TestCase
         ]);
     }
 
-    private function assignmentAccessPolicy(int $maxAttempts = 20): array
+    private function assignmentAccessPolicy(int $maxAttempts = 1): array
     {
         return [
             'max_attempts' => $maxAttempts,
