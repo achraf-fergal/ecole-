@@ -56,10 +56,17 @@ class AssistantHandoffService
     public function isHandoffRequest(string $text): bool
     {
         $normalized = Str::lower(trim($text));
+        $normalized = preg_replace('/[^\pL\pN]+/u', ' ', $normalized) ?? $normalized;
+        $normalized = trim(preg_replace('/\s+/u', ' ', $normalized) ?? $normalized);
         $tokens = preg_split('/[^\pL\pN]+/u', $normalized, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $paddedText = ' '.$normalized.' ';
 
         foreach (self::HANDOFF_PHRASES as $phrase) {
-            if (str_contains($normalized, Str::lower($phrase))) {
+            $normalizedPhrase = Str::lower($phrase);
+            $normalizedPhrase = preg_replace('/[^\pL\pN]+/u', ' ', $normalizedPhrase) ?? $normalizedPhrase;
+            $normalizedPhrase = trim(preg_replace('/\s+/u', ' ', $normalizedPhrase) ?? $normalizedPhrase);
+
+            if (str_contains($paddedText, ' '.$normalizedPhrase.' ')) {
                 return true;
             }
         }
@@ -81,13 +88,16 @@ class AssistantHandoffService
     {
         $language = Str::lower(Str::before($locale, '-'));
 
-        $intro = match ([$language, $closed]) {
-            ['fr', false] => "Cette conversation a été ajoutée à la file de suivi humain du centre. Pour joindre directement l'équipe :",
-            ['fr', true] => "Cette conversation est clôturée. Pour reprendre contact avec le centre, utilisez les coordonnées suivantes :",
-            ['ar', false] => 'تم تحويل هذه المحادثة إلى قائمة المتابعة البشرية لدى المركز. للتواصل مباشرة مع فريق المركز:',
-            ['ar', true] => 'هذه المحادثة مغلقة. لإعادة التواصل مع المركز، استخدم معلومات الاتصال التالية:',
-            [default, false] => 'This conversation has been placed in the center team’s human follow-up queue. To contact the center directly:',
-            [default, true] => 'This conversation is closed. To contact the center again, use the center details below:',
+        $intro = match ($language) {
+            'fr' => $closed
+                ? "Cette conversation est clôturée. Pour reprendre contact avec le centre, utilisez les coordonnées suivantes :"
+                : "Cette conversation a été ajoutée à la file de suivi humain du centre. Pour joindre directement l'équipe :",
+            'ar' => $closed
+                ? 'هذه المحادثة مغلقة. لإعادة التواصل مع المركز، استخدم معلومات الاتصال التالية:'
+                : 'تم تحويل هذه المحادثة إلى قائمة المتابعة البشرية لدى المركز. للتواصل مباشرة مع فريق المركز:',
+            default => $closed
+                ? 'This conversation is closed. To contact the center again, use the center details below:'
+                : 'This conversation has been placed in the center team’s human follow-up queue. To contact the center directly:',
         };
 
         $contacts = collect([

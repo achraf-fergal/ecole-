@@ -86,13 +86,13 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
             $locale = $locales->resolve($message->text ?? '', $conversation->locale ?: $center->default_locale);
             $conversation->update(['locale' => $locale]);
 
-            if ($message->message_type !== 'text' || ! is_string($message->text) || trim($message->text) === '') {
-                $answer = $this->unsupportedMessageAnswer($locale);
-                $status = 'unsupported_message';
-                $sources = [];
-            } elseif ($conversation->status === AssistantConversation::STATUS_CLOSED) {
+            if ($conversation->status === AssistantConversation::STATUS_CLOSED) {
                 $answer = $handoff->answer($center, $locale, true);
                 $status = AssistantConversation::STATUS_CLOSED;
+                $sources = [];
+            } elseif ($message->message_type !== 'text' || ! is_string($message->text) || trim($message->text) === '') {
+                $answer = $this->unsupportedMessageAnswer($locale);
+                $status = 'unsupported_message';
                 $sources = [];
             } elseif ($handoff->isHandoffRequest($message->text)) {
                 $conversation->update(['status' => AssistantConversation::STATUS_HUMAN_HANDOFF]);
@@ -182,17 +182,5 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
         };
     }
 
-    private function humanHandoffAnswer(Center $center, string $locale): string
-    {
-        $contacts = collect([
-            $center->phone ? 'WhatsApp/Phone: '.$center->phone : null,
-            $center->email ? 'Email: '.$center->email : null,
-        ])->filter()->implode("\n");
 
-        return match (Str::lower(Str::substr($locale, 0, 2))) {
-            'fr' => 'Pour parler à l’équipe du centre, veuillez utiliser les coordonnées suivantes :'.($contacts !== '' ? "\n".$contacts : ''),
-            'ar' => 'للتواصل مع فريق المركز، يرجى استخدام معلومات الاتصال التالية:'.($contacts !== '' ? "\n".$contacts : ''),
-            default => 'To contact the center team, please use these contact details:'.($contacts !== '' ? "\n".$contacts : ''),
-        };
-    }
 }
