@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
 use App\Models\CenterWhatsAppChannel;
 use App\Services\Assistant\WhatsAppCloudApiClient;
@@ -51,12 +52,16 @@ class SendWhatsAppMessage implements ShouldQueue
 
         $canSend = DB::transaction(function () use ($message, $conversation, $channel): bool {
             $locked = AssistantMessage::query()->whereKey($message->id)->lockForUpdate()->first();
+            $currentConversation = AssistantConversation::query()
+                ->whereKey($conversation->id)
+                ->lockForUpdate()
+                ->first();
 
             if (! $locked || $locked->status !== AssistantMessage::STATUS_QUEUED) {
                 return false;
             }
 
-            if (! $channel || ! $conversation->serviceWindowIsOpen()) {
+            if (! $channel || ! $currentConversation || ! $currentConversation->serviceWindowIsOpen()) {
                 $locked->update([
                     'status' => AssistantMessage::STATUS_SUPPRESSED,
                     'failure_code' => ! $channel ? 'whatsapp_channel_inactive' : 'service_window_closed',
