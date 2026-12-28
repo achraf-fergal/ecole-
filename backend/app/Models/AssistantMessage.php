@@ -47,6 +47,7 @@ class AssistantMessage extends Model
     protected function casts(): array
     {
         return [
+            'text' => 'encrypted',
             'metadata' => 'array',
             'processing_started_at' => 'datetime',
             'sent_at' => 'datetime',
