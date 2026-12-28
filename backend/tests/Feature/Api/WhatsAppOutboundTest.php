@@ -57,6 +57,29 @@ class WhatsAppOutboundTest extends TestCase
         ]);
     }
 
+    public function test_phone_number_registration_uses_the_meta_register_endpoint_and_pin(): void
+    {
+        $center = Center::factory()->create();
+        $channel = $this->createActiveChannel($center);
+
+        config()->set('services.whatsapp.graph_version', 'v27.0');
+
+        Http::fake([
+            'graph.facebook.com/*' => Http::response(['success' => true], 200),
+        ]);
+
+        $result = app(WhatsAppCloudApiClient::class)->registerPhoneNumber($channel, '123456');
+
+        $this->assertTrue($result['success']);
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            return str_contains($request->url(), '/v27.0/987654321/register')
+                && $request->hasHeader('Authorization', 'Bearer test-access-token-1234567890')
+                && $request['messaging_product'] === 'whatsapp'
+                && $request['pin'] === '123456';
+        });
+    }
+
     public function test_queued_text_message_is_sent_inside_the_24_hour_service_window(): void
     {
         $center = Center::factory()->create();
