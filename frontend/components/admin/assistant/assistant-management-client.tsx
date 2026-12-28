@@ -10,6 +10,7 @@ import {
   apiGetAssistantFaqs,
   apiGetWhatsAppChannel,
   apiSaveWhatsAppChannel,
+  apiRegisterWhatsAppPhoneNumber,
   apiSetAssistantFaqPublished,
   apiUpdateAssistantFaq,
   apiVerifyWhatsAppChannel,
@@ -37,6 +38,8 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
   const [phoneNumberId, setPhoneNumberId] = useState("");
   const [displayPhoneNumber, setDisplayPhoneNumber] = useState("");
   const [accessToken, setAccessToken] = useState("");
+  const [registrationPin, setRegistrationPin] = useState("");
+  const [registeringChannel, setRegisteringChannel] = useState(false);
   const [loading, setLoading] = useState(true);
   const [savingFaq, setSavingFaq] = useState(false);
   const [savingChannel, setSavingChannel] = useState(false);
@@ -170,6 +173,23 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
       setError(reason instanceof Error ? reason.message : "Failed to save WhatsApp configuration.");
     } finally {
       setSavingChannel(false);
+    }
+  }
+
+  async function registerChannel() {
+    setRegisteringChannel(true);
+    setError("");
+    setNotice("");
+    try {
+      const registered = await apiRegisterWhatsAppPhoneNumber(centerSlug, registrationPin.trim());
+      setRegistrationPin("");
+      setNotice(registered
+        ? "Meta registered the phone number. Verify it to activate the channel."
+        : "Meta accepted the registration request. Verify the number before activation.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "WhatsApp phone registration failed.");
+    } finally {
+      setRegisteringChannel(false);
     }
   }
 
@@ -327,6 +347,11 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
                 <button disabled={savingChannel} type="submit" className="w-full rounded-xl bg-[#092443] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{savingChannel ? "Saving…" : "Save WhatsApp configuration"}</button>
               </form>
 
+              <label className="block text-xs font-semibold text-slate-600">
+                WhatsApp two-step verification PIN (6 digits)
+                <input type="password" inputMode="numeric" maxLength={6} value={registrationPin} onChange={(event) => setRegistrationPin(event.target.value.replace(/\\D/g, "").slice(0, 6))} placeholder="••••••" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800" />
+              </label>
+              <button type="button" disabled={!channel || registeringChannel || registrationPin.length !== 6} onClick={() => void registerChannel()} className="w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-40">{registeringChannel ? "Registering with Meta…" : "Register phone number with Meta"}</button>
               <button type="button" disabled={!channel || verifyingChannel} onClick={() => void verifyChannel()} className="w-full rounded-xl border border-[#0e8988] px-4 py-2.5 text-sm font-bold text-[#0e8988] disabled:opacity-40">{verifyingChannel ? "Verifying with Meta…" : "Verify phone number with Meta"}</button>
 
               <p className="text-[11px] leading-5 text-slate-500">The token is encrypted by Laravel and never returned to this page. The backend webhook URL is /api/webhooks/whatsapp. Configure the Meta App Secret and webhook verify token in the backend environment, not here.</p>
