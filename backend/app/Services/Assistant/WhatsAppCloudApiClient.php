@@ -8,6 +8,24 @@ use RuntimeException;
 
 class WhatsAppCloudApiClient
 {
+    public function registerPhoneNumber(CenterWhatsAppChannel $channel, string $pin): array
+    {
+        $response = Http::withToken($channel->access_token)
+            ->acceptJson()
+            ->connectTimeout(5)
+            ->timeout(15)
+            ->post($this->phoneNumberUrl($channel).'/register', [
+                'messaging_product' => 'whatsapp',
+                'pin' => $pin,
+            ]);
+
+        if (! $response->successful()) {
+            throw new RuntimeException('WhatsApp phone-number registration failed with status '.$response->status().'.');
+        }
+
+        return $response->json() ?? [];
+    }
+
     public function verifyPhoneNumber(CenterWhatsAppChannel $channel): array
     {
         $response = Http::withToken($channel->access_token)
