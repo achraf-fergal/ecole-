@@ -55,6 +55,7 @@ class CenterAdminWhatsAppController extends Controller
 
         $channel = $existing ?? new CenterWhatsAppChannel();
         $previousPhoneNumberId = $channel->exists ? $channel->phone_number_id : null;
+        $previousWabaId = $channel->exists ? $channel->waba_id : null;
         $channel->center_id = $center->id;
         $channel->waba_id = $validated['waba_id'];
         $channel->phone_number_id = $validated['phone_number_id'];
@@ -65,7 +66,10 @@ class CenterAdminWhatsAppController extends Controller
         }
 
         $channel->status = CenterWhatsAppChannel::STATUS_PENDING;
-        if ($previousPhoneNumberId !== null && $previousPhoneNumberId !== $channel->phone_number_id) {
+        if (
+            $previousPhoneNumberId !== null
+            && ($previousPhoneNumberId !== $channel->phone_number_id || $previousWabaId !== $channel->waba_id)
+        ) {
             $channel->registered_at = null;
         }
         $channel->verified_at = null;
