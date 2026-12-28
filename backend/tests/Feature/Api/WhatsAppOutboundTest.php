@@ -25,7 +25,7 @@ class WhatsAppOutboundTest extends TestCase
         $conversation = AssistantConversation::query()->create([
             'center_id' => $center->id,
             'channel' => AssistantConversation::CHANNEL_WHATSAPP,
-            'external_user_hash' => hash('sha256', $recipient),
+            'external_user_hash' => hash_hmac('sha256', $recipient, (string) config('app.key')),
             'external_user_id' => $recipient,
             'status' => AssistantConversation::STATUS_BOT,
             'last_user_message_at' => now()->subHours(1),
