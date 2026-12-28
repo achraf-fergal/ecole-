@@ -26,7 +26,8 @@ class CenterAdminWhatsAppController extends Controller
                 'phone_number_id' => $channel->phone_number_id,
                 'display_phone_number' => $channel->display_phone_number,
                 'status' => $channel->status,
-                'verified_at' => $channel->verified_at,
+                'registered_at' => $channel->registered_at,
+            'verified_at' => $channel->verified_at,
             ] : null,
         ]);
     }
@@ -53,6 +54,7 @@ class CenterAdminWhatsAppController extends Controller
         ]);
 
         $channel = $existing ?? new CenterWhatsAppChannel();
+        $previousPhoneNumberId = $channel->exists ? $channel->phone_number_id : null;
         $channel->center_id = $center->id;
         $channel->waba_id = $validated['waba_id'];
         $channel->phone_number_id = $validated['phone_number_id'];
@@ -63,6 +65,9 @@ class CenterAdminWhatsAppController extends Controller
         }
 
         $channel->status = CenterWhatsAppChannel::STATUS_PENDING;
+        if ($previousPhoneNumberId !== null && $previousPhoneNumberId !== $channel->phone_number_id) {
+            $channel->registered_at = null;
+        }
         $channel->verified_at = null;
         $channel->save();
 
@@ -101,6 +106,10 @@ class CenterAdminWhatsAppController extends Controller
             ], 422);
         }
 
+        if (($result['success'] ?? false) === true) {
+            $channel->update(['registered_at' => now(), 'status' => CenterWhatsAppChannel::STATUS_PENDING]);
+        }
+
         return response()->json([
             'message' => 'Meta accepted the phone-number registration. Verify the number before activating the channel.',
             'data' => [
@@ -118,6 +127,8 @@ class CenterAdminWhatsAppController extends Controller
         $channel = CenterWhatsAppChannel::query()
             ->where('center_id', $center->id)
             ->firstOrFail();
+
+        abort_unless($channel->registered_at !== null, 409, 'Register the phone number with Meta before verifying it.');
 
         try {
             $details = $client->verifyPhoneNumber($channel);
