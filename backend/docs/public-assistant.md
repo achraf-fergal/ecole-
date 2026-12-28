@@ -17,7 +17,7 @@ The assistant is not an enrolment or payment agent. Existing course lead endpoin
 Backend environment:
 
 - CENTER_SLUG in the frontend environment selects the center displayed by the public website.
-- ASSISTANT_PROVIDER=gemini
+- ASSISTANT_PROVIDER=disabled by default; set to gemini only for approved internal tests
 - GEMINI_API_KEY
 - GEMINI_MODEL
 - GEMINI_BASE_URL
@@ -72,7 +72,7 @@ The response includes conversation_id, answer, status, and sources.
 6. Save waba_id, phone_number_id, display phone number, and access token through the center-admin channel endpoint.
 7. Register the phone number with Meta using its existing six-digit two-step verification PIN.
 8. Verify the phone number from the center-admin endpoint.
-8. Keep WHATSAPP_APP_SECRET on the backend only.
+9. Keep WHATSAPP_APP_SECRET on the backend only.
 
 Webhook verification uses GET /api/webhooks/whatsapp. Webhook events use POST /api/webhooks/whatsapp and are authenticated using X-Hub-Signature-256 with the raw request body and Meta App Secret.
 
@@ -80,7 +80,7 @@ Admin routes:
 
 - GET /api/centers/{center}/admin/assistant/whatsapp-channel
 - PUT /api/centers/{center}/admin/assistant/whatsapp-channel
-- POST /api/centers/{center}/admin/assistant/whatsapp-channel/verify
+- POST /api/centers/{center}/admin/assistant/whatsapp-channel/register\n- POST /api/centers/{center}/admin/assistant/whatsapp-channel/verify
 
 Never expose the encrypted access token in an API response or frontend bundle.
 
