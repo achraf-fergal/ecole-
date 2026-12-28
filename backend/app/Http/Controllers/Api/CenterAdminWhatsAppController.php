@@ -1,0 +1,124 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Center;
+use App\Models\CenterWhatsAppChannel;
+use App\Services\Assistant\WhatsAppCloudApiClient;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+use Throwable;
+
+class CenterAdminWhatsAppController extends Controller
+{
+    public function show(Request $request): JsonResponse
+    {
+        $center = $this->center($request);
+        $channel = CenterWhatsAppChannel::query()
+            ->where('center_id', $center->id)
+            ->first();
+
+        return response()->json([
+            'data' => $channel ? [
+                'waba_id' => $channel->waba_id,
+                'phone_number_id' => $channel->phone_number_id,
+                'display_phone_number' => $channel->display_phone_number,
+                'status' => $channel->status,
+                'verified_at' => $channel->verified_at,
+            ] : null,
+        ]);
+    }
+
+    public function save(Request $request): JsonResponse
+    {
+        $center = $this->center($request);
+        abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
+
+        $existing = CenterWhatsAppChannel::query()
+            ->where('center_id', $center->id)
+            ->first();
+
+        $validated = $request->validate([
+            'waba_id' => ['required', 'string', 'max:64'],
+            'phone_number_id' => [
+                'required',
+                'string',
+                'max:64',
+                Rule::unique('center_whatsapp_channels', 'phone_number_id')->ignore($existing?->id),
+            ],
+            'display_phone_number' => ['nullable', 'string', 'max:40'],
+            'access_token' => [$existing ? 'nullable' : 'required', 'string', 'min:20', 'max:5000'],
+        ]);
+
+        $channel = $existing ?? new CenterWhatsAppChannel();
+        $channel->center_id = $center->id;
+        $channel->waba_id = $validated['waba_id'];
+        $channel->phone_number_id = $validated['phone_number_id'];
+        $channel->display_phone_number = $validated['display_phone_number'] ?? $channel->display_phone_number;
+
+        if (filled($validated['access_token'] ?? null)) {
+            $channel->access_token = $validated['access_token'];
+        }
+
+        $channel->status = CenterWhatsAppChannel::STATUS_PENDING;
+        $channel->verified_at = null;
+        $channel->save();
+
+        return response()->json([
+            'data' => [
+                'waba_id' => $channel->waba_id,
+                'phone_number_id' => $channel->phone_number_id,
+                'display_phone_number' => $channel->display_phone_number,
+                'status' => $channel->status,
+                'verified_at' => $channel->verified_at,
+            ],
+        ], $existing ? 200 : 201);
+    }
+
+    public function verify(Request $request, WhatsAppCloudApiClient $client): JsonResponse
+    {
+        $center = $this->center($request);
+        abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
+
+        $channel = CenterWhatsAppChannel::query()
+            ->where('center_id', $center->id)
+            ->firstOrFail();
+
+        try {
+            $details = $client->verifyPhoneNumber($channel);
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return response()->json([
+                'message' => 'Meta could not verify this phone number. Check the phone number ID and access token.',
+                'code' => 'whatsapp_channel_verification_failed',
+            ], 422);
+        }
+
+        $channel->update([
+            'display_phone_number' => $details['display_phone_number'] ?? $channel->display_phone_number,
+            'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
+            'verified_at' => now(),
+        ]);
+
+        return response()->json([
+            'data' => [
+                'waba_id' => $channel->waba_id,
+                'phone_number_id' => $channel->phone_number_id,
+                'display_phone_number' => $channel->display_phone_number,
+                'status' => $channel->status,
+                'verified_at' => $channel->verified_at,
+            ],
+        ]);
+    }
+
+    private function center(Request $request): Center
+    {
+        $center = $request->attributes->get('current_center');
+        abort_unless($center instanceof Center, 404, 'Center context missing.');
+
+        return $center;
+    }
+}
