@@ -42,6 +42,7 @@ return [
     ],
     'assistant' => [
         'provider' => env('ASSISTANT_PROVIDER', 'gemini'),
+        'retention_days' => (int) env('ASSISTANT_RETENTION_DAYS', 30),
     ],
 
     'gemini' => [
