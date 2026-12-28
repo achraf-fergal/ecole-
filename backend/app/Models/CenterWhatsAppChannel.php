@@ -11,6 +11,8 @@ class CenterWhatsAppChannel extends Model
     public const STATUS_ACTIVE = 'active';
     public const STATUS_PAUSED = 'paused';
 
+    protected $table = 'center_whatsapp_channels';
+
     protected $fillable = [
         'center_id',
         'waba_id',
