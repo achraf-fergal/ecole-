@@ -68,6 +68,8 @@ class WhatsAppWebhookController extends Controller
                 $channel = CenterWhatsAppChannel::query()
                     ->where('phone_number_id', $phoneNumberId)
                     ->where('status', CenterWhatsAppChannel::STATUS_ACTIVE)
+                    ->whereNotNull('registered_at')
+                    ->whereNotNull('verified_at')
                     ->first();
 
                 if (! $channel) {
