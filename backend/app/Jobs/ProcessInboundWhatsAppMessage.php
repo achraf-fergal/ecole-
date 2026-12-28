@@ -138,7 +138,7 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
             });
 
             if ($outbound->status === AssistantMessage::STATUS_QUEUED) {
-                SendWhatsAppMessage::dispatch($outbound->id)->afterCommit();
+                SendWhatsAppMessage::dispatch($outbound->id)->onQueue('whatsapp')->afterCommit();
             }
         } catch (Throwable $exception) {
             $message->update([
