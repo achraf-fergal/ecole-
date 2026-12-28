@@ -41,7 +41,7 @@ return [
         'redirect' => env('GOOGLE_REDIRECT_URI', env('APP_URL', 'http://localhost:8000').'/api/auth/google/callback'),
     ],
     'assistant' => [
-        'provider' => env('ASSISTANT_PROVIDER', 'gemini'),
+        'provider' => env('ASSISTANT_PROVIDER', 'disabled'),
         'retention_days' => (int) env('ASSISTANT_RETENTION_DAYS', 30),
     ],
 
