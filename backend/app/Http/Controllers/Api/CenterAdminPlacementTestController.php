@@ -138,7 +138,8 @@ class CenterAdminPlacementTestController extends Controller
         $assignments = collect($entries)->map(function (array $entry) use ($center): array {
             /** @var PlacementTestAssignment $assignment */
             $assignment = $entry['assignment'];
-            $assignment->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision');
+            $assignment->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision', 'latestAttempt')
+                ->loadCount(['results', 'attempts as attempts_used_count']);
 
             return $this->assignmentPayload($assignment, $center->timezone ?: 'UTC');
         })->values();

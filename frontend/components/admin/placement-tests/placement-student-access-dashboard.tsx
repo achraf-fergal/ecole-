@@ -113,6 +113,14 @@ export default function PlacementStudentAccessDashboard({
   }, [authResolved, canManage, refreshAssignments]);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSearch(searchInput.trim());
+      setStudentPage(1);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  useEffect(() => {
     if (!authResolved || !canManage) return;
     let active = true;
     const timer = window.setTimeout(() => {
@@ -129,9 +137,6 @@ export default function PlacementStudentAccessDashboard({
           setStudents(response.students.data);
           setStudentTotal(response.students.total);
           setStudentLastPage(response.students.last_page);
-          setSelectedIds(previous => previous.filter(id =>
-            response.students.data.some(student => student.id === id) || !assignedIds.has(id)
-          ));
         })
         .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : "Could not load eligible students."); })
         .finally(() => { if (active) setLoadingStudents(false); });
@@ -278,7 +283,7 @@ export default function PlacementStudentAccessDashboard({
                     <td className="p-3 tabular-nums">{assignment.attempts_used ?? 0} / {assignment.max_attempts ?? policy?.max_attempts ?? "—"}<p className="text-xs text-slate-500">{assignment.attempts_remaining ?? "—"} remaining</p></td>
                     <td className="p-3 tabular-nums">{assignment.time_limit_minutes ?? policy?.time_limit_minutes ?? "—"} min</td>
                     <td className="p-3 whitespace-nowrap">{formatDateTime(assignment.assigned_at, timezone)}</td>
-                    <td className="p-3"><p>{assignment.latest_attempt ? `Attempt #${assignment.latest_attempt.attempt_number} · ${assignment.latest_attempt.status.replaceAll("_", " ")}` : "Not started"}</p><p className="text-xs text-slate-500">{formatDateTime(assignment.latest_attempt?.started_at, timezone)}</p></td>
+                    <td className="p-3"><p>{assignment.latest_attempt ? `Attempt #${assignment.latest_attempt.attempt_number} · ${assignment.latest_attempt.status.replaceAll("_", " ")}` : "Not started"}</p><p className="text-xs text-slate-500">Started: {formatDateTime(assignment.latest_attempt?.started_at, timezone)}</p><p className="text-xs text-slate-500">Submitted: {formatDateTime(assignment.latest_attempt?.submitted_at, timezone)}</p></td>
                     <td className="p-3 whitespace-nowrap">{formatDateTime(assignment.latest_attempt?.deadline_at, timezone)}</td>
                   </tr>)}
                 </tbody>
