@@ -269,7 +269,7 @@ class PlacementTestService
                 ]);
             }
 
-            return $assignment->fresh();
+            return $assignment;
         }, 3);
     }
 
