@@ -1,0 +1,268 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
+
+type AssistantLocale = "en" | "fr";
+
+type AssistantSource = {
+  type: "faq" | "course";
+  id: number;
+  label: string;
+  href?: string;
+};
+
+type ChatMessage = {
+  id: number;
+  role: "user" | "assistant";
+  text: string;
+  sources?: AssistantSource[];
+};
+
+type AssistantResponse = {
+  data?: {
+    conversation_id?: string;
+    answer?: string;
+    status?: string;
+    sources?: AssistantSource[];
+  };
+};
+
+export default function AssistantChatWidget({
+  centerSlug,
+  locale,
+}: {
+  centerSlug: string;
+  locale: AssistantLocale;
+}) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState("");
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const nextId = useRef(1);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const copy = locale === "fr"
+    ? {
+        open: "Ouvrir l’assistant",
+        close: "Fermer l’assistant",
+        title: "Assistant du centre",
+        welcome: "Bonjour ! Posez vos questions sur les cours, les tarifs et les inscriptions.",
+        placeholder: "Écrivez votre question…",
+        send: "Envoyer",
+        sending: "Envoi…",
+        error: "Le service est momentanément indisponible. Réessayez dans un instant.",
+        sources: "Informations utilisées",
+        note: "Ne partagez pas de données personnelles ou sensibles.",
+      }
+    : {
+        open: "Open assistant",
+        close: "Close assistant",
+        title: "Center assistant",
+        welcome: "Hello! Ask about courses, fees, schedules or registration.",
+        placeholder: "Type your question…",
+        send: "Send",
+        sending: "Sending…",
+        error: "The assistant is temporarily unavailable. Please try again.",
+        sources: "Information used",
+        note: "Do not share personal or sensitive information.",
+      };
+
+  useEffect(() => {
+    if (open) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [messages, open, busy]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const message = value.trim();
+
+    if (!centerSlug || message.length < 2 || busy) {
+      return;
+    }
+
+    const userMessageId = nextId.current++;
+    setMessages((current) => [
+      ...current,
+      { id: userMessageId, role: "user", text: message },
+    ]);
+    setValue("");
+    setError("");
+    setBusy(true);
+
+    try {
+      const response = await fetch(
+        "/api/public/centers/" + encodeURIComponent(centerSlug) + "/assistant/messages",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message,
+            locale,
+            conversation_id: conversationId,
+          }),
+        }
+      );
+
+      const payload = await response.json().catch(() => null) as AssistantResponse | null;
+
+      if (!response.ok || typeof payload?.data?.answer !== "string") {
+        throw new Error("Assistant request failed.");
+      }
+
+      if (typeof payload.data.conversation_id === "string") {
+        setConversationId(payload.data.conversation_id);
+      }
+
+      setMessages((current) => [
+        ...current,
+        {
+          id: nextId.current++,
+          role: "assistant",
+          text: payload.data?.answer ?? "",
+          sources: Array.isArray(payload.data?.sources) ? payload.data.sources : [],
+        },
+      ]);
+    } catch {
+      setError(copy.error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!centerSlug) {
+    return null;
+  }
+
+  return (
+    <div className="fixed bottom-5 right-5 z-[70] flex flex-col items-end gap-3">
+      {open && (
+        <section
+          aria-label={copy.title}
+          className="flex h-[min(72vh,620px)] w-[min(92vw,390px)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+        >
+          <header className="flex items-center justify-between bg-[#092443] px-4 py-3 text-white">
+            <div>
+              <h2 className="text-sm font-bold">{copy.title}</h2>
+              <p className="mt-0.5 text-[11px] text-slate-300">
+                {locale === "fr" ? "Informations du centre" : "Center information"}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label={copy.close}
+              className="rounded-lg p-2 text-xl leading-none transition hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-white"
+            >
+              <span aria-hidden="true">×</span>
+            </button>
+          </header>
+
+          <div
+            className="flex-1 space-y-3 overflow-y-auto bg-slate-50 p-4"
+            aria-live="polite"
+            aria-relevant="additions text"
+          >
+            {messages.length === 0 && (
+              <div className="max-w-[90%] rounded-2xl rounded-tl-sm bg-white p-3 text-sm leading-6 text-slate-700 shadow-sm">
+                {copy.welcome}
+              </div>
+            )}
+
+            {messages.map((message) => (
+              <div
+                key={message.id}
+                className={"flex " + (message.role === "user" ? "justify-end" : "justify-start")}
+              >
+                <div
+                  className={
+                    "max-w-[88%] rounded-2xl p-3 text-sm leading-6 " +
+                    (message.role === "user"
+                      ? "rounded-tr-sm bg-[#0e8988] text-white"
+                      : "rounded-tl-sm bg-white text-slate-700 shadow-sm")
+                  }
+                >
+                  <p className="whitespace-pre-wrap break-words">{message.text}</p>
+                  {message.sources && message.sources.length > 0 && (
+                    <div className="mt-3 border-t border-slate-200 pt-2">
+                      <p className="mb-1 text-[11px] font-semibold text-slate-500">
+                        {copy.sources}
+                      </p>
+                      <div className="space-y-1">
+                        {message.sources.map((source) => (
+                          <div key={source.type + "-" + source.id}>
+                            {source.href ? (
+                              <a
+                                href={source.href}
+                                className="text-xs font-medium text-[#0e8988] underline underline-offset-2"
+                              >
+                                {source.label}
+                              </a>
+                            ) : (
+                              <p className="text-xs text-slate-500">{source.label}</p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+
+            {busy && (
+              <div className="max-w-[80%] rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-xs text-slate-500 shadow-sm">
+                {copy.sending}
+              </div>
+            )}
+            {error && (
+              <p role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-700">
+                {error}
+              </p>
+            )}
+            <div ref={bottomRef} />
+          </div>
+
+          <div className="border-t border-slate-200 bg-white p-3">
+            <p className="mb-2 text-[10px] text-slate-500">{copy.note}</p>
+            <form onSubmit={submit} className="flex items-end gap-2">
+              <label className="sr-only" htmlFor="assistant-message">
+                {copy.placeholder}
+              </label>
+              <textarea
+                id="assistant-message"
+                value={value}
+                onChange={(event) => setValue(event.target.value)}
+                placeholder={copy.placeholder}
+                rows={1}
+                maxLength={1500}
+                disabled={busy}
+                className="max-h-28 min-h-11 flex-1 resize-y rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-[#0e8988] focus:ring-2 focus:ring-[#0e8988]/20 disabled:bg-slate-100"
+              />
+              <button
+                type="submit"
+                disabled={busy || value.trim().length < 2}
+                className="h-11 rounded-xl bg-[#0e8988] px-4 text-sm font-bold text-white transition hover:bg-[#0b7372] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {copy.send}
+              </button>
+            </form>
+          </div>
+        </section>
+      )}
+
+      <button
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        aria-label={open ? copy.close : copy.open}
+        aria-expanded={open}
+        className="flex h-14 w-14 items-center justify-center rounded-full bg-[#0e8988] text-2xl text-white shadow-xl transition hover:scale-105 hover:bg-[#0b7372] focus:outline-none focus:ring-4 focus:ring-[#0e8988]/30"
+      >
+        <span aria-hidden="true">{open ? "×" : "?"}</span>
+      </button>
+    </div>
+  );
+}
