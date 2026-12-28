@@ -108,13 +108,24 @@ class CenterAdminPlacementTestController extends Controller
     public function assign(Request $request, string $centerSlug, string $placementTest, PlacementTestService $placements): JsonResponse
     {
         $center = $this->center($request);
+        $policyKeys = ['max_attempts', 'access_starts_at', 'access_ends_at'];
+        $providedPolicyKeys = array_filter($policyKeys, fn (string $key): bool => $request->exists($key));
+        if ($providedPolicyKeys !== [] && count($providedPolicyKeys) !== count($policyKeys)) {
+            throw \\Illuminate\\Validation\\ValidationException::withMessages([
+                'access_policy' => ['Maximum attempts, access start and access end must be supplied together.'],
+            ]);
+        }
         $data = $request->validate([
             'student_profile_id' => ['required', 'integer', 'min:1'],
             'source_enrollment_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'max_attempts' => ['sometimes', 'required', 'integer', 'min:1', 'max:20'],
+            'access_starts_at' => ['sometimes', 'required', 'date_format:Y-m-d\\TH:i'],
+            'access_ends_at' => ['sometimes', 'required', 'date_format:Y-m-d\\TH:i', 'after:access_starts_at'],
         ]);
         $test = $this->findTest($center, (int) $placementTest);
         $student = StudentProfile::query()->forCenter((int) $center->id)->whereKey($data['student_profile_id'])->firstOrFail();
-        $assignment = $placements->assign($center, $test, $student, $request->user(), $data['source_enrollment_id'] ?? null);
+        $accessPolicy = array_key_exists('max_attempts', $data) ? array_intersect_key($data, array_flip($policyKeys)) : null;
+        $assignment = $placements->assign($center, $test, $student, $request->user(), $data['source_enrollment_id'] ?? null, $accessPolicy);
 
         $assignment->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision', 'latestAttempt')
             ->loadCount(['results', 'attempts as attempts_used_count']);
@@ -128,13 +139,17 @@ class CenterAdminPlacementTestController extends Controller
         $data = $request->validate([
             'student_profile_ids' => ['required', 'array', 'min:1', 'max:100'],
             'student_profile_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'max_attempts' => ['required', 'integer', 'min:1', 'max:20'],
+            'access_starts_at' => ['required', 'date_format:Y-m-d\\TH:i'],
+            'access_ends_at' => ['required', 'date_format:Y-m-d\\TH:i', 'after:access_starts_at'],
         ]);
         $test = $this->findTest($center, (int) $placementTest);
         $entries = $placements->assignMany(
             $center,
             $test,
             array_map('intval', $data['student_profile_ids']),
-            $request->user()
+            $request->user(),
+            array_intersect_key($data, array_flip(['max_attempts', 'access_starts_at', 'access_ends_at']))
         );
 
         $createdCount = collect($entries)->where('created', true)->count();
@@ -154,6 +169,41 @@ class CenterAdminPlacementTestController extends Controller
                 'already_assigned_count' => count($entries) - $createdCount,
             ],
         ]);
+    }
+
+    public function updateAssignment(Request $request, string $centerSlug, string $placementTest, string $assignment, PlacementTestService $placements): JsonResponse
+    {
+        $center = $this->center($request);
+        $test = $this->findTest($center, (int) $placementTest);
+        $data = $request->validate([
+            'max_attempts' => ['required', 'integer', 'min:1', 'max:20'],
+            'access_starts_at' => ['required', 'date_format:Y-m-d\\TH:i'],
+            'access_ends_at' => ['required', 'date_format:Y-m-d\\TH:i', 'after:access_starts_at'],
+        ]);
+        $record = PlacementTestAssignment::query()->forCenter((int) $center->id)
+            ->where('placement_test_id', $test->id)
+            ->whereKey((int) $assignment)
+            ->firstOrFail();
+        $updated = $placements->updateAssignmentAccess($center, $test, $record, $data);
+        $updated->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision', 'latestAttempt')
+            ->loadCount(['results', 'attempts as attempts_used_count']);
+
+        return response()->json(['data' => $this->assignmentPayload($updated, $center->timezone ?: 'UTC')]);
+    }
+
+    public function revokeAssignment(Request $request, string $centerSlug, string $placementTest, string $assignment, PlacementTestService $placements): JsonResponse
+    {
+        $center = $this->center($request);
+        $test = $this->findTest($center, (int) $placementTest);
+        $record = PlacementTestAssignment::query()->forCenter((int) $center->id)
+            ->where('placement_test_id', $test->id)
+            ->whereKey((int) $assignment)
+            ->firstOrFail();
+        $revoked = $placements->revokeAssignment($center, $test, $record, $request->user());
+        $revoked->load('studentProfile.user', 'sourceEnrollment', 'placementTest.language', 'revision', 'latestAttempt')
+            ->loadCount(['results', 'attempts as attempts_used_count']);
+
+        return response()->json(['data' => $this->assignmentPayload($revoked, $center->timezone ?: 'UTC')]);
     }
 
     public function results(Request $request, string $centerSlug, string $placementTest, ExerciseAttemptService $attempts): JsonResponse
@@ -317,8 +367,18 @@ class CenterAdminPlacementTestController extends Controller
         $student = StudentProfile::query()->forCenter((int) $center->id)->where('user_id', $user->id)
             ->where('status', StudentProfile::STATUS_ACTIVE)->firstOrFail();
 
-        return PlacementTestAssignment::query()->forCenter((int) $center->id)->where('student_profile_id', $student->id)
+        $assignment = PlacementTestAssignment::query()->forCenter((int) $center->id)->where('student_profile_id', $student->id)
             ->whereKey($id)->with('studentProfile')->firstOrFail();
+
+        if ($assignment->revoked_at !== null) {
+            $hasActiveAttempt = ExerciseAttempt::query()->forCenter((int) $center->id)
+                ->where('placement_test_assignment_id', $assignment->id)
+                ->where('status', ExerciseAttempt::STATUS_IN_PROGRESS)
+                ->exists();
+            abort_unless($hasActiveAttempt, 403, 'Access to this placement test has been revoked.');
+        }
+
+        return $assignment;
     }
 
     /** @return array<string, mixed> */
@@ -535,7 +595,7 @@ class CenterAdminPlacementTestController extends Controller
         $test = $assignment->placementTest;
         $revision = $assignment->relationLoaded('revision') ? $assignment->getRelation('revision') : null;
         $timezone = $timezone ?: 'UTC';
-        $maxAttempts = (int) ($revision?->max_attempts ?? $test?->max_attempts ?? 1);
+        $maxAttempts = (int) ($assignment->max_attempts ?? $revision?->max_attempts ?? $test?->max_attempts ?? 1);
         $timeLimitMinutes = (int) ($revision?->time_limit_minutes ?? $test?->time_limit_minutes ?? 60);
         $attemptsUsed = isset($assignment->attempts_used_count)
             ? (int) $assignment->attempts_used_count
@@ -550,9 +610,21 @@ class CenterAdminPlacementTestController extends Controller
         $availabilityEndDate = $revision?->availability_end_date ?? $test?->availability_end_date;
         $availabilityStartsAt = $revision?->availability_starts_at ?? $test?->availability_starts_at;
         $availabilityDurationMinutes = $revision?->availability_duration_minutes ?? $test?->availability_duration_minutes;
-        $availabilityStatus = $revision?->availabilityStatusAt(now(), $timezone) ?? 'available';
+        if ($assignment->revoked_at !== null) {
+            $availabilityStatus = 'revoked';
+        } elseif ($assignment->access_starts_at !== null && now()->lessThan($assignment->access_starts_at)) {
+            $availabilityStatus = 'scheduled';
+        } elseif ($assignment->access_ends_at !== null && now()->greaterThanOrEqualTo($assignment->access_ends_at)) {
+            $availabilityStatus = 'expired';
+        } elseif ($assignment->access_starts_at !== null && $assignment->access_ends_at !== null) {
+            $availabilityStatus = 'available';
+        } else {
+            $availabilityStatus = $revision?->availabilityStatusAt(now(), $timezone) ?? 'available';
+        }
 
-        if ($latestAttempt?->status === ExerciseAttempt::STATUS_IN_PROGRESS) {
+        if ($assignment->revoked_at !== null) {
+            $assignmentStatus = 'revoked';
+        } elseif ($latestAttempt?->status === ExerciseAttempt::STATUS_IN_PROGRESS) {
             $assignmentStatus = $latestAttempt->deadline_at !== null && now()->greaterThanOrEqualTo($latestAttempt->deadline_at)
                 ? 'time_expired'
                 : 'in_progress';
@@ -589,14 +661,13 @@ class CenterAdminPlacementTestController extends Controller
             'attempts_remaining' => $attemptsRemaining,
             'max_attempts' => $maxAttempts,
             'time_limit_minutes' => $timeLimitMinutes,
-            'availability_mode' => $availabilityMode,
-            'availability_date' => $availabilityDate?->format('Y-m-d'),
-            'availability_start_date' => $availabilityStartDate?->format('Y-m-d'),
-            'availability_end_date' => $availabilityEndDate?->format('Y-m-d'),
-            'availability_starts_at' => $availabilityStartsAt?->copy()->timezone($timezone)->toIso8601String(),
-            'availability_duration_minutes' => $availabilityDurationMinutes,
-            'availability_timezone' => $timezone,
-            'availability_status' => $availabilityStatus,
+            'access_starts_at' => $assignment->access_starts_at?->copy()->utc()->toIso8601String(),
+            'access_ends_at' => $assignment->access_ends_at?->copy()->utc()->toIso8601String(),
+            'access_starts_at_local' => $assignment->access_starts_at?->copy()->timezone($timezone)->format('Y-m-d\\TH:i'),
+            'access_ends_at_local' => $assignment->access_ends_at?->copy()->timezone($timezone)->format('Y-m-d\\TH:i'),
+            'access_timezone' => $timezone,
+            'access_status' => $availabilityStatus,
+            'revoked_at' => $assignment->revoked_at?->toIso8601String(),
             'assignment_status' => $assignmentStatus,
             'latest_attempt' => $latestAttempt ? [
                 'id' => $latestAttempt->id,
@@ -624,15 +695,7 @@ class CenterAdminPlacementTestController extends Controller
             'revision_id' => $revision?->id,
             'revision_version' => $revision?->version_number,
             'title' => $revision?->title ?? $test->title,
-            'max_attempts' => (int) ($revision?->max_attempts ?? $test->max_attempts ?? 1),
             'time_limit_minutes' => (int) ($revision?->time_limit_minutes ?? $test->time_limit_minutes ?? 60),
-            'availability_mode' => $revision?->availability_mode ?? $test->availability_mode ?? 'always',
-            'availability_date' => ($revision?->availability_date ?? $test->availability_date)?->format('Y-m-d'),
-            'availability_start_date' => ($revision?->availability_start_date ?? $test->availability_start_date)?->format('Y-m-d'),
-            'availability_end_date' => ($revision?->availability_end_date ?? $test->availability_end_date)?->format('Y-m-d'),
-            'availability_starts_at' => ($revision?->availability_starts_at ?? $test->availability_starts_at)?->copy()->timezone($timezone)->toIso8601String(),
-            'availability_duration_minutes' => $revision?->availability_duration_minutes ?? $test->availability_duration_minutes,
-            'availability_status' => $revision?->availabilityStatusAt(now(), $timezone) ?? 'available',
             'timezone' => $timezone,
         ];
     }

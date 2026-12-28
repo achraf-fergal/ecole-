@@ -12,11 +12,17 @@ class PlacementTestAssignment extends Model
 {
     protected $fillable = [
         'center_id', 'placement_test_id', 'student_profile_id', 'source_enrollment_id', 'assigned_by_user_id', 'assigned_at', 'placement_test_revision_id', 'placement_pilot_run_id',
+        'max_attempts', 'access_starts_at', 'access_ends_at', 'revoked_at', 'revoked_by_user_id',
     ];
 
     protected function casts(): array
     {
-        return ['assigned_at' => 'datetime'];
+        return [
+            'assigned_at' => 'datetime',
+            'access_starts_at' => 'datetime',
+            'access_ends_at' => 'datetime',
+            'revoked_at' => 'datetime',
+        ];
     }
 
     public function placementTest(): BelongsTo

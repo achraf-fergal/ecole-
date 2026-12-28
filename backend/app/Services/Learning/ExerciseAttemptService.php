@@ -603,18 +603,32 @@ class ExerciseAttemptService
             $revision = $lockedAssignment->revision()->where('center_id', $center->id)->first();
             abort_unless($revision && $revision->approved_at
                 && in_array($revision->status, [PlacementTestRevision::PUBLISHED, PlacementTestRevision::SUPERSEDED], true), 409, 'This legacy assignment has no pinned revision and cannot start. Ask a center administrator to issue a fresh assignment against the current approved revision.');
-            abort_unless(
-                $revision->availabilityStatusAt(now(), $center->timezone ?: 'UTC') === 'available',
-                409,
-                'This placement test is not currently available for new attempts.'
-            );
+            abort_unless($lockedAssignment->revoked_at === null, 403, 'Access to this placement test has been revoked.');
+
+            if ($lockedAssignment->access_starts_at !== null || $lockedAssignment->access_ends_at !== null) {
+                abort_unless(
+                    $lockedAssignment->access_starts_at !== null
+                        && $lockedAssignment->access_ends_at !== null
+                        && now()->greaterThanOrEqualTo($lockedAssignment->access_starts_at)
+                        && now()->lessThan($lockedAssignment->access_ends_at),
+                    409,
+                    'This assignment is outside its administrator-defined access window.'
+                );
+            } else {
+                abort_unless(
+                    $revision->availabilityStatusAt(now(), $center->timezone ?: 'UTC') === 'available',
+                    409,
+                    'This placement test is not currently available for new attempts.'
+                );
+            }
             $exercise = Exercise::query()->forCenter((int) $center->id)->whereKey($test->exercise_id)
                 ->where('assessment_type', Exercise::TYPE_PLACEMENT)->lockForUpdate()->firstOrFail();
 
             $completedQuery = ExerciseAttempt::query()->forCenter((int) $center->id)
                 ->where('placement_test_assignment_id', $lockedAssignment->id)->completed();
             $completedCount = $completedQuery->count();
-            if ($completedCount >= (int) $revision->max_attempts) {
+            $maxAttempts = (int) ($lockedAssignment->max_attempts ?? $revision->max_attempts);
+            if ($completedCount >= $maxAttempts) {
                 throw ValidationException::withMessages(['attempt' => ['Maximum number of attempts reached for this placement test.']]);
             }
             // The shared exercise attempt table enforces unique attempt numbers
