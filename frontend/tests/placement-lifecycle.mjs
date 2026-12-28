@@ -778,11 +778,27 @@ async function main() {
     const assignBody = await assignResponse.json();
     const assignmentId = Number((assignBody.data ?? assignBody).id);
     assert.ok(assignmentId > 0, "Primary student assignment is persisted.");
-    const incompleteAssignmentResponse = await api(admin, `${center}/admin/placement-tests/${testId}/assignments`, "POST", {
-      student_profile_id: fixture.incompleteStudentProfileId,
-    });
-    assert.equal(incompleteAssignmentResponse.status, 201, `Second isolated candidate receives a published-test assignment: ${JSON.stringify(incompleteAssignmentResponse.body)}`);
-    const incompleteAssignmentId = Number((incompleteAssignmentResponse.body.data ?? incompleteAssignmentResponse.body).id);
+    const accessDashboardUrl = `${BASE_URL}/admin/centers/${encodeURIComponent(fixture.centerSlug)}/placement-tests/${testId}/assignments`;
+    const accessDashboardResponse = await admin.goto(accessDashboardUrl, { waitUntil: "networkidle" });
+    assert.equal(accessDashboardResponse.status(), 200, "Student access dashboard route loads.");
+    await admin.getByRole("heading", { name: "Student exam access", exact: true }).waitFor();
+    await admin.getByText("Total attempts per student", { exact: true }).waitFor();
+    assert.equal(await admin.getByTestId("placement-assignment-row").count(), 1, "The existing assigned student appears in the access registry.");
+    await admin.locator(`[data-student-profile-id="${fixture.incompleteStudentProfileId}"]`).check();
+    const bulkAssignPromise = admin.waitForResponse(response =>
+      new URL(response.url()).pathname.endsWith(`/placement-tests/${testId}/assignments/bulk`) && response.request().method() === "POST",
+    { timeout: 15000 });
+    await admin.getByRole("button", { name: "Grant access to 1 student(s)", exact: true }).click();
+    const bulkAssignResponse = await bulkAssignPromise;
+    assert.equal(bulkAssignResponse.status(), 200, `Admin grants access to a selected student: ${await bulkAssignResponse.text()}`);
+    const bulkAssignBody = await bulkAssignResponse.json();
+    assert.equal(bulkAssignBody.data.created_count, 1, "Bulk access assignment reports the newly assigned student.");
+    await admin.getByTestId("placement-assignment-row").nth(1).waitFor();
+    const assignmentRoster = await api(admin, `${center}/admin/placement-tests/${testId}/assignments`);
+    assert.equal(assignmentRoster.status, 200, "The access registry API is available after bulk assignment.");
+    assert.equal(assignmentRoster.body.data.length, 2, "Both eligible students are listed in the access registry.");
+    const incompleteAssignment = assignmentRoster.body.data.find(item => item.student_profile_id === fixture.incompleteStudentProfileId);
+    const incompleteAssignmentId = Number(incompleteAssignment?.id);
     assert.ok(incompleteAssignmentId > 0, "Incomplete-pilot candidate assignment is persisted.");
     const linkAssignment = await api(admin, `${center}/admin/placement-pilots/${pilotRunId}/assignments`, "POST", { assignment_ids: [assignmentId, incompleteAssignmentId] });
     assert.equal(linkAssignment.status, 200, `Both assignments are linked to the pinned pilot revision: ${JSON.stringify(linkAssignment.body)}`);

@@ -10,6 +10,7 @@ on:
     branches:
       - main
       - feat/ops-integration-ci-stabilization
+      - feat/shared-placement-item-bank
   workflow_dispatch:
 
 permissions:
