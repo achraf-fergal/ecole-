@@ -1865,7 +1865,7 @@ class PlacementTestTest extends TestCase
         $this->assertTrue($secondAssignment->access_starts_at->equalTo($start));
         $this->assertTrue($secondAssignment->access_ends_at->equalTo($end));
 
-        $studentAccess = "{$base}/placement-tests/{$assignmentId}/attempts";
+        $studentAccess = "{$base}/placement-tests/assignments/{$assignmentId}/attempts";
         $this->travelTo(Carbon::parse('2027-02-01 08:59:00', $timezone)->utc());
         $this->withHeader('Authorization', "Bearer {$studentToken}")
             ->postJson($studentAccess)->assertStatus(409);
