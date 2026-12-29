@@ -4,6 +4,7 @@
 import Image from "next/image";
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import AssistantChatWidget from "@/components/assistant/chat-widget";
 type Locale = "en" | "fr";
 
 const content = {
@@ -292,15 +293,57 @@ function CurrentYear() {
   return <>{new Date().getFullYear()}</>;
 }
 
-export default function HomePage() {
+export default function HomePage({ centerSlug }: { centerSlug: string }) {
   const [locale, setLocale] = useState<Locale>("en");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [faqOverride, setFaqOverride] = useState<{
+    centerSlug: string;
+    locale: Locale;
+    faqs: { q: string; a: string }[];
+  } | null>(null);
+
+  const faqs =
+    faqOverride?.centerSlug === centerSlug && faqOverride.locale === locale
+      ? faqOverride.faqs
+      : content[locale].faqs;
 
   const t = content[locale];
 
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
+
+  useEffect(() => {
+    if (!centerSlug) return;
+
+    const controller = new AbortController();
+
+    fetch(
+      "/api/public/centers/" + encodeURIComponent(centerSlug) + "/faqs?locale=" + encodeURIComponent(locale),
+      { cache: "no-store", signal: controller.signal }
+    )
+      .then(async (response) => {
+        if (!response.ok) throw new Error("FAQ request failed.");
+        return response.json();
+      })
+      .then((payload: { data?: Array<{ question?: string; answer?: string }> }) => {
+        if (!Array.isArray(payload.data)) return;
+
+        const publishedFaqs = payload.data
+          .filter((faq) => typeof faq.question === "string" && typeof faq.answer === "string")
+          .map((faq) => ({ q: faq.question as string, a: faq.answer as string }));
+
+        if (publishedFaqs.length > 0) {
+          setFaqOverride({ centerSlug, locale, faqs: publishedFaqs });
+        }
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.name === "AbortError") return;
+        // The locale-specific reviewed fallback FAQ remains visible.
+      });
+
+    return () => controller.abort();
+  }, [centerSlug, locale]);
 
   return (
     <main className="min-h-screen overflow-hidden bg-[#f8fafc] text-[#102b4c]">
@@ -670,7 +713,7 @@ export default function HomePage() {
         </div>
 
         <div className="space-y-3">
-          {t.faqs.map((faq) => (
+          {faqs.map((faq) => (
             <details
               key={faq.q}
               className="group rounded-2xl border border-slate-200 bg-white p-5 open:border-[#9ad8d4]"
@@ -789,6 +832,8 @@ export default function HomePage() {
           </div>
         </div>
       </footer>
+
+      <AssistantChatWidget centerSlug={centerSlug} locale={locale} />
     </main>
   );
 }

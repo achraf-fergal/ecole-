@@ -1,5 +1,7 @@
 
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import { connection } from "next/server";
 import HomePage from "@/components/home-page";
 
 export const metadata: Metadata = {
@@ -21,6 +23,18 @@ export const metadata: Metadata = {
   },
 };
 
+async function RuntimeConfiguredHome() {
+  // CENTER_SLUG is deployment runtime configuration, not a build-time constant.
+  await connection();
+  const centerSlug = process.env.CENTER_SLUG?.trim() ?? "";
+
+  return <HomePage centerSlug={centerSlug} />;
+}
+
 export default function Home() {
-  return <HomePage />;
+  return (
+    <Suspense fallback={<HomePage centerSlug="" />}>
+      <RuntimeConfiguredHome />
+    </Suspense>
+  );
 }

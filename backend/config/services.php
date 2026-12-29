@@ -40,6 +40,24 @@ return [
         'client_secret' => env('GOOGLE_CLIENT_SECRET'),
         'redirect' => env('GOOGLE_REDIRECT_URI', env('APP_URL', 'http://localhost:8000').'/api/auth/google/callback'),
     ],
+    'assistant' => [
+        'provider' => env('ASSISTANT_PROVIDER', 'disabled'),
+        'retention_days' => (int) env('ASSISTANT_RETENTION_DAYS', 30),
+    ],
+
+    'gemini' => [
+        'api_key' => env('GEMINI_API_KEY'),
+        'model' => env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
+        'base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com'),
+    ],
+
+    'whatsapp' => [
+        'app_id' => env('WHATSAPP_APP_ID'),
+        'app_secret' => env('WHATSAPP_APP_SECRET'),
+        'webhook_verify_token' => env('WHATSAPP_WEBHOOK_VERIFY_TOKEN'),
+        'graph_version' => env('WHATSAPP_GRAPH_VERSION', 'v27.0'),
+    ],
+
     'cloudflare_stream' => [
         'account_id' => env('CLOUDFLARE_STREAM_ACCOUNT_ID'),
         'api_token' => env('CLOUDFLARE_STREAM_API_TOKEN'),

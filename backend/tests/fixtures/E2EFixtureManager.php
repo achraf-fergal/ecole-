@@ -1098,7 +1098,40 @@ class E2EFixtureManager
             }
         }
 
-        // 10. Delete center last.
+        // 10. Public assistant fixtures. Messages have a restrictive self-reply FK,
+        // so remove newest messages first before deleting their conversations.
+        if (Schema::hasTable('assistant_messages')) {
+            $messageIds = DB::table('assistant_messages')
+                ->where('center_id', $centerId)
+                ->orderByDesc('id')
+                ->pluck('id');
+
+            foreach ($messageIds as $messageId) {
+                DB::table('assistant_messages')
+                    ->where('id', $messageId)
+                    ->delete();
+            }
+        }
+
+        if (Schema::hasTable('assistant_conversations')) {
+            DB::table('assistant_conversations')
+                ->where('center_id', $centerId)
+                ->delete();
+        }
+
+        if (Schema::hasTable('center_faqs')) {
+            DB::table('center_faqs')
+                ->where('center_id', $centerId)
+                ->delete();
+        }
+
+        if (Schema::hasTable('center_whatsapp_channels')) {
+            DB::table('center_whatsapp_channels')
+                ->where('center_id', $centerId)
+                ->delete();
+        }
+
+        // 11. Delete center last.
         $center->delete();
     }
 }

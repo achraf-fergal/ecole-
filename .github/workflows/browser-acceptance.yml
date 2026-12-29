@@ -146,6 +146,7 @@ jobs:
         env:
           LARAVEL_API_URL: http://127.0.0.1:8000
           ALLOW_LOCAL_HTTP_API: 'true'
+          CENTER_SLUG: assistant-e2e
         run: |
           nohup npm run start -- --hostname 127.0.0.1 --port 3000 > e2e-server.log 2>&1 &
           echo $! > e2e-server.pid

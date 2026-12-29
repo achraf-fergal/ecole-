@@ -50,6 +50,8 @@ test("center admin in center A and student in center B scopes navigation to acti
   assert.equal(navA.trainingAssignmentsHref, "/admin/training-assignments?center=center-a");
   assert.equal(navA.showManageCourses, true);
   assert.equal(navA.manageCoursesHref, "/admin/centers/center-a/courses");
+  assert.equal(navA.showAssistant, true);
+  assert.equal(navA.assistantHref, "/admin/centers/center-a/assistant");
   assert.equal(navA.showMyLearning, false);
   assert.equal(navA.showTeachingCourses, false);
   assert.equal(navA.showPlatformAdminNav, false);
@@ -64,6 +66,8 @@ test("center admin in center A and student in center B scopes navigation to acti
   assert.equal(navB.studentsHref, null);
   assert.equal(navB.showManageCourses, false);
   assert.equal(navB.manageCoursesHref, null);
+  assert.equal(navB.showAssistant, false);
+  assert.equal(navB.assistantHref, null);
   assert.equal(navB.showMyLearning, true);
   assert.equal(navB.showTeachingCourses, false);
   assert.equal(navB.showPlatformAdminNav, false);

@@ -14,3 +14,14 @@ Schedule::command('model:prune', ['--model' => VideoPlaybackSession::class])
     ->dailyAt('02:15')
     ->withoutOverlapping()
     ->onOneServer();
+
+
+Schedule::command('assistant:prune-conversations')
+    ->dailyAt('02:45')
+    ->withoutOverlapping()
+    ->onOneServer();
+
+Schedule::command('assistant:recover-stale-messages')
+    ->everyFiveMinutes()
+    ->withoutOverlapping()
+    ->onOneServer();

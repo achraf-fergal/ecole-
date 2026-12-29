@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\Auth\AuthController;
 use App\Http\Controllers\Api\Auth\EmailVerificationController;
 use App\Http\Controllers\Api\Auth\GoogleAuthController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
+use App\Http\Controllers\Api\CenterAdminAssistantController;
 use App\Http\Controllers\Api\CenterAdminCertificateController;
 use App\Http\Controllers\Api\CenterAdminCourseController;
 use App\Http\Controllers\Api\CenterAdminDashboardController;
@@ -15,6 +16,7 @@ use App\Http\Controllers\Api\CenterAdminPlacementTestController;
 use App\Http\Controllers\Api\CenterAdminStudentController;
 use App\Http\Controllers\Api\CenterAdminTeacherController;
 use App\Http\Controllers\Api\CenterAdminTimetableSettingsController;
+use App\Http\Controllers\Api\CenterAdminWhatsAppController;
 use App\Http\Controllers\Api\LeadStudentInvitationController;
 use App\Http\Controllers\Api\Learning\AdminCurriculumController;
 use App\Http\Controllers\Api\Learning\AdminExerciseController;
@@ -35,9 +37,12 @@ use App\Http\Controllers\Api\PlacementStimulusController;
 use App\Http\Controllers\Api\PlatformCenterController;
 use App\Http\Controllers\Api\PlatformCourseController;
 use App\Http\Controllers\Api\PlatformUserController;
+use App\Http\Controllers\Api\PublicAssistantController;
+use App\Http\Controllers\Api\PublicCenterFaqController;
 use App\Http\Controllers\Api\PublicCourseController;
 use App\Http\Controllers\Api\PublicCourseDetailsController;
 use App\Http\Controllers\Api\PublicLeadController;
+use App\Http\Controllers\Api\WhatsAppWebhookController;
 use App\Http\Controllers\Api\TenantLearningAssignmentController;
 use App\Http\Controllers\Api\TenantUserController;
 use Illuminate\Http\Request;
@@ -53,7 +58,22 @@ Route::post('/webhooks/cloudflare/stream', CloudflareStreamWebhookController::cl
     ->middleware('throttle:120,1')
     ->name('api.webhooks.cloudflare.stream');
 
+Route::get('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'verify'])
+    ->name('api.webhooks.whatsapp.verify');
+
+Route::post('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'receive'])
+    ->name('api.webhooks.whatsapp.receive');
+
+
 Route::prefix('public/centers/{center:slug}')->group(function () {
+    Route::get('/faqs', [PublicCenterFaqController::class, 'index'])
+        ->middleware('throttle:60,1')
+        ->name('api.public.centers.faqs.index');
+
+    Route::post('/assistant/messages', [PublicAssistantController::class, 'store'])
+        ->middleware('throttle:10,1')
+        ->name('api.public.centers.assistant.messages.store');
+
     // Public course registration request.
     Route::post('/courses/{course:slug}/leads', [
         PublicLeadController::class,
@@ -202,6 +222,46 @@ Route::prefix('centers/{center}')
         Route::prefix('admin')
             ->middleware('role:center_admin')
             ->group(function () {
+                Route::get('/assistant/faqs', [CenterAdminAssistantController::class, 'faqs'])
+                    ->name('api.centers.admin.assistant.faqs.index');
+                Route::get('/assistant/conversations', [CenterAdminAssistantController::class, 'conversations'])
+                    ->name('api.centers.admin.assistant.conversations.index');
+                Route::get('/assistant/conversations/{conversation}', [CenterAdminAssistantController::class, 'showConversation'])
+                    ->whereNumber('conversation')
+                    ->name('api.centers.admin.assistant.conversations.show');
+                Route::patch('/assistant/conversations/{conversation}', [CenterAdminAssistantController::class, 'updateConversation'])
+                    ->whereNumber('conversation')->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.conversations.update');
+                Route::post('/assistant/faqs', [CenterAdminAssistantController::class, 'storeFaq'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.faqs.store');
+                Route::patch('/assistant/faqs/{faq}', [CenterAdminAssistantController::class, 'updateFaq'])
+                    ->whereNumber('faq')->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.faqs.update');
+                Route::post('/assistant/faqs/{faq}/publish', [CenterAdminAssistantController::class, 'publishFaq'])
+                    ->whereNumber('faq')->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.faqs.publish');
+                Route::post('/assistant/faqs/{faq}/unpublish', [CenterAdminAssistantController::class, 'unpublishFaq'])
+                    ->whereNumber('faq')->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.faqs.unpublish');
+
+                Route::get('/assistant/whatsapp-channel', [CenterAdminWhatsAppController::class, 'show'])
+                    ->name('api.centers.admin.assistant.whatsapp-channel.show');
+                Route::put('/assistant/whatsapp-channel', [CenterAdminWhatsAppController::class, 'save'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.whatsapp-channel.save');
+                Route::post('/assistant/whatsapp-channel/verify', [CenterAdminWhatsAppController::class, 'verify'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.whatsapp-channel.verify');
+                Route::post('/assistant/whatsapp-channel/verify-subscription', [CenterAdminWhatsAppController::class, 'verifySubscription'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.whatsapp-channel.verify-subscription');
+                Route::post('/assistant/whatsapp-channel/confirm-webhook-setup', [CenterAdminWhatsAppController::class, 'confirmWebhookSetup'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.whatsapp-channel.confirm-webhook-setup');
+                Route::post('/assistant/whatsapp-channel/register', [CenterAdminWhatsAppController::class, 'register'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.whatsapp-channel.register');
                 Route::get('/courses', [CenterAdminCourseController::class, 'index'])
                     ->name('api.centers.admin.courses.index');
 

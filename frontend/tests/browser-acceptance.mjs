@@ -612,6 +612,106 @@ async function main() {
     // 3. Create isolated fixture only after prerequisites pass.
     fixture = setupFixture();
 
+    // -----------------------------------------------------------------------
+    // ASSERTION 0: Public assistant conversation ownership through the proxy
+    // -----------------------------------------------------------------------
+    console.log("\n[Assertion 0] Public assistant HttpOnly conversation cookie...");
+    const assistantContext = await browser.newContext();
+    const assistantPage = await assistantContext.newPage();
+    await assistantPage.goto(`${BASE_URL}/login`, { waitUntil: "domcontentloaded" });
+
+    const assistantFirst = await assistantPage.evaluate(async (centerSlug) => {
+      const response = await fetch(`/api/public/centers/${encodeURIComponent(centerSlug)}/assistant/messages`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ message: "Hello, I need general course information.", locale: "en" }),
+      });
+      return { status: response.status, body: await response.json() };
+    }, fixture.centerSlug);
+
+    assert.equal(assistantFirst.status, 200, "Public assistant creates a website conversation through the same-origin proxy.");
+    const assistantConversationId = assistantFirst.body.data.conversation_id;
+    assert.ok(typeof assistantConversationId === "string", "Public assistant returns a conversation UUID.");
+    assert.equal(assistantFirst.body.data.conversation_token, undefined, "The bearer secret is not exposed in JSON.");
+
+    const assistantCookieName = `ecole_assistant_${assistantConversationId}`;
+    const assistantCookies = await assistantContext.cookies(`${BASE_URL}/api/public/centers/${encodeURIComponent(fixture.centerSlug)}/assistant/messages`);
+    const assistantCookie = assistantCookies.find((cookie) => cookie.name === assistantCookieName);
+    assert.ok(assistantCookie, "The same-origin proxy forwards the assistant conversation cookie.");
+    assert.equal(assistantCookie.httpOnly, true, "The assistant conversation cookie is HttpOnly.");
+    assert.equal(assistantCookie.sameSite, "Lax", "The assistant conversation cookie uses SameSite=Lax.");
+    assert.equal(assistantCookie.path, `/api/public/centers/${fixture.centerSlug}/assistant/messages`, "The cookie is scoped to the center assistant endpoint.");
+
+    const assistantFollowUp = await assistantPage.evaluate(async ({ centerSlug, conversationId }) => {
+      const response = await fetch(`/api/public/centers/${encodeURIComponent(centerSlug)}/assistant/messages`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ message: "What about the price?", locale: "en", conversation_id: conversationId }),
+      });
+      return { status: response.status, body: await response.json() };
+    }, { centerSlug: fixture.centerSlug, conversationId: assistantConversationId });
+
+    assert.equal(assistantFollowUp.status, 200, "The browser automatically sends the HttpOnly cookie for a valid follow-up.");
+    assert.equal(assistantFollowUp.body.data.conversation_id, assistantConversationId, "The follow-up remains in the same visitor-owned conversation.");
+
+    const assistantWithoutCookie = await assistantPage.evaluate(async ({ centerSlug, conversationId }) => {
+      const response = await fetch(`/api/public/centers/${encodeURIComponent(centerSlug)}/assistant/messages`, {
+        method: "POST",
+        credentials: "omit",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ message: "Try to reuse the conversation.", locale: "en", conversation_id: conversationId }),
+      });
+      return response.status;
+    }, { centerSlug: fixture.centerSlug, conversationId: assistantConversationId });
+
+    assert.equal(assistantWithoutCookie, 404, "A conversation UUID alone cannot be reused without its HttpOnly cookie.");
+
+    // Exercise the real public widget, not only its underlying API endpoint.
+    await assistantPage.route("**/api/public/centers/assistant-e2e/assistant/messages", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
+      }
+
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          data: {
+            conversation_id: "widget-e2e-conversation",
+            answer: "The E2E assistant response is working.",
+            status: "answered_from_faq",
+            sources: [],
+          },
+        }),
+      });
+    });
+
+    await assistantPage.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    const openAssistant = assistantPage.getByRole("button", { name: "Open assistant", exact: true });
+    await openAssistant.waitFor({ state: "visible", timeout: 10000 });
+    await openAssistant.click();
+
+    const assistantPanel = assistantPage.getByRole("region", { name: "Center assistant" });
+    await assistantPanel.waitFor({ state: "visible" });
+    const assistantInput = assistantPanel.getByPlaceholder("Type your question…");
+    await assistantInput.fill("What courses are available?");
+    await assistantPanel.getByRole("button", { name: "Send", exact: true }).click();
+
+    await assistantPanel.getByText("The E2E assistant response is working.", { exact: true })
+      .waitFor({ state: "visible", timeout: 10000 });
+    assert.equal(
+      await assistantPanel.getByText("What courses are available?", { exact: true }).count(),
+      1,
+      "The widget displays the visitor's submitted question."
+    );
+    console.log("✓ Public assistant widget opens, accepts a question, and renders the assistant response.");
+
+    await assistantContext.close();
+    console.log("✓ Public assistant conversation ownership and proxy cookie behavior verified.");
+
     // Continue with existing admin/student workflows...
 
     // -----------------------------------------------------------------------

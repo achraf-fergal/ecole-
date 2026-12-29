@@ -29,6 +29,8 @@ export interface DashboardNavModel {
   trainingAssignmentsHref: string;
   showManageCourses: boolean;
   manageCoursesHref: string | null;
+  showAssistant: boolean;
+  assistantHref: string | null;
   showPlatformAdminNav: boolean;
   platformAdminLabel: string;
   platformAdminHref: string;
