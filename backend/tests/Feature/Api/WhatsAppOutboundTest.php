@@ -137,6 +137,58 @@ class WhatsAppOutboundTest extends TestCase
         ]);
     }
 
+    public function test_queued_ai_reply_is_suppressed_if_the_conversation_is_handed_to_a_human_before_sending(): void
+    {
+        $center = Center::factory()->create();
+        $this->createActiveChannel($center);
+        $message = $this->queuedOutboundMessage($center, now()->addHours(2)->toIso8601String());
+        $message->conversation->update(['status' => AssistantConversation::STATUS_HUMAN_HANDOFF]);
+
+        Http::fake();
+
+        (new SendWhatsAppMessage((int) $message->id))->handle(app(WhatsAppCloudApiClient::class));
+
+        Http::assertNothingSent();
+
+        $this->assertDatabaseHas('assistant_messages', [
+            'id' => $message->id,
+            'status' => AssistantMessage::STATUS_SUPPRESSED,
+            'failure_code' => 'conversation_not_bot_controlled',
+        ]);
+    }
+
+    public function test_handoff_notice_can_be_sent_after_the_conversation_leaves_bot_control(): void
+    {
+        $center = Center::factory()->create();
+        $this->createActiveChannel($center);
+        $message = $this->queuedOutboundMessage($center, now()->addHours(2)->toIso8601String());
+        $message->conversation->update(['status' => AssistantConversation::STATUS_HUMAN_HANDOFF]);
+        $message->update([
+            'text' => 'This conversation has been handed to the center team.',
+            'metadata' => ['answer_status' => AssistantConversation::STATUS_HUMAN_HANDOFF],
+        ]);
+
+        Http::fake([
+            'graph.facebook.com/*' => Http::response([
+                'messaging_product' => 'whatsapp',
+                'messages' => [['id' => 'wamid.HANDOFFNOTICE001']],
+            ], 200),
+        ]);
+
+        (new SendWhatsAppMessage((int) $message->id))->handle(app(WhatsAppCloudApiClient::class));
+
+        Http::assertSent(fn (ClientRequest $request): bool =>
+            str_contains($request->url(), '/v27.0/987654321/messages')
+                && $request['text']['body'] === 'This conversation has been handed to the center team.'
+        );
+
+        $this->assertDatabaseHas('assistant_messages', [
+            'id' => $message->id,
+            'status' => AssistantMessage::STATUS_SENT,
+            'provider_message_id' => 'wamid.HANDOFFNOTICE001',
+        ]);
+    }
+
     public function test_outbound_message_is_suppressed_after_the_service_window_closes(): void
     {
         $center = Center::factory()->create();

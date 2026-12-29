@@ -66,13 +66,37 @@ class SendWhatsAppMessage implements ShouldQueue
                 return false;
             }
 
-            if (! $channel || ! $currentConversation || ! $currentConversation->serviceWindowIsOpen()) {
+            if (! $channel || ! $currentConversation) {
                 $locked->update([
                     'status' => AssistantMessage::STATUS_SUPPRESSED,
-                    'failure_code' => ! $channel ? 'whatsapp_channel_inactive' : 'service_window_closed',
-                    'failure_reason' => ! $channel
-                        ? 'The WhatsApp channel is not active.'
-                        : 'The 24-hour customer service window has expired. A template message is required.',
+                    'failure_code' => 'whatsapp_channel_inactive',
+                    'failure_reason' => 'The WhatsApp channel or conversation is not available.',
+                ]);
+
+                return false;
+            }
+
+            $answerStatus = data_get($locked->metadata, 'answer_status');
+            $isConversationNotice = in_array($answerStatus, [
+                AssistantConversation::STATUS_HUMAN_HANDOFF,
+                AssistantConversation::STATUS_CLOSED,
+            ], true);
+
+            if (! $isConversationNotice && $currentConversation->status !== AssistantConversation::STATUS_BOT) {
+                $locked->update([
+                    'status' => AssistantMessage::STATUS_SUPPRESSED,
+                    'failure_code' => 'conversation_not_bot_controlled',
+                    'failure_reason' => 'The conversation was handed to a human or closed before the queued assistant reply could be sent.',
+                ]);
+
+                return false;
+            }
+
+            if (! $currentConversation->serviceWindowIsOpen()) {
+                $locked->update([
+                    'status' => AssistantMessage::STATUS_SUPPRESSED,
+                    'failure_code' => 'service_window_closed',
+                    'failure_reason' => 'The 24-hour customer service window has expired. A template message is required.',
                 ]);
 
                 return false;
