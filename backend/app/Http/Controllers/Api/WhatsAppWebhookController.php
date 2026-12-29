@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Jobs\ProcessInboundWhatsAppMessage;
 use App\Jobs\ProcessWhatsAppMessageStatus;
 use App\Models\AssistantConversation;
-use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
 use App\Models\CenterWhatsAppChannel;
 use App\Services\WhatsAppMessageStatusUpdater;
