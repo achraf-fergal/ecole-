@@ -3,7 +3,10 @@
 namespace Tests\Feature\Api;
 
 use App\Jobs\ProcessInboundWhatsAppMessage;
+use App\Jobs\ProcessWhatsAppMessageStatus;
+use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
+use App\Services\WhatsAppMessageStatusUpdater;
 use App\Models\Center;
 use App\Models\CenterWhatsAppChannel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -118,6 +121,114 @@ class WhatsAppWebhookTest extends TestCase
             'status' => AssistantMessage::STATUS_READ,
             'failure_code' => null,
         ]);
+    }
+
+    public function test_status_callback_is_queued_when_provider_message_id_is_not_persisted_yet(): void
+    {
+        Queue::fake();
+        config()->set('services.whatsapp.app_secret', 'test-app-secret');
+
+        $center = Center::factory()->create();
+        CenterWhatsAppChannel::query()->create([
+            'center_id' => $center->id,
+            'waba_id' => '123456789',
+            'phone_number_id' => '987654321',
+            'display_phone_number' => '+212600000000',
+            'access_token' => 'test-access-token-1234567890',
+            'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
+            'registered_at' => now(),
+            'verified_at' => now(),
+            'subscribed_at' => now(),
+            'subscribed_app_id' => 'test-whatsapp-app-id',
+            'webhook_setup_confirmed_at' => now(),
+        ]);
+
+        $providerMessageId = 'wamid.EARLYSTATUS001';
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [[
+                'id' => '123456789',
+                'changes' => [[
+                    'field' => 'messages',
+                    'value' => [
+                        'metadata' => ['phone_number_id' => '987654321'],
+                        'statuses' => [[
+                            'id' => $providerMessageId,
+                            'status' => 'delivered',
+                            'timestamp' => (string) now()->timestamp,
+                            'recipient_id' => '212611111111',
+                        ]],
+                    ],
+                ]],
+            ]],
+        ];
+
+        $rawBody = json_encode($payload, JSON_THROW_ON_ERROR);
+        $signature = 'sha256='.hash_hmac('sha256', $rawBody, 'test-app-secret');
+
+        $this->call('POST', '/api/webhooks/whatsapp', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => $signature,
+        ], $rawBody)->assertOk();
+
+        Queue::assertPushed(ProcessWhatsAppMessageStatus::class, fn ($job): bool =>
+            $job->status['id'] === $providerMessageId
+            && $job->status['status'] === 'delivered'
+            && $job->queue === 'whatsapp'
+        );
+    }
+
+    public function test_status_updater_reconciles_early_delivery_and_keeps_status_monotonic(): void
+    {
+        $center = Center::factory()->create();
+        $conversation = AssistantConversation::query()->create([
+            'center_id' => $center->id,
+            'channel' => AssistantConversation::CHANNEL_WHATSAPP,
+            'external_user_hash' => hash_hmac('sha256', '212611111111', (string) config('app.key')),
+            'external_user_id' => '212611111111',
+            'status' => AssistantConversation::STATUS_BOT,
+            'last_user_message_at' => now()->subHour(),
+            'service_window_expires_at' => now()->addHours(23),
+            'last_activity_at' => now(),
+        ]);
+
+        $message = AssistantMessage::query()->create([
+            'center_id' => $center->id,
+            'conversation_id' => $conversation->id,
+            'direction' => AssistantMessage::DIRECTION_OUTBOUND,
+            'message_type' => 'text',
+            'text' => 'Course information',
+            'provider_message_id' => null,
+            'status' => AssistantMessage::STATUS_SENDING,
+            'processing_status' => AssistantMessage::PROCESSING_PROCESSED,
+        ]);
+
+        $status = [
+            'id' => 'wamid.EARLYSTATUS002',
+            'status' => 'delivered',
+            'timestamp' => (string) now()->timestamp,
+        ];
+        $updater = app(WhatsAppMessageStatusUpdater::class);
+
+        $this->assertFalse($updater->apply($status));
+
+        $message->update(['provider_message_id' => $status['id']]);
+        (new ProcessWhatsAppMessageStatus($status))->handle($updater);
+
+        $this->assertSame(AssistantMessage::STATUS_DELIVERED, $message->fresh()->status);
+
+        $updater->apply([...$status, 'status' => 'sent']);
+        $this->assertSame(AssistantMessage::STATUS_DELIVERED, $message->fresh()->status);
+
+        $updater->apply([...$status, 'status' => 'read']);
+        $this->assertSame(AssistantMessage::STATUS_READ, $message->fresh()->status);
+
+        $updater->apply([...$status, 'status' => 'delivered']);
+        $updater->apply([...$status, 'status' => 'sent']);
+        $updater->apply([...$status, 'status' => 'failed']);
+        $this->assertSame(AssistantMessage::STATUS_READ, $message->fresh()->status);
+        $this->assertNotNull($message->fresh()->delivered_at);
+        $this->assertNotNull($message->fresh()->read_at);
     }
 
     public function test_out_of_order_inbound_webhook_does_not_reduce_the_service_window(): void

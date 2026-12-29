@@ -106,7 +106,7 @@ A send is attempted once. A connection timeout, HTTP 408/5xx response, or succes
 
 ## WhatsApp service window
 
-The application stores the 24-hour customer service window from the timestamp of the latest inbound user message. Ordinary text responses are suppressed after the window closes. Approved templates are not implemented in this first iteration; they require a separate template-management and consent workflow.
+The application stores the 24-hour customer service window from the timestamp of the latest inbound user message. Ordinary text responses are suppressed after the window closes. Approved templates are not implemented in this first iteration; they require a separate template-management and consent workflow. Status callbacks are applied monotonically. If Meta reports a status before the send job commits its provider message id, the callback is queued on the dedicated `whatsapp` queue and retried briefly instead of being acknowledged and discarded.
 
 Only text messages are handled. Other inbound message types receive a request to send text. Human handoff marks the conversation as human_handoff and stops automatic replies.
 
@@ -130,7 +130,7 @@ Run manually:
 
 ## Website conversation ownership
 
-Website conversation UUIDs are references, not authorization. Every new website conversation also receives a cryptographically random 256-bit bearer secret. The backend stores only its SHA-256 hash and sets the secret in a per-conversation, path-scoped HttpOnly cookie. The cookie uses SameSite=Lax, Secure in production, and a 24-hour lifetime; the response is marked no-store. The API requires the cookie alongside the conversation UUID on every follow-up request and returns 404 for missing or invalid cookies, including cross-center attempts. The secret is never returned in JSON, exposed to JavaScript, or placed in a URL. The widget stores only the non-secret UUID in tab-scoped sessionStorage. Conversation retention removes the associated hash. Production traffic must use HTTPS.
+Website conversation UUIDs are references, not authorization. Every new website conversation also receives a cryptographically random 256-bit bearer secret. The backend stores only its SHA-256 hash and sets the secret in a per-conversation, path-scoped HttpOnly cookie. The cookie uses SameSite=Lax, Secure in production, and a 24-hour lifetime; the response is marked no-store. The API requires the cookie alongside the conversation UUID on every follow-up request and returns 404 for missing or invalid cookies, including cross-center attempts. The secret is never returned in JSON, exposed to JavaScript, or placed in a URL. The widget stores only the non-secret UUID in tab-scoped sessionStorage and displays a notice that messages may be retained for follow-up (30 days by default). Conversation retention removes the associated hash. Production traffic must use HTTPS.
 
 ## Human handoff inbox
 

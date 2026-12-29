@@ -4,15 +4,16 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Jobs\ProcessInboundWhatsAppMessage;
+use App\Jobs\ProcessWhatsAppMessageStatus;
 use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
 use App\Models\CenterWhatsAppChannel;
+use App\Services\WhatsAppMessageStatusUpdater;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
 class WhatsAppWebhookController extends Controller
 {
@@ -222,68 +223,23 @@ class WhatsAppWebhookController extends Controller
             return;
         }
 
-        $timestamp = isset($status['timestamp']) && ctype_digit((string) $status['timestamp'])
-            ? CarbonImmutable::createFromTimestampUTC((int) $status['timestamp'])
-            : now('UTC');
+        $firstError = $status['errors'][0] ?? null;
+        $errors = is_array($firstError) ? [[
+            'code' => isset($firstError['code']) ? (string) $firstError['code'] : null,
+            'title' => isset($firstError['title']) ? substr((string) $firstError['title'], 0, 500) : null,
+        ]] : [];
 
-        DB::transaction(function () use ($providerMessageId, $newStatus, $status, $timestamp): void {
-            // Serialize delivery callbacks so a delayed "sent" event cannot overwrite "read".
-            $message = AssistantMessage::query()
-                ->where('provider_message_id', $providerMessageId)
-                ->where('direction', AssistantMessage::DIRECTION_OUTBOUND)
-                ->lockForUpdate()
-                ->first();
+        $statusPayload = [
+            'id' => $providerMessageId,
+            'status' => $newStatus,
+            'timestamp' => isset($status['timestamp']) && ctype_digit((string) $status['timestamp'])
+                ? (int) $status['timestamp']
+                : null,
+            'errors' => $errors,
+        ];
 
-            if (! $message) {
-                return;
-            }
-
-            $rank = [
-                AssistantMessage::STATUS_SENT => 1,
-                AssistantMessage::STATUS_DELIVERED => 2,
-                AssistantMessage::STATUS_READ => 3,
-            ];
-
-            if ($newStatus === 'failed') {
-                if (in_array($message->status, [
-                    AssistantMessage::STATUS_DELIVERED,
-                    AssistantMessage::STATUS_READ,
-                ], true)) {
-                    return;
-                }
-
-                $error = $status['errors'][0] ?? [];
-
-                $message->update([
-                    'status' => AssistantMessage::STATUS_FAILED,
-                    'failure_code' => isset($error['code']) ? (string) $error['code'] : null,
-                    'failure_reason' => isset($error['title']) ? Str::limit((string) $error['title'], 500) : 'Meta reported a delivery failure.',
-                    'failed_at' => $timestamp,
-                ]);
-
-                return;
-            }
-
-            if (
-                ! isset($rank[$newStatus])
-                || in_array($message->status, [AssistantMessage::STATUS_FAILED, AssistantMessage::STATUS_SUPPRESSED], true)
-                || ($rank[$message->status] ?? 0) >= $rank[$newStatus]
-            ) {
-                return;
-            }
-
-            $updates = ['status' => $newStatus];
-
-            if ($newStatus === AssistantMessage::STATUS_DELIVERED) {
-                $updates['delivered_at'] = $timestamp;
-            } elseif ($newStatus === AssistantMessage::STATUS_READ) {
-                $updates['delivered_at'] = $message->delivered_at ?? $timestamp;
-                $updates['read_at'] = $timestamp;
-            } else {
-                $updates['sent_at'] = $message->sent_at ?? $timestamp;
-            }
-
-            $message->update($updates);
-        });
+        if (! app(WhatsAppMessageStatusUpdater::class)->apply($statusPayload)) {
+            ProcessWhatsAppMessageStatus::dispatch($statusPayload);
+        }
     }
 }

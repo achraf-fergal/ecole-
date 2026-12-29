@@ -67,7 +67,7 @@ export default function AssistantChatWidget({
         sending: "Envoi…",
         error: "Le service est momentanément indisponible. Réessayez dans un instant.",
         sources: "Informations utilisées",
-        note: "Ne partagez pas de données personnelles ou sensibles.",
+        note: "Vos messages peuvent être conservés pour le suivi (30 jours par défaut). Ne partagez pas de données sensibles.",
       }
     : responseLocale === "ar"
       ? {
@@ -81,7 +81,7 @@ export default function AssistantChatWidget({
           sending: "جارٍ الإرسال…",
           error: "الخدمة غير متاحة مؤقتاً. يرجى المحاولة مرة أخرى.",
           sources: "المعلومات المعتمدة",
-          note: "لا تشارك معلومات شخصية أو حساسة.",
+          note: "قد تُحفظ رسائلك لمتابعة طلبك (30 يوماً افتراضياً). لا تشارك معلومات حساسة.",
         }
       : {
           open: "Open assistant",
@@ -94,7 +94,7 @@ export default function AssistantChatWidget({
           sending: "Sending…",
           error: "The assistant is temporarily unavailable. Please try again.",
           sources: "Information used",
-          note: "Do not share personal or sensitive information.",
+          note: "Messages may be retained for follow-up (30 days by default). Do not share sensitive information.",
         };
 
   useEffect(() => {
@@ -132,6 +132,7 @@ export default function AssistantChatWidget({
         "/api/public/centers/" + encodeURIComponent(centerSlug) + "/assistant/messages",
         {
           method: "POST",
+          credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             message,
