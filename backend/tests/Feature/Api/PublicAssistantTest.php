@@ -900,7 +900,7 @@ class PublicAssistantTest extends TestCase
         self::assertStringNotContainsString('This generated answer must be discarded', $response->json('data.answer'));
     }
 
-    private function assistantConversationCookie($response, string $conversationId): \\Symfony\\Component\\HttpFoundation\\Cookie
+    private function assistantConversationCookie($response, string $conversationId)
     {
         $cookieName = 'ecole_assistant_'.$conversationId;
 
@@ -910,7 +910,7 @@ class PublicAssistantTest extends TestCase
             }
         }
 
-        throw new \\RuntimeException('Assistant conversation cookie was not set.');
+        $this->fail('Assistant conversation cookie was not set.');
     }
 
 }
