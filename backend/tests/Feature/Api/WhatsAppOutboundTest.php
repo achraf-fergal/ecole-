@@ -9,6 +9,7 @@ use App\Models\Center;
 use App\Models\CenterWhatsAppChannel;
 use App\Services\Assistant\WhatsAppCloudApiClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -145,7 +146,7 @@ class WhatsAppOutboundTest extends TestCase
 
         Http::fake([
             'graph.facebook.com/*' => function () {
-                throw new \\Illuminate\\Http\\Client\\ConnectionException('Connection timed out.');
+                throw new ConnectionException('Connection timed out.');
             },
         ]);
 
