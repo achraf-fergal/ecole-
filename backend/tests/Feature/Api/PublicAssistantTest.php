@@ -754,9 +754,11 @@ class PublicAssistantTest extends TestCase
         ]);
 
         $first = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
-            'message' => 'Tell me about General English A1.',
+            'message' => 'Tell me about the General English A1 course.',
             'locale' => 'en',
         ])->assertOk();
+
+        $first->assertJsonPath('data.sources.0.id', $english->id);
 
         $second = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
             'message' => 'Tell me about Coffee Barista course.',
