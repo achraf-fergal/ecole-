@@ -68,6 +68,8 @@ class PublicAssistantController extends Controller
                 'status' => AssistantConversation::STATUS_BOT,
                 'last_activity_at' => now(),
             ]);
+
+            $cookieName = 'ecole_assistant_'.$conversation->public_id;
         }
 
         $publicId = $conversation->public_id;
