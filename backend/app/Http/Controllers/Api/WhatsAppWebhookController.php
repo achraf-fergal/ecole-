@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Jobs\ProcessInboundWhatsAppMessage;
 use App\Jobs\ProcessWhatsAppMessageStatus;
 use App\Models\AssistantConversation;
+use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
 use App\Models\CenterWhatsAppChannel;
 use App\Services\WhatsAppMessageStatusUpdater;
@@ -93,7 +94,7 @@ class WhatsAppWebhookController extends Controller
                 }
 
                 foreach ($value['statuses'] ?? [] as $status) {
-                    $this->updateOutboundStatus($status);
+                    $this->updateOutboundStatus($status, $channel);
                 }
             }
         }
@@ -214,7 +215,7 @@ class WhatsAppWebhookController extends Controller
         }
     }
 
-    private function updateOutboundStatus(array $status): void
+    private function updateOutboundStatus(array $status, CenterWhatsAppChannel $channel): void
     {
         $providerMessageId = $status['id'] ?? null;
         $newStatus = $status['status'] ?? null;
@@ -238,8 +239,36 @@ class WhatsAppWebhookController extends Controller
             'errors' => $errors,
         ];
 
-        if (! app(WhatsAppMessageStatusUpdater::class)->apply($statusPayload)) {
+        if (
+            ! app(WhatsAppMessageStatusUpdater::class)->apply($statusPayload)
+            && $this->hasRecentPendingOutboundMessage($channel, $status)
+        ) {
             ProcessWhatsAppMessageStatus::dispatch($statusPayload);
         }
+    }
+
+    private function hasRecentPendingOutboundMessage(CenterWhatsAppChannel $channel, array $status): bool
+    {
+        $recipientId = $status['recipient_id'] ?? null;
+
+        if (! is_string($recipientId) || $recipientId === '') {
+            return false;
+        }
+
+        $recipientHash = hash_hmac('sha256', $recipientId, (string) config('app.key'));
+
+        return AssistantMessage::query()
+            ->where('center_id', $channel->center_id)
+            ->where('direction', AssistantMessage::DIRECTION_OUTBOUND)
+            ->whereNull('provider_message_id')
+            ->whereIn('status', [
+                AssistantMessage::STATUS_SENDING,
+                AssistantMessage::STATUS_UNKNOWN,
+            ])
+            ->where('created_at', '>=', now()->subMinutes(5))
+            ->whereHas('conversation', fn ($query) => $query
+                ->where('channel', AssistantConversation::CHANNEL_WHATSAPP)
+                ->where('external_user_hash', $recipientHash))
+            ->exists();
     }
 }

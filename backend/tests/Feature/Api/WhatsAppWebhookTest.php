@@ -129,6 +129,29 @@ class WhatsAppWebhookTest extends TestCase
         config()->set('services.whatsapp.app_secret', 'test-app-secret');
 
         $center = Center::factory()->create();
+        $recipientId = '212611111111';
+        $conversation = AssistantConversation::query()->create([
+            'center_id' => $center->id,
+            'channel' => AssistantConversation::CHANNEL_WHATSAPP,
+            'external_user_hash' => hash_hmac('sha256', $recipientId, (string) config('app.key')),
+            'external_user_id' => $recipientId,
+            'status' => AssistantConversation::STATUS_BOT,
+            'last_user_message_at' => now()->subMinute(),
+            'service_window_expires_at' => now()->addHours(23),
+            'last_activity_at' => now(),
+        ]);
+
+        AssistantMessage::query()->create([
+            'center_id' => $center->id,
+            'conversation_id' => $conversation->id,
+            'direction' => AssistantMessage::DIRECTION_OUTBOUND,
+            'message_type' => 'text',
+            'text' => 'Pending send',
+            'provider_message_id' => null,
+            'status' => AssistantMessage::STATUS_SENDING,
+            'processing_status' => AssistantMessage::PROCESSING_PROCESSED,
+        ]);
+
         CenterWhatsAppChannel::query()->create([
             'center_id' => $center->id,
             'waba_id' => '123456789',
@@ -152,12 +175,20 @@ class WhatsAppWebhookTest extends TestCase
                     'field' => 'messages',
                     'value' => [
                         'metadata' => ['phone_number_id' => '987654321'],
-                        'statuses' => [[
-                            'id' => $providerMessageId,
-                            'status' => 'delivered',
-                            'timestamp' => (string) now()->timestamp,
-                            'recipient_id' => '212611111111',
-                        ]],
+                        'statuses' => [
+                            [
+                                'id' => $providerMessageId,
+                                'status' => 'delivered',
+                                'timestamp' => (string) now()->timestamp,
+                                'recipient_id' => $recipientId,
+                            ],
+                            [
+                                'id' => 'wamid.UNRELATED001',
+                                'status' => 'delivered',
+                                'timestamp' => (string) now()->timestamp,
+                                'recipient_id' => '212622222222',
+                            ],
+                        ],
                     ],
                 ]],
             ]],
@@ -171,12 +202,14 @@ class WhatsAppWebhookTest extends TestCase
             'HTTP_X_HUB_SIGNATURE_256' => $signature,
         ], $rawBody)->assertOk();
 
+        Queue::assertPushedTimes(ProcessWhatsAppMessageStatus::class, 1);
         Queue::assertPushed(ProcessWhatsAppMessageStatus::class, fn ($job): bool =>
             $job->status['id'] === $providerMessageId
             && $job->status['status'] === 'delivered'
             && $job->queue === 'whatsapp'
         );
     }
+
 
     public function test_status_updater_reconciles_early_delivery_and_keeps_status_monotonic(): void
     {

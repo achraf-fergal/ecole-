@@ -106,7 +106,7 @@ A send is attempted once. A connection timeout, HTTP 408/5xx response, or succes
 
 ## WhatsApp service window
 
-The application stores the 24-hour customer service window from the timestamp of the latest inbound user message. Ordinary text responses are suppressed after the window closes. Approved templates are not implemented in this first iteration; they require a separate template-management and consent workflow. Status callbacks are applied monotonically. If Meta reports a status before the send job commits its provider message id, the callback is queued on the dedicated `whatsapp` queue and retried briefly instead of being acknowledged and discarded.
+The application stores the 24-hour customer service window from the timestamp of the latest inbound user message. Ordinary text responses are suppressed after the window closes. Approved templates are not implemented in this first iteration; they require a separate template-management and consent workflow. Status callbacks are applied monotonically. If Meta reports a status before the send job commits its provider message id, the callback is queued on the dedicated `whatsapp` queue only when a recent pending outbound message exists for the same recipient, then retried briefly instead of being acknowledged and discarded. Unmatched statuses for unrelated WABA messages are ignored.
 
 Only text messages are handled. Other inbound message types receive a request to send text. Human handoff marks the conversation as human_handoff and stops automatic replies.
 
