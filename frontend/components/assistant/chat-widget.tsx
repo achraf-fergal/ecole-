@@ -38,8 +38,16 @@ export default function AssistantChatWidget({
 }) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
-  const [conversationId, setConversationId] = useState<string | null>(null);
   const conversationStorageKey = `ecole-assistant:${centerSlug}`;
+  const [conversationId, setConversationId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+
+    try {
+      return window.sessionStorage.getItem(conversationStorageKey);
+    } catch {
+      return null;
+    }
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -88,15 +96,6 @@ export default function AssistantChatWidget({
           sources: "Information used",
           note: "Do not share personal or sensitive information.",
         };
-
-  useEffect(() => {
-    try {
-      setConversationId(window.sessionStorage.getItem(conversationStorageKey));
-    } catch {
-      setConversationId(null);
-    }
-    setMessages([]);
-  }, [conversationStorageKey]);
 
   useEffect(() => {
     if (open) {
