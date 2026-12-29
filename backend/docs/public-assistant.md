@@ -14,9 +14,13 @@ The assistant is not an enrolment or payment agent. Existing course lead endpoin
 
 ## Configuration
 
+Frontend environment:
+
+- LARAVEL_API_URL: the Laravel API origin. Production deployments must use HTTPS.
+- CENTER_SLUG: the center slug selected by the public website. The homepage uses dynamic rendering to read this value from the Next.js server process at request time; setting it only during `next build` is insufficient. Restart the Next.js process after changing it.
+
 Backend environment:
 
-- CENTER_SLUG in the Next.js server process environment selects the center displayed by the public website. The homepage uses dynamic rendering to read this value at request time; setting it only during `next build` is insufficient. Restart the Next.js process after changing it.
 - ASSISTANT_PROVIDER=disabled by default; set to gemini only for approved internal tests
 - GEMINI_API_KEY
 - GEMINI_MODEL
