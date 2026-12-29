@@ -212,6 +212,10 @@ class WhatsAppWebhookTest extends TestCase
 
         $this->assertFalse($updater->apply($status));
 
+        $pendingStatusJob = (new ProcessWhatsAppMessageStatus($status))->withFakeQueueInteractions();
+        $pendingStatusJob->handle($updater);
+        $pendingStatusJob->assertReleased(2);
+
         $message->update(['provider_message_id' => $status['id']]);
         (new ProcessWhatsAppMessageStatus($status))->handle($updater);
 
