@@ -249,7 +249,7 @@ class WhatsAppWebhookController extends Controller
 
     private function hasRecentPendingOutboundMessage(CenterWhatsAppChannel $channel, array $status): bool
     {
-        $recipientId = $status['recipient_id'] ?? null;
+        $recipientId = data_get($status, 'message.recipient_id') ?? ($status['recipient_id'] ?? null);
 
         if (! is_string($recipientId) || $recipientId === '') {
             return false;
