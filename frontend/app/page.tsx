@@ -1,5 +1,6 @@
 
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import HomePage from "@/components/home-page";
 
 export const metadata: Metadata = {
@@ -21,7 +22,9 @@ export const metadata: Metadata = {
   },
 };
 
-export default function Home() {
+export default async function Home() {
+  // CENTER_SLUG is deployment runtime configuration, not a build-time constant.
+  await connection();
   const centerSlug = process.env.CENTER_SLUG?.trim() ?? "";
 
   return <HomePage centerSlug={centerSlug} />;
