@@ -29,11 +29,11 @@ class PublicAssistantController extends Controller
             'message' => ['required', 'string', 'min:2', 'max:1500'],
             'locale' => ['sometimes', 'string', 'max:35', 'regex:/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/'],
             'conversation_id' => ['nullable', 'uuid'],
-            'conversation_token' => ['nullable', 'string', 'size:64', 'regex:/^[a-f0-9]{64}$/'],
         ]);
 
         $conversation = null;
         $conversationToken = null;
+        $cookiePath = "/api/public/centers/{$center->slug}/assistant/messages";
 
         if (! empty($validated['conversation_id'])) {
             $conversation = AssistantConversation::query()
@@ -42,7 +42,8 @@ class PublicAssistantController extends Controller
                 ->where('public_id', $validated['conversation_id'])
                 ->first();
 
-            $providedToken = $validated['conversation_token'] ?? null;
+            $cookieName = 'ecole_assistant_'.$validated['conversation_id'];
+            $providedToken = $request->cookie($cookieName);
 
             if (
                 ! $conversation
@@ -206,12 +207,22 @@ class PublicAssistantController extends Controller
         return response()->json([
             'data' => [
                 'conversation_id' => $conversation->public_id,
-                'conversation_token' => $conversationToken,
                 'message_id' => $outbound->id,
                 'answer' => $finalAnswer,
                 'status' => $finalStatus,
                 'sources' => $finalSources,
             ],
-        ])->header('Cache-Control', 'no-store, private');
+        ])->header('Cache-Control', 'no-store, private')
+            ->cookie(
+                $cookieName,
+                $conversationToken,
+                60 * 24,
+                $cookiePath,
+                null,
+                app()->environment('production'),
+                true,
+                false,
+                'lax'
+            );
     }
 }

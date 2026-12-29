@@ -23,7 +23,6 @@ type ChatMessage = {
 type AssistantResponse = {
   data?: {
     conversation_id?: string;
-    conversation_token?: string;
     answer?: string;
     status?: string;
     sources?: AssistantSource[];
@@ -40,7 +39,7 @@ export default function AssistantChatWidget({
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
   const [conversationId, setConversationId] = useState<string | null>(null);
-  const [conversationToken, setConversationToken] = useState<string | null>(null);
+  const conversationStorageKey = `ecole-assistant:${centerSlug}`;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -91,6 +90,15 @@ export default function AssistantChatWidget({
         };
 
   useEffect(() => {
+    try {
+      setConversationId(window.sessionStorage.getItem(conversationStorageKey));
+    } catch {
+      setConversationId(null);
+    }
+    setMessages([]);
+  }, [conversationStorageKey]);
+
+  useEffect(() => {
     if (open) {
       bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
@@ -130,7 +138,6 @@ export default function AssistantChatWidget({
             message,
             locale: requestLocale,
             conversation_id: conversationId,
-            conversation_token: conversationToken,
           }),
         }
       );
@@ -138,17 +145,17 @@ export default function AssistantChatWidget({
       const payload = await response.json().catch(() => null) as AssistantResponse | null;
 
       if (!response.ok || typeof payload?.data?.answer !== "string"
-        || typeof payload.data.conversation_id !== "string"
-        || typeof payload.data.conversation_token !== "string") {
+        || typeof payload.data.conversation_id !== "string") {
         if (response.status === 404 && conversationId) {
           setConversationId(null);
-          setConversationToken(null);
+          setMessages([]);
+          try { window.sessionStorage.removeItem(conversationStorageKey); } catch { /* Storage is optional. */ }
         }
         throw new Error("Assistant request failed.");
       }
 
       setConversationId(payload.data.conversation_id);
-      setConversationToken(payload.data.conversation_token);
+      try { window.sessionStorage.setItem(conversationStorageKey, payload.data.conversation_id); } catch { /* Storage is optional. */ }
 
       setMessages((current) => [
         ...current,

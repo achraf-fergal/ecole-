@@ -17,7 +17,7 @@ class PublicAssistantTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_public_website_conversation_requires_its_secret_token(): void
+    public function test_public_website_conversation_requires_its_httponly_cookie(): void
     {
         $center = Center::factory()->create(['default_locale' => 'en']);
         $otherCenter = Center::factory()->create(['default_locale' => 'en']);
@@ -28,16 +28,19 @@ class PublicAssistantTest extends TestCase
         ])->assertOk();
 
         $conversationId = $first->json('data.conversation_id');
-        $conversationToken = $first->json('data.conversation_token');
+        $cookie = $this->assistantConversationCookie($first, $conversationId);
+        $cookieName = 'ecole_assistant_'.$conversationId;
 
-        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $conversationToken);
+        $this->assertTrue($cookie->isHttpOnly());
+        $this->assertSame("/api/public/centers/{$center->slug}/assistant/messages", $cookie->getPath());
+        $this->assertSame('lax', strtolower((string) $cookie->getSameSite()));
+        $this->assertArrayNotHasKey('conversation_token', $first->json('data'));
 
         $conversation = AssistantConversation::query()
             ->where('public_id', $conversationId)
             ->firstOrFail();
 
-        $this->assertSame(hash('sha256', $conversationToken), $conversation->public_token_hash);
-        $this->assertNotSame($conversationToken, $conversation->public_token_hash);
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $conversation->public_token_hash);
         $this->assertSame(2, AssistantMessage::query()->where('conversation_id', $conversation->id)->count());
 
         $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
@@ -46,31 +49,30 @@ class PublicAssistantTest extends TestCase
             'conversation_id' => $conversationId,
         ])->assertNotFound();
 
-        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
-            'message' => 'What about the price?',
-            'locale' => 'en',
-            'conversation_id' => $conversationId,
-            'conversation_token' => str_repeat('0', 64),
-        ])->assertNotFound();
+        $this->withCookie($cookieName, str_repeat('0', 64))
+            ->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+                'message' => 'What about the price?',
+                'locale' => 'en',
+                'conversation_id' => $conversationId,
+            ])->assertNotFound();
 
-        $this->postJson("/api/public/centers/{$otherCenter->slug}/assistant/messages", [
-            'message' => 'What about the price?',
-            'locale' => 'en',
-            'conversation_id' => $conversationId,
-            'conversation_token' => $conversationToken,
-        ])->assertNotFound();
+        $this->withUnencryptedCookie($cookieName, $cookie->getValue())
+            ->postJson("/api/public/centers/{$otherCenter->slug}/assistant/messages", [
+                'message' => 'What about the price?',
+                'locale' => 'en',
+                'conversation_id' => $conversationId,
+            ])->assertNotFound();
 
         $this->assertSame(2, AssistantMessage::query()->where('conversation_id', $conversation->id)->count());
 
-        $followUp = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
-            'message' => 'What about the price?',
-            'locale' => 'en',
-            'conversation_id' => $conversationId,
-            'conversation_token' => $conversationToken,
-        ])->assertOk();
+        $followUp = $this->withUnencryptedCookie($cookieName, $cookie->getValue())
+            ->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+                'message' => 'What about the price?',
+                'locale' => 'en',
+                'conversation_id' => $conversationId,
+            ])->assertOk();
 
-        $followUp->assertJsonPath('data.conversation_id', $conversationId)
-            ->assertJsonPath('data.conversation_token', $conversationToken);
+        $followUp->assertJsonPath('data.conversation_id', $conversationId);
     }
 
     public function test_public_faq_endpoint_returns_only_published_faqs_for_the_requested_center_and_locale(): void
@@ -260,8 +262,7 @@ class PublicAssistantTest extends TestCase
             'message' => 'What is its price?',
             'locale' => 'en',
             'conversation_id' => $conversationId,
-            'conversation_token' => $conversationToken,
-        ])
+                    ])
             ->assertOk()
             ->assertJsonPath('data.status', 'answered')
             ->assertJsonPath('data.sources.0.type', 'course')
@@ -350,12 +351,12 @@ class PublicAssistantTest extends TestCase
         $this->assertStringContainsString('1200.00 MAD', $first->json('data.answer'));
         $conversationId = $first->json('data.conversation_id');
 
-        $second = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+        $second = $this->withUnencryptedCookie($conversationCookie->getName(), $conversationCookie->getValue())
+            ->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
             'message' => 'When are classes scheduled?',
             'locale' => 'en',
             'conversation_id' => $conversationId,
-            'conversation_token' => $conversationToken,
-        ])->assertOk();
+                    ])->assertOk();
 
         $this->assertStringContainsString(
             'No currently published open-group schedule is listed.',
@@ -401,22 +402,22 @@ class PublicAssistantTest extends TestCase
 
         $conversationId = $first->json('data.conversation_id');
 
-        $price = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+        $price = $this->withUnencryptedCookie($conversationCookie->getName(), $conversationCookie->getValue())
+            ->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
             'message' => 'شحال؟',
             'locale' => 'ar',
             'conversation_id' => $conversationId,
-            'conversation_token' => $conversationToken,
-        ])->assertOk();
+                    ])->assertOk();
 
         $price->assertJsonPath('data.status', 'answered_from_catalogue');
         $this->assertStringContainsString('1200.00 MAD', $price->json('data.answer'));
 
-        $schedule = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+        $schedule = $this->withUnencryptedCookie($conversationCookie->getName(), $conversationCookie->getValue())
+            ->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
             'message' => 'وقتاش؟',
             'locale' => 'ar',
             'conversation_id' => $conversationId,
-            'conversation_token' => $conversationToken,
-        ])->assertOk();
+                    ])->assertOk();
 
         $schedule->assertJsonPath('data.status', 'answered_from_catalogue');
         $this->assertStringContainsString(
@@ -461,8 +462,7 @@ class PublicAssistantTest extends TestCase
             'message' => 'ch7al?',
             'locale' => 'en',
             'conversation_id' => $conversationId,
-            'conversation_token' => $conversationToken,
-        ])->assertOk();
+                    ])->assertOk();
 
         $price->assertJsonPath('data.status', 'answered_from_catalogue');
         $this->assertStringContainsString('1200.00 MAD', $price->json('data.answer'));
@@ -471,8 +471,7 @@ class PublicAssistantTest extends TestCase
             'message' => 'wa9tach?',
             'locale' => 'en',
             'conversation_id' => $conversationId,
-            'conversation_token' => $conversationToken,
-        ])->assertOk();
+                    ])->assertOk();
 
         $schedule->assertJsonPath('data.status', 'answered_from_catalogue');
         $this->assertStringContainsString(
@@ -622,8 +621,7 @@ class PublicAssistantTest extends TestCase
             'message' => 'I still need help with registration.',
             'locale' => 'en',
             'conversation_id' => $conversationId,
-            'conversation_token' => $conversationToken,
-        ])->assertOk();
+                    ])->assertOk();
 
         $followUp->assertJsonPath('data.status', 'human_handoff');
         $this->assertSame(0, $model->calls);
@@ -677,8 +675,7 @@ class PublicAssistantTest extends TestCase
             'message' => 'What are the prices for English courses?',
             'locale' => 'en',
             'conversation_id' => $conversation->public_id,
-            'conversation_token' => $conversationToken,
-        ])->assertOk();
+                    ])->assertOk();
 
         $response->assertJsonPath('data.status', 'closed');
         $this->assertStringContainsString('+212600000222', $response->json('data.answer'));
@@ -759,13 +756,13 @@ class PublicAssistantTest extends TestCase
         ])->assertOk();
 
         $first->assertJsonPath('data.sources.0.id', $english->id);
+        $conversationCookie = $this->assistantConversationCookie($first, $first->json('data.conversation_id'));
 
         $second = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
             'message' => 'Tell me about Coffee Barista course.',
             'locale' => 'en',
             'conversation_id' => $first->json('data.conversation_id'),
-            'conversation_token' => $first->json('data.conversation_token'),
-        ])->assertOk();
+                    ])->assertOk();
 
         $second->assertJsonPath('data.status', 'answered_from_catalogue')
             ->assertJsonPath('data.sources.0.id', $coffee->id);
@@ -901,6 +898,19 @@ class PublicAssistantTest extends TestCase
         self::assertSame(1, $model->calls);
         self::assertStringContainsString('+212600000555', $response->json('data.answer'));
         self::assertStringNotContainsString('This generated answer must be discarded', $response->json('data.answer'));
+    }
+
+    private function assistantConversationCookie($response, string $conversationId): \\Symfony\\Component\\HttpFoundation\\Cookie
+    {
+        $cookieName = 'ecole_assistant_'.$conversationId;
+
+        foreach ($response->headers->getCookies() as $cookie) {
+            if ($cookie->getName() === $cookieName) {
+                return $cookie;
+            }
+        }
+
+        throw new \\RuntimeException('Assistant conversation cookie was not set.');
     }
 
 }

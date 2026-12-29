@@ -130,7 +130,7 @@ Run manually:
 
 ## Website conversation ownership
 
-Website conversation UUIDs are references, not authorization. Every new website conversation also receives a cryptographically random 256-bit bearer token. The API returns it to the visitor and requires it alongside the conversation UUID on every follow-up request. The backend stores only the SHA-256 hash, compares it with hash_equals, and returns 404 for missing or invalid tokens, including cross-center attempts. The token is held in the chat widget's in-memory state, is never placed in a URL, and is not persisted in browser storage. Conversation retention removes the associated hash with the conversation. Production traffic must use HTTPS.
+Website conversation UUIDs are references, not authorization. Every new website conversation also receives a cryptographically random 256-bit bearer secret. The backend stores only its SHA-256 hash and sets the secret in a per-conversation, path-scoped HttpOnly cookie. The cookie uses SameSite=Lax, Secure in production, and a 24-hour lifetime; the response is marked no-store. The API requires the cookie alongside the conversation UUID on every follow-up request and returns 404 for missing or invalid cookies, including cross-center attempts. The secret is never returned in JSON, exposed to JavaScript, or placed in a URL. The widget stores only the non-secret UUID in tab-scoped sessionStorage. Conversation retention removes the associated hash. Production traffic must use HTTPS.
 
 ## Human handoff inbox
 
