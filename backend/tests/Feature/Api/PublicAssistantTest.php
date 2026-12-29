@@ -49,7 +49,7 @@ class PublicAssistantTest extends TestCase
             'conversation_id' => $conversationId,
         ])->assertNotFound();
 
-        $this->withCookie($cookieName, str_repeat('0', 64))
+        $this->withUnencryptedCookie($cookieName, str_repeat('0', 64))
             ->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
                 'message' => 'What about the price?',
                 'locale' => 'en',
@@ -678,7 +678,7 @@ class PublicAssistantTest extends TestCase
         };
         app()->instance(AssistantModel::class, $model);
 
-        $response = $this->withCookie('ecole_assistant_'.$conversation->public_id, $conversationToken)
+        $response = $this->withUnencryptedCookie('ecole_assistant_'.$conversation->public_id, $conversationToken)
             ->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
             'message' => 'What are the prices for English courses?',
             'locale' => 'en',
