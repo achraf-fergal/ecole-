@@ -10,6 +10,28 @@ use Illuminate\Support\Str;
 
 class AssistantKnowledgeResolver
 {
+    private const STOP_WORDS = [
+        'a', 'an', 'the', 'is', 'are', 'was', 'were', 'do', 'does', 'did', 'what', 'which', 'who',
+        'how', 'when', 'where', 'why', 'can', 'could', 'would', 'should', 'please', 'tell', 'me',
+        'about', 'and', 'or', 'for', 'of', 'to', 'in', 'on', 'at', 'with', 'from', 'my', 'your',
+        'its', 'it', 'this', 'that', 'these', 'those', 'their', 'there', 'we', 'you', 'i',
+        'le', 'la', 'les', 'un', 'une', 'des', 'du', 'de', 'est', 'sont', 'pour', 'dans', 'sur',
+        'avec', 'et', 'ou', 'quel', 'quelle', 'quels', 'quelles', 'comment', 'combien', 'quand',
+        'je', 'vous', 'mon', 'ma', 'mes', 'votre', 'vos', 'ce', 'cette', 'ces', 'son', 'sa', 'ses',
+        'في', 'من', 'على', 'عن', 'ما', 'ماذا', 'كيف', 'هل', 'هو', 'هي', 'هذا', 'هذه', 'و', 'أو',
+        'مع', 'إلى', 'الى', 'ديال', 'ديالو', 'ديالها', 'هاد', 'هاذ', 'واش', 'شنو', 'اشنو', 'علاش',
+        'فين', 'كيفاش', 'بغيت', 'بغينا',
+    ];
+
+    private const COURSE_INTENT_TOKENS = [
+        'course', 'courses', 'cours', 'programme', 'programmes',
+        'price', 'prices', 'cost', 'costs', 'fee', 'fees', 'tuition', 'much',
+        'prix', 'tarif', 'tarifs', 'combien',
+        'duration', 'durée', 'duree', 'length', 'schedule', 'schedules', 'timetable',
+        'horaire', 'horaires', 'level', 'niveau',
+        'السعر', 'الثمن', 'شحال', 'وشحال', 'بشحال', 'قداش', 'بكم', 'مواعيد', 'المواعيد',
+        'جدول', 'مدة', 'مستوى', 'دورة', 'دورات', 'برنامج', 'وقتاش', 'فاش', 'اشمن', 'نهار',
+    ];
     public function __construct(
         private PublicCoursePricingResolver $pricing,
         private PublicCourseAvailabilityService $availability,
@@ -20,12 +42,17 @@ class AssistantKnowledgeResolver
      */
     public function resolve(Center $center, string $question, string $locale, array $history = []): array
     {
-        $recentUserContext = collect($history)
-            ->where('direction', 'inbound')
-            ->pluck('text')
-            ->filter(fn ($text): bool => is_string($text) && trim($text) !== '')
-            ->take(-4)
-            ->implode(' ');
+        $recentUserContext = '';
+
+        if ($this->shouldUseRecentContext($question)) {
+            $recentUserContext = collect($history)
+                ->where('direction', 'inbound')
+                ->pluck('text')
+                ->filter(fn ($text): bool => is_string($text) && trim($text) !== '')
+                ->take(-2)
+                ->implode(' ');
+        }
+
         $searchText = trim($question.' '.$recentUserContext);
         $tokens = $this->tokens($searchText);
 
@@ -88,7 +115,7 @@ class AssistantKnowledgeResolver
      */
     private function courseFacts(Center $center, string $question, array $tokens, array $locales): array
     {
-        $courseRelated = $this->containsAny(implode(' ', $tokens), [
+        $courseRelated = $this->containsAny($question, [
             'course', 'courses', 'cours', 'programme', 'programmes',
             'price', 'prices', 'fee', 'fees', 'cost', 'prix', 'tarif', 'tuition', 'how much', 'combien', 'بكم', 'duration', 'durée', 'length', 'how long', 'مدة',
             'schedule', 'schedules', 'horaire', 'horaires', 'level',
@@ -118,7 +145,9 @@ class AssistantKnowledgeResolver
             ->limit(50)
             ->get();
 
-        $ranked = $courses->map(function (Course $course) use ($tokens, $locales): array {
+        $courseTokens = array_values(array_diff($tokens, self::COURSE_INTENT_TOKENS));
+
+        $ranked = $courses->map(function (Course $course) use ($courseTokens, $locales): array {
             $content = $this->preferredCourseContent($course, $locales);
 
             if ($content === null) {
@@ -138,7 +167,7 @@ class AssistantKnowledgeResolver
             return [
                 'course' => $course,
                 'content' => $content,
-                'score' => $this->score($tokens, $haystack),
+                'score' => $this->score($courseTokens, $haystack),
             ];
         })
             ->filter(fn (array $row): bool => $row['content'] !== null && $row['score'] > 0)
@@ -148,7 +177,7 @@ class AssistantKnowledgeResolver
 
         if (
             $ranked->isEmpty()
-            && ($this->isGeneralCatalogueRequest($question) || $this->isGeneralCourseDataRequest($question))
+            && $this->isGeneralCatalogueRequest($question)
         ) {
             $ranked = $courses->take(4)->map(function (Course $course) use ($locales): ?array {
                 $content = $this->preferredCourseContent($course, $locales);
@@ -188,7 +217,12 @@ class AssistantKnowledgeResolver
     {
         $parts = preg_split('/[^\pL\pN]+/u', mb_strtolower($text), -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
-        return array_values(array_unique(array_filter($parts, fn (string $part): bool => mb_strlen($part) >= 2)));
+        $stopWords = array_fill_keys(self::STOP_WORDS, true);
+
+        return array_values(array_unique(array_filter(
+            $parts,
+            fn (string $part): bool => mb_strlen($part) >= 2 && ! isset($stopWords[$part])
+        )));
     }
 
     /**
@@ -239,14 +273,25 @@ class AssistantKnowledgeResolver
         ]);
     }
 
-    private function isGeneralCourseDataRequest(string $question): bool
+    private function shouldUseRecentContext(string $question): bool
     {
+        $tokens = $this->tokens($question);
+        $contextOnly = array_merge(self::COURSE_INTENT_TOKENS, [
+            'same', 'more', 'details', 'tell', 'course', 'courses', 'cours',
+        ]);
+        $topicTokens = array_values(array_diff($tokens, $contextOnly));
+
+        if ($topicTokens !== []) {
+            return false;
+        }
+
         return $this->containsAny($question, [
-            'price', 'prices', 'cost', 'costs', 'fee', 'fees', 'tuition', 'how much', 'duration', 'durée', 'length', 'level', 'niveau',
-            'schedule', 'schedules', 'timetable', 'when are classes', 'class times',
-            'prix', 'tarif', 'tarifs', 'combien', 'horaire', 'horaires', 'emploi du temps',
-            'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'شحال كيدير', 'الثمن ديال', 'مواعيد', 'جدول', 'أوقات', 'امتى', 'متى', 'موعد', 'توقيت', 'وقتاش', 'فاش', 'اشمن نهار', 'اشمن ساعة', 'وقتاش كيبدا', 'نهار شحال',
-            'duration', 'durée', 'مدة', 'level', 'niveau', 'مستوى',
+            'what about', 'how about', 'tell me about', 'more about', 'same course',
+            'price', 'prices', 'cost', 'fee', 'fees', 'how much', 'schedule', 'timetable',
+            'duration', 'how long', 'level', 'more', 'details',
+            'et le prix', 'et la durée', 'prix', 'tarif', 'combien', 'horaire', 'durée', 'niveau',
+            'الثمن', 'السعر', 'شحال', 'وشحال', 'بشحال', 'قداش', 'مواعيد', 'المواعيد',
+            'جدول', 'مدة', 'مستوى', 'وقتاش', 'فاش', 'نهار شحال',
         ]);
     }
 

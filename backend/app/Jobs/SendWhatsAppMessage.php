@@ -6,6 +6,7 @@ use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
 use App\Models\CenterWhatsAppChannel;
 use App\Services\Assistant\WhatsAppCloudApiClient;
+use App\Services\Assistant\WhatsAppSendOutcomeUnknown;
 use Illuminate\Bus\Queueable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -78,12 +79,13 @@ class SendWhatsAppMessage implements ShouldQueue
             }
 
             $answerStatus = data_get($locked->metadata, 'answer_status');
-            $isConversationNotice = in_array($answerStatus, [
-                AssistantConversation::STATUS_HUMAN_HANDOFF,
-                AssistantConversation::STATUS_CLOSED,
-            ], true);
+            $expectedConversationStatus = match ($answerStatus) {
+                AssistantConversation::STATUS_HUMAN_HANDOFF => AssistantConversation::STATUS_HUMAN_HANDOFF,
+                AssistantConversation::STATUS_CLOSED => AssistantConversation::STATUS_CLOSED,
+                default => AssistantConversation::STATUS_BOT,
+            };
 
-            if (! $isConversationNotice && $currentConversation->status !== AssistantConversation::STATUS_BOT) {
+            if ($currentConversation->status !== $expectedConversationStatus) {
                 $locked->update([
                     'status' => AssistantMessage::STATUS_SUPPRESSED,
                     'failure_code' => 'conversation_not_bot_controlled',
@@ -123,7 +125,7 @@ class SendWhatsAppMessage implements ShouldQueue
                 'failure_code' => null,
                 'failure_reason' => null,
             ]);
-        } catch (ConnectionException $exception) {
+        } catch (ConnectionException|WhatsAppSendOutcomeUnknown $exception) {
             // The request may have reached Meta before the connection timed out.
             // Keep the outcome unknown and never retry automatically.
             $message->update([

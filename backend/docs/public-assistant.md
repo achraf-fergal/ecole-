@@ -98,11 +98,11 @@ WhatsApp webhook requests only verify, persist, deduplicate, and enqueue work. T
 
 Run a dedicated worker that includes the whatsapp queue, for example:
 
-    php artisan queue:work database --queue=whatsapp,default --tries=3 --timeout=30
+    php artisan queue:work database --queue=whatsapp --tries=3 --timeout=30
 
-The host must keep this worker running and restart it after deployments. Start with one dedicated WhatsApp worker to preserve per-conversation message ordering; add workers only after introducing per-conversation serialization. The application dispatches inbound processing and outbound sending after the database transaction commits.
+The host must keep this worker running and restart it after deployments. Keep general jobs on a separate default-queue worker. Start with one dedicated WhatsApp worker to preserve per-conversation message ordering; add WhatsApp workers only after introducing per-conversation serialization. The application dispatches inbound processing and outbound sending after the database transaction commits.
 
-A send is attempted once. A connection timeout is recorded as `unknown`, because Meta may have accepted the request before the connection ended; an explicit unsuccessful HTTP response is recorded as `failed`. Neither outcome is retried automatically, because an uncertain send can otherwise deliver the same WhatsApp message twice. Unknown sends require operational review.
+A send is attempted once. A connection timeout, HTTP 408/5xx response, or successful response without a message ID is recorded as `unknown`, because Meta may have accepted the request without the application being able to confirm it; an explicit 4xx rejection is recorded as `failed`. Neither outcome is retried automatically, because an uncertain send can otherwise deliver the same WhatsApp message twice. Unknown sends require operational review.
 
 ## WhatsApp service window
 

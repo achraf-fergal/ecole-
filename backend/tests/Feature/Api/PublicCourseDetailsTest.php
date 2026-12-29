@@ -7,6 +7,7 @@ use App\Models\CenterUser;
 use App\Models\Cohort;
 use App\Models\CohortSchedule;
 use App\Models\CohortScheduleVersion;
+use App\Models\Enrollment;
 use App\Models\Course;
 use App\Models\CourseModule;
 use App\Models\CourseOutcome;
@@ -15,6 +16,7 @@ use App\Models\Language;
 use App\Models\Lesson;
 use App\Models\Level;
 use App\Models\Role;
+use App\Models\StudentProfile;
 use App\Models\TeachingAssignment;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -536,6 +538,25 @@ class PublicCourseDetailsTest extends TestCase
             'end_time' => '20:00:00',
             'location_label' => 'Room 2',
         ]);
+
+        $fullGroup = $this->createOpenCohort(
+            $course,
+            $teacherMembership,
+            [
+                'name' => 'Full group',
+                'capacity' => 1,
+            ]
+        );
+
+        $this->createCohortLeadAssignment($fullGroup, $teacherMembership->user_id);
+        $this->createCohortSchedule($fullGroup);
+
+        $studentMembership = CenterUser::factory()->for($center)->create(['status' => 'active']);
+        $studentProfile = StudentProfile::factory()->forMembership($studentMembership)->create();
+        Enrollment::factory()
+            ->forCohort($fullGroup)
+            ->forStudentProfile($studentProfile)
+            ->create();
 
         $missingSchedule = $this->createOpenCohort(
             $course,

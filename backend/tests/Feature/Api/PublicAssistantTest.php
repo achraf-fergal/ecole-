@@ -594,6 +594,100 @@ class PublicAssistantTest extends TestCase
         self::assertStringNotContainsString('18:00', $response->json('data.answer'));
     }
 
+    public function test_specific_new_course_question_does_not_inherit_the_previous_course_context(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+
+        $english = Course::factory()->create([
+            'center_id' => $center->id,
+            'language_id' => $language->id,
+            'level_id' => $level->id,
+            'source_locale' => 'en',
+            'title' => 'General English A1',
+            'slug' => 'general-english-a1',
+            'short_description' => 'A beginner English course.',
+            'status' => 'published',
+            'published_at' => now(),
+            'pricing_mode' => Course::PRICING_FIXED,
+            'price' => '1200.00',
+            'currency' => 'MAD',
+        ]);
+
+        $coffee = Course::factory()->create([
+            'center_id' => $center->id,
+            'language_id' => $language->id,
+            'level_id' => $level->id,
+            'source_locale' => 'en',
+            'title' => 'Coffee Barista',
+            'slug' => 'coffee-barista',
+            'short_description' => 'A practical barista course.',
+            'status' => 'published',
+            'published_at' => now(),
+            'pricing_mode' => Course::PRICING_FIXED,
+            'price' => '850.00',
+            'currency' => 'MAD',
+        ]);
+
+        $first = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Tell me about General English A1.',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $second = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Tell me about Coffee Barista course.',
+            'locale' => 'en',
+            'conversation_id' => $first->json('data.conversation_id'),
+        ])->assertOk();
+
+        $second->assertJsonPath('data.status', 'answered_from_catalogue')
+            ->assertJsonPath('data.sources.0.id', $coffee->id);
+
+        $this->assertStringContainsString('Coffee Barista', $second->json('data.answer'));
+        $this->assertStringNotContainsString('General English A1', $second->json('data.answer'));
+        $this->assertNotSame($english->id, $second->json('data.sources.0.id'));
+    }
+
+    public function test_generic_price_question_does_not_return_arbitrary_course_prices(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+
+        foreach ([
+            ['title' => 'General English A1', 'slug' => 'general-english-a1', 'price' => '1200.00'],
+            ['title' => 'Coffee Barista', 'slug' => 'coffee-barista', 'price' => '850.00'],
+        ] as $courseData) {
+            Course::factory()->create([
+                'center_id' => $center->id,
+                'language_id' => $language->id,
+                'level_id' => $level->id,
+                'source_locale' => 'en',
+                'title' => $courseData['title'],
+                'slug' => $courseData['slug'],
+                'short_description' => 'A published course.',
+                'status' => 'published',
+                'published_at' => now(),
+                'pricing_mode' => Course::PRICING_FIXED,
+                'price' => $courseData['price'],
+                'currency' => 'MAD',
+            ]);
+        }
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'What are the current course prices?',
+            'locale' => 'en',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'no_verified_match')
+            ->assertJsonPath('data.sources', []);
+    }
+
     public function test_tell_me_about_coffee_does_not_get_misclassified_as_a_price_question(): void
     {
         config()->set('services.assistant.provider', 'disabled');

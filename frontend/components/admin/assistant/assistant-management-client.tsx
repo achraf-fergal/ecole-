@@ -215,7 +215,9 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
       const verified = await apiVerifyWhatsAppChannel(centerSlug);
       setChannel(verified);
       setDisplayPhoneNumber(verified.display_phone_number ?? "");
-      setNotice("WhatsApp phone number verified and activated.");
+      setNotice(verified.status === "active"
+        ? "WhatsApp phone number verified and the channel is active."
+        : "WhatsApp phone number verified. Complete WABA app subscription and webhook setup before activation.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "WhatsApp verification failed.");
     } finally {

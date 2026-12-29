@@ -148,6 +148,7 @@ class WhatsAppInboundProcessingTest extends TestCase
 
     public function test_ai_reply_is_suppressed_when_whatsapp_conversation_enters_handoff_during_generation(): void
     {
+        config()->set('services.assistant.provider', 'gemini');
         Queue::fake();
         config()->set('services.assistant.provider', 'gemini');
 

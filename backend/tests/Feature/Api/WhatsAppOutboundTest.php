@@ -159,12 +159,76 @@ class WhatsAppOutboundTest extends TestCase
         ]);
     }
 
+    public function test_meta_success_without_a_message_id_marks_the_send_outcome_unknown(): void
+    {
+        $center = Center::factory()->create();
+        $this->createActiveChannel($center);
+        $message = $this->queuedOutboundMessage($center, now()->addHours(2)->toIso8601String());
+
+        Http::fake([
+            'graph.facebook.com/*' => Http::response([
+                'messaging_product' => 'whatsapp',
+                'messages' => [],
+            ], 200),
+        ]);
+
+        (new SendWhatsAppMessage((int) $message->id))->handle(app(WhatsAppCloudApiClient::class));
+
+        $this->assertDatabaseHas('assistant_messages', [
+            'id' => $message->id,
+            'status' => AssistantMessage::STATUS_UNKNOWN,
+            'failure_code' => 'whatsapp_send_outcome_unknown',
+        ]);
+    }
+
+    public function test_meta_server_error_marks_the_send_outcome_unknown(): void
+    {
+        $center = Center::factory()->create();
+        $this->createActiveChannel($center);
+        $message = $this->queuedOutboundMessage($center, now()->addHours(2)->toIso8601String());
+
+        Http::fake([
+            'graph.facebook.com/*' => Http::response(['error' => ['message' => 'Temporary server error']], 500),
+        ]);
+
+        (new SendWhatsAppMessage((int) $message->id))->handle(app(WhatsAppCloudApiClient::class));
+
+        $this->assertDatabaseHas('assistant_messages', [
+            'id' => $message->id,
+            'status' => AssistantMessage::STATUS_UNKNOWN,
+            'failure_code' => 'whatsapp_send_outcome_unknown',
+        ]);
+    }
+
     public function test_queued_ai_reply_is_suppressed_if_the_conversation_is_handed_to_a_human_before_sending(): void
     {
         $center = Center::factory()->create();
         $this->createActiveChannel($center);
         $message = $this->queuedOutboundMessage($center, now()->addHours(2)->toIso8601String());
         $message->conversation->update(['status' => AssistantConversation::STATUS_HUMAN_HANDOFF]);
+
+        Http::fake();
+
+        (new SendWhatsAppMessage((int) $message->id))->handle(app(WhatsAppCloudApiClient::class));
+
+        Http::assertNothingSent();
+
+        $this->assertDatabaseHas('assistant_messages', [
+            'id' => $message->id,
+            'status' => AssistantMessage::STATUS_SUPPRESSED,
+            'failure_code' => 'conversation_not_bot_controlled',
+        ]);
+    }
+
+    public function test_handoff_notice_is_suppressed_if_the_conversation_is_resumed_before_sending(): void
+    {
+        $center = Center::factory()->create();
+        $this->createActiveChannel($center);
+        $message = $this->queuedOutboundMessage($center, now()->addHours(2)->toIso8601String());
+        $message->update([
+            'metadata' => ['answer_status' => AssistantConversation::STATUS_HUMAN_HANDOFF],
+        ]);
+        $message->conversation->update(['status' => AssistantConversation::STATUS_BOT]);
 
         Http::fake();
 

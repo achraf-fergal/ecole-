@@ -148,13 +148,19 @@ class WhatsAppCloudApiClient
             ]);
 
         if (! $response->successful()) {
-            throw new RuntimeException('WhatsApp message request failed with status '.$response->status().'.');
+            $message = 'WhatsApp message request returned status '.$response->status().'.';
+
+            if ($response->serverError() || $response->status() === 408) {
+                throw new WhatsAppSendOutcomeUnknown($message);
+            }
+
+            throw new RuntimeException($message);
         }
 
         $messageId = $response->json('messages.0.id');
 
         if (! is_string($messageId) || $messageId === '') {
-            throw new RuntimeException('WhatsApp accepted the request without returning a message ID.');
+            throw new WhatsAppSendOutcomeUnknown('Meta accepted the request without returning a message ID.');
         }
 
         return ['message_id' => $messageId];

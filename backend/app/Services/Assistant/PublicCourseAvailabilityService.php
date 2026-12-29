@@ -6,6 +6,7 @@ use App\Models\Center;
 use App\Models\Cohort;
 use App\Models\CohortSchedule;
 use App\Models\Course;
+use App\Models\Enrollment;
 use App\Models\TeachingAssignment;
 use App\Services\Learning\EffectiveCohortScheduleResolver;
 use Illuminate\Database\Eloquent\Builder;
@@ -60,7 +61,7 @@ class PublicCourseAvailabilityService
             })
             ->orderBy('starts_at')
             ->orderBy('id')
-            ->get([
+            ->select([
                 'id',
                 'center_id',
                 'course_id',
@@ -70,9 +71,20 @@ class PublicCourseAvailabilityService
                 'capacity',
                 'location_label',
                 'status',
-            ]);
+            ])
+            ->withCount([
+                'enrollments as reserved_seats_count' => fn (Builder $enrollmentQuery) => $enrollmentQuery
+                    ->where('center_id', $center->id)
+                    ->whereIn('status', [Enrollment::STATUS_ACTIVE, Enrollment::STATUS_SUSPENDED]),
+            ])
+            ->get();
 
         return $groups->map(function (Cohort $cohort) use ($center, $course, $nowUtc): ?array {
+            // Active and suspended enrollments reserve seats, including future-start enrollments.
+            if ((int) $cohort->reserved_seats_count >= (int) $cohort->capacity) {
+                return null;
+            }
+
             $slots = $this->resolver->resolvePublicSlots($center, $cohort, $nowUtc)
                 ->filter(static fn (CohortSchedule $schedule): bool => $schedule->day_of_week >= 1
                     && $schedule->day_of_week <= 7
