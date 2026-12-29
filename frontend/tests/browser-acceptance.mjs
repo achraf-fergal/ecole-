@@ -667,6 +667,48 @@ async function main() {
     }, { centerSlug: fixture.centerSlug, conversationId: assistantConversationId });
 
     assert.equal(assistantWithoutCookie, 404, "A conversation UUID alone cannot be reused without its HttpOnly cookie.");
+
+    // Exercise the real public widget, not only its underlying API endpoint.
+    await assistantPage.route("**/api/public/centers/assistant-e2e/assistant/messages", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
+      }
+
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          data: {
+            conversation_id: "widget-e2e-conversation",
+            answer: "The E2E assistant response is working.",
+            status: "answered_from_faq",
+            sources: [],
+          },
+        }),
+      });
+    });
+
+    await assistantPage.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+    const openAssistant = assistantPage.getByRole("button", { name: "Open assistant", exact: true });
+    await openAssistant.waitFor({ state: "visible", timeout: 10000 });
+    await openAssistant.click();
+
+    const assistantPanel = assistantPage.getByRole("region", { name: "Center assistant" });
+    await assistantPanel.waitFor({ state: "visible" });
+    const assistantInput = assistantPanel.getByPlaceholder("Type your question…");
+    await assistantInput.fill("What courses are available?");
+    await assistantPanel.getByRole("button", { name: "Send", exact: true }).click();
+
+    await assistantPanel.getByText("The E2E assistant response is working.", { exact: true })
+      .waitFor({ state: "visible", timeout: 10000 });
+    assert.equal(
+      await assistantPanel.getByText("What courses are available?", { exact: true }).count(),
+      1,
+      "The widget displays the visitor's submitted question."
+    );
+    console.log("✓ Public assistant widget opens, accepts a question, and renders the assistant response.");
+
     await assistantContext.close();
     console.log("✓ Public assistant conversation ownership and proxy cookie behavior verified.");
 
