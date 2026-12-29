@@ -23,6 +23,7 @@ type ChatMessage = {
 type AssistantResponse = {
   data?: {
     conversation_id?: string;
+    conversation_token?: string;
     answer?: string;
     status?: string;
     sources?: AssistantSource[];
@@ -39,6 +40,7 @@ export default function AssistantChatWidget({
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversationToken, setConversationToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -128,19 +130,25 @@ export default function AssistantChatWidget({
             message,
             locale: requestLocale,
             conversation_id: conversationId,
+            conversation_token: conversationToken,
           }),
         }
       );
 
       const payload = await response.json().catch(() => null) as AssistantResponse | null;
 
-      if (!response.ok || typeof payload?.data?.answer !== "string") {
+      if (!response.ok || typeof payload?.data?.answer !== "string"
+        || typeof payload.data.conversation_id !== "string"
+        || typeof payload.data.conversation_token !== "string") {
+        if (response.status === 404 && conversationId) {
+          setConversationId(null);
+          setConversationToken(null);
+        }
         throw new Error("Assistant request failed.");
       }
 
-      if (typeof payload.data.conversation_id === "string") {
-        setConversationId(payload.data.conversation_id);
-      }
+      setConversationId(payload.data.conversation_id);
+      setConversationToken(payload.data.conversation_token);
 
       setMessages((current) => [
         ...current,

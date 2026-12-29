@@ -128,6 +128,10 @@ Run manually:
 - Configure logs and alerts for failed jobs and outbound message failures.
 
 
+## Website conversation ownership
+
+Website conversation UUIDs are references, not authorization. Every new website conversation also receives a cryptographically random 256-bit bearer token. The API returns it to the visitor and requires it alongside the conversation UUID on every follow-up request. The backend stores only the SHA-256 hash, compares it with hash_equals, and returns 404 for missing or invalid tokens, including cross-center attempts. The token is held in the chat widget's in-memory state, is never placed in a URL, and is not persisted in browser storage. Conversation retention removes the associated hash with the conversation. Production traffic must use HTTPS.
+
 ## Human handoff inbox
 
 Center Admins can review conversations waiting for human intervention from the Public Assistant page. Results and message history are scoped to the active center. Admins can return a conversation to bot handling or close it. Replies are handled through the center's existing human channel; the inbox does not yet send staff replies.

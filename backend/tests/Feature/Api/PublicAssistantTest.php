@@ -17,6 +17,62 @@ class PublicAssistantTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_public_website_conversation_requires_its_secret_token(): void
+    {
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $otherCenter = Center::factory()->create(['default_locale' => 'en']);
+
+        $first = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Hello, I need course information.',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $conversationId = $first->json('data.conversation_id');
+        $conversationToken = $first->json('data.conversation_token');
+
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $conversationToken);
+
+        $conversation = AssistantConversation::query()
+            ->where('public_id', $conversationId)
+            ->firstOrFail();
+
+        $this->assertSame(hash('sha256', $conversationToken), $conversation->public_token_hash);
+        $this->assertNotSame($conversationToken, $conversation->public_token_hash);
+        $this->assertSame(2, AssistantMessage::query()->where('conversation_id', $conversation->id)->count());
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'What about the price?',
+            'locale' => 'en',
+            'conversation_id' => $conversationId,
+        ])->assertNotFound();
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'What about the price?',
+            'locale' => 'en',
+            'conversation_id' => $conversationId,
+            'conversation_token' => str_repeat('0', 64),
+        ])->assertNotFound();
+
+        $this->postJson("/api/public/centers/{$otherCenter->slug}/assistant/messages", [
+            'message' => 'What about the price?',
+            'locale' => 'en',
+            'conversation_id' => $conversationId,
+            'conversation_token' => $conversationToken,
+        ])->assertNotFound();
+
+        $this->assertSame(2, AssistantMessage::query()->where('conversation_id', $conversation->id)->count());
+
+        $followUp = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'What about the price?',
+            'locale' => 'en',
+            'conversation_id' => $conversationId,
+            'conversation_token' => $conversationToken,
+        ])->assertOk();
+
+        $followUp->assertJsonPath('data.conversation_id', $conversationId)
+            ->assertJsonPath('data.conversation_token', $conversationToken);
+    }
+
     public function test_public_faq_endpoint_returns_only_published_faqs_for_the_requested_center_and_locale(): void
     {
         $center = Center::factory()->create(['default_locale' => 'en']);
@@ -198,11 +254,13 @@ class PublicAssistantTest extends TestCase
         ])->assertOk();
 
         $conversationId = $first->json('data.conversation_id');
+        $conversationToken = $first->json('data.conversation_token');
 
         $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
             'message' => 'What is its price?',
             'locale' => 'en',
             'conversation_id' => $conversationId,
+            'conversation_token' => $conversationToken,
         ])
             ->assertOk()
             ->assertJsonPath('data.status', 'answered')
@@ -296,6 +354,7 @@ class PublicAssistantTest extends TestCase
             'message' => 'When are classes scheduled?',
             'locale' => 'en',
             'conversation_id' => $conversationId,
+            'conversation_token' => $conversationToken,
         ])->assertOk();
 
         $this->assertStringContainsString(
@@ -346,6 +405,7 @@ class PublicAssistantTest extends TestCase
             'message' => 'شحال؟',
             'locale' => 'ar',
             'conversation_id' => $conversationId,
+            'conversation_token' => $conversationToken,
         ])->assertOk();
 
         $price->assertJsonPath('data.status', 'answered_from_catalogue');
@@ -355,6 +415,63 @@ class PublicAssistantTest extends TestCase
             'message' => 'وقتاش؟',
             'locale' => 'ar',
             'conversation_id' => $conversationId,
+            'conversation_token' => $conversationToken,
+        ])->assertOk();
+
+        $schedule->assertJsonPath('data.status', 'answered_from_catalogue');
+        $this->assertStringContainsString(
+            'لا يوجد حالياً جدول منشور لمجموعة مفتوحة.',
+            $schedule->json('data.answer')
+        );
+        $this->assertStringNotContainsString('1200.00 MAD', $schedule->json('data.answer'));
+    }
+
+    public function test_latin_darija_price_and_schedule_followups_use_the_previous_course(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+
+        Course::factory()->create([
+            'center_id' => $center->id,
+            'language_id' => $language->id,
+            'level_id' => $level->id,
+            'source_locale' => 'en',
+            'title' => 'General English A1',
+            'slug' => 'general-english-a1',
+            'short_description' => 'A beginner English course.',
+            'status' => 'published',
+            'published_at' => now(),
+            'pricing_mode' => Course::PRICING_FIXED,
+            'price' => '1200.00',
+            'currency' => 'MAD',
+        ]);
+
+        $first = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Tell me about the General English A1 course.',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $conversationId = $first->json('data.conversation_id');
+        $conversationToken = $first->json('data.conversation_token');
+
+        $price = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'ch7al?',
+            'locale' => 'en',
+            'conversation_id' => $conversationId,
+            'conversation_token' => $conversationToken,
+        ])->assertOk();
+
+        $price->assertJsonPath('data.status', 'answered_from_catalogue');
+        $this->assertStringContainsString('1200.00 MAD', $price->json('data.answer'));
+
+        $schedule = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'wa9tach?',
+            'locale' => 'en',
+            'conversation_id' => $conversationId,
+            'conversation_token' => $conversationToken,
         ])->assertOk();
 
         $schedule->assertJsonPath('data.status', 'answered_from_catalogue');
@@ -505,6 +622,7 @@ class PublicAssistantTest extends TestCase
             'message' => 'I still need help with registration.',
             'locale' => 'en',
             'conversation_id' => $conversationId,
+            'conversation_token' => $conversationToken,
         ])->assertOk();
 
         $followUp->assertJsonPath('data.status', 'human_handoff');
@@ -529,10 +647,12 @@ class PublicAssistantTest extends TestCase
             'published_at' => now(),
         ]);
 
+        $conversationToken = bin2hex(random_bytes(32));
         $conversation = AssistantConversation::query()->create([
             'center_id' => $center->id,
             'channel' => AssistantConversation::CHANNEL_WEBSITE,
             'public_id' => (string) \Illuminate\Support\Str::uuid(),
+            'public_token_hash' => hash('sha256', $conversationToken),
             'locale' => 'en',
             'status' => AssistantConversation::STATUS_CLOSED,
             'last_activity_at' => now(),
@@ -557,6 +677,7 @@ class PublicAssistantTest extends TestCase
             'message' => 'What are the prices for English courses?',
             'locale' => 'en',
             'conversation_id' => $conversation->public_id,
+            'conversation_token' => $conversationToken,
         ])->assertOk();
 
         $response->assertJsonPath('data.status', 'closed');
@@ -641,6 +762,7 @@ class PublicAssistantTest extends TestCase
             'message' => 'Tell me about Coffee Barista course.',
             'locale' => 'en',
             'conversation_id' => $first->json('data.conversation_id'),
+            'conversation_token' => $first->json('data.conversation_token'),
         ])->assertOk();
 
         $second->assertJsonPath('data.status', 'answered_from_catalogue')

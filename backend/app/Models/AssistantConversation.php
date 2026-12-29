@@ -19,6 +19,7 @@ class AssistantConversation extends Model
         'center_id',
         'channel',
         'public_id',
+        'public_token_hash',
         'external_user_hash',
         'external_user_id',
         'locale',
@@ -27,6 +28,8 @@ class AssistantConversation extends Model
         'service_window_expires_at',
         'last_activity_at',
     ];
+
+    protected $hidden = ['external_user_hash', 'public_token_hash'];
 
     protected function casts(): array
     {

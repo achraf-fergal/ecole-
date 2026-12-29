@@ -28,9 +28,10 @@ class AssistantKnowledgeResolver
         'price', 'prices', 'cost', 'costs', 'fee', 'fees', 'tuition', 'much',
         'prix', 'tarif', 'tarifs', 'combien',
         'duration', 'durée', 'duree', 'length', 'schedule', 'schedules', 'timetable',
-        'horaire', 'horaires', 'level', 'niveau',
+        'horaire', 'horaires', 'level', 'niveau', 'class', 'classes', 'scheduled', 'times',
         'السعر', 'الثمن', 'شحال', 'وشحال', 'بشحال', 'قداش', 'بكم', 'مواعيد', 'المواعيد',
         'جدول', 'مدة', 'مستوى', 'دورة', 'دورات', 'برنامج', 'وقتاش', 'فاش', 'اشمن', 'نهار',
+        'ch7al', 'chhal', 'bchhal', 'bsh7al', 'wa9tach', 'waqtach', 'w9tach', 'fash', 'fin', 'fayn', 'imta', 'mta', 's3a', 'sa3a',
     ];
     public function __construct(
         private PublicCoursePricingResolver $pricing,
@@ -118,9 +119,10 @@ class AssistantKnowledgeResolver
         $courseRelated = $this->containsAny($question, [
             'course', 'courses', 'cours', 'programme', 'programmes',
             'price', 'prices', 'fee', 'fees', 'cost', 'prix', 'tarif', 'tuition', 'how much', 'combien', 'بكم', 'duration', 'durée', 'length', 'how long', 'مدة',
-            'schedule', 'schedules', 'horaire', 'horaires', 'level',
+            'schedule', 'schedules', 'scheduled', 'class', 'classes', 'class times', 'when are classes', 'classes scheduled', 'horaire', 'horaires', 'level',
             'niveau', 'دورة', 'دورات', 'برنامج', 'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'شحال كيدير', 'الثمن ديال',
             'مواعيد', 'جدول', 'مستوى', 'وقتاش', 'فاش', 'اشمن نهار', 'اشمن ساعة', 'وقتاش كيبدا', 'نهار شحال',
+            'ch7al', 'chhal', 'bchhal', 'bsh7al', 'wa9tach', 'waqtach', 'w9tach', 'fash', 'fin', 'fayn', 'imta', 'mta', 's3a', 'sa3a',
         ]);
 
         if (! $courseRelated) {
@@ -277,7 +279,8 @@ class AssistantKnowledgeResolver
     {
         $tokens = $this->tokens($question);
         $contextOnly = array_merge(self::COURSE_INTENT_TOKENS, [
-            'same', 'more', 'details', 'tell', 'course', 'courses', 'cours',
+            'same', 'more', 'details', 'tell', 'course', 'courses', 'cours', 'class', 'classes', 'scheduled', 'times',
+            'ch7al', 'chhal', 'bchhal', 'bsh7al', 'wa9tach', 'waqtach', 'w9tach', 'fash', 'fin', 'fayn', 'imta', 'mta', 's3a', 'sa3a',
         ]);
         $topicTokens = array_values(array_diff($tokens, $contextOnly));
 
@@ -288,10 +291,11 @@ class AssistantKnowledgeResolver
         return $this->containsAny($question, [
             'what about', 'how about', 'tell me about', 'more about', 'same course',
             'price', 'prices', 'cost', 'fee', 'fees', 'how much', 'schedule', 'timetable',
-            'duration', 'how long', 'level', 'more', 'details',
+            'duration', 'how long', 'level', 'more', 'details', 'when are classes', 'class times', 'classes scheduled',
             'et le prix', 'et la durée', 'prix', 'tarif', 'combien', 'horaire', 'durée', 'niveau',
             'الثمن', 'السعر', 'شحال', 'وشحال', 'بشحال', 'قداش', 'مواعيد', 'المواعيد',
             'جدول', 'مدة', 'مستوى', 'وقتاش', 'فاش', 'نهار شحال',
+            'ch7al', 'chhal', 'bchhal', 'bsh7al', 'wa9tach', 'waqtach', 'w9tach', 'fash', 'fin', 'fayn', 'imta', 'mta', 's3a', 'sa3a',
         ]);
     }
 

@@ -8,6 +8,7 @@ use App\Jobs\SendWhatsAppMessage;
 use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
 use App\Models\Center;
+use App\Models\CenterFaq;
 use App\Services\Assistant\AssistantEngine;
 use App\Services\Assistant\AssistantHandoffService;
 use App\Services\Assistant\AssistantLocaleResolver;
@@ -150,11 +151,20 @@ class WhatsAppInboundProcessingTest extends TestCase
     {
         config()->set('services.assistant.provider', 'gemini');
         Queue::fake();
-        config()->set('services.assistant.provider', 'gemini');
 
         $center = Center::factory()->create([
             'default_locale' => 'en',
             'phone' => '+212600000777',
+        ]);
+
+        CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'en',
+            'question' => 'What are the current course prices?',
+            'answer' => 'Published prices depend on the selected course.',
+            'keywords' => ['current', 'course', 'prices'],
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
         ]);
 
         $conversation = AssistantConversation::query()->create([

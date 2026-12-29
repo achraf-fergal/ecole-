@@ -29,9 +29,11 @@ class PublicAssistantController extends Controller
             'message' => ['required', 'string', 'min:2', 'max:1500'],
             'locale' => ['sometimes', 'string', 'max:35', 'regex:/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/'],
             'conversation_id' => ['nullable', 'uuid'],
+            'conversation_token' => ['nullable', 'string', 'size:64', 'regex:/^[a-f0-9]{64}$/'],
         ]);
 
         $conversation = null;
+        $conversationToken = null;
 
         if (! empty($validated['conversation_id'])) {
             $conversation = AssistantConversation::query()
@@ -39,14 +41,28 @@ class PublicAssistantController extends Controller
                 ->where('channel', AssistantConversation::CHANNEL_WEBSITE)
                 ->where('public_id', $validated['conversation_id'])
                 ->first();
-        }
 
-        // Never reuse a caller-supplied UUID when it is not owned by this center.
-        if (! $conversation) {
+            $providedToken = $validated['conversation_token'] ?? null;
+
+            if (
+                ! $conversation
+                || ! is_string($providedToken)
+                || ! is_string($conversation->public_token_hash)
+                || ! hash_equals($conversation->public_token_hash, hash('sha256', $providedToken))
+            ) {
+                return response()->json(['message' => 'Conversation not found.'], 404)
+                    ->header('Cache-Control', 'no-store, private');
+            }
+
+            $conversationToken = $providedToken;
+        } else {
+            $conversationToken = bin2hex(random_bytes(32));
+
             $conversation = AssistantConversation::query()->create([
                 'center_id' => $center->id,
                 'channel' => AssistantConversation::CHANNEL_WEBSITE,
                 'public_id' => (string) Str::uuid(),
+                'public_token_hash' => hash('sha256', $conversationToken),
                 'locale' => $validated['locale'] ?? $center->default_locale,
                 'status' => AssistantConversation::STATUS_BOT,
                 'last_activity_at' => now(),
@@ -190,11 +206,12 @@ class PublicAssistantController extends Controller
         return response()->json([
             'data' => [
                 'conversation_id' => $conversation->public_id,
+                'conversation_token' => $conversationToken,
                 'message_id' => $outbound->id,
                 'answer' => $finalAnswer,
                 'status' => $finalStatus,
                 'sources' => $finalSources,
             ],
-        ]);
+        ])->header('Cache-Control', 'no-store, private');
     }
 }

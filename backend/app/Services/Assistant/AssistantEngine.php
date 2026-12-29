@@ -169,7 +169,7 @@ class AssistantEngine
     private function courseIntent(string $text): ?string
     {
         if ($this->containsAny($text, [
-            'price', 'prices', 'cost', 'costs', 'fee', 'fees', 'tuition', 'how much',
+            'price', 'prices', 'cost', 'costs', 'fee', 'fees', 'tuition', 'how much', 'ch7al', 'chhal', 'bchhal', 'bsh7al',
             'prix', 'tarif', 'tarifs', 'combien',
             'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'بكم',
         ])) {
@@ -179,7 +179,7 @@ class AssistantEngine
         if ($this->containsAny($text, [
             'schedule', 'schedules', 'timetable', 'class time', 'class times', 'when are classes',
             'horaire', 'horaires', 'emploi du temps', 'quand ont lieu',
-            'مواعيد', 'جدول', 'أوقات', 'امتى', 'وقت الحصص',
+            'مواعيد', 'جدول', 'أوقات', 'امتى', 'وقت الحصص', 'wa9tach', 'waqtach', 'w9tach', 'fash', 'fin', 'fayn', 'imta', 'mta', 's3a', 'sa3a',
             'وقتاش', 'فاش', 'اشمن نهار', 'اشمن ساعة', 'وقتاش كيبدا', 'نهار شحال',
         ])) {
             return 'schedule';
