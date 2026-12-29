@@ -365,9 +365,15 @@ class AssistantEngine
     private function containsAny(string $haystack, array $needles): bool
     {
         $haystack = mb_strtolower($haystack);
+        $haystack = preg_replace('/[^\\pL\\pN]+/u', ' ', $haystack) ?? $haystack;
+        $haystack = ' '.trim(preg_replace('/\\s+/u', ' ', $haystack) ?? $haystack).' ';
 
         foreach ($needles as $needle) {
-            if (mb_strpos($haystack, mb_strtolower($needle)) !== false) {
+            $needle = mb_strtolower($needle);
+            $needle = preg_replace('/[^\\pL\\pN]+/u', ' ', $needle) ?? $needle;
+            $needle = trim(preg_replace('/\\s+/u', ' ', $needle) ?? $needle);
+
+            if ($needle !== '' && str_contains($haystack, ' '.$needle.' ')) {
                 return true;
             }
         }

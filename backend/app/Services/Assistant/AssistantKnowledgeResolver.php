@@ -196,11 +196,12 @@ class AssistantKnowledgeResolver
      */
     private function score(array $tokens, string $text): int
     {
-        $haystack = mb_strtolower($text);
+        // Match complete Unicode tokens, never substrings inside unrelated words.
+        $haystackTokens = array_fill_keys($this->tokens($text), true);
         $score = 0;
 
         foreach ($tokens as $token) {
-            if (mb_strpos($haystack, $token) !== false) {
+            if (isset($haystackTokens[$token])) {
                 $score += mb_strlen($token) >= 5 ? 2 : 1;
             }
         }
@@ -255,9 +256,15 @@ class AssistantKnowledgeResolver
     private function containsAny(string $haystack, array $needles): bool
     {
         $haystack = mb_strtolower($haystack);
+        $haystack = preg_replace('/[^\\pL\\pN]+/u', ' ', $haystack) ?? $haystack;
+        $haystack = ' '.trim(preg_replace('/\\s+/u', ' ', $haystack) ?? $haystack).' ';
 
         foreach ($needles as $needle) {
-            if (mb_strpos($haystack, mb_strtolower($needle)) !== false) {
+            $needle = mb_strtolower($needle);
+            $needle = preg_replace('/[^\\pL\\pN]+/u', ' ', $needle) ?? $needle;
+            $needle = trim(preg_replace('/\\s+/u', ' ', $needle) ?? $needle);
+
+            if ($needle !== '' && str_contains($haystack, ' '.$needle.' ')) {
                 return true;
             }
         }

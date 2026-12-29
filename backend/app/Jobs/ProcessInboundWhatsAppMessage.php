@@ -120,7 +120,37 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
                 $sources = $result['sources'];
             }
 
-            $outbound = DB::transaction(function () use ($message, $conversation, $center, $answer, $status, $sources): AssistantMessage {
+            $outbound = DB::transaction(function () use ($message, $conversation, $center, $answer, $status, $sources): ?AssistantMessage {
+                $lockedConversation = AssistantConversation::query()
+                    ->whereKey($conversation->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $lockedConversation) {
+                    $message->update([
+                        'processing_status' => AssistantMessage::PROCESSING_PROCESSED,
+                        'processing_started_at' => null,
+                    ]);
+
+                    return null;
+                }
+
+                // A concurrent human handoff or close must win over a stale AI result.
+                // The inbound message that initiated handoff/closed handling may still send its own notice.
+                $isConversationNotice = in_array($status, [
+                    AssistantConversation::STATUS_HUMAN_HANDOFF,
+                    AssistantConversation::STATUS_CLOSED,
+                ], true);
+
+                if (! $isConversationNotice && $lockedConversation->status !== AssistantConversation::STATUS_BOT) {
+                    $message->update([
+                        'processing_status' => AssistantMessage::PROCESSING_PROCESSED,
+                        'processing_started_at' => null,
+                    ]);
+
+                    return null;
+                }
+
                 $outbound = AssistantMessage::query()->firstOrCreate(
                     ['reply_to_message_id' => $message->id],
                     [
@@ -146,7 +176,7 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
                 return $outbound;
             });
 
-            if ($outbound->status === AssistantMessage::STATUS_QUEUED) {
+            if ($outbound?->status === AssistantMessage::STATUS_QUEUED) {
                 SendWhatsAppMessage::dispatch($outbound->id)->onQueue('whatsapp')->afterCommit();
             }
         } catch (Throwable $exception) {
