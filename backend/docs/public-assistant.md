@@ -16,7 +16,7 @@ The assistant is not an enrolment or payment agent. Existing course lead endpoin
 
 Backend environment:
 
-- CENTER_SLUG in the frontend environment selects the center displayed by the public website.
+- CENTER_SLUG in the Next.js server process environment selects the center displayed by the public website. The homepage uses dynamic rendering to read this value at request time; setting it only during `next build` is insufficient. Restart the Next.js process after changing it.
 - ASSISTANT_PROVIDER=disabled by default; set to gemini only for approved internal tests
 - GEMINI_API_KEY
 - GEMINI_MODEL
@@ -47,7 +47,7 @@ Routes:
 
 ## Website assistant
 
-CENTER_SLUG must be configured in the frontend runtime/build environment. The homepage uses that center for the public assistant and for loading published FAQ content. Without a configured slug, the assistant widget is hidden and the existing static FAQ copy remains available.
+CENTER_SLUG must be configured in the Next.js server process environment. The homepage uses dynamic rendering to read this value at request time; setting it only during `next build` is insufficient. Restart the Next.js process after changing it. The homepage uses the selected center for the public assistant and published FAQ loading. Without a configured slug, the assistant widget is hidden and the existing static FAQ copy remains available.
 
 Endpoint:
 
