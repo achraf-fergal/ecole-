@@ -137,6 +137,27 @@ class WhatsAppOutboundTest extends TestCase
         ]);
     }
 
+    public function test_connection_timeout_marks_the_send_outcome_unknown_without_retrying(): void
+    {
+        $center = Center::factory()->create();
+        $this->createActiveChannel($center);
+        $message = $this->queuedOutboundMessage($center, now()->addHours(2)->toIso8601String());
+
+        Http::fake([
+            'graph.facebook.com/*' => function () {
+                throw new \\Illuminate\\Http\\Client\\ConnectionException('Connection timed out.');
+            },
+        ]);
+
+        (new SendWhatsAppMessage((int) $message->id))->handle(app(WhatsAppCloudApiClient::class));
+
+        $this->assertDatabaseHas('assistant_messages', [
+            'id' => $message->id,
+            'status' => AssistantMessage::STATUS_UNKNOWN,
+            'failure_code' => 'whatsapp_send_outcome_unknown',
+        ]);
+    }
+
     public function test_queued_ai_reply_is_suppressed_if_the_conversation_is_handed_to_a_human_before_sending(): void
     {
         $center = Center::factory()->create();

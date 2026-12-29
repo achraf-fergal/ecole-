@@ -7,6 +7,7 @@ use App\Models\AssistantMessage;
 use App\Models\CenterWhatsAppChannel;
 use App\Services\Assistant\WhatsAppCloudApiClient;
 use Illuminate\Bus\Queueable;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
@@ -122,11 +123,26 @@ class SendWhatsAppMessage implements ShouldQueue
                 'failure_code' => null,
                 'failure_reason' => null,
             ]);
+        } catch (ConnectionException $exception) {
+            // The request may have reached Meta before the connection timed out.
+            // Keep the outcome unknown and never retry automatically.
+            $message->update([
+                'status' => AssistantMessage::STATUS_UNKNOWN,
+                'failure_code' => 'whatsapp_send_outcome_unknown',
+                'failure_reason' => 'The connection ended before Meta delivery could be confirmed. Do not retry automatically because Meta may already have accepted the message.',
+                'failed_at' => now(),
+            ]);
+
+            Log::warning('WhatsApp assistant message send outcome is unknown.', [
+                'center_id' => $center->id,
+                'message_id' => $message->id,
+                'exception' => $exception::class,
+            ]);
         } catch (Throwable $exception) {
             $message->update([
                 'status' => AssistantMessage::STATUS_FAILED,
                 'failure_code' => 'whatsapp_send_failed',
-                'failure_reason' => 'The message could not be confirmed as sent. It was not retried automatically to avoid duplicates.',
+                'failure_reason' => 'Meta returned an unsuccessful response. The message was not retried automatically.',
                 'failed_at' => now(),
             ]);
 

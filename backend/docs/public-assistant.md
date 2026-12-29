@@ -102,7 +102,7 @@ Run a dedicated worker that includes the whatsapp queue, for example:
 
 The host must keep this worker running and restart it after deployments. Start with one dedicated WhatsApp worker to preserve per-conversation message ordering; add workers only after introducing per-conversation serialization. The application dispatches inbound processing and outbound sending after the database transaction commits.
 
-A send is attempted once when the result of a previous request could be ambiguous. Automatically retrying an uncertain send can deliver the same WhatsApp message twice. Failed sends therefore need operational review.
+A send is attempted once. A connection timeout is recorded as `unknown`, because Meta may have accepted the request before the connection ended; an explicit unsuccessful HTTP response is recorded as `failed`. Neither outcome is retried automatically, because an uncertain send can otherwise deliver the same WhatsApp message twice. Unknown sends require operational review.
 
 ## WhatsApp service window
 
@@ -138,7 +138,7 @@ Center Admins can review conversations waiting for human intervention from the P
 Schedule the Laravel scheduler as usual. Every five minutes, `assistant:recover-stale-messages`:
 - Re-queues inbound messages left in `processing` for at least the configured threshold (10 minutes by default).
 - Marks outbound messages left in `sending` for at least that threshold as `unknown`, rather than retrying an ambiguous send that Meta may already have accepted.
-- Keeps unknown outbound sends out of the send queue. A later Meta status webhook can still reconcile an unknown message to sent, delivered, read, or failed.
+- Keeps unknown outbound sends out of the send queue. A later Meta status webhook can reconcile an unknown send only if its provider message ID was persisted before the worker stopped; otherwise the unknown result requires manual review.
 
 Run manually with `php artisan assistant:recover-stale-messages --minutes=10`. Run the `whatsapp` queue worker continuously so re-queued inbound messages can be processed.
 
