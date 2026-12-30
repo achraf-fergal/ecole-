@@ -27,6 +27,10 @@ class PublicAssistantTest extends TestCase
         fwrite(STDERR, "DIAG:after-text-normalizer\\n");
         app(\App\Services\Assistant\AssistantSmallTalkResolver::class);
         fwrite(STDERR, "DIAG:after-smalltalk-resolver\\n");
+        app(\App\Services\Assistant\PublicCoursePricingResolver::class);
+        fwrite(STDERR, "DIAG:after-public-course-pricing\\n");
+        app(\App\Services\Assistant\PublicCourseAvailabilityService::class);
+        fwrite(STDERR, "DIAG:after-public-course-availability\\n");
         app(\App\Services\Assistant\AssistantKnowledgeResolver::class);
         fwrite(STDERR, "DIAG:after-knowledge-resolver\\n");
         app(\App\Contracts\AssistantModel::class);
