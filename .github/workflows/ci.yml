@@ -164,9 +164,10 @@ jobs:
       - name: Run area tests
         working-directory: backend
         run: |
-          out=$(${{ matrix.cmd }} 2>&1); code=$?
+          code=0
+          out=$(${{ matrix.cmd }} 2>&1) || code=$?
           echo "EXIT_CODE=$code"
-          tail_out=$(printf '%s' "$out" | tail -c 7500 | python3 -c "import sys; d=sys.stdin.read().replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'); sys.stdout.write(d)")
+          tail_out=$(printf '%s' "$out" | tail -c 3500 | python3 -c "import sys; d=sys.stdin.read().replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'); sys.stdout.write(d)")
           echo "::error title=Test output (${{ matrix.area }})::$tail_out"
           exit $code
 
