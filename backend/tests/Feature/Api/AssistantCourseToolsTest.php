@@ -245,7 +245,21 @@ class AssistantCourseToolsTest extends TestCase
         $languageName = $attributes['language_name'] ?? 'English';
         unset($attributes['language_name']);
 
-        $language = Language::factory()->for($center)->create(['name' => $languageName]);
+        // Language codes are unique per center and the factory always
+        // defaults to 'en', so derive a stable code from the name and
+        // reuse the language when the center already has it.
+        $languageCodes = ['english' => 'en', 'spanish' => 'es', 'french' => 'fr', 'german' => 'de', 'arabic' => 'ar'];
+        $languageCode = $languageCodes[strtolower($languageName)] ?? \Illuminate\Support\Str::slug($languageName);
+
+        $language = Language::query()
+            ->where('center_id', $center->id)
+            ->where('code', $languageCode)
+            ->first()
+            ?? Language::factory()->for($center)->create([
+                'name' => $languageName,
+                'code' => $languageCode,
+                'native_name' => $languageName,
+            ]);
         $level = Level::factory()->for($center)->create(['name' => 'A1 Beginner']);
 
         $course = Course::factory()->create(array_merge([

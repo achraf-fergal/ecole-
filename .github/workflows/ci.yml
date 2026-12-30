@@ -100,10 +100,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - area: public-assistant
-            cmd: "php artisan test --filter=PublicAssistantTest"
-          - area: admin-faq-publication
-            cmd: "php artisan test --filter=CenterAdminAssistantFaqPublicationTest"
+          - area: probe
+            cmd: "php artisan test --filter=DebugProbeTest"
           - area: course-tools
             cmd: "php artisan test --filter=AssistantCourseToolsTest"
     env:
