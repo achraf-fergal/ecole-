@@ -54,6 +54,7 @@ class AssistantCourseToolsTest extends TestCase
             'description' => 'Spanish for continuing learners.',
             'price' => '1500.00',
             'language_name' => 'Spanish',
+            'level_name' => 'A2 Intermediate',
         ]);
 
         $this->publishedCourse([
@@ -260,7 +261,10 @@ class AssistantCourseToolsTest extends TestCase
                 'code' => $languageCode,
                 'native_name' => $languageName,
             ]);
-        $level = Level::factory()->for($center)->create(['name' => 'A1 Beginner']);
+
+        $levelName = $attributes['level_name'] ?? 'A1 Beginner';
+        unset($attributes['level_name']);
+        $level = Level::factory()->for($center)->create(['name' => $levelName]);
 
         $course = Course::factory()->create(array_merge([
             'center_id' => $center->id,

@@ -282,10 +282,15 @@ class CenterAdminAssistantController extends Controller
         return response()->json(['data' => $faq], 201);
     }
 
-    public function updateFaq(Request $request, string $faq): JsonResponse
+    public function updateFaq(Request $request): JsonResponse
     {
         $center = $this->center($request);
         abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
+
+        // Read route parameters by name (like the conversation actions
+        // above): scalar parameters are passed positionally in route
+        // order, so a typed $faq here would receive the {center} slug.
+        $faqId = (string) $request->route('faq');
 
         $validated = $request->validate([
             'locale' => ['sometimes', 'required', 'string', 'max:35', 'regex:/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/'],
@@ -298,7 +303,7 @@ class CenterAdminAssistantController extends Controller
 
         $record = CenterFaq::query()
             ->forCenter((int) $center->id)
-            ->whereKey($faq)
+            ->whereKey($faqId)
             ->firstOrFail();
 
         $record->fill($validated);
@@ -315,29 +320,17 @@ class CenterAdminAssistantController extends Controller
         return response()->json(['data' => $record->fresh()]);
     }
 
-    public function publishFaq(Request $request, string $faq): JsonResponse
+    public function publishFaq(Request $request): JsonResponse
     {
         $center = $this->center($request);
         abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
 
-        // TEMPORARY PROBE (reverted after diagnosis): report query state.
-        try {
-            $record = CenterFaq::query()
-                ->forCenter((int) $center->id)
-                ->whereKey($faq)
-                ->firstOrFail();
-        } catch (\Throwable) {
-            abort(response()->json(['probe' => [
-                'faq_param' => $faq,
-                'center_id' => $center->id,
-                'center_slug' => $center->slug,
-                'count_all' => CenterFaq::count(),
-                'count_for_center' => CenterFaq::query()->forCenter((int) $center->id)->count(),
-                'exists_fc_wherekey' => CenterFaq::query()->forCenter((int) $center->id)->whereKey($faq)->exists(),
-                'exists_wherekey' => CenterFaq::query()->whereKey($faq)->exists(),
-                'exists_where_id' => CenterFaq::query()->where('id', $faq)->exists(),
-            ]], 404));
-        }
+        $faqId = (string) $request->route('faq');
+
+        $record = CenterFaq::query()
+            ->forCenter((int) $center->id)
+            ->whereKey($faqId)
+            ->firstOrFail();
 
         $record->update([
             'status' => CenterFaq::STATUS_PUBLISHED,
@@ -348,14 +341,16 @@ class CenterAdminAssistantController extends Controller
         return response()->json(['data' => $record->fresh()]);
     }
 
-    public function unpublishFaq(Request $request, string $faq): JsonResponse
+    public function unpublishFaq(Request $request): JsonResponse
     {
         $center = $this->center($request);
         abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
 
+        $faqId = (string) $request->route('faq');
+
         $record = CenterFaq::query()
             ->forCenter((int) $center->id)
-            ->whereKey($faq)
+            ->whereKey($faqId)
             ->firstOrFail();
 
         $record->update([

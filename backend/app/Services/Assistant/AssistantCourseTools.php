@@ -148,15 +148,15 @@ class AssistantCourseTools
                 $content = $this->knowledge->preferredContentFor($course, $locales);
 
                 if ($content === null) {
-                    return ['course' => $course, 'score' => 0];
+                    return ['course' => $course, 'score' => 0, 'haystack' => ''];
                 }
+
+                $haystack = $content->title.' '.$course->slug.' '.($course->language?->name ?? '');
 
                 return [
                     'course' => $course,
-                    'score' => $this->knowledge->scoreAgainst(
-                        $topicTokens,
-                        $content->title.' '.$course->slug.' '.($course->language?->name ?? '')
-                    ),
+                    'score' => $this->knowledge->scoreAgainst($topicTokens, $haystack),
+                    'haystack' => $haystack,
                 ];
             })
             ->sortByDesc('score')
@@ -171,6 +171,18 @@ class AssistantCourseTools
             || ($second !== null && (int) $second['score'] >= (int) $best['score'])
         ) {
             return null;
+        }
+
+        // A partial token overlap is not enough: every topic token of
+        // the reference must be present in the winning course, so a
+        // slug-like reference for another center's course cannot
+        // resolve to a merely similar course here.
+        $candidateTokens = array_fill_keys($this->knowledge->tokensFor($best['haystack']), true);
+
+        foreach ($topicTokens as $token) {
+            if (! isset($candidateTokens[$token])) {
+                return null;
+            }
         }
 
         return $best['course'];
