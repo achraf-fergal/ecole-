@@ -983,6 +983,50 @@ class PublicAssistantTest extends TestCase
             ->assertJsonPath('data.answer', 'يمكنك التسجيل لدى إدارة المركز.');
     }
 
+    public function test_arabic_identity_question_accepts_the_common_typo_from_the_chat_example(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create([
+            'name' => 'Casablanca Language Center',
+            'default_locale' => 'ar',
+        ]);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'من انة؟',
+            'locale' => 'ar',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'answered_identity');
+        self::assertStringContainsString('Casablanca Language Center', $response->json('data.answer'));
+    }
+
+    public function test_arabic_fallback_localizes_the_center_email_label_without_guessing(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create([
+            'default_locale' => 'ar',
+            'email' => 'demo@example.test',
+        ]);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'هل تضمنون وظيفة بعد الدورة؟',
+            'locale' => 'ar',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'no_verified_match');
+
+        self::assertStringContainsString(
+            'لا تتوفر لدي حالياً معلومة موثوقة',
+            $response->json('data.answer')
+        );
+        self::assertStringContainsString(
+            'البريد الإلكتروني: demo@example.test',
+            $response->json('data.answer')
+        );
+    }
+
     private function postJsonWithAssistantCookie($cookie, string $uri, array $payload)
     {
         return $this->call(
