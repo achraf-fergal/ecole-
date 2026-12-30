@@ -37,7 +37,9 @@ class AssistantKnowledgeResolver
         private PublicCoursePricingResolver $pricing,
         private PublicCourseAvailabilityService $availability,
         private AssistantTextNormalizer $textNormalizer,
-    ) {}
+    ) {
+        fwrite(STDERR, "DIAG:knowledge-constructor\\n");
+    }
 
     /**
      * @return array{faqs: array<int, array<string, mixed>>, courses: array<int, array<string, mixed>>, sources: array<int, array<string, mixed>>}
