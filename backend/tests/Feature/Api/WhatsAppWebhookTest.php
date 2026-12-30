@@ -4,13 +4,21 @@ namespace Tests\Feature\Api;
 
 use App\Jobs\ProcessInboundWhatsAppMessage;
 use App\Jobs\ProcessWhatsAppMessageStatus;
+use App\Jobs\SendWhatsAppMessage;
 use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
+use App\Models\CenterFaq;
 use App\Services\WhatsAppMessageStatusUpdater;
 use App\Models\Center;
 use App\Models\CenterWhatsAppChannel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use App\Services\Assistant\AssistantEngine;
+use App\Services\Assistant\AssistantHandoffService;
+use App\Services\Assistant\AssistantLocaleResolver;
+use App\Services\Assistant\WhatsAppCloudApiClient;
+use Illuminate\Http\Client\Request as ClientRequest;
 use Tests\TestCase;
 
 class WhatsAppWebhookTest extends TestCase
@@ -398,4 +406,137 @@ class WhatsAppWebhookTest extends TestCase
         ]);
         Queue::assertPushed(ProcessInboundWhatsAppMessage::class, 1);
     }
+
+    public function test_signed_webhook_runs_the_whatsapp_assistant_and_sends_its_grounded_reply(): void
+    {
+        config()->set('services.whatsapp.app_secret', 'test-app-secret');
+        config()->set('services.whatsapp.graph_version', 'v27.0');
+        config()->set('services.assistant.provider', 'disabled');
+
+        Queue::fake();
+        Http::fake([
+            'graph.facebook.com/*' => Http::response([
+                'messaging_product' => 'whatsapp',
+                'messages' => [['id' => 'wamid.ASSISTANTE2E001']],
+            ], 200),
+        ]);
+
+        $center = Center::factory()->create([
+            'name' => 'E2E Language Center',
+            'default_locale' => 'en',
+        ]);
+
+        $faq = CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'en',
+            'question' => 'What documents are required for registration?',
+            'answer' => 'Please provide your identity document and latest school certificate.',
+            'keywords' => ['documents', 'required', 'registration'],
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        CenterWhatsAppChannel::query()->create([
+            'center_id' => $center->id,
+            'waba_id' => '123456789',
+            'phone_number_id' => '987654321',
+            'display_phone_number' => '+212600000000',
+            'access_token' => 'test-access-token-1234567890',
+            'status' => CenterWhatsAppChannel::STATUS_ACTIVE,
+            'registered_at' => now(),
+            'verified_at' => now(),
+            'subscribed_at' => now(),
+            'subscribed_app_id' => 'test-whatsapp-app-id',
+            'webhook_setup_confirmed_at' => now(),
+        ]);
+
+        $providerMessageId = 'wamid.ASSISTANTINBOUND001';
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [[
+                'id' => '123456789',
+                'changes' => [[
+                    'field' => 'messages',
+                    'value' => [
+                        'messaging_product' => 'whatsapp',
+                        'metadata' => [
+                            'display_phone_number' => '+212600000000',
+                            'phone_number_id' => '987654321',
+                        ],
+                        'contacts' => [[
+                            'profile' => ['name' => 'E2E Visitor'],
+                            'wa_id' => '212611111111',
+                        ]],
+                        'messages' => [[
+                            'from' => '212611111111',
+                            'id' => $providerMessageId,
+                            'timestamp' => (string) now()->timestamp,
+                            'type' => 'text',
+                            'text' => ['body' => 'What documents are required for registration?'],
+                        ]],
+                    ],
+                ]],
+            ]],
+        ];
+
+        $rawBody = json_encode($payload, JSON_THROW_ON_ERROR);
+        $signature = 'sha256='.hash_hmac('sha256', $rawBody, 'test-app-secret');
+
+        $this->call('POST', '/api/webhooks/whatsapp', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => $signature,
+        ], $rawBody)->assertOk();
+
+        $inbound = AssistantMessage::query()
+            ->where('provider_message_id', $providerMessageId)
+            ->firstOrFail();
+
+        self::assertSame(AssistantMessage::DIRECTION_INBOUND, $inbound->direction);
+        self::assertSame(AssistantMessage::PROCESSING_PENDING, $inbound->processing_status);
+        Queue::assertPushed(ProcessInboundWhatsAppMessage::class, fn ($job): bool =>
+            $job->messageId === $inbound->id
+        );
+
+        (new ProcessInboundWhatsAppMessage((int) $inbound->id))->handle(
+            app(AssistantEngine::class),
+            app(AssistantLocaleResolver::class),
+            app(AssistantHandoffService::class)
+        );
+
+        $outbound = AssistantMessage::query()
+            ->where('reply_to_message_id', $inbound->id)
+            ->firstOrFail();
+
+        self::assertSame(AssistantMessage::STATUS_QUEUED, $outbound->status);
+        self::assertSame(AssistantMessage::PROCESSING_PROCESSED, $inbound->fresh()->processing_status);
+        self::assertSame('answered_from_faq', data_get($outbound->metadata, 'answer_status'));
+        self::assertSame(
+            [['type' => 'faq', 'id' => $faq->id, 'label' => $faq->question]],
+            data_get($outbound->metadata, 'sources')
+        );
+        self::assertSame(
+            'Please provide your identity document and latest school certificate.',
+            $outbound->text
+        );
+
+        Queue::assertPushed(SendWhatsAppMessage::class, fn ($job): bool =>
+            $job->messageId === $outbound->id
+        );
+
+        (new SendWhatsAppMessage((int) $outbound->id))->handle(app(WhatsAppCloudApiClient::class));
+
+        Http::assertSent(fn (ClientRequest $request): bool =>
+            str_contains($request->url(), '/v27.0/987654321/messages')
+            && $request['messaging_product'] === 'whatsapp'
+            && $request['to'] === '212611111111'
+            && $request['text']['body'] === 'Please provide your identity document and latest school certificate.'
+        );
+
+        self::assertDatabaseHas('assistant_messages', [
+            'id' => $outbound->id,
+            'status' => AssistantMessage::STATUS_SENT,
+            'provider_message_id' => 'wamid.ASSISTANTE2E001',
+        ]);
+    }
+
 }
