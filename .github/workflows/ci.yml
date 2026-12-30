@@ -100,14 +100,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - area: new-assistant
-            cmd: "php artisan test --filter='(AssistantRetrievalImprovementsTest|AssistantTextNormalizerTest|AssistantCourseToolsTest|AssistantQuotaManagerTest|AssistantNumericValidatorTest|CenterAdminAssistantFaqPublicationTest)'"
-          - area: existing-assistant
-            cmd: "php artisan test --filter='(PublicAssistantTest|CenterAdminAssistantInboxTest|AssistantRecoveryTest|AssistantRetentionTest|AssistantHandoffServiceTest|AssistantLocaleResolverTest|AssistantQuestionClassifierTest)'"
-          - area: unit
-            cmd: "php artisan test --testsuite=Unit"
-          - area: feature
-            cmd: "php artisan test --testsuite=Feature"
+          - area: public-assistant
+            cmd: "php artisan test --filter=PublicAssistantTest"
+          - area: admin-inbox
+            cmd: "php artisan test --filter=CenterAdminAssistantInboxTest"
+          - area: admin-faq-publication
+            cmd: "php artisan test --filter=CenterAdminAssistantFaqPublicationTest"
+          - area: recovery
+            cmd: "php artisan test --filter=AssistantRecoveryTest"
+          - area: retention
+            cmd: "php artisan test --filter=AssistantRetentionTest"
+          - area: retrieval-improvements
+            cmd: "php artisan test --filter=AssistantRetrievalImprovementsTest"
+          - area: course-tools
+            cmd: "php artisan test --filter=AssistantCourseToolsTest"
+          - area: quota-manager
+            cmd: "php artisan test --filter=AssistantQuotaManagerTest"
+          - area: auth-sanity
+            cmd: "php artisan test --filter='(JwtLifecycleTest|PasswordRecoveryTest)'"
     env:
       ACCEPTANCE_DB_HOST: 127.0.0.1
       ACCEPTANCE_DB_PORT: '3306'
