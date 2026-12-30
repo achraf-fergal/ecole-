@@ -18,8 +18,9 @@ class AssistantE2EFixtureManager
 
         $fixture = E2EFixtureManager::setup(false);
         $center = Center::query()->findOrFail((int) $fixture['centerId']);
+        // Preserve the fixture manager's matching name/slug identity token so
+        // its ownership guard can safely remove only this generated center.
         $center->update([
-            'name' => E2EFixtureManager::FIXTURE_NAME_PREFIX.'Assistant E2E Language Center',
             'email' => 'assistant-e2e@example.test',
             'phone' => '+212600000123',
             'default_locale' => 'en',

@@ -230,9 +230,23 @@ async function main() {
 
     console.log("Scenario 6/6: Staff inbox review and explicit bot resume.");
     const staffPage = await context.newPage();
-    staffPage.on("pageerror", (error) => browserErrors.push("staff pageerror: " + error.message));
+    staffPage.on("pageerror", (error) => {
+      browserErrors.push("staff pageerror: " + error.message);
+      console.log("STAFF_PAGEERROR " + (error.stack || error.message));
+    });
     staffPage.on("console", (message) => {
-      if (message.type() === "error") browserErrors.push("staff console: " + message.text());
+      if (message.type() === "error") {
+        browserErrors.push("staff console: " + message.text());
+        console.log("STAFF_CONSOLE_ERROR " + message.text());
+      }
+    });
+    staffPage.on("requestfailed", (request) => {
+      console.log("STAFF_REQUEST_FAILED " + request.method() + " " + request.url() + " :: " + (request.failure()?.errorText || "unknown"));
+    });
+    staffPage.on("response", (response) => {
+      if (response.status() >= 400) {
+        console.log("STAFF_HTTP_ERROR " + response.status() + " " + response.url());
+      }
     });
 
     await authenticateAdmin(staffPage);
