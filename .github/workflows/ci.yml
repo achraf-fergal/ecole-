@@ -85,10 +85,6 @@ jobs:
           DB_PASSWORD: ci-root-password
         run: php artisan migrate --force
 
-      - name: Run focused public assistant regression
-        working-directory: backend
-        run: vendor/bin/phpunit --filter=test_public_website_conversation_requires_its_httponly_cookie --debug
-
       - name: Run Backend PHPUnit suite
         working-directory: backend
         run: php artisan test

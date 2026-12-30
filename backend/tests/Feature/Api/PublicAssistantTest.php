@@ -19,41 +19,13 @@ class PublicAssistantTest extends TestCase
 
     public function test_public_website_conversation_requires_its_httponly_cookie(): void
     {
-        fwrite(STDERR, "DIAG:test-before-centers\\n");
         $center = Center::factory()->create(['default_locale' => 'en']);
         $otherCenter = Center::factory()->create(['default_locale' => 'en']);
-        fwrite(STDERR, "DIAG:test-after-centers\\n");
-        $normalizer = app(\App\Services\Assistant\AssistantTextNormalizer::class);
-        fwrite(STDERR, "DIAG:after-text-normalizer\\n");
-        app(\App\Services\Assistant\AssistantSmallTalkResolver::class);
-        fwrite(STDERR, "DIAG:after-smalltalk-resolver\\n");
-        $pricing = app(\App\Services\Assistant\PublicCoursePricingResolver::class);
-        fwrite(STDERR, "DIAG:after-public-course-pricing\\n");
-        $availability = app(\App\Services\Assistant\PublicCourseAvailabilityService::class);
-        fwrite(STDERR, "DIAG:after-public-course-availability\\n");
-        fwrite(STDERR, "DIAG:before-knowledge-class-exists\\n");
-        $knowledgeClass = \App\Services\Assistant\AssistantKnowledgeResolver::class;
-        var_dump(class_exists($knowledgeClass));
-        fwrite(STDERR, "DIAG:after-knowledge-class-exists\\n");
-        $reflection = new \ReflectionClass($knowledgeClass);
-        fwrite(STDERR, "DIAG:after-knowledge-reflection\\n");
-        $unconstructed = $reflection->newInstanceWithoutConstructor();
-        fwrite(STDERR, "DIAG:after-knowledge-object-allocation\\n");
-        $knowledge = new \App\Services\Assistant\AssistantKnowledgeResolver($pricing, $availability, $normalizer);
-        fwrite(STDERR, "DIAG:after-manual-knowledge-resolver\\n");
-        $smallTalk = app(\App\Services\Assistant\AssistantSmallTalkResolver::class);
-        $model = app(\App\Contracts\AssistantModel::class);
-        $engine = new \App\Services\Assistant\AssistantEngine($knowledge, $smallTalk, $model);
-        fwrite(STDERR, "DIAG:after-manual-engine\\n");
-        $engine->answer($center, 'Hello, I need course information.', 'en');
-        fwrite(STDERR, "DIAG:after-direct-engine-answer\\n");
 
-        fwrite(STDERR, "DIAG:test-before-first-post\\n");
         $first = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
             'message' => 'Hello, I need course information.',
             'locale' => 'en',
         ])->assertOk();
-        fwrite(STDERR, "DIAG:test-after-first-post\\n");
 
         $conversationId = $first->json('data.conversation_id');
         $cookie = $this->assistantConversationCookie($first, $conversationId);

@@ -23,7 +23,6 @@ class PublicAssistantController extends Controller
         AssistantLocaleResolver $locales,
         AssistantHandoffService $handoff
     ): JsonResponse {
-        fwrite(STDERR, "DIAG:controller-store-start\\n");
         abort_unless($center->isActive(), 404);
 
         $validated = $request->validate([
@@ -149,9 +148,7 @@ class PublicAssistantController extends Controller
         } elseif ($status === AssistantConversation::STATUS_HUMAN_HANDOFF) {
             $answer = $handoff->answer($center, $locale);
         } else {
-            fwrite(STDERR, "DIAG:controller-before-engine\\n");
             $generated = $engine->answer($center, trim($validated['message']), $locale, $submission['history']);
-            fwrite(STDERR, "DIAG:controller-after-engine\\n");
             $answer = $generated['answer'];
             $answerStatus = $generated['status'];
             $sources = $generated['sources'];
