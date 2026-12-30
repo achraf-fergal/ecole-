@@ -23,6 +23,14 @@ class PublicAssistantTest extends TestCase
         $center = Center::factory()->create(['default_locale' => 'en']);
         $otherCenter = Center::factory()->create(['default_locale' => 'en']);
         fwrite(STDERR, "DIAG:test-after-centers\\n");
+        app(\App\Services\Assistant\AssistantTextNormalizer::class);
+        fwrite(STDERR, "DIAG:after-text-normalizer\\n");
+        app(\App\Services\Assistant\AssistantSmallTalkResolver::class);
+        fwrite(STDERR, "DIAG:after-smalltalk-resolver\\n");
+        app(\App\Services\Assistant\AssistantKnowledgeResolver::class);
+        fwrite(STDERR, "DIAG:after-knowledge-resolver\\n");
+        app(\App\Contracts\AssistantModel::class);
+        fwrite(STDERR, "DIAG:after-assistant-model\\n");
         fwrite(STDERR, "DIAG:before-engine-resolve\\n");
         $engine = app(\App\Services\Assistant\AssistantEngine::class);
         fwrite(STDERR, "DIAG:after-engine-resolve\\n");
