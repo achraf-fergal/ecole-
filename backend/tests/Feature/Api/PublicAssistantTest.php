@@ -31,7 +31,14 @@ class PublicAssistantTest extends TestCase
         fwrite(STDERR, "DIAG:after-public-course-pricing\\n");
         $availability = app(\App\Services\Assistant\PublicCourseAvailabilityService::class);
         fwrite(STDERR, "DIAG:after-public-course-availability\\n");
-        fwrite(STDERR, "DIAG:before-manual-knowledge-construction\\n");
+        fwrite(STDERR, "DIAG:before-knowledge-class-exists\\n");
+        $knowledgeClass = \App\Services\Assistant\AssistantKnowledgeResolver::class;
+        var_dump(class_exists($knowledgeClass));
+        fwrite(STDERR, "DIAG:after-knowledge-class-exists\\n");
+        $reflection = new \ReflectionClass($knowledgeClass);
+        fwrite(STDERR, "DIAG:after-knowledge-reflection\\n");
+        $unconstructed = $reflection->newInstanceWithoutConstructor();
+        fwrite(STDERR, "DIAG:after-knowledge-object-allocation\\n");
         $knowledge = new \App\Services\Assistant\AssistantKnowledgeResolver($pricing, $availability, $normalizer);
         fwrite(STDERR, "DIAG:after-manual-knowledge-resolver\\n");
         $smallTalk = app(\App\Services\Assistant\AssistantSmallTalkResolver::class);
