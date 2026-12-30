@@ -85,13 +85,87 @@ jobs:
           DB_PASSWORD: ci-root-password
         run: php artisan migrate --force
 
-      # TEMPORARY DEBUG (reverted once diagnosed): TeamCity output makes
-      # the runner turn every failing test into a check annotation,
-      # which is readable via the API (raw logs are not reachable from
-      # the agent sandbox).
       - name: Run Backend PHPUnit suite
         working-directory: backend
-        run: vendor/bin/phpunit --teamcity
+        run: php artisan test
+
+  # TEMPORARY DEBUG JOB (removed once diagnosed): one matrix leg per
+  # test area so each leg's conclusion is visible via the API, since
+  # raw logs are unreachable from the agent sandbox.
+  backend-debug:
+    name: Backend debug (${{ matrix.area }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - area: new-assistant
+            cmd: "php artisan test --filter='(AssistantRetrievalImprovementsTest|AssistantTextNormalizerTest|AssistantCourseToolsTest|AssistantQuotaManagerTest|AssistantNumericValidatorTest|CenterAdminAssistantFaqPublicationTest)'"
+          - area: existing-assistant
+            cmd: "php artisan test --filter='(PublicAssistantTest|CenterAdminAssistantInboxTest|AssistantRecoveryTest|AssistantRetentionTest|AssistantHandoffServiceTest|AssistantLocaleResolverTest|AssistantQuestionClassifierTest)'"
+          - area: unit
+            cmd: "php artisan test --testsuite=Unit"
+          - area: feature
+            cmd: "php artisan test --testsuite=Feature"
+    env:
+      ACCEPTANCE_DB_HOST: 127.0.0.1
+      ACCEPTANCE_DB_PORT: '3306'
+      ACCEPTANCE_DB_DATABASE: school_saas_g5_acceptance_ci
+      ACCEPTANCE_DB_USERNAME: root
+      ACCEPTANCE_DB_PASSWORD: ci-root-password
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: school_saas_g5_acceptance_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Set up PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: intl, pdo_sqlite, sqlite3, pdo_mysql
+          tools: composer:v2
+          coverage: none
+      - name: Cache Composer downloads
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/composer/files
+          key: composer-${{ runner.os }}-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: |
+            composer-${{ runner.os }}-
+      - name: Initialize test environment
+        working-directory: backend
+        run: cp .env.example .env
+      - name: Install Composer dependencies
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+      - name: Generate application key
+        working-directory: backend
+        run: php artisan key:generate --force
+      - name: Prepare MySQL 8 acceptance schema
+        working-directory: backend
+        env:
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '3306'
+          DB_DATABASE: school_saas_g5_acceptance_ci
+          DB_USERNAME: root
+          DB_PASSWORD: ci-root-password
+        run: php artisan migrate --force
+      - name: Run area tests
+        working-directory: backend
+        run: ${{ matrix.cmd }}
 
   frontend:
     name: Frontend (Node.js 22)
