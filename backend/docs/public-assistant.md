@@ -22,6 +22,7 @@ Frontend environment:
 Backend environment:
 
 - ASSISTANT_PROVIDER=disabled by default; set to gemini only for approved internal tests
+- ASSISTANT_GENERAL_ANSWERS=true (default). When the provider is Gemini, purely general questions that no verified center information covers (translations, grammar, study tips, everyday knowledge) may be answered from the model's general knowledge (status `answered_general`). A keyword classifier (`AssistantQuestionClassifier`) keeps center-specific questions (this center's courses, prices, schedules, registration, contacts) out of that path: they still abstain instead of inventing center facts. Set to `false` to disable general answers entirely.
 - GEMINI_API_KEY
 - GEMINI_MODEL
 - GEMINI_BASE_URL
@@ -69,6 +70,8 @@ Request:
     }
 
 The response includes conversation_id, answer, status, and sources.
+
+Answer statuses: `answered_greeting` / `answered_identity` / `answered_how_are_you` / `answered_thanks` / `answered_farewell` (deterministic small talk in EN/FR/AR-Darija, no AI provider needed), `answered_from_faq` (exact published FAQ copy), `answered_from_catalogue` (published course facts), `answered_general` (Gemini general knowledge, only for non-center questions and only when `ASSISTANT_PROVIDER=gemini` and `ASSISTANT_GENERAL_ANSWERS` is on), `no_verified_match` / `no_verified_answer` (deliberate abstention). Retrieval also applies synonym collapsing (tuition/fee/enrol/التسجيل...) and one-typo fuzzy token matching so common phrasings and small typos still find the published FAQ/course.
 
 ## WhatsApp Cloud API setup
 

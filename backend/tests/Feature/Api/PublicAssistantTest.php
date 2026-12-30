@@ -1145,6 +1145,233 @@ class PublicAssistantTest extends TestCase
             ->assertJsonPath('data.messages.0.text', 'Hello, a staff member is replying here.');
     }
 
+    public function test_thanks_is_answered_without_published_knowledge_or_a_provider(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+
+        app()->instance(AssistantModel::class, new class implements AssistantModel {
+            public function generate(string $prompt): array
+            {
+                throw new \RuntimeException('A thanks message must not require the AI provider.');
+            }
+        });
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Thank you!',
+            'locale' => 'en',
+        ])->assertOk()->assertJsonPath('data.status', 'answered_thanks');
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'How are you?',
+            'locale' => 'en',
+        ])->assertOk()->assertJsonPath('data.status', 'answered_how_are_you');
+    }
+
+    public function test_gemini_answers_general_questions_without_verified_center_information(): void
+    {
+        config()->set('services.assistant.provider', 'gemini');
+        config()->set('services.assistant.general_answers', true);
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+
+        $model = new class implements AssistantModel {
+            public int $calls = 0;
+
+            public string $lastPrompt = '';
+
+            public function generate(string $prompt): array
+            {
+                $this->calls++;
+                $this->lastPrompt = $prompt;
+
+                return [
+                    'answer' => '"Thank you" in Spanish is "gracias".',
+                    'answered' => true,
+                ];
+            }
+        };
+        app()->instance(AssistantModel::class, $model);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => "How do you say 'thank you' in Spanish?",
+            'locale' => 'en',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'answered_general')
+            ->assertJsonPath('data.sources', []);
+        self::assertStringContainsString('gracias', $response->json('data.answer'));
+        self::assertSame(1, $model->calls);
+        self::assertStringContainsString('general knowledge', $model->lastPrompt);
+    }
+
+    public function test_gemini_general_answers_can_be_disabled_by_configuration(): void
+    {
+        config()->set('services.assistant.provider', 'gemini');
+        config()->set('services.assistant.general_answers', false);
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+
+        $model = new class implements AssistantModel {
+            public int $calls = 0;
+
+            public function generate(string $prompt): array
+            {
+                $this->calls++;
+
+                return ['answer' => 'This must not be used.', 'answered' => true];
+            }
+        };
+        app()->instance(AssistantModel::class, $model);
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => "How do you say 'thank you' in Spanish?",
+            'locale' => 'en',
+        ])->assertOk()->assertJsonPath('data.status', 'no_verified_match');
+
+        self::assertSame(0, $model->calls);
+    }
+
+    public function test_gemini_never_answers_center_specific_questions_without_verified_information(): void
+    {
+        config()->set('services.assistant.provider', 'gemini');
+        config()->set('services.assistant.general_answers', true);
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+
+        $model = new class implements AssistantModel {
+            public int $calls = 0;
+
+            public function generate(string $prompt): array
+            {
+                $this->calls++;
+
+                return ['answer' => 'An invented price must never be sent.', 'answered' => true];
+            }
+        };
+        app()->instance(AssistantModel::class, $model);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'What is the price of the underwater basket-weaving course?',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'no_verified_match');
+        self::assertStringNotContainsString('invented price', $response->json('data.answer'));
+        self::assertSame(0, $model->calls);
+    }
+
+    public function test_disabled_provider_still_abstains_on_general_questions(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+
+        app()->instance(AssistantModel::class, new class implements AssistantModel {
+            public function generate(string $prompt): array
+            {
+                throw new \RuntimeException('The model must not be called when the provider is disabled.');
+            }
+        });
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => "How do you say 'thank you' in Spanish?",
+            'locale' => 'en',
+        ])->assertOk()->assertJsonPath('data.status', 'no_verified_match');
+    }
+
+    public function test_tuition_synonym_matches_the_published_course_price(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+
+        $course = Course::factory()->create([
+            'center_id' => $center->id,
+            'language_id' => $language->id,
+            'level_id' => $level->id,
+            'source_locale' => 'en',
+            'title' => 'General English A1',
+            'slug' => 'general-english-a1',
+            'short_description' => 'A beginner English course.',
+            'status' => 'published',
+            'published_at' => now(),
+            'pricing_mode' => Course::PRICING_FIXED,
+            'price' => '1200.00',
+            'currency' => 'MAD',
+        ]);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'What is the tuition fee for General English?',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'answered_from_catalogue')
+            ->assertJsonPath('data.sources.0.id', $course->id);
+        self::assertStringContainsString('Price: 1200.00 MAD', $response->json('data.answer'));
+    }
+
+    public function test_one_typo_in_the_course_name_still_matches_the_published_course(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $language = Language::factory()->for($center)->create();
+        $level = Level::factory()->for($center)->create();
+
+        $course = Course::factory()->create([
+            'center_id' => $center->id,
+            'language_id' => $language->id,
+            'level_id' => $level->id,
+            'source_locale' => 'en',
+            'title' => 'General English A1',
+            'slug' => 'general-english-a1',
+            'short_description' => 'A beginner English course.',
+            'status' => 'published',
+            'published_at' => now(),
+            'pricing_mode' => Course::PRICING_FIXED,
+            'price' => '1200.00',
+            'currency' => 'MAD',
+        ]);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'What is the price of the Englsh course?',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'answered_from_catalogue')
+            ->assertJsonPath('data.sources.0.id', $course->id);
+        self::assertStringContainsString('Price: 1200.00 MAD', $response->json('data.answer'));
+    }
+
+    public function test_enrol_synonym_matches_the_registration_faq(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+
+        CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'en',
+            'question' => 'How do I register for a course?',
+            'answer' => 'Visit the reception desk with your ID to complete registration.',
+            'keywords' => ['registration'],
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'How do I enrol for a course?',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'answered_from_faq');
+        self::assertStringContainsString('reception desk', $response->json('data.answer'));
+    }
+
     private function postJsonWithAssistantCookie($cookie, string $uri, array $payload)
     {
         return $this->call(

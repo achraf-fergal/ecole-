@@ -33,6 +33,36 @@ class AssistantKnowledgeResolver
         'جدول', 'مدة', 'مستوى', 'دورة', 'دورات', 'برنامج', 'وقتاش', 'فاش', 'اشمن', 'نهار',
         'ch7al', 'chhal', 'bchhal', 'bsh7al', 'wa9tach', 'waqtach', 'w9tach', 'fash', 'fin', 'fayn', 'imta', 'mta', 's3a', 'sa3a',
     ];
+
+    /**
+     * Variant -> canonical token, applied to both the query and the
+     * haystack inside tokens(). This widens matching to common synonyms
+     * ("tuition", "enrol", "الثمن") without loosening the score gates:
+     * both sides collapse to one token, so only a real shared topic scores.
+     * Keys are in TextNormalizer output form (lowercase, hamza unified).
+     *
+     * @var array<string, string>
+     */
+    private const SYNONYMS = [
+        'tuition' => 'price', 'fees' => 'price', 'fee' => 'price',
+        'cost' => 'price', 'costs' => 'price', 'pricing' => 'price', 'prices' => 'price',
+        'timetable' => 'schedule', 'schedules' => 'schedule',
+        'enrolment' => 'registration', 'enrollment' => 'registration',
+        'enroll' => 'registration', 'enrol' => 'registration', 'register' => 'registration',
+        'inscription' => 'registration', 'inscrire' => 'registration',
+        'tarifs' => 'prix', 'tarif' => 'prix', 'cout' => 'prix', 'coute' => 'prix', 'coutent' => 'prix',
+        'horaires' => 'horaire',
+        'telephone' => 'phone', 'téléphone' => 'phone', 'tel' => 'phone',
+        'location' => 'address',
+        'certification' => 'certificate', 'certificates' => 'certificate', 'certificats' => 'certificate',
+        'examination' => 'exam', 'exams' => 'exam',
+        'courses' => 'course', 'classes' => 'class',
+        'الثمن' => 'السعر', 'اسعار' => 'السعر', 'التكلفة' => 'السعر',
+        'دورات' => 'دورة',
+        'التسجيل' => 'تسجيل',
+        'الهاتف' => 'هاتف',
+    ];
+
     public function __construct(
         private PublicCoursePricingResolver $pricing,
         private PublicCourseAvailabilityService $availability,
@@ -232,9 +262,14 @@ class AssistantKnowledgeResolver
             }
         }
 
-        return array_values(array_unique(array_filter(
+        $tokens = array_values(array_unique(array_filter(
             $parts,
             fn (string $part): bool => mb_strlen($part) >= 2 && ! isset($stopWords[$part])
+        )));
+
+        return array_values(array_unique(array_map(
+            fn (string $part): string => self::SYNONYMS[$part] ?? $part,
+            $tokens
         )));
     }
 
@@ -265,17 +300,64 @@ class AssistantKnowledgeResolver
      */
     private function score(array $tokens, string $text): int
     {
-        // Match complete Unicode tokens, never substrings inside unrelated words.
+        // Match complete Unicode tokens, never substrings inside unrelated
+        // words. A one-character typo ("Englsh") earns partial credit
+        // against a long token instead of scoring zero: half the exact
+        // weight, so the existing FAQ threshold (>= 2, untied) still needs
+        // corroboration, while course ranking (> 0) can use the near miss.
         $haystackTokens = array_fill_keys($this->tokens($text), true);
         $score = 0;
 
         foreach ($tokens as $token) {
             if (isset($haystackTokens[$token])) {
                 $score += mb_strlen($token) >= 5 ? 2 : 1;
+                continue;
+            }
+
+            if (mb_strlen($token) < 5) {
+                continue;
+            }
+
+            foreach (array_keys($haystackTokens) as $haystackToken) {
+                if (mb_strlen($haystackToken) >= 5 && $this->isOneEditAway($token, $haystackToken)) {
+                    $score += 1;
+                    break;
+                }
             }
         }
 
         return $score;
+    }
+
+    /**
+     * Unicode-aware Levenshtein distance == 1 (one substitution, insertion
+     * or deletion). Compared per character, not per byte, so Arabic words
+     * behave the same as Latin ones.
+     */
+    private function isOneEditAway(string $a, string $b): bool
+    {
+        $aChars = preg_split('//u', $a, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $bChars = preg_split('//u', $b, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        if (abs(count($aChars) - count($bChars)) > 1) {
+            return false;
+        }
+
+        $previous = range(0, count($bChars));
+
+        foreach ($aChars as $i => $aChar) {
+            $current = [$i + 1];
+            foreach ($bChars as $j => $bChar) {
+                $current[$j + 1] = min(
+                    $previous[$j + 1] + 1,
+                    $current[$j] + 1,
+                    $previous[$j] + ($aChar === $bChar ? 0 : 1),
+                );
+            }
+            $previous = $current;
+        }
+
+        return $previous[count($bChars)] === 1;
     }
 
     private function preferredCourseContent(Course $course, array $locales): Course|CourseTranslation|null

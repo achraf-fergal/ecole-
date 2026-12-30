@@ -43,6 +43,11 @@ return [
     'assistant' => [
         'provider' => env('ASSISTANT_PROVIDER', 'disabled'),
         'retention_days' => (int) env('ASSISTANT_RETENTION_DAYS', 30),
+        // Let an enabled Gemini provider answer purely general questions
+        // (translation, grammar, study tips) that no verified center
+        // information covers. Center-specific facts always stay grounded
+        // or abstained. Only effective when provider=gemini.
+        'general_answers' => filter_var(env('ASSISTANT_GENERAL_ANSWERS', true), FILTER_VALIDATE_BOOLEAN),
     ],
 
     'gemini' => [
