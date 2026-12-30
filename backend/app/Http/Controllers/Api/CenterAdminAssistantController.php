@@ -201,7 +201,26 @@ class CenterAdminAssistantController extends Controller
         return response()->json(['data' => $faq], 201);
     }
 
-    public function updateFaq(Request $request, int $faq): JsonResponse
+    public function publishAllFaqs(Request $request): JsonResponse
+    {
+        $center = $this->center($request);
+        abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
+
+        $now = now();
+        $publishedCount = CenterFaq::query()
+            ->forCenter((int) $center->id)
+            ->where('status', CenterFaq::STATUS_DRAFT)
+            ->update([
+                'status' => CenterFaq::STATUS_PUBLISHED,
+                'published_at' => $now,
+                'updated_by_user_id' => $this->membership($request)?->user_id,
+                'updated_at' => $now,
+            ]);
+
+        return response()->json(['data' => ['published_count' => $publishedCount]]);
+    }
+
+    public function updateFaq(Request $request, string $centerSlug, string $faq): JsonResponse
     {
         $center = $this->center($request);
         abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
@@ -234,7 +253,7 @@ class CenterAdminAssistantController extends Controller
         return response()->json(['data' => $record->fresh()]);
     }
 
-    public function publishFaq(Request $request, int $faq): JsonResponse
+    public function publishFaq(Request $request, string $centerSlug, string $faq): JsonResponse
     {
         $center = $this->center($request);
         abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
@@ -253,7 +272,7 @@ class CenterAdminAssistantController extends Controller
         return response()->json(['data' => $record->fresh()]);
     }
 
-    public function unpublishFaq(Request $request, int $faq): JsonResponse
+    public function unpublishFaq(Request $request, string $centerSlug, string $faq): JsonResponse
     {
         $center = $this->center($request);
         abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');

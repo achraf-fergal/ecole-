@@ -235,6 +235,9 @@ Route::prefix('centers/{center}')
                 Route::post('/assistant/faqs', [CenterAdminAssistantController::class, 'storeFaq'])
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.assistant.faqs.store');
+                Route::post('/assistant/faqs/publish-all', [CenterAdminAssistantController::class, 'publishAllFaqs'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.faqs.publish-all');
                 Route::patch('/assistant/faqs/{faq}', [CenterAdminAssistantController::class, 'updateFaq'])
                     ->whereNumber('faq')->middleware('csrf.api')
                     ->name('api.centers.admin.assistant.faqs.update');

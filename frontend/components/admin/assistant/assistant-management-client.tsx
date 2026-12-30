@@ -9,6 +9,7 @@ import { apiGetMe } from "@/lib/auth";
 import {
   apiCreateAssistantFaq,
   apiGetAssistantFaqs,
+  apiPublishAllAssistantFaqs,
   apiGetWhatsAppChannel,
   apiSaveWhatsAppChannel,
   apiRegisterWhatsAppPhoneNumber,
@@ -45,6 +46,7 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
   const [registeringChannel, setRegisteringChannel] = useState(false);
   const [loading, setLoading] = useState(true);
   const [savingFaq, setSavingFaq] = useState(false);
+  const [publishingAllFaqs, setPublishingAllFaqs] = useState(false);
   const [savingChannel, setSavingChannel] = useState(false);
   const [verifyingChannel, setVerifyingChannel] = useState(false);
   const [verifyingSubscription, setVerifyingSubscription] = useState(false);
@@ -164,6 +166,23 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
       await load();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Failed to change FAQ publication.");
+    }
+  }
+
+  async function publishAllDraftFaqs() {
+    setPublishingAllFaqs(true);
+    setError("");
+    setNotice("");
+    try {
+      const publishedCount = await apiPublishAllAssistantFaqs(centerSlug);
+      setNotice(publishedCount === 0
+        ? "There are no draft FAQs to publish."
+        : `Published ${publishedCount} FAQ${publishedCount === 1 ? "" : "s"}.`);
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Failed to publish FAQ entries.");
+    } finally {
+      setPublishingAllFaqs(false);
     }
   }
 
@@ -309,7 +328,10 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
                   <h2 className="text-lg font-black text-[#102b4c]">FAQ knowledge</h2>
                   <p className="text-xs text-slate-500">Only published entries are visible to visitors and the assistant.</p>
                 </div>
-                <button type="button" onClick={resetFaqForm} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">New FAQ</button>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => void publishAllDraftFaqs()} disabled={publishingAllFaqs || !faqs.some((faq) => faq.status === "draft")} className="rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50">{publishingAllFaqs ? "Publishing all…" : "Publish all drafts"}</button>
+                  <button type="button" onClick={resetFaqForm} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">New FAQ</button>
+                </div>
               </div>
 
               <div className="space-y-2">

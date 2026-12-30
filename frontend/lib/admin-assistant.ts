@@ -99,6 +99,15 @@ export async function apiSetAssistantFaqPublished(
   return result.data;
 }
 
+export async function apiPublishAllAssistantFaqs(centerSlug: string): Promise<number> {
+  const response = await authFetch(centerAdminPath(centerSlug, "faqs/publish-all"), {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  const result = await parseResponse<{ data: { published_count: number } }>(response, "Failed to publish FAQ entries.");
+  return result.data.published_count;
+}
+
 export async function apiGetWhatsAppChannel(centerSlug: string): Promise<CenterWhatsAppChannel | null> {
   const response = await authFetch(centerAdminPath(centerSlug, "whatsapp-channel"));
   const result = await parseResponse<{ data: CenterWhatsAppChannel | null }>(response, "Failed to load WhatsApp configuration.");
