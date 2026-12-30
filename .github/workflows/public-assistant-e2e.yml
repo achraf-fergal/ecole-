@@ -1,0 +1,237 @@
+name: Public Assistant End-to-End Acceptance
+
+on:
+  push:
+    branches:
+      - 'feat/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-assistant-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  public-assistant-e2e:
+    name: Public Assistant (Laravel + Next.js + Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    env:
+      APP_NAME: Ecole Assistant E2E
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      APP_URL: http://127.0.0.1:8000
+      FRONTEND_URL: http://127.0.0.1:3000
+      CORS_ALLOWED_ORIGINS: http://127.0.0.1:3000
+
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_DATABASE: school_saas_assistant_e2e
+      DB_USERNAME: root
+      DB_PASSWORD: ci-root-password
+
+      CACHE_STORE: file
+      SESSION_DRIVER: file
+      SESSION_DOMAIN: 127.0.0.1
+      SESSION_SECURE_COOKIE: 'false'
+      SESSION_SAME_SITE: lax
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: log
+
+      JWT_SECRET: ecole-assistant-e2e-only-signing-secret-never-use-in-production
+      JWT_ALGO: HS256
+      JWT_TTL: '15'
+      JWT_REFRESH_TTL: '10080'
+      JWT_COOKIE_NAME: jwt_token
+      JWT_COOKIE_SECURE: 'false'
+      JWT_COOKIE_SAMESITE: lax
+
+      SANCTUM_STATEFUL_DOMAINS: 127.0.0.1,127.0.0.1:3000,127.0.0.1:8000
+      BASE_URL: http://127.0.0.1:3000
+      API_URL: http://127.0.0.1:8000
+      GEMINI_STUB_URL: http://127.0.0.1:4010
+      GEMINI_STUB_HOST: 127.0.0.1
+      GEMINI_STUB_PORT: '4010'
+      ASSISTANT_PROVIDER: gemini
+      GEMINI_API_KEY: e2e-only-not-a-real-api-key
+      GEMINI_MODEL: gemini-3.5-flash-lite
+      GEMINI_BASE_URL: http://127.0.0.1:4010
+      NEXT_TELEMETRY_DISABLED: '1'
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: school_saas_assistant_e2e
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: intl, pdo_sqlite, sqlite3, pdo_mysql
+          tools: composer:v2
+          coverage: none
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Prepare Laravel environment
+        working-directory: backend
+        run: |
+          cp .env.example .env
+          composer install --no-interaction --prefer-dist --optimize-autoloader
+          php artisan key:generate --force
+          php artisan config:clear
+
+      - name: Migrate isolated assistant E2E database
+        working-directory: backend
+        run: php artisan migrate --force
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install Chromium and operating-system dependencies
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Build Next.js for the local Laravel API
+        working-directory: frontend
+        env:
+          LARAVEL_API_URL: http://127.0.0.1:8000
+          ALLOW_LOCAL_HTTP_API: 'true'
+        run: npm run build
+
+      - name: Create isolated center and published multilingual FAQ fixtures
+        working-directory: backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          FIXTURE_JSON="$(php tests/fixtures/AssistantE2EFixtureManager.php setup)"
+          CENTER_SLUG="$(printf '%s' "$FIXTURE_JSON" | jq -r '.centerSlug')"
+          CENTER_ID="$(printf '%s' "$FIXTURE_JSON" | jq -r '.centerId')"
+          ADMIN_EMAIL="$(printf '%s' "$FIXTURE_JSON" | jq -r '.adminEmail')"
+          ADMIN_PASSWORD="$(printf '%s' "$FIXTURE_JSON" | jq -r '.adminPassword')"
+          test -n "$CENTER_SLUG"
+          test "$CENTER_ID" -gt 0
+          {
+            echo "CENTER_SLUG=$CENTER_SLUG"
+            echo "E2E_CENTER_ID=$CENTER_ID"
+            echo "E2E_ADMIN_EMAIL=$ADMIN_EMAIL"
+            echo "E2E_ADMIN_PASSWORD=$ADMIN_PASSWORD"
+          } >> "$GITHUB_ENV"
+          echo "Created isolated assistant fixture with three published language-specific FAQs."
+
+      - name: Start deterministic Gemini outage stub
+        working-directory: .
+        run: |
+          nohup node frontend/tests/fixtures/gemini-failure-stub.mjs > frontend/gemini-stub.log 2>&1 &
+          echo $! > frontend/gemini-stub.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4010/health > /dev/null; then
+              echo "Gemini failure stub is ready."
+              exit 0
+            fi
+            sleep 1
+          done
+          cat frontend/gemini-stub.log
+          exit 1
+
+      - name: Start Laravel API
+        working-directory: backend
+        run: |
+          mkdir -p storage/logs
+          nohup php artisan serve --host=127.0.0.1 --port=8000 > storage/logs/assistant-e2e-server.log 2>&1 &
+          echo $! > storage/logs/assistant-e2e-server.pid
+
+      - name: Wait for Laravel API
+        run: |
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:8000/api/auth/csrf-cookie > /dev/null; then
+              echo "Laravel API is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Laravel API did not become ready."
+          cat backend/storage/logs/assistant-e2e-server.log || true
+          exit 1
+
+      - name: Start Next.js frontend with the isolated center
+        working-directory: frontend
+        run: |
+          nohup env CENTER_SLUG="$CENTER_SLUG" LARAVEL_API_URL=http://127.0.0.1:8000 ALLOW_LOCAL_HTTP_API=true npm run start -- --hostname 127.0.0.1 --port 3000 > assistant-e2e-server.log 2>&1 &
+          echo $! > assistant-e2e-server.pid
+
+      - name: Wait for Next.js frontend
+        run: |
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:3000/ > /dev/null; then
+              echo "Next.js frontend is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Next.js frontend did not become ready."
+          cat frontend/assistant-e2e-server.log || true
+          exit 1
+
+      - name: Run public assistant browser acceptance
+        working-directory: frontend
+        env:
+          BASE_URL: http://127.0.0.1:3000
+          API_URL: http://127.0.0.1:8000
+          GEMINI_STUB_URL: http://127.0.0.1:4010
+        run: |
+          set -o pipefail
+          npm run test:assistant-e2e 2>&1 | tee assistant-e2e-acceptance.log
+
+      - name: Remove isolated assistant fixture
+        if: always()
+        working-directory: backend
+        env:
+          E2E_CENTER_ID: ${{ env.E2E_CENTER_ID }}
+        run: |
+          if [ -n "${E2E_CENTER_ID:-}" ]; then
+            php tests/fixtures/AssistantE2EFixtureManager.php teardown "$E2E_CENTER_ID"
+          else
+            echo "No assistant fixture was created; nothing to remove."
+          fi
+
+      - name: Upload browser and server evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-assistant-e2e-evidence
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            frontend/assistant-e2e-acceptance.log
+            frontend/artifacts/assistant-e2e-*.png
+            frontend/assistant-e2e-server.log
+            frontend/gemini-stub.log
+            backend/storage/logs/assistant-e2e-server.log
+            backend/storage/logs/laravel.log

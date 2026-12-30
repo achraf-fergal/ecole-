@@ -12,7 +12,8 @@
     "test:acceptance": "node tests/browser-acceptance.mjs",
     "start": "next start",
     "lint": "eslint",
-    "test:timetable-browser": "node tests/timetable-browser-acceptance.mjs"
+    "test:timetable-browser": "node tests/timetable-browser-acceptance.mjs",
+    "test:assistant-e2e": "node tests/assistant-e2e-acceptance.mjs"
   },
   "dependencies": {
     "@dnd-kit/react": "^0.5.3",
