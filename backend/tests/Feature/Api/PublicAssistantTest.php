@@ -23,6 +23,11 @@ class PublicAssistantTest extends TestCase
         $center = Center::factory()->create(['default_locale' => 'en']);
         $otherCenter = Center::factory()->create(['default_locale' => 'en']);
         fwrite(STDERR, "DIAG:test-after-centers\\n");
+        fwrite(STDERR, "DIAG:before-engine-resolve\\n");
+        $engine = app(\\App\\Services\\Assistant\\AssistantEngine::class);
+        fwrite(STDERR, "DIAG:after-engine-resolve\\n");
+        $engine->answer($center, 'Hello, I need course information.', 'en');
+        fwrite(STDERR, "DIAG:after-direct-engine-answer\\n");
 
         fwrite(STDERR, "DIAG:test-before-first-post\\n");
         $first = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
