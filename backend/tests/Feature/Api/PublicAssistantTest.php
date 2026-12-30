@@ -23,7 +23,7 @@ class PublicAssistantTest extends TestCase
         $center = Center::factory()->create(['default_locale' => 'en']);
         $otherCenter = Center::factory()->create(['default_locale' => 'en']);
         fwrite(STDERR, "DIAG:test-after-centers\\n");
-        app(\App\Services\Assistant\AssistantTextNormalizer::class);
+        $normalizer = app(\App\Services\Assistant\AssistantTextNormalizer::class);
         fwrite(STDERR, "DIAG:after-text-normalizer\\n");
         app(\App\Services\Assistant\AssistantSmallTalkResolver::class);
         fwrite(STDERR, "DIAG:after-smalltalk-resolver\\n");
@@ -31,7 +31,7 @@ class PublicAssistantTest extends TestCase
         fwrite(STDERR, "DIAG:after-public-course-pricing\\n");
         $availability = app(\App\Services\Assistant\PublicCourseAvailabilityService::class);
         fwrite(STDERR, "DIAG:after-public-course-availability\\n");
-        $normalizer = app(\App\Services\Assistant\AssistantTextNormalizer::class);
+        fwrite(STDERR, "DIAG:before-manual-knowledge-construction\\n");
         $knowledge = new \App\Services\Assistant\AssistantKnowledgeResolver($pricing, $availability, $normalizer);
         fwrite(STDERR, "DIAG:after-manual-knowledge-resolver\\n");
         $smallTalk = app(\App\Services\Assistant\AssistantSmallTalkResolver::class);
