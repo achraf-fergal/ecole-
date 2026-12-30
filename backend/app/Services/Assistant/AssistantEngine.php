@@ -195,23 +195,22 @@ class AssistantEngine
 
         $faq = $this->bestApprovedFaq($context['faqs'], $locale);
 
-        if ($faq !== null) {
-            return [
-                'answer' => (string) $faq['answer'],
-                'status' => 'answered_from_faq',
-                'sources' => [[
-                    'type' => 'faq',
-                    'id' => (int) $faq['id'],
-                    'label' => (string) $faq['question'],
-                ]],
-            ];
-        }
+        $topCourseScore = $context['courses'] === []
+            ? 0
+            : max(array_map(
+                static fn (array $course): int => (int) ($course['match_score'] ?? 0),
+                $context['courses']
+            ));
 
-        // A known course matched, but neither a course intent nor a single
-        // FAQ could be approved: show the verified course details instead
-        // of refusing outright. Generic price questions never reach this
-        // branch because no course matches without a topic token.
-        if ($context['courses'] !== []) {
+        // When both a course and an FAQ matched, the stronger retrieval
+        // wins. Previously an approved FAQ always preempted a matched
+        // course whenever no course-intent phrase was present, so
+        // "Do you offer a human resources course?" was answered with the
+        // online-courses FAQ. Ties go to the course (structured facts);
+        // exact-match FAQs score 1000 and still win over any course.
+        // Generic price questions never reach this branch because no
+        // course matches without a topic token.
+        if ($context['courses'] !== [] && ($faq === null || $topCourseScore >= (int) ($faq['match_score'] ?? 0))) {
             $courseSources = collect($context['sources'])
                 ->where('type', 'course')
                 ->values()
@@ -221,6 +220,18 @@ class AssistantEngine
                 'answer' => $this->formatCourses($context['courses'], 'details', $locale),
                 'status' => 'answered_from_catalogue',
                 'sources' => $courseSources,
+            ];
+        }
+
+        if ($faq !== null) {
+            return [
+                'answer' => (string) $faq['answer'],
+                'status' => 'answered_from_faq',
+                'sources' => [[
+                    'type' => 'faq',
+                    'id' => (int) $faq['id'],
+                    'label' => (string) $faq['question'],
+                ]],
             ];
         }
 
@@ -270,36 +281,21 @@ class AssistantEngine
      */
     private function courseIntent(string $text): ?string
     {
-        if ($this->containsAny($text, [
-            'price', 'prices', 'cost', 'costs', 'fee', 'fees', 'tuition', 'how much', 'ch7al', 'chhal', 'bchhal', 'bsh7al',
-            'prix', 'tarif', 'tarifs', 'combien',
-            'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'بكم',
-        ])) {
+        // Phrase lists live in AssistantKnowledgeResolver (single source of
+        // truth shared with the retrieval gate) so they cannot drift apart.
+        if ($this->containsAny($text, AssistantKnowledgeResolver::INTENT_PRICE_PHRASES)) {
             return 'price';
         }
 
-        if ($this->containsAny($text, [
-            'schedule', 'schedules', 'timetable', 'class time', 'class times', 'when are classes',
-            'horaire', 'horaires', 'emploi du temps', 'quand ont lieu',
-            'مواعيد', 'جدول', 'أوقات', 'امتى', 'وقت الحصص', 'wa9tach', 'waqtach', 'w9tach', 'fash', 'fin', 'fayn', 'imta', 'mta', 's3a', 'sa3a',
-            'وقتاش', 'فاش', 'اشمن نهار', 'اشمن ساعة', 'وقتاش كيبدا', 'نهار شحال',
-        ])) {
+        if ($this->containsAny($text, AssistantKnowledgeResolver::INTENT_SCHEDULE_PHRASES)) {
             return 'schedule';
         }
 
-        if ($this->containsAny($text, [
-            'what courses', 'which courses', 'available courses', 'all courses', 'list courses',
-            'nos cours', 'quels cours', 'cours disponibles', 'catalogue des cours',
-            'الدورات المتاحة', 'ما هي الدورات', 'شنو من دورات', 'كورسات',
-        ])) {
+        if ($this->containsAny($text, AssistantKnowledgeResolver::INTENT_CATALOGUE_PHRASES)) {
             return 'catalogue';
         }
 
-        if ($this->containsAny($text, [
-            'tell me about', 'more about', 'course details', 'course description',
-            'détails du cours', 'parlez-moi du cours', 'معلومات عن الدورة', 'حدثني عن الدورة',
-            'duration', 'durée', 'مدة', 'level', 'niveau', 'مستوى',
-        ])) {
+        if ($this->containsAny($text, AssistantKnowledgeResolver::INTENT_DETAILS_PHRASES)) {
             return 'details';
         }
 
@@ -467,21 +463,7 @@ class AssistantEngine
 
     private function containsAny(string $haystack, array $needles): bool
     {
-        $haystack = mb_strtolower($haystack);
-        $haystack = preg_replace('/[^\\pL\\pN]+/u', ' ', $haystack) ?? $haystack;
-        $haystack = ' '.trim(preg_replace('/\\s+/u', ' ', $haystack) ?? $haystack).' ';
-
-        foreach ($needles as $needle) {
-            $needle = mb_strtolower($needle);
-            $needle = preg_replace('/[^\\pL\\pN]+/u', ' ', $needle) ?? $needle;
-            $needle = trim(preg_replace('/\\s+/u', ' ', $needle) ?? $needle);
-
-            if ($needle !== '' && str_contains($haystack, ' '.$needle.' ')) {
-                return true;
-            }
-        }
-
-        return false;
+        return AssistantPhraseMatcher::containsAny($haystack, $needles);
     }
 
     private function fallback(Center $center, string $locale): string

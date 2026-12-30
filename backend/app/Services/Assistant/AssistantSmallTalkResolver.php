@@ -71,7 +71,7 @@ class AssistantSmallTalkResolver
 
     private const FAREWELLS = [
         'ar' => ['مع السلامة', 'بسلامة', 'الى اللقاء'],
-        'fr' => ['au revoir', 'à bientôt', 'a bientôt'],
+        'fr' => ['au revoir', 'à bientôt', 'a bientôt', 'a bientot'],
         'en' => ['bye', 'goodbye', 'good bye', 'see you', 'see you soon', 'see you later'],
     ];
 

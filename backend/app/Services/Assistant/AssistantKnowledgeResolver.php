@@ -63,6 +63,91 @@ class AssistantKnowledgeResolver
         'الهاتف' => 'هاتف',
     ];
 
+    /**
+     * Single source of truth for every phrase list used by the resolver
+     * gate and by AssistantEngine::courseIntent(). These lists previously
+     * lived in two hand-maintained copies and had drifted apart (the
+     * resolver gate did not know phrases the engine intent list knew,
+     * e.g. "امتى"/"كيبدا", so schedule questions never reached scoring).
+     *
+     * Phrases are matched on whole token boundaries after lowercasing,
+     * Latin-accent folding and punctuation stripping
+     * (AssistantPhraseMatcher), so "début" also matches "debut".
+     *
+     * @var array<int, string>
+     */
+    public const COURSE_RELATED_PHRASES = [
+        'course', 'courses', 'cours', 'programme', 'programmes',
+        'price', 'prices', 'fee', 'fees', 'cost', 'prix', 'tarif', 'tuition', 'how much', 'combien', 'بكم', 'duration', 'durée', 'length', 'how long', 'مدة',
+        'schedule', 'schedules', 'scheduled', 'class', 'classes', 'class times', 'when are classes', 'classes scheduled', 'horaire', 'horaires', 'level',
+        'niveau', 'دورة', 'دورات', 'الدورات', 'برنامج', 'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'شحال كيدير', 'الثمن ديال',
+        'مواعيد', 'جدول', 'مستوى', 'وقتاش', 'فاش', 'اشمن نهار', 'اشمن ساعة', 'وقتاش كيبدا', 'نهار شحال',
+        'امتى', 'كيبدا', 'يبدا', 'الجاي', 'القادمة',
+        'starting', 'start date', 'next group', 'next class', 'when does', 'quand commence', 'prochaine session',
+        'ch7al', 'chhal', 'bchhal', 'bsh7al', 'wa9tach', 'waqtach', 'w9tach', 'fash', 'fin', 'fayn', 'imta', 'mta', 's3a', 'sa3a',
+    ];
+
+    /** @var array<int, string> */
+    public const INTENT_PRICE_PHRASES = [
+        'price', 'prices', 'cost', 'costs', 'fee', 'fees', 'tuition', 'how much', 'ch7al', 'chhal', 'bchhal', 'bsh7al',
+        'prix', 'tarif', 'tarifs', 'combien',
+        'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'بكم',
+    ];
+
+    /** @var array<int, string> */
+    public const INTENT_SCHEDULE_PHRASES = [
+        'schedule', 'schedules', 'timetable', 'class time', 'class times', 'when are classes',
+        'horaire', 'horaires', 'emploi du temps', 'quand ont lieu', 'quand commence', 'prochaine session',
+        'when does', 'starting', 'start date', 'next group', 'next class',
+        'مواعيد', 'جدول', 'أوقات', 'امتى', 'وقت الحصص', 'wa9tach', 'waqtach', 'w9tach', 'fash', 'fin', 'fayn', 'imta', 'mta', 's3a', 'sa3a',
+        'وقتاش', 'فاش', 'اشمن نهار', 'اشمن ساعة', 'وقتاش كيبدا', 'نهار شحال', 'كيبدا', 'يبدا', 'الجاي', 'القادمة',
+    ];
+
+    /** @var array<int, string> */
+    public const INTENT_CATALOGUE_PHRASES = [
+        'what courses', 'which courses', 'available courses', 'all courses', 'list courses',
+        'nos cours', 'quels cours', 'cours disponibles', 'catalogue des cours',
+        'الدورات المتاحة', 'ما هي الدورات', 'شنو من دورات', 'كورسات',
+    ];
+
+    /** @var array<int, string> */
+    public const INTENT_DETAILS_PHRASES = [
+        'tell me about', 'more about', 'course details', 'course description',
+        'détails du cours', 'parlez-moi du cours', 'معلومات عن الدورة', 'حدثني عن الدورة',
+        'duration', 'durée', 'مدة', 'level', 'niveau', 'مستوى',
+    ];
+
+    /** @var array<int, string> */
+    public const CATALOGUE_REQUEST_PHRASES = [
+        'what courses', 'which courses', 'available courses', 'all courses', 'what programs', 'available programs',
+        'nos cours', 'quels cours', 'cours disponibles', 'les cours',
+        'الدورات المتاحة', 'ما هي الدورات', 'هي الدورات', 'الدورات المتوفرة', 'الدورات الموجودة', 'شنو من دورات', 'كورسات',
+    ];
+
+    /** @var array<int, string> */
+    public const RECENT_CONTEXT_PHRASES = [
+        'what about', 'how about', 'tell me about', 'more about', 'same course',
+        'price', 'prices', 'cost', 'fee', 'fees', 'how much', 'schedule', 'timetable',
+        'duration', 'how long', 'level', 'more', 'details', 'when are classes', 'class times', 'classes scheduled',
+        'et le prix', 'et la durée', 'prix', 'tarif', 'combien', 'horaire', 'durée', 'niveau',
+        'الثمن', 'السعر', 'شحال', 'وشحال', 'بشحال', 'قداش', 'مواعيد', 'المواعيد',
+        'جدول', 'مدة', 'مستوى', 'وقتاش', 'فاش', 'نهار شحال',
+        'ch7al', 'chhal', 'bchhal', 'bsh7al', 'wa9tach', 'waqtach', 'w9tach', 'fash', 'fin', 'fayn', 'imta', 'mta', 's3a', 'sa3a',
+    ];
+
+    /**
+     * Follow-up openers that refer to the previous topic even when the
+     * follow-up carries its own nouns ("and when does it start?").
+     * Checked before the topic-token test so a single residual noun such
+     * as "start" cannot disable recent-context injection.
+     *
+     * @var array<int, string>
+     */
+    public const FOLLOWUP_PHRASES = [
+        'what about', 'how about', 'and when', 'when does it', 'and what about',
+        'et quand', 'et pour', 'et le', 'et la',
+    ];
+
     public function __construct(
         private PublicCoursePricingResolver $pricing,
         private PublicCourseAvailabilityService $availability,
@@ -148,14 +233,7 @@ class AssistantKnowledgeResolver
             return [];
         }
 
-        $courseRelated = $this->containsAny($question, [
-            'course', 'courses', 'cours', 'programme', 'programmes',
-            'price', 'prices', 'fee', 'fees', 'cost', 'prix', 'tarif', 'tuition', 'how much', 'combien', 'بكم', 'duration', 'durée', 'length', 'how long', 'مدة',
-            'schedule', 'schedules', 'scheduled', 'class', 'classes', 'class times', 'when are classes', 'classes scheduled', 'horaire', 'horaires', 'level',
-            'niveau', 'دورة', 'دورات', 'برنامج', 'السعر', 'الثمن', 'شحال', 'بشحال', 'قداش', 'شحال كيدير', 'الثمن ديال',
-            'مواعيد', 'جدول', 'مستوى', 'وقتاش', 'فاش', 'اشمن نهار', 'اشمن ساعة', 'وقتاش كيبدا', 'نهار شحال',
-            'ch7al', 'chhal', 'bchhal', 'bsh7al', 'wa9tach', 'waqtach', 'w9tach', 'fash', 'fin', 'fayn', 'imta', 'mta', 's3a', 'sa3a',
-        ]);
+        $courseRelated = $this->containsAny($question, self::COURSE_RELATED_PHRASES);
 
         if (! $courseRelated) {
             return [];
@@ -181,7 +259,7 @@ class AssistantKnowledgeResolver
 
         $courseTokens = array_values(array_diff($tokens, self::COURSE_INTENT_TOKENS));
 
-        $ranked = $courses->map(function (Course $course) use ($courseTokens, $locales): array {
+        $rankedQuery = $courses->map(function (Course $course) use ($courseTokens, $locales): array {
             $content = $this->preferredCourseContent($course, $locales);
 
             if ($content === null) {
@@ -205,7 +283,15 @@ class AssistantKnowledgeResolver
             ];
         })
             ->filter(fn (array $row): bool => $row['content'] !== null && $row['score'] > 0)
-            ->sortByDesc('score')
+            ->sortByDesc('score');
+
+        // Relevance gap: drop courses scoring at most half of the best
+        // match, so a price question does not list prices of unrelated
+        // courses that merely share one token. Genuine ties with the best
+        // match are kept.
+        $topScore = (int) ($rankedQuery->first()['score'] ?? 0);
+        $ranked = $rankedQuery
+            ->filter(fn (array $row): bool => (int) $row['score'] >= $topScore || (int) $row['score'] * 2 > $topScore)
             ->take(4)
             ->values();
 
@@ -231,6 +317,7 @@ class AssistantKnowledgeResolver
 
             return [
                 'id' => (int) $course->id,
+                'match_score' => (int) $row['score'],
                 'slug' => $course->slug,
                 'title' => $content->title,
                 'description' => $content->short_description,
@@ -251,6 +338,23 @@ class AssistantKnowledgeResolver
     {
         $normalized = $this->textNormalizer->normalize($text);
         $parts = preg_split('/\\s+/u', $normalized, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        // Also index the Arabic definite-article-free variant of long
+        // tokens ("الدورات" -> "دورات" -> synonym "دورة"), because the
+        // article prefix otherwise breaks exact matches against the same
+        // word written without "ال" in FAQ/course text. The variant is
+        // added alongside the original token, never instead of it.
+        $expanded = [];
+
+        foreach ($parts as $part) {
+            $expanded[] = $part;
+
+            if (mb_strlen($part) > 4 && str_starts_with($part, 'ال')) {
+                $expanded[] = mb_substr($part, 2);
+            }
+        }
+
+        $parts = $expanded;
 
         $stopWords = [];
 
@@ -383,15 +487,17 @@ class AssistantKnowledgeResolver
 
     private function isGeneralCatalogueRequest(string $question): bool
     {
-        return $this->containsAny($question, [
-            'what courses', 'which courses', 'available courses', 'all courses',
-            'nos cours', 'quels cours', 'cours disponibles', 'les cours',
-            'الدورات المتاحة', 'ما هي الدورات', 'شنو من دورات', 'كورسات',
-        ]);
+        return $this->containsAny($question, self::CATALOGUE_REQUEST_PHRASES);
     }
 
     private function shouldUseRecentContext(string $question): bool
     {
+        // Explicit follow-up openers refer to the previous topic even when
+        // the follow-up carries its own noun ("and when does it start?").
+        if ($this->containsAny($question, self::FOLLOWUP_PHRASES)) {
+            return true;
+        }
+
         $tokens = $this->tokens($question);
         $contextOnly = array_merge(self::COURSE_INTENT_TOKENS, [
             'same', 'more', 'details', 'tell', 'course', 'courses', 'cours', 'class', 'classes', 'scheduled', 'times',
@@ -403,15 +509,7 @@ class AssistantKnowledgeResolver
             return false;
         }
 
-        return $this->containsAny($question, [
-            'what about', 'how about', 'tell me about', 'more about', 'same course',
-            'price', 'prices', 'cost', 'fee', 'fees', 'how much', 'schedule', 'timetable',
-            'duration', 'how long', 'level', 'more', 'details', 'when are classes', 'class times', 'classes scheduled',
-            'et le prix', 'et la durée', 'prix', 'tarif', 'combien', 'horaire', 'durée', 'niveau',
-            'الثمن', 'السعر', 'شحال', 'وشحال', 'بشحال', 'قداش', 'مواعيد', 'المواعيد',
-            'جدول', 'مدة', 'مستوى', 'وقتاش', 'فاش', 'نهار شحال',
-            'ch7al', 'chhal', 'bchhal', 'bsh7al', 'wa9tach', 'waqtach', 'w9tach', 'fash', 'fin', 'fayn', 'imta', 'mta', 's3a', 'sa3a',
-        ]);
+        return $this->containsAny($question, self::RECENT_CONTEXT_PHRASES);
     }
 
     /**
@@ -419,20 +517,6 @@ class AssistantKnowledgeResolver
      */
     private function containsAny(string $haystack, array $needles): bool
     {
-        $haystack = mb_strtolower($haystack);
-        $haystack = preg_replace('/[^\\pL\\pN]+/u', ' ', $haystack) ?? $haystack;
-        $haystack = ' '.trim(preg_replace('/\\s+/u', ' ', $haystack) ?? $haystack).' ';
-
-        foreach ($needles as $needle) {
-            $needle = mb_strtolower($needle);
-            $needle = preg_replace('/[^\\pL\\pN]+/u', ' ', $needle) ?? $needle;
-            $needle = trim(preg_replace('/\\s+/u', ' ', $needle) ?? $needle);
-
-            if ($needle !== '' && str_contains($haystack, ' '.$needle.' ')) {
-                return true;
-            }
-        }
-
-        return false;
+        return AssistantPhraseMatcher::containsAny($haystack, $needles);
     }
 }
