@@ -3,13 +3,15 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Center;
+use App\Jobs\IndexPublicAssistantFaq;
 use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
+use App\Models\Center;
 use App\Models\CenterFaq;
 use App\Models\CenterUser;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
@@ -26,6 +28,55 @@ class CenterAdminAssistantController extends Controller
                 ->orderByDesc('id')
                 ->get(),
         ]);
+    }
+
+    public function metrics(Request $request): JsonResponse
+    {
+        $center = $this->center($request);
+        $since = Carbon::now()->subDays(30);
+
+        $conversations = AssistantConversation::query()->where('center_id', $center->id)->where('created_at', '>=', $since);
+        $ai = DB::table('assistant_ai_usages')
+            ->join('assistant_conversations', 'assistant_conversations.id', '=', 'assistant_ai_usages.conversation_id')
+            ->where('assistant_conversations.center_id', $center->id)
+            ->where('assistant_ai_usages.created_at', '>=', $since);
+        $toolRows = DB::table('assistant_tool_usages')->where('center_id', $center->id)
+            ->where('created_at', '>=', $since)
+            ->select('tool')
+            ->selectRaw('COUNT(*) as invocations, SUM(CASE WHEN succeeded = 1 THEN 1 ELSE 0 END) as successful, AVG(latency_ms) as average_latency_ms')
+            ->groupBy('tool')->orderBy('tool')->get();
+
+        $aiTotals = (clone $ai)
+            ->selectRaw('COUNT(*) as requests, SUM(CASE WHEN assistant_ai_usages.status = ? THEN 1 ELSE 0 END) as successful_requests, SUM(CASE WHEN assistant_ai_usages.status != ? THEN 1 ELSE 0 END) as failed_requests, SUM(assistant_ai_usages.input_tokens) as input_tokens, SUM(assistant_ai_usages.output_tokens) as output_tokens, AVG(assistant_ai_usages.latency_ms) as average_latency_ms', ['success', 'success'])
+            ->first();
+
+        return response()->json(['data' => [
+            'period_days' => 30,
+            'conversations' => (clone $conversations)->count(),
+            'human_handoffs' => (clone $conversations)->where('status', AssistantConversation::STATUS_HUMAN_HANDOFF)->count(),
+            'assistant_messages' => AssistantMessage::query()->where('center_id', $center->id)
+                ->where('direction', AssistantMessage::DIRECTION_OUTBOUND)->where('created_at', '>=', $since)->count(),
+            'fallback_responses' => AssistantMessage::query()->where('center_id', $center->id)
+                ->where('direction', AssistantMessage::DIRECTION_OUTBOUND)->where('created_at', '>=', $since)
+                ->where('metadata->answer_status', 'no_verified_match')->count(),
+            'gemini' => [
+                'requests' => (int) ($aiTotals->requests ?? 0),
+                'successful_requests' => (int) ($aiTotals->successful_requests ?? 0),
+                'failed_requests' => (int) ($aiTotals->failed_requests ?? 0),
+                'input_tokens' => (int) ($aiTotals->input_tokens ?? 0),
+                'output_tokens' => (int) ($aiTotals->output_tokens ?? 0),
+                'average_latency_ms' => $aiTotals->average_latency_ms === null ? null : (int) round((float) $aiTotals->average_latency_ms),
+            ],
+            'tools' => $toolRows->map(static fn ($row): array => [
+                'tool' => $row->tool,
+                'invocations' => (int) $row->invocations,
+                'successful' => (int) $row->successful,
+                'average_latency_ms' => $row->average_latency_ms === null ? null : (int) round((float) $row->average_latency_ms),
+            ])->values(),
+            'faq_index' => CenterFaq::query()->forCenter((int) $center->id)->published()
+                ->select('index_status')->selectRaw('COUNT(*) as count')->groupBy('index_status')->get()
+                ->mapWithKeys(static fn ($row): array => [$row->index_status => (int) $row->count]),
+        ]]);
     }
 
     public function conversations(Request $request): JsonResponse
@@ -207,17 +258,51 @@ class CenterAdminAssistantController extends Controller
         abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
 
         $now = now();
-        $publishedCount = CenterFaq::query()
+        $drafts = CenterFaq::query()
             ->forCenter((int) $center->id)
-            ->where('status', CenterFaq::STATUS_DRAFT)
-            ->update([
-                'status' => CenterFaq::STATUS_PUBLISHED,
-                'published_at' => $now,
-                'updated_by_user_id' => $this->membership($request)?->user_id,
-                'updated_at' => $now,
-            ]);
+            ->where('status', CenterFaq::STATUS_DRAFT);
+        $faqIds = $drafts->pluck('id');
+        $publishedCount = $drafts->update([
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => $now,
+            'updated_by_user_id' => $this->membership($request)?->user_id,
+            'updated_at' => $now,
+        ]);
+
+        foreach ($faqIds as $faqId) {
+            IndexPublicAssistantFaq::dispatch((int) $faqId)->afterCommit();
+        }
 
         return response()->json(['data' => ['published_count' => $publishedCount]]);
+    }
+
+    public function reindexFaqs(Request $request): JsonResponse
+    {
+        $center = $this->center($request);
+        abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
+        $validated = $request->validate(['failed_only' => ['sometimes', 'boolean']]);
+
+        $query = CenterFaq::query()->forCenter((int) $center->id)->published();
+        if (($validated['failed_only'] ?? false) === true || ($validated['failed_only'] ?? null) === '1') {
+            $query->where('index_status', 'failed');
+        }
+
+        $faqIds = $query->orderBy('id')->pluck('id');
+        foreach ($faqIds as $faqId) {
+            IndexPublicAssistantFaq::dispatch((int) $faqId)->onQueue('assistant-index')->afterCommit();
+        }
+
+        return response()->json(['data' => ['queued_count' => $faqIds->count()]]);
+    }
+
+    public function deleteFaq(Request $request, string $centerSlug, string $faq): JsonResponse
+    {
+        $center = $this->center($request);
+        abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
+
+        CenterFaq::query()->forCenter((int) $center->id)->whereKey($faq)->firstOrFail()->delete();
+
+        return response()->json(['message' => 'FAQ deleted.']);
     }
 
     public function updateFaq(Request $request, string $centerSlug, string $faq): JsonResponse

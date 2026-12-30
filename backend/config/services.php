@@ -48,7 +48,32 @@ return [
     'gemini' => [
         'api_key' => env('GEMINI_API_KEY'),
         'model' => env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
+        'fallback_model' => env('GEMINI_FALLBACK_MODEL'),
         'base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com'),
+        'timeout' => (int) env('GEMINI_TIMEOUT', 25),
+        'max_output_tokens' => (int) env('GEMINI_MAX_OUTPUT_TOKENS', 700),
+        'max_tool_rounds' => (int) env('GEMINI_MAX_TOOL_ROUNDS', 4),
+        'max_tool_calls' => (int) env('GEMINI_MAX_TOOL_CALLS', 8),
+        'max_execution_seconds' => (int) env('GEMINI_MAX_EXECUTION_SECONDS', 45),
+        'quota_enabled' => (bool) env('GEMINI_QUOTA_ENABLED', true),
+        'rpm_safety_limit' => (int) env('GEMINI_RPM_SAFETY_LIMIT', 10),
+        'tpm_safety_limit' => (int) env('GEMINI_TPM_SAFETY_LIMIT', 30000),
+        'max_input_tokens' => (int) env('GEMINI_MAX_INPUT_TOKENS', 12000),
+        'daily_internal_budget' => (int) env('GEMINI_DAILY_INTERNAL_BUDGET', 500),
+        'quota_timezone' => env('GEMINI_QUOTA_TIMEZONE', 'America/Los_Angeles'),
+        'quota_cache_store' => env('GEMINI_QUOTA_CACHE_STORE'),
+    ],
+
+    'qdrant' => [
+        'url' => env('QDRANT_URL'),
+        'api_key' => env('QDRANT_API_KEY'),
+        'collection' => env('QDRANT_COLLECTION', 'ecole_public_assistant_knowledge_v1'),
+        'timeout' => (int) env('QDRANT_TIMEOUT', 8),
+        'vector_size' => (int) env('QDRANT_VECTOR_SIZE', 3072),
+    ],
+
+    'assistant_embeddings' => [
+        'model' => env('GEMINI_EMBEDDING_MODEL', 'gemini-embedding-2'),
     ],
 
     'whatsapp' => [

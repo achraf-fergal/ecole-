@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
 use App\Models\Center;
+use App\Services\Assistant\AssistantConversationMemory;
 use App\Services\Assistant\AssistantEngine;
 use App\Services\Assistant\AssistantHandoffService;
 use App\Services\Assistant\AssistantLocaleResolver;
@@ -21,7 +22,8 @@ class PublicAssistantController extends Controller
         Center $center,
         AssistantEngine $engine,
         AssistantLocaleResolver $locales,
-        AssistantHandoffService $handoff
+        AssistantHandoffService $handoff,
+        AssistantConversationMemory $memory
     ): JsonResponse {
         abort_unless($center->isActive(), 404);
 
@@ -148,7 +150,8 @@ class PublicAssistantController extends Controller
         } elseif ($status === AssistantConversation::STATUS_HUMAN_HANDOFF) {
             $answer = $handoff->answer($center, $locale);
         } else {
-            $generated = $engine->answer($center, trim($validated['message']), $locale, $submission['history']);
+            $history = $memory->withState($conversation, $submission['history']);
+            $generated = $engine->answer($center, trim($validated['message']), $locale, $history, (int) $conversation->id);
             $answer = $generated['answer'];
             $answerStatus = $generated['status'];
             $sources = $generated['sources'];
@@ -170,6 +173,11 @@ class PublicAssistantController extends Controller
                 ->whereKey($conversation->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            if ($answerStatus === AssistantConversation::STATUS_HUMAN_HANDOFF && $locked->status === AssistantConversation::STATUS_BOT) {
+                $locked->update(['status' => AssistantConversation::STATUS_HUMAN_HANDOFF]);
+                $locked->refresh();
+            }
 
             $finalAnswer = $answer;
             $finalStatus = $answerStatus;
@@ -205,6 +213,8 @@ class PublicAssistantController extends Controller
 
             return [$outbound, $finalStatus, $finalAnswer, $finalSources];
         });
+
+        $memory->record((int) $conversation->id, $locale, $finalSources);
 
         return response()->json([
             'data' => [

@@ -12,6 +12,9 @@ export interface CenterFaq {
   published_at: string | null;
   created_at: string;
   updated_at: string;
+  index_status?: "not_indexed" | "pending" | "indexed" | "failed";
+  indexed_at?: string | null;
+  indexing_error?: string | null;
 }
 
 export interface CenterWhatsAppChannel {
@@ -24,6 +27,29 @@ export interface CenterWhatsAppChannel {
   subscribed_at: string | null;
   subscribed_app_id: string | null;
   webhook_setup_confirmed_at: string | null;
+}
+
+export interface AssistantMetrics {
+  period_days: number;
+  conversations: number;
+  human_handoffs: number;
+  assistant_messages: number;
+  fallback_responses: number;
+  gemini: {
+    requests: number;
+    successful_requests: number;
+    failed_requests: number;
+    input_tokens: number;
+    output_tokens: number;
+    average_latency_ms: number | null;
+  };
+  tools: Array<{
+    tool: string;
+    invocations: number;
+    successful: number;
+    average_latency_ms: number | null;
+  }>;
+  faq_index: Record<string, number>;
 }
 
 async function parseResponse<T>(response: Response, fallback: string): Promise<T> {
@@ -45,6 +71,12 @@ function centerAdminPath(centerSlug: string, suffix: string): string {
 export async function apiGetAssistantFaqs(centerSlug: string): Promise<CenterFaq[]> {
   const response = await authFetch(centerAdminPath(centerSlug, "faqs"));
   const result = await parseResponse<{ data: CenterFaq[] }>(response, "Failed to load FAQs.");
+  return result.data;
+}
+
+export async function apiGetAssistantMetrics(centerSlug: string): Promise<AssistantMetrics> {
+  const response = await authFetch(centerAdminPath(centerSlug, "metrics"));
+  const result = await parseResponse<{ data: AssistantMetrics }>(response, "Failed to load assistant metrics.");
   return result.data;
 }
 
@@ -106,6 +138,20 @@ export async function apiPublishAllAssistantFaqs(centerSlug: string): Promise<nu
   });
   const result = await parseResponse<{ data: { published_count: number } }>(response, "Failed to publish FAQ entries.");
   return result.data.published_count;
+}
+
+export async function apiDeleteAssistantFaq(centerSlug: string, faqId: number): Promise<void> {
+  const response = await authFetch(centerAdminPath(centerSlug, "faqs/" + faqId), { method: "DELETE" });
+  await parseResponse<{ message: string }>(response, "Failed to delete FAQ.");
+}
+
+export async function apiReindexAssistantFaqs(centerSlug: string, failedOnly = false): Promise<number> {
+  const response = await authFetch(centerAdminPath(centerSlug, "faqs/reindex"), {
+    method: "POST",
+    body: JSON.stringify({ failed_only: failedOnly }),
+  });
+  const result = await parseResponse<{ data: { queued_count: number } }>(response, "Failed to queue FAQ indexing.");
+  return result.data.queued_count;
 }
 
 export async function apiGetWhatsAppChannel(centerSlug: string): Promise<CenterWhatsAppChannel | null> {

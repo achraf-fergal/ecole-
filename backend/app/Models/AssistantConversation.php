@@ -9,10 +9,13 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class AssistantConversation extends Model
 {
     public const CHANNEL_WEBSITE = 'website';
+
     public const CHANNEL_WHATSAPP = 'whatsapp';
 
     public const STATUS_BOT = 'bot';
+
     public const STATUS_HUMAN_HANDOFF = 'human_handoff';
+
     public const STATUS_CLOSED = 'closed';
 
     protected $fillable = [
@@ -27,6 +30,8 @@ class AssistantConversation extends Model
         'last_user_message_at',
         'service_window_expires_at',
         'last_activity_at',
+        'structured_state',
+        'memory_updated_at',
     ];
 
     protected $hidden = ['external_user_hash', 'public_token_hash'];
@@ -38,6 +43,8 @@ class AssistantConversation extends Model
             'last_user_message_at' => 'datetime',
             'service_window_expires_at' => 'datetime',
             'last_activity_at' => 'datetime',
+            'structured_state' => 'array',
+            'memory_updated_at' => 'datetime',
         ];
     }
 

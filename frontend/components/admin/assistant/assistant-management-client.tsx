@@ -8,8 +8,11 @@ import { hasCenterRole } from "@/components/dashboard/dashboard-navigation.mjs";
 import { apiGetMe } from "@/lib/auth";
 import {
   apiCreateAssistantFaq,
+  apiDeleteAssistantFaq,
+  apiGetAssistantMetrics,
   apiGetAssistantFaqs,
   apiPublishAllAssistantFaqs,
+  apiReindexAssistantFaqs,
   apiGetWhatsAppChannel,
   apiSaveWhatsAppChannel,
   apiRegisterWhatsAppPhoneNumber,
@@ -19,6 +22,7 @@ import {
   apiSubscribeAndVerifyWhatsAppWaba,
   apiConfirmWhatsAppWebhookSetup,
   type CenterFaq,
+  type AssistantMetrics,
   type CenterWhatsAppChannel,
 } from "@/lib/admin-assistant";
 
@@ -35,6 +39,7 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
   const [user, setUser] = useState<import('@/lib/auth').AuthUser | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [faqs, setFaqs] = useState<CenterFaq[]>([]);
+  const [metrics, setMetrics] = useState<AssistantMetrics | null>(null);
   const [form, setForm] = useState(emptyFaq);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [channel, setChannel] = useState<CenterWhatsAppChannel | null>(null);
@@ -47,6 +52,8 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
   const [loading, setLoading] = useState(true);
   const [savingFaq, setSavingFaq] = useState(false);
   const [publishingAllFaqs, setPublishingAllFaqs] = useState(false);
+  const [reindexingFaqs, setReindexingFaqs] = useState(false);
+  const [deletingFaqId, setDeletingFaqId] = useState<number | null>(null);
   const [savingChannel, setSavingChannel] = useState(false);
   const [verifyingChannel, setVerifyingChannel] = useState(false);
   const [verifyingSubscription, setVerifyingSubscription] = useState(false);
@@ -62,12 +69,14 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
     setLoading(true);
     setError("");
     try {
-      const [faqRows, channelData] = await Promise.all([
+      const [faqRows, channelData, metricsData] = await Promise.all([
         apiGetAssistantFaqs(centerSlug),
         apiGetWhatsAppChannel(centerSlug),
+        apiGetAssistantMetrics(centerSlug),
       ]);
       setFaqs(faqRows);
       setChannel(channelData);
+      setMetrics(metricsData);
       setWabaId(channelData?.waba_id ?? "");
       setPhoneNumberId(channelData?.phone_number_id ?? "");
       setDisplayPhoneNumber(channelData?.display_phone_number ?? "");
@@ -183,6 +192,37 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
       setError(reason instanceof Error ? reason.message : "Failed to publish FAQ entries.");
     } finally {
       setPublishingAllFaqs(false);
+    }
+  }
+
+  async function reindexPublishedFaqs() {
+    setReindexingFaqs(true);
+    setError("");
+    setNotice("");
+    try {
+      const queuedCount = await apiReindexAssistantFaqs(centerSlug);
+      setNotice(`Queued ${queuedCount} published FAQ${queuedCount === 1 ? "" : "s"} for indexing.`);
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Failed to queue FAQ indexing.");
+    } finally {
+      setReindexingFaqs(false);
+    }
+  }
+
+  async function deleteFaq(faq: CenterFaq) {
+    if (!window.confirm(`Delete FAQ “${faq.question}”?`)) return;
+    setDeletingFaqId(faq.id);
+    setError("");
+    setNotice("");
+    try {
+      await apiDeleteAssistantFaq(centerSlug, faq.id);
+      setNotice("FAQ deleted.");
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Failed to delete FAQ.");
+    } finally {
+      setDeletingFaqId(null);
     }
   }
 
@@ -315,6 +355,43 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
 
           <AssistantConversationInbox centerSlug={centerSlug} />
 
+          {metrics && (
+            <section aria-label="Assistant usage metrics" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
+              <div>
+                <h2 className="text-lg font-black text-[#102b4c]">Assistant activity</h2>
+                <p className="text-xs text-slate-500">Last {metrics.period_days} days for this center.</p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {[
+                  ["Conversations", metrics.conversations],
+                  ["Human handoffs", metrics.human_handoffs],
+                  ["Assistant replies", metrics.assistant_messages],
+                  ["Gemini requests", metrics.gemini.requests],
+                ].map(([label, value]) => (
+                  <div key={label} className="rounded-xl bg-slate-50 p-3">
+                    <p className="text-xs font-semibold text-slate-500">{label}</p>
+                    <p className="mt-1 text-xl font-black text-[#102b4c]">{value}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600">
+                <span>Gemini errors: <strong>{metrics.gemini.failed_requests}</strong></span>
+                <span>Verified-data fallbacks: <strong>{metrics.fallback_responses}</strong></span>
+                <span>Tokens in/out: <strong>{metrics.gemini.input_tokens} / {metrics.gemini.output_tokens}</strong></span>
+                <span>Average model latency: <strong>{metrics.gemini.average_latency_ms ?? "—"} ms</strong></span>
+                <span>FAQ index: <strong>{Object.entries(metrics.faq_index).map(([status, count]) => `${status} ${count}`).join(" · ") || "No published FAQs"}</strong></span>
+              </div>
+              {metrics.tools.length > 0 && (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[520px] text-left text-xs">
+                    <thead className="text-slate-500"><tr><th className="py-2">Domain tool</th><th>Calls</th><th>Successful</th><th>Avg latency</th></tr></thead>
+                    <tbody>{metrics.tools.map((tool) => <tr key={tool.tool} className="border-t border-slate-100 text-slate-700"><td className="py-2 font-semibold">{tool.tool}</td><td>{tool.invocations}</td><td>{tool.successful}</td><td>{tool.average_latency_ms ?? "—"} ms</td></tr>)}</tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
           {(error || notice) && (
             <div role={error ? "alert" : "status"} className={error ? "rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700" : "rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"}>
               {error || notice}
@@ -329,6 +406,7 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
                   <p className="text-xs text-slate-500">Only published entries are visible to visitors and the assistant.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => void reindexPublishedFaqs()} disabled={reindexingFaqs} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{reindexingFaqs ? "Queueing index…" : "Reindex published"}</button>
                   <button type="button" onClick={() => void publishAllDraftFaqs()} disabled={publishingAllFaqs || !faqs.some((faq) => faq.status === "draft")} className="rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50">{publishingAllFaqs ? "Publishing all…" : "Publish all drafts"}</button>
                   <button type="button" onClick={resetFaqForm} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">New FAQ</button>
                 </div>
@@ -344,6 +422,7 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="rounded-md bg-slate-100 px-2 py-1 text-[10px] font-bold uppercase text-slate-600">{faq.locale}</span>
                           <span className={faq.status === "published" ? "rounded-md bg-emerald-50 px-2 py-1 text-[10px] font-bold uppercase text-emerald-700" : "rounded-md bg-amber-50 px-2 py-1 text-[10px] font-bold uppercase text-amber-700"}>{faq.status}</span>
+                          {faq.status === "published" && faq.index_status && <span className="rounded-md bg-sky-50 px-2 py-1 text-[10px] font-bold uppercase text-sky-700">index: {faq.index_status}</span>}
                           {faq.category && <span className="text-[11px] text-slate-500">{faq.category}</span>}
                         </div>
                         <h3 className="mt-2 text-sm font-bold text-[#102b4c]">{faq.question}</h3>
@@ -352,6 +431,7 @@ export default function AssistantManagementClient({ centerSlug }: { centerSlug: 
                       <div className="flex shrink-0 flex-col gap-2">
                         <button type="button" onClick={() => editFaq(faq)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700">Edit</button>
                         <button type="button" onClick={() => void toggleFaqPublication(faq)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700">{faq.status === "published" ? "Unpublish" : "Publish"}</button>
+                        <button type="button" onClick={() => void deleteFaq(faq)} disabled={deletingFaqId === faq.id} className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-bold text-red-700 disabled:opacity-50">{deletingFaqId === faq.id ? "Deleting…" : "Delete"}</button>
                       </div>
                     </div>
                   </article>

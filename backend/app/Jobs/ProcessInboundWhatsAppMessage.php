@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
 use App\Models\Center;
+use App\Services\Assistant\AssistantConversationMemory;
 use App\Services\Assistant\AssistantEngine;
 use App\Services\Assistant\AssistantHandoffService;
 use App\Services\Assistant\AssistantLocaleResolver;
@@ -29,8 +30,10 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
         public readonly int $messageId,
     ) {}
 
-    public function handle(AssistantEngine $engine, AssistantLocaleResolver $locales, AssistantHandoffService $handoff): void
+    public function handle(AssistantEngine $engine, AssistantLocaleResolver $locales, AssistantHandoffService $handoff, ?AssistantConversationMemory $memory = null): void
     {
+        $memory ??= app(AssistantConversationMemory::class);
+
         $message = AssistantMessage::query()
             ->with(['conversation.center'])
             ->find($this->messageId);
@@ -70,6 +73,7 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
 
         if (! $conversation || ! $center instanceof Center) {
             $message->update(['processing_status' => AssistantMessage::PROCESSING_FAILED]);
+
             return;
         }
 
@@ -114,7 +118,8 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
                     ->values()
                     ->all();
 
-                $result = $engine->answer($center, $message->text, $locale, $history);
+                $history = $memory->withState($conversation, $history);
+                $result = $engine->answer($center, $message->text, $locale, $history, (int) $conversation->id);
                 $answer = $result['answer'];
                 $status = $result['status'];
                 $sources = $result['sources'];
@@ -133,6 +138,11 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
                     ]);
 
                     return null;
+                }
+
+                if ($status === AssistantConversation::STATUS_HUMAN_HANDOFF && $lockedConversation->status === AssistantConversation::STATUS_BOT) {
+                    $lockedConversation->update(['status' => AssistantConversation::STATUS_HUMAN_HANDOFF]);
+                    $lockedConversation->refresh();
                 }
 
                 // A concurrent human handoff or close must win over a stale AI result.
@@ -178,6 +188,7 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
 
             if ($outbound?->status === AssistantMessage::STATUS_QUEUED) {
                 SendWhatsAppMessage::dispatch($outbound->id)->onQueue('whatsapp')->afterCommit();
+                $memory->record((int) $conversation->id, $locale, $sources);
             }
         } catch (Throwable $exception) {
             $message->update([
@@ -211,6 +222,4 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
             default => 'Please send your question as a text message for now.',
         };
     }
-
-
 }

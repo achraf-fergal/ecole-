@@ -222,6 +222,8 @@ Route::prefix('centers/{center}')
         Route::prefix('admin')
             ->middleware('role:center_admin')
             ->group(function () {
+                Route::get('/assistant/metrics', [CenterAdminAssistantController::class, 'metrics'])
+                    ->name('api.centers.admin.assistant.metrics');
                 Route::get('/assistant/faqs', [CenterAdminAssistantController::class, 'faqs'])
                     ->name('api.centers.admin.assistant.faqs.index');
                 Route::get('/assistant/conversations', [CenterAdminAssistantController::class, 'conversations'])
@@ -238,6 +240,12 @@ Route::prefix('centers/{center}')
                 Route::post('/assistant/faqs/publish-all', [CenterAdminAssistantController::class, 'publishAllFaqs'])
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.assistant.faqs.publish-all');
+                Route::post('/assistant/faqs/reindex', [CenterAdminAssistantController::class, 'reindexFaqs'])
+                    ->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.faqs.reindex');
+                Route::delete('/assistant/faqs/{faq}', [CenterAdminAssistantController::class, 'deleteFaq'])
+                    ->whereNumber('faq')->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.faqs.delete');
                 Route::patch('/assistant/faqs/{faq}', [CenterAdminAssistantController::class, 'updateFaq'])
                     ->whereNumber('faq')->middleware('csrf.api')
                     ->name('api.centers.admin.assistant.faqs.update');
