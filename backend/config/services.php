@@ -48,6 +48,30 @@ return [
         // information covers. Center-specific facts always stay grounded
         // or abstained. Only effective when provider=gemini.
         'general_answers' => filter_var(env('ASSISTANT_GENERAL_ANSWERS', true), FILTER_VALIDATE_BOOLEAN),
+        // Bounded tool-calling agent (next phase). Hard-disabled by
+        // default: enabling it requires the quota manager budgets below
+        // to be set deliberately for the deployment's provider tier.
+        'agent_enabled' => filter_var(env('ASSISTANT_AGENT_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'agent' => [
+            'max_rounds' => (int) env('ASSISTANT_AGENT_MAX_ROUNDS', 3),
+            'max_tool_calls_per_turn' => (int) env('ASSISTANT_AGENT_MAX_TOOL_CALLS', 6),
+            'model' => env('ASSISTANT_AGENT_MODEL', 'gemini-3.5-flash-lite'),
+        ],
+        // Provider usage budgets enforced by AssistantQuotaManager.
+        // A limit of 0 means unlimited. Defaults assume the Gemini
+        // free tier (project-wide, resets midnight Pacific) and leave
+        // headroom because several model variants share the project.
+        'quota' => [
+            'timezone' => env('ASSISTANT_QUOTA_RESET_TIMEZONE', 'America/Los_Angeles'),
+            'agent_calls_per_minute' => (int) env('ASSISTANT_QUOTA_AGENT_PER_MINUTE', 12),
+            'agent_calls_per_day' => (int) env('ASSISTANT_QUOTA_AGENT_PER_DAY', 150),
+            'agent_calls_per_center_per_day' => (int) env('ASSISTANT_QUOTA_PER_CENTER_AGENT_PER_DAY', 0),
+            'generations_per_minute' => (int) env('ASSISTANT_QUOTA_GENERATION_PER_MINUTE', 30),
+            'generations_per_day' => (int) env('ASSISTANT_QUOTA_GENERATION_PER_DAY', 400),
+            'generations_per_center_per_day' => (int) env('ASSISTANT_QUOTA_PER_CENTER_GENERATION_PER_DAY', 0),
+            'embeddings_per_minute' => (int) env('ASSISTANT_QUOTA_EMBEDDING_PER_MINUTE', 80),
+            'embeddings_per_day' => (int) env('ASSISTANT_QUOTA_EMBEDDING_PER_DAY', 800),
+        ],
     ],
 
     'gemini' => [

@@ -224,6 +224,60 @@ class AssistantKnowledgeResolver
     }
 
     /**
+     * Public wrappers used by AssistantCourseTools so the agent tool
+     * layer shares this one tokenization/scoring implementation instead
+     * of maintaining a second copy.
+     *
+     * @return array<int, string>
+     */
+    public function tokensFor(string $text): array
+    {
+        return $this->tokens($text);
+    }
+
+    /**
+     * Query tokens with course-intent words ("price", "schedule", ...)
+     * removed, leaving the topic tokens that identify a course.
+     *
+     * @return array<int, string>
+     */
+    public function topicTokensFor(string $text): array
+    {
+        return array_values(array_diff($this->tokens($text), self::COURSE_INTENT_TOKENS));
+    }
+
+    /**
+     * @param array<int, string> $tokens
+     */
+    public function scoreAgainst(array $tokens, string $text): int
+    {
+        return $this->score($tokens, $text);
+    }
+
+    /**
+     * @param array<int, string|null> $locales
+     */
+    public function preferredContentFor(Course $course, array $locales): Course|CourseTranslation|null
+    {
+        return $this->preferredCourseContent($course, $locales);
+    }
+
+    /**
+     * Localization preference shared with the tools layer.
+     *
+     * @return array<int, string>
+     */
+    public static function localePreference(string $locale, ?string $centerDefaultLocale): array
+    {
+        $locales = array_values(array_filter(
+            array_unique([$locale, Str::before($locale, '-'), $centerDefaultLocale]),
+            static fn ($value): bool => is_string($value) && trim($value) !== ''
+        ));
+
+        return $locales === [] ? ['en'] : $locales;
+    }
+
+    /**
      * @param array<int, string> $tokens
      * @return array<int, array<string, mixed>>
      */
