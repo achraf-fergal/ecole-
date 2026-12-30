@@ -1057,8 +1057,15 @@ class PublicAssistantTest extends TestCase
     {
         $center = Center::factory()->create(['default_locale' => 'en']);
 
+        // Every visitor arrives from the same proxy address. The
+        // limiter separates visitors by their per-conversation cookie
+        // (and by forwarded IP when the proxy chain is trusted). The
+        // test client does not persist response cookies, so send the
+        // visitor cookie explicitly; the second visitor reuses the
+        // cookie name with a different token value.
         $this->withServerVariables(['REMOTE_ADDR' => '10.9.9.9']);
         $this->withHeaders(['X-Forwarded-For' => '198.51.100.10']);
+        $this->withCookies(['ecole_assistant_visitor' => 'visitor-one-token']);
 
         for ($i = 0; $i < 10; $i++) {
             $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
@@ -1074,6 +1081,7 @@ class PublicAssistantTest extends TestCase
 
         // A different visitor behind the same proxy keeps their own budget.
         $this->withHeaders(['X-Forwarded-For' => '198.51.100.11']);
+        $this->withCookies(['ecole_assistant_visitor' => 'visitor-two-token']);
         $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
             'message' => 'Hello, I need course information.',
             'locale' => 'en',

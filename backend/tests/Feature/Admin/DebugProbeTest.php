@@ -9,10 +9,12 @@ use App\Models\Role;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\IpUtils;
 use Tests\TestCase;
 
 /**
- * TEMPORARY probe: fails on purpose with diagnostics in the message.
+ * TEMPORARY probe round 2: FAQ query variants + trusted-proxy state.
  * Delete after diagnosis.
  */
 class DebugProbeTest extends TestCase
@@ -25,20 +27,8 @@ class DebugProbeTest extends TestCase
         $this->seed(RoleSeeder::class);
     }
 
-    public function test_probe_ip_and_faq_publish(): void
+    public function test_probe_faq_query_and_trusted_proxies(): void
     {
-        // --- IP / XFF probe ---
-        $publicCenter = Center::factory()->create(['default_locale' => 'en']);
-        $this->withServerVariables(['REMOTE_ADDR' => '10.9.9.9']);
-        $this->withHeaders(['X-Forwarded-For' => '198.51.100.10']);
-        $this->postJson("/api/public/centers/{$publicCenter->slug}/assistant/messages", [
-            'message' => 'Hello, I need course information.',
-            'locale' => 'en',
-        ]);
-        $ip = (string) ($this->app['request']->ip() ?? 'null');
-        $cookieNames = implode(',', array_keys($this->app['request']->cookies->all()));
-
-        // --- FAQ publish probe ---
         $center = Center::factory()->create(['status' => 'active']);
         $admin = User::factory()->create(['email_verified_at' => now()]);
         $membership = CenterUser::create([
@@ -58,24 +48,37 @@ class DebugProbeTest extends TestCase
             'published_at' => null,
         ]);
 
-        $faqIdInDb = CenterFaq::query()->whereKey($faq->id)->exists();
-        $faqCountForCenter = CenterFaq::query()->where('center_id', $center->id)->count();
-
         $token = auth('api')->login($admin);
         $this->withHeader('Authorization', "Bearer {$token}");
-        $url = "/api/centers/{$center->slug}/admin/assistant/faqs/{$faq->id}/publish";
-        $response = $this->postJson($url);
+
+        // What center does the tenant middleware resolve for this slug?
+        $context = $this->getJson("/api/centers/{$center->slug}/context");
+        $resolvedCenterId = $context->json('center.id');
+
+        $publish = $this->postJson("/api/centers/{$center->slug}/admin/assistant/faqs/{$faq->id}/publish");
+
+        $variants = [
+            'forCenter+whereKey(string)' => CenterFaq::query()->forCenter((int) $center->id)->whereKey((string) $faq->id)->exists(),
+            'forCenter+whereKey(int)' => CenterFaq::query()->forCenter((int) $center->id)->whereKey((int) $faq->id)->exists(),
+            'whereKey(string)' => CenterFaq::query()->whereKey((string) $faq->id)->exists(),
+            'where(id=string)' => CenterFaq::query()->where('id', (string) $faq->id)->exists(),
+            'where(id=int)' => CenterFaq::query()->where('id', (int) $faq->id)->exists(),
+        ];
+
+        $trusted = Request::getTrustedProxies();
+        $checkStar = IpUtils::checkIp('10.9.9.9', '*') ? 'yes' : 'no';
+        $checkStarArray = IpUtils::checkIp('10.9.9.9', ['*']) ? 'yes' : 'no';
 
         self::fail(sprintf(
-            'PROBE ip=%s requestCookies=[%s] faqId=%s faqExists=%s faqCountForCenter=%s centerId=%s faqStatus=%s body=%s',
-            $ip,
-            $cookieNames,
-            var_export($faq->id, true),
-            $faqIdInDb ? 'yes' : 'no',
-            $faqCountForCenter,
+            'PROBE2 centerId=%s resolvedCenterId=%s publishStatus=%s variants=%s trustedProxies=%s checkIp(*)=%s checkIp([*])=%s sql=%s',
             $center->id,
-            $response->status(),
-            substr($response->getContent(), 0, 400)
+            var_export($resolvedCenterId, true),
+            $publish->status(),
+            json_encode($variants),
+            json_encode($trusted),
+            $checkStar,
+            $checkStarArray,
+            CenterFaq::query()->forCenter((int) $center->id)->whereKey((string) $faq->id)->toSql()
         ));
     }
 }

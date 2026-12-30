@@ -477,7 +477,10 @@ class AssistantCourseTools
             ->with([
                 'language:id,center_id,code,name,native_name',
                 'level:id,center_id,code,name',
-                'translations' => fn (Builder $query): Builder => $query
+                // NOTE: eager-load constraint closures receive the
+                // Relation instance, not an Eloquent Builder — typing
+                // this parameter as Builder throws a TypeError.
+                'translations' => fn ($query) => $query
                     ->published()
                     ->whereIn('locale', $locales)
                     ->orderBy('locale'),

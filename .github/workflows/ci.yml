@@ -104,6 +104,8 @@ jobs:
             cmd: "php artisan test --filter=DebugProbeTest"
           - area: course-tools
             cmd: "php artisan test --filter=AssistantCourseToolsTest"
+          - area: public-assistant
+            cmd: "php artisan test --filter=PublicAssistantTest"
     env:
       ACCEPTANCE_DB_HOST: 127.0.0.1
       ACCEPTANCE_DB_PORT: '3306'
