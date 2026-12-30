@@ -13,7 +13,9 @@ class AssistantEngine
         private AssistantKnowledgeResolver $knowledge,
         private AssistantSmallTalkResolver $smallTalk,
         private AssistantModel $model,
-    ) {}
+    ) {
+        fwrite(STDERR, "DIAG:engine-constructor\\n");
+    }
 
     /**
      * @param array<int, array{direction: string, text: string|null}> $history
