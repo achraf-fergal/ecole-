@@ -44,7 +44,9 @@ class AssistantSmallTalkResolver
 
     public function __construct(
         private AssistantTextNormalizer $normalizer,
-    ) {}
+    ) {
+        fwrite(STDERR, "DIAG:smalltalk-constructor\\n");
+    }
 
     /**
      * @return array{answer: string, status: string, sources: array<int, array<string, mixed>>}|null
