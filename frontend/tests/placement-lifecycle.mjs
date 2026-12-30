@@ -863,6 +863,13 @@ async function main() {
     const playerResponse = await student.goto(playerUrl, { waitUntil: "networkidle" });
     assert.equal(playerResponse.status(), 200, "Student placement player route loads.");
     await student.getByRole("heading", { name: "E2E Four-Skill Placement Lifecycle", level: 1 }).waitFor();
+    await student.getByTestId("placement-exam-rules").waitFor({ state: "visible" });
+    assert.match(await student.getByTestId("placement-time-limit").innerText(), /1 hour/i,
+      "The student sees the configured time limit before starting.");
+    assert.match(await student.getByTestId("placement-availability").innerText(), /Any time after assignment/i,
+      "The student sees the configured availability policy before starting.");
+    assert.match(await student.getByTestId("placement-attempts-remaining").innerText(), /3\s*\/\s*3/,
+      "The student sees the remaining and total attempt count before starting.");
     await student.screenshot({ path: "playwright-placement-lifecycle-student-intro.png", fullPage: true });
     const overflow = await student.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
     assert.equal(overflow, false, "Student placement intro has no horizontal overflow.");
@@ -1035,6 +1042,9 @@ async function main() {
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
     await student.getByRole("paragraph").filter({ hasText: "Your answers are recorded." }).waitFor();
     assert.equal(await student.getByText(/100%/).count(), 0, "Student does not see internal score bands or provisional score.");
+    await student.getByText("Attempts remaining: 2", { exact: true }).waitFor();
+    assert.equal(await student.getByTestId("placement-exam-rules").count(), 1,
+      "The full exam rules are shown again before the student starts a retake.");
 
     await student.getByRole("button", { name: "Start next attempt" }).click();
     for (let index = 0; index < 8; index += 1) {
@@ -1052,6 +1062,9 @@ async function main() {
     await retakeSubmissionDialog.getByText("8 answered · 0 unanswered", { exact: true }).waitFor({ state: "visible" });
     await retakeSubmissionDialog.getByRole("button", { name: "Submit for review" }).click();
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
+    await student.getByText("Attempts remaining: 1", { exact: true }).waitFor();
+    assert.equal(await student.getByTestId("placement-exam-rules").count(), 1,
+      "The exam rules remain visible before the next allowed retake.");
 
     // The third attempt scores 25% (one of four equally weighted skills).
     // The configured 21–49.99 gap must not produce an automatic CEFR level.
@@ -1071,6 +1084,9 @@ async function main() {
     await manualReviewSubmissionDialog.getByText("8 answered · 0 unanswered", { exact: true }).waitFor({ state: "visible" });
     await manualReviewSubmissionDialog.getByRole("button", { name: "Submit for review" }).click();
     await student.getByRole("heading", { name: "Your result is awaiting review." }).waitFor({ timeout: 15000 });
+    await student.getByText("Attempts remaining: 0", { exact: true }).waitFor();
+    assert.equal(await student.getByRole("button", { name: "Start next attempt" }).count(), 0,
+      "The student cannot start a fourth attempt when the configured total is three.");
     assert.equal(
       await student.getByText(/25%|manual review|required/i).count(),
       0,

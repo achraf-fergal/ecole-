@@ -6,6 +6,7 @@ on:
       - feat/ops-integration-ci-stabilization
       - feat/placement-assessment-integrated
       - feat/shared-placement-item-bank
+      - feat/placement-student-exam-rules
   pull_request:
     branches:
       - main
