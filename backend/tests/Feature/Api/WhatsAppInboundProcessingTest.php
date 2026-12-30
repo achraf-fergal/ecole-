@@ -88,6 +88,55 @@ class WhatsAppInboundProcessingTest extends TestCase
         Queue::assertPushed(SendWhatsAppMessage::class);
     }
 
+    public function test_arabic_greeting_uses_the_shared_assistant_engine_on_whatsapp(): void
+    {
+        Queue::fake();
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create([
+            'name' => 'Casablanca Language Center',
+            'default_locale' => 'ar',
+        ]);
+
+        $conversation = AssistantConversation::query()->create([
+            'center_id' => $center->id,
+            'channel' => AssistantConversation::CHANNEL_WHATSAPP,
+            'external_user_hash' => hash_hmac('sha256', '212600000999', (string) config('app.key')),
+            'external_user_id' => '212600000999',
+            'locale' => 'ar',
+            'status' => AssistantConversation::STATUS_BOT,
+            'last_user_message_at' => now()->subMinute(),
+            'service_window_expires_at' => now()->addHours(23),
+            'last_activity_at' => now(),
+        ]);
+
+        $message = AssistantMessage::query()->create([
+            'center_id' => $center->id,
+            'conversation_id' => $conversation->id,
+            'direction' => AssistantMessage::DIRECTION_INBOUND,
+            'message_type' => 'text',
+            'text' => 'مرحبا',
+            'status' => AssistantMessage::STATUS_RECEIVED,
+            'processing_status' => AssistantMessage::PROCESSING_PENDING,
+        ]);
+
+        (new ProcessInboundWhatsAppMessage((int) $message->id))->handle(
+            app(AssistantEngine::class),
+            app(AssistantLocaleResolver::class),
+            app(AssistantHandoffService::class)
+        );
+
+        $outbound = AssistantMessage::query()
+            ->where('reply_to_message_id', $message->id)
+            ->firstOrFail();
+
+        self::assertSame(AssistantMessage::STATUS_QUEUED, $outbound->status);
+        self::assertSame('answered_greeting', data_get($outbound->metadata, 'answer_status'));
+        self::assertStringContainsString('Casablanca Language Center', $outbound->text);
+        self::assertSame(AssistantMessage::PROCESSING_PROCESSED, $message->fresh()->processing_status);
+        Queue::assertPushed(SendWhatsAppMessage::class);
+    }
+
     public function test_closed_whatsapp_conversation_stays_closed_and_does_not_call_the_model(): void
     {
         Queue::fake();
