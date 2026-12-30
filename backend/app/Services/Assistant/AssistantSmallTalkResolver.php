@@ -30,8 +30,10 @@ class AssistantSmallTalkResolver
             'شنو كتدير', 'اشنو كتدير', 'واش نتا روبوت', 'واش نتي روبوت',
         ],
         'fr' => [
-            'qui es tu', 'qui etes vous', 'quel est ton role',
-            'quel est votre role', 'que peux tu faire', 'que pouvez vous faire',
+            'qui es tu', 'qui etes vous', 'qui êtes vous',
+            'quel est ton role', 'quel est ton rôle',
+            'quel est votre role', 'quel est votre rôle',
+            'que peux tu faire', 'que pouvez vous faire',
         ],
         'en' => [
             'who are you', 'what are you', 'what is your role',

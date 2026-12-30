@@ -22,3 +22,15 @@ test("detects English on a French page", () => {
 test("keeps the previous locale for an ambiguous short follow-up", () => {
   assert.equal(detectAssistantLocale("B1?", "fr"), "fr");
 });
+
+test("detects English identity questions on a French page", () => {
+  assert.equal(detectAssistantLocale("Who are you?", "fr"), "en");
+});
+
+test("detects French identity questions on an English page", () => {
+  assert.equal(detectAssistantLocale("Qui êtes-vous ?", "en"), "fr");
+});
+
+test("detects Latin-script Moroccan greetings", () => {
+  assert.equal(detectAssistantLocale("Salam", "fr"), "ar");
+});

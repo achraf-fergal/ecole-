@@ -13,6 +13,7 @@ class AssistantLocaleResolver
         '3lach', 'lach', 'imta', 'mta', 'daba', 'ghdda', 'lyoum', 'lyum',
         'zwin', 'mzyan', 'mzyana', 'bzaaf', 'bzaf', 'chno', 'achno', 'salam', 'salam3likom', 'salam3alaykom', 'slm',
         'ashno', 'chkon', 'shkon', 'wa9ila', 'ma3lich', 'safi', '3ndi',
+        'salam', 'salam3likom', 'salam3alaykom', 'slm',
         '3ndna', 'kayn', 'kayna', 'kayen', 's3a', 'sa3a', 'wa9t',
     ];
 
@@ -22,13 +23,14 @@ class AssistantLocaleResolver
         'formation', 'durée', 'duree', 'combien', 'quand', 'quel',
         'quelle', 'quels', 'quelles', 'voudrais', 'cherche', 'comment',
         'pourrais', 'étudier', 'etudier', 'français', 'francais', 'salut', 'coucou',
+        'qui', 'êtes', 'etes', 'rôle', 'role',
     ];
 
     private const ENGLISH_WORDS = [
         'hello', 'hi', 'thanks', 'thank', 'what', 'how', 'price', 'prices',
         'cost', 'course', 'courses', 'schedule', 'schedules', 'when',
         'where', 'please', 'tell', 'about', 'does', 'have', 'which',
-        'available', 'registration', 'register', 'want', 'need', 'hey',
+        'available', 'registration', 'register', 'want', 'need', 'hey', 'who', 'name', 'role',
     ];
 
     public function resolve(string $text, ?string $fallback = 'en'): string

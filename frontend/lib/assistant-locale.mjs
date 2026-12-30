@@ -5,6 +5,7 @@ const DARIJA_WORDS = new Set([
   "3lach", "lach", "imta", "mta", "daba", "ghdda", "lyoum", "lyum",
   "zwin", "mzyan", "mzyana", "bzaaf", "bzaf", "chno", "achno",
   "ashno", "chkon", "shkon", "wa9ila", "ma3lich", "safi", "3ndi",
+  "salam", "salam3likom", "salam3alaykom", "slm",
   "3ndna", "kayn", "kayna", "kayen", "s3a", "sa3a", "wa9t",
 ]);
 
@@ -12,14 +13,14 @@ const FRENCH_WORDS = new Set([
   "bonjour", "bonsoir", "merci", "cours", "prix", "tarif", "tarifs",
   "horaire", "horaires", "inscription", "inscrire", "niveau", "formation",
   "duree", "combien", "quand", "quel", "quelle", "quels", "quelles",
-  "voudrais", "cherche", "comment", "etudier",
+  "voudrais", "cherche", "comment", "etudier", "qui", "êtes", "etes", "rôle", "role",
 ]);
 
 const ENGLISH_WORDS = new Set([
   "hello", "hi", "thanks", "thank", "what", "how", "price", "prices",
   "cost", "course", "courses", "schedule", "schedules", "when", "where",
   "please", "tell", "about", "does", "have", "which", "available",
-  "registration", "register", "want", "need",
+  "registration", "register", "want", "need", "who", "name", "role",
 ]);
 
 export function detectAssistantLocale(
