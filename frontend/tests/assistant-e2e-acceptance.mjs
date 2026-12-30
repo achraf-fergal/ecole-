@@ -239,6 +239,34 @@ async function main() {
     const assistantAdminUrl = BASE_URL + "/admin/centers/" + encodeURIComponent(CENTER_SLUG) + "/assistant";
     const adminResponse = await staffPage.goto(assistantAdminUrl, { waitUntil: "networkidle" });
     assert.equal(adminResponse?.status(), 200, "Assistant administration page must load.");
+
+    const staffEvidence = await staffPage.evaluate(async (slug) => {
+      const authResponse = await fetch("/api/auth/me", {
+        credentials: "include",
+        headers: { Accept: "application/json" },
+      });
+      const authBody = await authResponse.json().catch(() => null);
+      const center = authBody?.user?.centers?.find((item) => item.slug === slug);
+      const inboxResponse = await fetch(
+        "/api/centers/" + encodeURIComponent(slug) + "/admin/assistant/conversations?status=human_handoff",
+        { credentials: "include", headers: { Accept: "application/json" } },
+      );
+      const inboxBody = await inboxResponse.json().catch(() => null);
+      return {
+        authStatus: authResponse.status,
+        centerRoles: center?.roles?.map((role) => role.key) ?? [],
+        inboxStatus: inboxResponse.status,
+        inboxTotal: inboxBody?.meta?.total ?? null,
+        visibleCenter: Boolean(center),
+      };
+    }, CENTER_SLUG);
+    console.log("Staff page diagnostic: " + JSON.stringify(staffEvidence));
+    console.log("Staff page text: " + (await staffPage.locator("body").innerText()).slice(0, 1800));
+    await staffPage.screenshot({
+      path: path.join(ARTIFACTS_DIR, "assistant-e2e-staff-page-diagnostic.png"),
+      fullPage: false,
+    });
+
     await staffPage.getByRole("heading", { name: "Human handoff inbox", exact: true })
       .waitFor({ state: "visible", timeout: 15000 });
 

@@ -19,7 +19,7 @@ class AssistantE2EFixtureManager
         $fixture = E2EFixtureManager::setup(false);
         $center = Center::query()->findOrFail((int) $fixture['centerId']);
         $center->update([
-            'name' => 'Assistant E2E Language Center',
+            'name' => E2EFixtureManager::FIXTURE_NAME_PREFIX.'Assistant E2E Language Center',
             'email' => 'assistant-e2e@example.test',
             'phone' => '+212600000123',
             'default_locale' => 'en',

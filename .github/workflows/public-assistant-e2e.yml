@@ -137,6 +137,8 @@ jobs:
           ADMIN_PASSWORD="$(printf '%s' "$FIXTURE_JSON" | jq -r '.adminPassword')"
           test -n "$CENTER_SLUG"
           test "$CENTER_ID" -gt 0
+          echo "::add-mask::$ADMIN_EMAIL"
+          echo "::add-mask::$ADMIN_PASSWORD"
           {
             echo "CENTER_SLUG=$CENTER_SLUG"
             echo "E2E_CENTER_ID=$CENTER_ID"
@@ -212,8 +214,6 @@ jobs:
       - name: Remove isolated assistant fixture
         if: always()
         working-directory: backend
-        env:
-          E2E_CENTER_ID: ${{ env.E2E_CENTER_ID }}
         run: |
           if [ -n "${E2E_CENTER_ID:-}" ]; then
             php tests/fixtures/AssistantE2EFixtureManager.php teardown "$E2E_CENTER_ID"
