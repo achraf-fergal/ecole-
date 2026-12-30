@@ -224,7 +224,7 @@ class AssistantKnowledgeResolver
     private function tokens(string $text): array
     {
         $normalized = $this->textNormalizer->normalize($text);
-        $parts = $normalized === '' ? [] : preg_split('/\s+/u', $normalized, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $parts = preg_split('/\\s+/u', $normalized, -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
         $stopWords = [];
 
