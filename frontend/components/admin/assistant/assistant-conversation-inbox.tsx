@@ -67,23 +67,30 @@ export default function AssistantConversationInbox({ centerSlug }: { centerSlug:
 
   const endpoint = "/api/centers/" + encodeURIComponent(centerSlug) + "/admin/assistant/conversations";
 
+  // readApi already unwraps the { data: ... } envelope, so the API
+  // response here is the conversation array itself. The Array.isArray
+  // guard keeps a shape surprise degrading to an empty list instead
+  // of a crash (items.length on undefined).
+  const fetchConversations = useCallback(async (): Promise<ConversationSummary[]> => {
+    const response = await authFetch(endpoint + "?status=" + encodeURIComponent(statusFilter));
+    const data = await readApi<ConversationSummary[]>(response, "Failed to load handoff conversations.");
+    return Array.isArray(data) ? data : [];
+  }, [endpoint, statusFilter]);
+
   const refresh = useCallback(async () => {
-    const response = await authFetch(endpoint + "?status=human_handoff");
-    const data = await readApi<{ data: ConversationSummary[] }>(response, "Failed to load handoff conversations.");
-    setItems(data.data);
-  }, [endpoint]);
+    setItems(await fetchConversations());
+  }, [fetchConversations]);
 
   useEffect(() => {
     let active = true;
-    void authFetch(endpoint + "?status=human_handoff")
-      .then((response) => readApi<{ data: ConversationSummary[] }>(response, "Failed to load handoff conversations."))
-      .then((data) => { if (active) setItems(data.data); })
+    void fetchConversations()
+      .then((data) => { if (active) setItems(data); })
       .catch((reason: unknown) => {
         if (active) setError(reason instanceof Error ? reason.message : "Failed to load conversations.");
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [endpoint]);
+  }, [fetchConversations]);
 
   async function openConversation(id: number) {
     setDetailLoading(true);
@@ -169,7 +176,7 @@ export default function AssistantConversationInbox({ centerSlug }: { centerSlug:
             Status{" "}
             <select
               value={statusFilter}
-              onChange={(event) => { setStatusFilter(event.target.value as StatusFilter); setSelected(null); }}
+              onChange={(event) => { setStatusFilter(event.target.value as StatusFilter); setSelected(null); setLoading(true); }}
               className="rounded-lg border border-slate-200 px-2 py-2 text-xs font-bold text-slate-700"
             >
               <option value="human_handoff">Waiting for human</option>
