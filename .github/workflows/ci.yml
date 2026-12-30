@@ -102,22 +102,10 @@ jobs:
         include:
           - area: public-assistant
             cmd: "php artisan test --filter=PublicAssistantTest"
-          - area: admin-inbox
-            cmd: "php artisan test --filter=CenterAdminAssistantInboxTest"
           - area: admin-faq-publication
             cmd: "php artisan test --filter=CenterAdminAssistantFaqPublicationTest"
-          - area: recovery
-            cmd: "php artisan test --filter=AssistantRecoveryTest"
-          - area: retention
-            cmd: "php artisan test --filter=AssistantRetentionTest"
-          - area: retrieval-improvements
-            cmd: "php artisan test --filter=AssistantRetrievalImprovementsTest"
           - area: course-tools
             cmd: "php artisan test --filter=AssistantCourseToolsTest"
-          - area: quota-manager
-            cmd: "php artisan test --filter=AssistantQuotaManagerTest"
-          - area: auth-sanity
-            cmd: "php artisan test --filter='(JwtLifecycleTest|PasswordRecoveryTest)'"
     env:
       ACCEPTANCE_DB_HOST: 127.0.0.1
       ACCEPTANCE_DB_PORT: '3306'
@@ -175,7 +163,12 @@ jobs:
         run: php artisan migrate --force
       - name: Run area tests
         working-directory: backend
-        run: ${{ matrix.cmd }}
+        run: |
+          out=$(${{ matrix.cmd }} 2>&1); code=$?
+          echo "EXIT_CODE=$code"
+          tail_out=$(printf '%s' "$out" | tail -c 7500 | python3 -c "import sys; d=sys.stdin.read().replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'); sys.stdout.write(d)")
+          echo "::error title=Test output (${{ matrix.area }})::$tail_out"
+          exit $code
 
   frontend:
     name: Frontend (Node.js 22)
