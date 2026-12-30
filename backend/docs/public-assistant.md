@@ -35,6 +35,8 @@ Gemini is a replaceable provider adapter. Do not enable it for a public service 
 
 ## FAQ content workflow
 
+The shared assistant engine handles a small set of deterministic conversational intents before knowledge retrieval. Greetings (such as مرحبا, السلام عليكم, Bonjour and Hello) and identity/capability questions (such as من أنت؟, Qui êtes-vous ? and Who are you?) receive localized replies without requiring an FAQ entry or an external AI provider. These replies do not make claims about center-specific policies, prices or schedules.
+
 1. A center administrator creates or edits an FAQ.
 2. Editing any content returns it to draft.
 3. An administrator reviews and publishes it.
