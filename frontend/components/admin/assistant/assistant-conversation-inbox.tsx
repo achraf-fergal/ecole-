@@ -63,15 +63,15 @@ export default function AssistantConversationInbox({ centerSlug }: { centerSlug:
 
   const refresh = useCallback(async () => {
     const response = await authFetch(endpoint + "?status=human_handoff");
-    const data = await readApi<{ data: ConversationSummary[] }>(response, "Failed to load handoff conversations.");
-    setItems(data.data);
+    const conversations = await readApi<ConversationSummary[]>(response, "Failed to load handoff conversations.");
+    setItems(conversations);
   }, [endpoint]);
 
   useEffect(() => {
     let active = true;
     void authFetch(endpoint + "?status=human_handoff")
-      .then((response) => readApi<{ data: ConversationSummary[] }>(response, "Failed to load handoff conversations."))
-      .then((data) => { if (active) setItems(data.data); })
+      .then((response) => readApi<ConversationSummary[]>(response, "Failed to load handoff conversations."))
+      .then((conversations) => { if (active) setItems(conversations); })
       .catch((reason: unknown) => {
         if (active) setError(reason instanceof Error ? reason.message : "Failed to load conversations.");
       })
