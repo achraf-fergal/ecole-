@@ -226,10 +226,15 @@ class AssistantKnowledgeResolver
         $normalized = $this->textNormalizer->normalize($text);
         $parts = $normalized === '' ? [] : preg_split('/\s+/u', $normalized, -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
-        $stopWords = array_fill_keys(array_map(
-            fn (string $word): string => $this->textNormalizer->normalize($word),
-            self::STOP_WORDS
-        ), true);
+        $stopWords = [];
+
+        foreach (self::STOP_WORDS as $word) {
+            $normalizedWord = $this->textNormalizer->normalize($word);
+
+            if ($normalizedWord !== '') {
+                $stopWords[$normalizedWord] = true;
+            }
+        }
 
         return array_values(array_unique(array_filter(
             $parts,
