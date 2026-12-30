@@ -1,5 +1,7 @@
 # Ecole — Learning Management Platform
 
+![Laravel](https://img.shields.io/badge/Laravel-13-FF2D20?logo=laravel&logoColor=white) ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=next.js&logoColor=white) ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=20232A) ![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?logo=typescript&logoColor=white)
+
 A full-stack learning platform built to support digital education workflows, from course delivery to assessment and administration.
 
 This repository contains a Laravel API/backend and a separate Next.js frontend. The project is developed as an evolving application; the sections below describe the architecture and capabilities represented in the codebase, not a claim of production certification.
@@ -65,6 +67,18 @@ npm run test:acceptance
 ```
 
 The frontend requires a compatible Node.js version and the backend API configuration used by the local environment.
+
+
+## High-level architecture
+
+```mermaid
+flowchart LR
+    U[Students and administrators] --> F[Next.js frontend]
+    F --> A[Laravel API]
+    A --> D[(Application database)]
+    A --> S[Domain services]
+    S --> D
+```
 
 ## Engineering focus
 
