@@ -85,32 +85,13 @@ jobs:
           DB_PASSWORD: ci-root-password
         run: php artisan migrate --force
 
-      # TEMPORARY DEBUG SPLIT (reverted once the failing area is identified):
-      # each step runs one area so its conclusion names the failing tests
-      # via the API, since raw logs are unreachable from the agent sandbox.
-      - name: Tests new assistant files
-        working-directory: backend
-        continue-on-error: true
-        run: php artisan test --filter='(AssistantRetrievalImprovementsTest|AssistantTextNormalizerTest|AssistantCourseToolsTest|AssistantQuotaManagerTest|AssistantNumericValidatorTest|CenterAdminAssistantFaqPublicationTest)'
-
-      - name: Tests existing assistant files
-        working-directory: backend
-        continue-on-error: true
-        run: php artisan test --filter='(PublicAssistantTest|CenterAdminAssistantInboxTest|AssistantRecoveryTest|AssistantRetentionTest|AssistantHandoffServiceTest|AssistantLocaleResolverTest|AssistantQuestionClassifierTest)'
-
-      - name: Tests Unit suite
-        working-directory: backend
-        continue-on-error: true
-        run: php artisan test --testsuite=Unit
-
-      - name: Tests Feature suite
-        working-directory: backend
-        continue-on-error: true
-        run: php artisan test --testsuite=Feature
-
+      # TEMPORARY DEBUG (reverted once diagnosed): TeamCity output makes
+      # the runner turn every failing test into a check annotation,
+      # which is readable via the API (raw logs are not reachable from
+      # the agent sandbox).
       - name: Run Backend PHPUnit suite
         working-directory: backend
-        run: php artisan test
+        run: vendor/bin/phpunit --teamcity
 
   frontend:
     name: Frontend (Node.js 22)
