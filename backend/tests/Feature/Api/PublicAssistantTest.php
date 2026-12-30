@@ -914,7 +914,7 @@ class PublicAssistantTest extends TestCase
             public function generate(string $prompt): array
             {
                 $this->calls++;
-                throw new \\RuntimeException('A greeting must not require the AI provider.');
+                throw new \RuntimeException('A greeting must not require the AI provider.');
             }
         };
         app()->instance(AssistantModel::class, $model);
@@ -944,7 +944,7 @@ class PublicAssistantTest extends TestCase
             public function generate(string $prompt): array
             {
                 $this->calls++;
-                throw new \\RuntimeException('An identity question must not require the AI provider.');
+                throw new \RuntimeException('An identity question must not require the AI provider.');
             }
         };
         app()->instance(AssistantModel::class, $model);
