@@ -899,6 +899,90 @@ class PublicAssistantTest extends TestCase
         self::assertStringNotContainsString('This generated answer must be discarded', $response->json('data.answer'));
     }
 
+    public function test_arabic_greeting_is_answered_without_published_knowledge_or_an_ai_provider(): void
+    {
+        config()->set('services.assistant.provider', 'gemini');
+
+        $center = Center::factory()->create([
+            'name' => 'Casablanca Language Center',
+            'default_locale' => 'ar',
+        ]);
+
+        $model = new class implements AssistantModel {
+            public int $calls = 0;
+
+            public function generate(string $prompt): array
+            {
+                $this->calls++;
+                throw new \\RuntimeException('A greeting must not require the AI provider.');
+            }
+        };
+        app()->instance(AssistantModel::class, $model);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'مرحبا',
+            'locale' => 'ar',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'answered_greeting');
+        self::assertStringContainsString('Casablanca Language Center', $response->json('data.answer'));
+        self::assertSame(0, $model->calls);
+    }
+
+    public function test_arabic_identity_question_is_answered_without_published_knowledge_or_an_ai_provider(): void
+    {
+        config()->set('services.assistant.provider', 'gemini');
+
+        $center = Center::factory()->create([
+            'name' => 'Casablanca Language Center',
+            'default_locale' => 'ar',
+        ]);
+
+        $model = new class implements AssistantModel {
+            public int $calls = 0;
+
+            public function generate(string $prompt): array
+            {
+                $this->calls++;
+                throw new \\RuntimeException('An identity question must not require the AI provider.');
+            }
+        };
+        app()->instance(AssistantModel::class, $model);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'من انت؟',
+            'locale' => 'ar',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'answered_identity');
+        self::assertStringContainsString('Casablanca Language Center', $response->json('data.answer'));
+        self::assertSame(0, $model->calls);
+    }
+
+    public function test_arabic_faq_retrieval_normalizes_alef_hamza_variants(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'ar']);
+        CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'ar',
+            'question' => 'إجراءات التسجيل',
+            'answer' => 'يمكنك التسجيل لدى إدارة المركز.',
+            'keywords' => [],
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'اجراءات',
+            'locale' => 'ar',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'answered_from_faq')
+            ->assertJsonPath('data.answer', 'يمكنك التسجيل لدى إدارة المركز.');
+    }
+
     private function postJsonWithAssistantCookie($cookie, string $uri, array $payload)
     {
         return $this->call(
