@@ -41,6 +41,14 @@ jobs:
         working-directory: backend
         run: php -r 'require "vendor/autoload.php"; var_dump(PHP_VERSION, function_exists("mb_strtolower"), mb_strtolower("مرحبا", "UTF-8"));'
 
+      - name: Check assistant resolver class loading before Laravel
+        working-directory: backend
+        run: php -r 'require "vendor/autoload.php"; $class = "App\\\\Services\\\\Assistant\\\\AssistantKnowledgeResolver"; fwrite(STDERR, "before-class-load\\n"); var_dump(class_exists($class)); fwrite(STDERR, "after-class-load\\n");'
+
+      - name: Check assistant resolver class loading after Laravel bootstrap
+        working-directory: backend
+        run: php -r 'require "vendor/autoload.php"; $app = require "bootstrap/app.php"; $app->make(Illuminate\\\\Contracts\\\\Console\\\\Kernel::class)->bootstrap(); $class = "App\\\\Services\\\\Assistant\\\\AssistantKnowledgeResolver"; fwrite(STDERR, "before-laravel-class-load\\n"); var_dump(class_exists($class)); fwrite(STDERR, "after-laravel-class-load\\n");'
+
       - name: Run isolated public assistant regression
         working-directory: backend
         run: vendor/bin/phpunit --filter=test_public_website_conversation_requires_its_httponly_cookie --debug
