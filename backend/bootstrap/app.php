@@ -20,6 +20,18 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // The Next.js server proxies /api/* rewrites to Laravel, so without
+        // trusted proxies every visitor shares the proxy's IP address and
+        // IP-based rate limiting (and login throttling) collapses into one
+        // bucket. Trust the proxy chain that forwards X-Forwarded-For;
+        // restrict TRUSTED_PROXIES to your proxy addresses/networks when
+        // Laravel is reachable other than through Next.js.
+        $trustedProxies = array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('TRUSTED_PROXIES', '*'))
+        )));
+        $middleware->trustProxies(at: $trustedProxies !== [] ? $trustedProxies : '*');
+
         $middleware->priority([
             ValidateApiCsrf::class,
             AuthenticateJwt::class,

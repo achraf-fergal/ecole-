@@ -10,7 +10,13 @@ use App\Models\Language;
 use App\Models\Level;
 use App\Models\AssistantMessage;
 use App\Models\AssistantConversation;
+use App\Models\CenterUser;
+use App\Models\Role;
+use App\Models\User;
+use App\Notifications\AssistantHandoffNotification;
+use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
 class PublicAssistantTest extends TestCase
@@ -897,6 +903,246 @@ class PublicAssistantTest extends TestCase
         self::assertSame(1, $model->calls);
         self::assertStringContainsString('+212600000555', $response->json('data.answer'));
         self::assertStringNotContainsString('This generated answer must be discarded', $response->json('data.answer'));
+    }
+
+    public function test_arabic_greeting_is_answered_without_published_knowledge_or_an_ai_provider(): void
+    {
+        config()->set('services.assistant.provider', 'gemini');
+
+        $center = Center::factory()->create([
+            'name' => 'Casablanca Language Center',
+            'default_locale' => 'ar',
+        ]);
+
+        $model = new class implements AssistantModel {
+            public int $calls = 0;
+
+            public function generate(string $prompt): array
+            {
+                $this->calls++;
+                throw new \RuntimeException('A greeting must not require the AI provider.');
+            }
+        };
+        app()->instance(AssistantModel::class, $model);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'مرحبا',
+            'locale' => 'ar',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'answered_greeting');
+        self::assertStringContainsString('Casablanca Language Center', $response->json('data.answer'));
+        self::assertSame(0, $model->calls);
+    }
+
+    public function test_arabic_identity_question_is_answered_without_published_knowledge_or_an_ai_provider(): void
+    {
+        config()->set('services.assistant.provider', 'gemini');
+
+        $center = Center::factory()->create([
+            'name' => 'Casablanca Language Center',
+            'default_locale' => 'ar',
+        ]);
+
+        $model = new class implements AssistantModel {
+            public int $calls = 0;
+
+            public function generate(string $prompt): array
+            {
+                $this->calls++;
+                throw new \RuntimeException('An identity question must not require the AI provider.');
+            }
+        };
+        app()->instance(AssistantModel::class, $model);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'من انت؟',
+            'locale' => 'ar',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'answered_identity');
+        self::assertStringContainsString('Casablanca Language Center', $response->json('data.answer'));
+        self::assertSame(0, $model->calls);
+    }
+
+    public function test_arabic_faq_retrieval_normalizes_alef_hamza_variants(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create(['default_locale' => 'ar']);
+        CenterFaq::query()->create([
+            'center_id' => $center->id,
+            'locale' => 'ar',
+            'question' => 'إجراءات التسجيل',
+            'answer' => 'يمكنك التسجيل لدى إدارة المركز.',
+            'keywords' => [],
+            'status' => CenterFaq::STATUS_PUBLISHED,
+            'published_at' => now(),
+        ]);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'اجراءات',
+            'locale' => 'ar',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'answered_from_faq')
+            ->assertJsonPath('data.answer', 'يمكنك التسجيل لدى إدارة المركز.');
+    }
+
+    public function test_arabic_identity_question_accepts_the_common_typo_from_the_chat_example(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create([
+            'name' => 'Casablanca Language Center',
+            'default_locale' => 'ar',
+        ]);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'من انة؟',
+            'locale' => 'ar',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'answered_identity');
+        self::assertStringContainsString('Casablanca Language Center', $response->json('data.answer'));
+    }
+
+    public function test_arabic_fallback_localizes_the_center_email_label_without_guessing(): void
+    {
+        config()->set('services.assistant.provider', 'disabled');
+
+        $center = Center::factory()->create([
+            'default_locale' => 'ar',
+            'email' => 'demo@example.test',
+        ]);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'هل تضمنون وظيفة بعد الدورة؟',
+            'locale' => 'ar',
+        ])->assertOk();
+
+        $response->assertJsonPath('data.status', 'no_verified_match');
+
+        self::assertStringContainsString(
+            'لا تتوفر لدي حالياً معلومة موثوقة',
+            $response->json('data.answer')
+        );
+        self::assertStringContainsString(
+            'البريد الإلكتروني: demo@example.test',
+            $response->json('data.answer')
+        );
+    }
+
+    public function test_reported_human_resources_course_question_does_not_trigger_handoff(): void
+    {
+        $center = Center::factory()->create(['default_locale' => 'en']);
+
+        $response = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Do you offer a human resources course please?',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $this->assertNotSame(
+            AssistantConversation::STATUS_HUMAN_HANDOFF,
+            $response->json('data.status')
+        );
+        $this->assertDatabaseHas('assistant_conversations', [
+            'center_id' => $center->id,
+            'public_id' => $response->json('data.conversation_id'),
+            'status' => AssistantConversation::STATUS_BOT,
+        ]);
+    }
+
+    public function test_assistant_throttle_limits_each_visitor_behind_the_proxy_not_the_shared_proxy_ip(): void
+    {
+        $center = Center::factory()->create(['default_locale' => 'en']);
+
+        $this->withServerVariables(['REMOTE_ADDR' => '10.9.9.9']);
+        $this->withHeaders(['X-Forwarded-For' => '198.51.100.10']);
+
+        for ($i = 0; $i < 10; $i++) {
+            $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+                'message' => 'Hello, I need course information.',
+                'locale' => 'en',
+            ])->assertOk();
+        }
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Hello, I need course information.',
+            'locale' => 'en',
+        ])->assertStatus(429);
+
+        // A different visitor behind the same proxy keeps their own budget.
+        $this->withHeaders(['X-Forwarded-For' => '198.51.100.11']);
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'Hello, I need course information.',
+            'locale' => 'en',
+        ])->assertOk();
+    }
+
+    public function test_handoff_notifies_active_center_admins(): void
+    {
+        Notification::fake();
+        $this->seed(RoleSeeder::class);
+
+        $center = Center::factory()->create(['default_locale' => 'en']);
+        $admin = User::factory()->create(['email_verified_at' => now()]);
+        $membership = CenterUser::create([
+            'center_id' => $center->id,
+            'user_id' => $admin->id,
+            'status' => 'active',
+        ]);
+        $membership->roles()->attach(Role::where('key', 'center_admin')->firstOrFail()->id);
+
+        $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'I want to speak to a human agent.',
+            'locale' => 'en',
+        ])->assertOk()->assertJsonPath('data.status', AssistantConversation::STATUS_HUMAN_HANDOFF);
+
+        Notification::assertSentTo($admin, AssistantHandoffNotification::class);
+    }
+
+    public function test_website_history_returns_only_staff_replies_to_the_conversation_owner(): void
+    {
+        $center = Center::factory()->create(['default_locale' => 'en']);
+
+        $first = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
+            'message' => 'I want to speak to a human agent.',
+            'locale' => 'en',
+        ])->assertOk();
+
+        $conversationId = $first->json('data.conversation_id');
+        $cookie = $this->assistantConversationCookie($first, $conversationId);
+        $conversation = AssistantConversation::query()->where('public_id', $conversationId)->firstOrFail();
+
+        AssistantMessage::query()->create([
+            'center_id' => $center->id,
+            'conversation_id' => $conversation->id,
+            'direction' => AssistantMessage::DIRECTION_OUTBOUND,
+            'message_type' => 'text',
+            'text' => 'Hello, a staff member is replying here.',
+            'status' => AssistantMessage::STATUS_SENT,
+            'processing_status' => AssistantMessage::PROCESSING_PROCESSED,
+            'metadata' => ['answer_status' => AssistantConversation::STATUS_HUMAN_HANDOFF, 'source' => 'staff_reply'],
+        ]);
+
+        $uri = "/api/public/centers/{$center->slug}/assistant/messages?conversation_id={$conversationId}&after=0";
+
+        $this->getJson($uri)->assertNotFound();
+
+        $response = $this->call(
+            'GET',
+            $uri,
+            [],
+            [$cookie->getName() => $cookie->getValue()],
+            [],
+            ['HTTP_ACCEPT' => 'application/json']
+        );
+
+        $response->assertOk()
+            ->assertJsonPath('data.conversation_id', $conversationId)
+            ->assertJsonCount(1, 'data.messages')
+            ->assertJsonPath('data.messages.0.text', 'Hello, a staff member is replying here.');
     }
 
     private function postJsonWithAssistantCookie($cookie, string $uri, array $payload)

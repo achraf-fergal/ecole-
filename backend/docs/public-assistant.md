@@ -26,6 +26,7 @@ Backend environment:
 - GEMINI_MODEL
 - GEMINI_BASE_URL
 - ASSISTANT_RETENTION_DAYS (defaults to 30)
+- TRUSTED_PROXIES: proxies whose `X-Forwarded-For` is trusted (IPs/CIDRs, comma-separated). The Next.js server proxies `/api/*` rewrites to Laravel, so Laravel must trust that proxy or every visitor shares the proxy IP for rate limiting. The default `*` trusts the proxy chain; restrict it to your proxy addresses/networks when Laravel is reachable other than through Next.js. Public assistant routes use named per-visitor limiters (`public-assistant`: 10/min for new messages, `public-assistant-read`: 60/min for staff-reply polling) keyed by center, resolved client IP and conversation-cookie fingerprint.
 - WHATSAPP_APP_ID
 - WHATSAPP_APP_SECRET
 - WHATSAPP_WEBHOOK_VERIFY_TOKEN
@@ -34,6 +35,8 @@ Backend environment:
 Gemini is a replaceable provider adapter. Do not enable it for a public service that may be accessed by minors unless the provider's applicable terms explicitly permit that audience. Use public or synthetic data for internal testing.
 
 ## FAQ content workflow
+
+The shared assistant engine handles a small set of deterministic conversational intents before knowledge retrieval. Greetings (such as مرحبا, السلام عليكم, Bonjour and Hello) and identity/capability questions (such as من أنت؟, Qui êtes-vous ? and Who are you?) receive localized replies without requiring an FAQ entry or an external AI provider. These replies do not make claims about center-specific policies, prices or schedules.
 
 1. A center administrator creates or edits an FAQ.
 2. Editing any content returns it to draft.
@@ -138,13 +141,15 @@ Website conversation UUIDs are references, not authorization. Every new website 
 
 ## Human handoff inbox
 
-Center Admins can review conversations waiting for human intervention from the Public Assistant page. Results and message history are scoped to the active center. Admins can return a conversation to bot handling or close it. Replies are handled through the center's existing human channel; the inbox does not yet send staff replies.
+Center Admins can review conversations waiting for human intervention from the Public Assistant page. Results and message history are scoped to the active center, with a status filter for waiting, bot-handled, closed and all conversations. Admins can return a conversation to bot handling (including reopening a closed conversation), close it, and reply as staff from the inbox. WhatsApp staff replies are queued through the existing send job inside the 24-hour service window; website staff replies are delivered to the open chat widget through the cookie-authenticated polling endpoint `GET /api/public/centers/{center}/assistant/messages?conversation_id=...&after=...`. Replying while a conversation is closed is rejected (409) until it is reopened. When a conversation first moves to `human_handoff`, active center administrators receive an e-mail notification (`AssistantHandoffNotification`); notification failures are logged and never block the visitor reply.
 
 
 ## Stale WhatsApp job recovery
 
 Schedule the Laravel scheduler as usual. Every five minutes, `assistant:recover-stale-messages`:
 - Re-queues inbound messages left in `processing` for at least the configured threshold (10 minutes by default).
+- Re-dispatches inbound messages still `pending` past the threshold, covering jobs lost from the queue before any worker claimed them (the processing job is idempotent per inbound message).
+- Re-dispatches outbound WhatsApp messages still `queued` past the threshold, covering lost send jobs; the send job re-checks conversation state and the service window before calling Meta.
 - Marks outbound messages left in `sending` for at least that threshold as `unknown`, rather than retrying an ambiguous send that Meta may already have accepted.
 - Keeps unknown outbound sends out of the send queue. A later Meta status webhook can reconcile an unknown send only if its provider message ID was persisted before the worker stopped; otherwise the unknown result requires manual review.
 
@@ -157,4 +162,4 @@ Both public channels use the shared backend locale resolver. Arabic script and c
 
 Website conversations use the same handoff states as WhatsApp. An explicit request for a person moves a bot conversation to `human_handoff`; later visitor messages remain in the center-scoped inbox and do not invoke the AI provider. A closed conversation remains closed and receives only the static center-contact response. The administrator can explicitly resume bot handling or close the conversation from the inbox.
 
-The inbox records handoff but does not send staff notifications or staff-authored replies. Visitors are given the center's published phone/email details; the UI does not claim a staff member has been notified.
+Visitors are given the center's published phone/email details in the immediate handoff acknowledgement, and staff are notified by e-mail at the same time.

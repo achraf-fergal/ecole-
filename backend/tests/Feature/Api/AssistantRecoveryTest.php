@@ -3,6 +3,7 @@
 namespace Tests\Feature\Api;
 
 use App\Jobs\ProcessInboundWhatsAppMessage;
+use App\Jobs\SendWhatsAppMessage;
 use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
 use App\Models\Center;
@@ -83,8 +84,49 @@ class AssistantRecoveryTest extends TestCase
             'updated_at' => now()->subMinute(),
         ]);
 
+        // Inbound message whose queue job was lost before any worker claimed
+        // it: still "pending" long after the cutoff, with no processing stamp.
+        $lostInbound = AssistantMessage::query()->create([
+            'center_id' => $center->id,
+            'conversation_id' => $conversation->id,
+            'direction' => AssistantMessage::DIRECTION_INBOUND,
+            'message_type' => 'text',
+            'text' => 'A message whose job was lost',
+            'status' => AssistantMessage::STATUS_RECEIVED,
+            'processing_status' => AssistantMessage::PROCESSING_PENDING,
+        ]);
+        DB::table('assistant_messages')->where('id', $lostInbound->id)->update([
+            'created_at' => now()->subMinutes(20),
+            'updated_at' => now()->subMinutes(20),
+        ]);
+
+        $recentPendingInbound = AssistantMessage::query()->create([
+            'center_id' => $center->id,
+            'conversation_id' => $conversation->id,
+            'direction' => AssistantMessage::DIRECTION_INBOUND,
+            'message_type' => 'text',
+            'text' => 'A freshly queued message',
+            'status' => AssistantMessage::STATUS_RECEIVED,
+            'processing_status' => AssistantMessage::PROCESSING_PENDING,
+        ]);
+
+        // Outbound reply whose send job was lost while still queued.
+        $queuedOutbound = AssistantMessage::query()->create([
+            'center_id' => $center->id,
+            'conversation_id' => $conversation->id,
+            'direction' => AssistantMessage::DIRECTION_OUTBOUND,
+            'message_type' => 'text',
+            'text' => 'A reply that was never sent',
+            'status' => AssistantMessage::STATUS_QUEUED,
+            'processing_status' => AssistantMessage::PROCESSING_PENDING,
+        ]);
+        DB::table('assistant_messages')->where('id', $queuedOutbound->id)->update([
+            'created_at' => now()->subMinutes(20),
+            'updated_at' => now()->subMinutes(20),
+        ]);
+
         $this->artisan('assistant:recover-stale-messages', ['--minutes' => 10])
-            ->expectsOutput('Re-queued 1 stalled inbound messages and marked 1 outbound sends as unknown.')
+            ->expectsOutput('Re-queued 1 stalled inbound messages, 1 lost inbound messages and 1 queued outbound messages, and marked 1 outbound sends as unknown.')
             ->assertExitCode(0);
 
         $this->assertDatabaseHas('assistant_messages', [
@@ -107,5 +149,8 @@ class AssistantRecoveryTest extends TestCase
         ]);
 
         Queue::assertPushed(ProcessInboundWhatsAppMessage::class, fn (ProcessInboundWhatsAppMessage $job): bool => $job->messageId === $staleInbound->id);
+        Queue::assertPushed(ProcessInboundWhatsAppMessage::class, fn (ProcessInboundWhatsAppMessage $job): bool => $job->messageId === $lostInbound->id);
+        Queue::assertNotPushed(ProcessInboundWhatsAppMessage::class, fn (ProcessInboundWhatsAppMessage $job): bool => $job->messageId === $recentPendingInbound->id);
+        Queue::assertPushed(SendWhatsAppMessage::class, fn (SendWhatsAppMessage $job): bool => $job->messageId === $queuedOutbound->id);
     }
 }

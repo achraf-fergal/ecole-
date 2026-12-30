@@ -102,11 +102,13 @@ class PublicAssistantController extends Controller
             );
 
             $status = $conversation->status;
+            $becameHandoff = false;
             if (
                 $status === AssistantConversation::STATUS_BOT
                 && $handoff->isHandoffRequest(trim($validated['message']))
             ) {
                 $status = AssistantConversation::STATUS_HUMAN_HANDOFF;
+                $becameHandoff = true;
             }
 
             $inbound = AssistantMessage::query()->create([
@@ -132,8 +134,13 @@ class PublicAssistantController extends Controller
                 'history' => $history,
                 'locale' => $locale,
                 'status' => $status,
+                'became_handoff' => $becameHandoff,
             ];
         });
+
+        if ($submission['became_handoff']) {
+            $handoff->notifyCenterAdmins($center, AssistantConversation::CHANNEL_WEBSITE);
+        }
 
         $conversation = $submission['conversation'];
         $inbound = $submission['inbound'];
@@ -226,5 +233,62 @@ class PublicAssistantController extends Controller
                 false,
                 'lax'
             );
+    }
+
+    /**
+     * Staff replies for the website widget. Ownership uses the same
+     * HttpOnly conversation cookie as store(); only messages a staff
+     * member sent from the admin inbox are returned, never bot answers
+     * the widget already received synchronously.
+     */
+    public function history(Request $request, Center $center): JsonResponse
+    {
+        abort_unless($center->isActive(), 404);
+
+        $validated = $request->validate([
+            'conversation_id' => ['required', 'uuid'],
+            'after' => ['sometimes', 'nullable', 'integer', 'min:0'],
+        ]);
+
+        $conversation = AssistantConversation::query()
+            ->where('center_id', $center->id)
+            ->where('channel', AssistantConversation::CHANNEL_WEBSITE)
+            ->where('public_id', $validated['conversation_id'])
+            ->first();
+
+        $providedToken = $request->cookie('ecole_assistant_'.$validated['conversation_id']);
+
+        if (
+            ! $conversation
+            || ! is_string($providedToken)
+            || ! is_string($conversation->public_token_hash)
+            || ! hash_equals($conversation->public_token_hash, hash('sha256', $providedToken))
+        ) {
+            return response()->json(['message' => 'Conversation not found.'], 404)
+                ->header('Cache-Control', 'no-store, private');
+        }
+
+        $messages = AssistantMessage::query()
+            ->where('center_id', $center->id)
+            ->where('conversation_id', $conversation->id)
+            ->where('direction', AssistantMessage::DIRECTION_OUTBOUND)
+            ->where('metadata->source', 'staff_reply')
+            ->where('id', '>', (int) ($validated['after'] ?? 0))
+            ->orderBy('id')
+            ->limit(50)
+            ->get(['id', 'text', 'created_at'])
+            ->map(fn (AssistantMessage $message): array => [
+                'id' => (int) $message->id,
+                'text' => $message->text,
+                'created_at' => $message->created_at,
+            ]);
+
+        return response()->json([
+            'data' => [
+                'conversation_id' => $conversation->public_id,
+                'status' => $conversation->status,
+                'messages' => $messages,
+            ],
+        ])->header('Cache-Control', 'no-store, private');
     }
 }

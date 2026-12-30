@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\SendWhatsAppMessage;
 use App\Models\Center;
 use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
@@ -172,6 +173,86 @@ class CenterAdminAssistantController extends Controller
                 'last_activity_at' => $conversation->last_activity_at,
             ],
         ]);
+    }
+
+    /**
+     * Staff reply from the handoff inbox. WhatsApp replies go through the
+     * existing SendWhatsAppMessage job (service-window and conversation
+     * state are re-checked there); website replies are stored as sent and
+     * delivered to the widget through the polling history endpoint.
+     * Replying from bot control takes the conversation over (human_handoff).
+     */
+    public function storeConversationMessage(Request $request): JsonResponse
+    {
+        $center = $this->center($request);
+        $conversationId = (string) $request->route('conversation');
+        abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
+
+        $validated = $request->validate([
+            'text' => ['required', 'string', 'min:1', 'max:4096'],
+        ]);
+        $text = trim($validated['text']);
+
+        $result = DB::transaction(function () use ($center, $conversationId, $request, $text): array {
+            $conversation = AssistantConversation::query()
+                ->where('center_id', $center->id)
+                ->whereKey($conversationId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_if(
+                $conversation->status === AssistantConversation::STATUS_CLOSED,
+                409,
+                'This conversation is closed. Reopen it before replying.'
+            );
+
+            if ($conversation->status === AssistantConversation::STATUS_BOT) {
+                $conversation->update(['status' => AssistantConversation::STATUS_HUMAN_HANDOFF]);
+            }
+
+            $isWhatsApp = $conversation->channel === AssistantConversation::CHANNEL_WHATSAPP;
+
+            $message = AssistantMessage::query()->create([
+                'center_id' => $center->id,
+                'conversation_id' => $conversation->id,
+                'direction' => AssistantMessage::DIRECTION_OUTBOUND,
+                'message_type' => 'text',
+                'text' => $text,
+                'status' => $isWhatsApp ? AssistantMessage::STATUS_QUEUED : AssistantMessage::STATUS_SENT,
+                'processing_status' => AssistantMessage::PROCESSING_PROCESSED,
+                'metadata' => [
+                    'answer_status' => AssistantConversation::STATUS_HUMAN_HANDOFF,
+                    'source' => 'staff_reply',
+                    'sent_by_user_id' => $this->membership($request)?->user_id,
+                ],
+                'sent_at' => $isWhatsApp ? null : now(),
+            ]);
+
+            $conversation->update(['last_activity_at' => now()]);
+
+            return [$conversation->fresh(), $message];
+        });
+
+        [$conversation, $message] = $result;
+
+        if ($message->status === AssistantMessage::STATUS_QUEUED) {
+            SendWhatsAppMessage::dispatch($message->id)->onQueue('whatsapp')->afterCommit();
+        }
+
+        return response()->json([
+            'data' => [
+                'id' => (int) $message->id,
+                'conversation_id' => (int) $conversation->id,
+                'conversation_status' => $conversation->status,
+                'direction' => $message->direction,
+                'message_type' => $message->message_type,
+                'text' => $message->text,
+                'status' => $message->status,
+                'processing_status' => $message->processing_status,
+                'failure_code' => $message->failure_code,
+                'created_at' => $message->created_at,
+            ],
+        ], 201);
     }
 
     public function storeFaq(Request $request): JsonResponse

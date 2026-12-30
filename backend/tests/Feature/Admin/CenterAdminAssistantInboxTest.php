@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Admin;
 
+use App\Jobs\SendWhatsAppMessage;
 use App\Models\AssistantConversation;
 use App\Models\AssistantMessage;
 use App\Models\Center;
@@ -10,6 +11,7 @@ use App\Models\Role;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class CenterAdminAssistantInboxTest extends TestCase

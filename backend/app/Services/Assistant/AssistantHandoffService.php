@@ -3,7 +3,12 @@
 namespace App\Services\Assistant;
 
 use App\Models\Center;
+use App\Models\CenterUser;
+use App\Notifications\AssistantHandoffNotification;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
+use Throwable;
 
 class AssistantHandoffService
 {
@@ -81,12 +86,84 @@ class AssistantHandoffService
             return true;
         }
 
-        if (in_array('human', $tokens, true) && array_intersect($tokens, ['please', 'help', 'support', 'representative']) !== []) {
+        // "human" only counts when it is the requested person, not when it
+        // modifies a following noun ("human resources course", "human
+        // biology"). A polite trailing "please" must not turn a course
+        // question into a handoff: the token after "human" has to be the
+        // end of the message or a request word, never another noun.
+        $humanIndex = array_search('human', $tokens, true);
+        if (
+            $humanIndex !== false
+            && array_intersect($tokens, ['please', 'help', 'support', 'representative', 'can', 'could', 'get', 'need', 'want', 'call']) !== []
+            && $this->isStandaloneRoleToken($tokens, $humanIndex)
+        ) {
             return true;
         }
 
-        return in_array('agent', $tokens, true)
-            && (array_intersect($tokens, ['please', 'call', 'speak', 'talk', 'want', 'need']) !== []);
+        $agentIndex = array_search('agent', $tokens, true);
+
+        return $agentIndex !== false
+            && array_intersect($tokens, ['please', 'call', 'speak', 'talk', 'want', 'need']) !== []
+            && $this->isStandaloneRoleToken($tokens, $agentIndex, ['please', 'help', 'support']);
+    }
+
+    /**
+     * A role word ("human", "agent") is a handoff request only when it
+     * stands alone as the person being asked for: it ends the message or
+     * is followed by a request word. When another noun follows instead
+     * ("human resources", "agent course"), the role word is part of a
+     * topic noun phrase and the message is a normal question.
+     *
+     * @param  array<int, string>  $tokens
+     * @param  array<int, string>  $allowedNext
+     */
+    private function isStandaloneRoleToken(array $tokens, int $index, array $allowedNext = ['please', 'help', 'support', 'agent', 'representative']): bool
+    {
+        $next = $tokens[$index + 1] ?? null;
+
+        return $next === null || in_array($next, $allowedNext, true);
+    }
+
+    /**
+     * Alert active center administrators by e-mail that a conversation was
+     * handed to a human. The handoff inbox remains the system of record;
+     * this notification only makes sure staff learn about it promptly.
+     * Delivery problems must never break the visitor-facing reply, so
+     * failures are logged and swallowed here.
+     */
+    public function notifyCenterAdmins(Center $center, string $channel): void
+    {
+        try {
+            $admins = CenterUser::query()
+                ->where('center_id', $center->id)
+                ->where('status', 'active')
+                ->whereHas('roles', fn ($query) => $query->where('key', 'center_admin'))
+                ->with('user')
+                ->get()
+                ->pluck('user')
+                ->filter();
+
+            if ($admins->isEmpty()) {
+                Log::warning('Assistant handoff has no active center administrator to notify.', [
+                    'center_id' => $center->id,
+                    'channel' => $channel,
+                ]);
+
+                return;
+            }
+
+            Notification::send($admins, new AssistantHandoffNotification(
+                $center->name,
+                $center->slug,
+                $channel,
+            ));
+        } catch (Throwable $exception) {
+            Log::warning('Assistant handoff notification failed.', [
+                'center_id' => $center->id,
+                'channel' => $channel,
+                'exception' => $exception::class,
+            ]);
+        }
     }
 
     public function answer(Center $center, string $locale, bool $closed = false): string

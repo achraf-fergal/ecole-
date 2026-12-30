@@ -71,8 +71,14 @@ Route::prefix('public/centers/{center:slug}')->group(function () {
         ->name('api.public.centers.faqs.index');
 
     Route::post('/assistant/messages', [PublicAssistantController::class, 'store'])
-        ->middleware('throttle:10,1')
+        ->middleware('throttle:public-assistant')
         ->name('api.public.centers.assistant.messages.store');
+
+    // Polling read of staff replies for the website widget (cookie-authenticated,
+    // same conversation ownership proof as the POST above).
+    Route::get('/assistant/messages', [PublicAssistantController::class, 'history'])
+        ->middleware('throttle:public-assistant-read')
+        ->name('api.public.centers.assistant.messages.index');
 
     // Public course registration request.
     Route::post('/courses/{course:slug}/leads', [
@@ -232,6 +238,9 @@ Route::prefix('centers/{center}')
                 Route::patch('/assistant/conversations/{conversation}', [CenterAdminAssistantController::class, 'updateConversation'])
                     ->whereNumber('conversation')->middleware('csrf.api')
                     ->name('api.centers.admin.assistant.conversations.update');
+                Route::post('/assistant/conversations/{conversation}/messages', [CenterAdminAssistantController::class, 'storeConversationMessage'])
+                    ->whereNumber('conversation')->middleware('csrf.api')
+                    ->name('api.centers.admin.assistant.conversations.messages.store');
                 Route::post('/assistant/faqs', [CenterAdminAssistantController::class, 'storeFaq'])
                     ->middleware('csrf.api')
                     ->name('api.centers.admin.assistant.faqs.store');

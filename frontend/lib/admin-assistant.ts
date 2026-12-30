@@ -42,6 +42,35 @@ function centerAdminPath(centerSlug: string, suffix: string): string {
   return "/api/centers/" + encodeURIComponent(centerSlug) + "/admin/assistant/" + suffix;
 }
 
+export interface AssistantConversationReply {
+  id: number;
+  conversation_id: number;
+  conversation_status: string;
+  direction: string;
+  message_type: string;
+  text: string;
+  status: string;
+  processing_status: string;
+  failure_code: string | null;
+  created_at: string;
+}
+
+export async function apiReplyToAssistantConversation(
+  centerSlug: string,
+  conversationId: number,
+  text: string
+): Promise<AssistantConversationReply> {
+  const response = await authFetch(
+    centerAdminPath(centerSlug, "conversations/" + conversationId + "/messages"),
+    {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }
+  );
+  const result = await parseResponse<{ data: AssistantConversationReply }>(response, "Failed to send staff reply.");
+  return result.data;
+}
+
 export async function apiGetAssistantFaqs(centerSlug: string): Promise<CenterFaq[]> {
   const response = await authFetch(centerAdminPath(centerSlug, "faqs"));
   const result = await parseResponse<{ data: CenterFaq[] }>(response, "Failed to load FAQs.");

@@ -36,7 +36,9 @@ class AssistantKnowledgeResolver
     public function __construct(
         private PublicCoursePricingResolver $pricing,
         private PublicCourseAvailabilityService $availability,
-    ) {}
+        private AssistantTextNormalizer $textNormalizer,
+    ) {
+    }
 
     /**
      * @return array{faqs: array<int, array<string, mixed>>, courses: array<int, array<string, mixed>>, sources: array<int, array<string, mixed>>}
@@ -57,10 +59,6 @@ class AssistantKnowledgeResolver
         $searchText = trim($question.' '.$recentUserContext);
         $tokens = $this->tokens($searchText);
 
-        if ($tokens === []) {
-            return ['faqs' => [], 'courses' => [], 'sources' => []];
-        }
-
         $locales = array_values(array_unique([$locale, Str::before($locale, '-'), $center->default_locale]));
 
         $faqs = CenterFaq::query()
@@ -72,7 +70,7 @@ class AssistantKnowledgeResolver
             ->get()
             ->map(fn (CenterFaq $faq): array => [
                 'record' => $faq,
-                'score' => $this->score($tokens, $faq->question.' '.($faq->category ?? '').' '.implode(' ', $faq->keywords ?? [])),
+                'score' => $this->faqScore($question, $faq, $tokens),
             ])
             ->filter(fn (array $row): bool => $row['score'] > 0)
             ->sortByDesc('score')
@@ -116,6 +114,10 @@ class AssistantKnowledgeResolver
      */
     private function courseFacts(Center $center, string $question, array $tokens, array $locales): array
     {
+        if ($tokens === []) {
+            return [];
+        }
+
         $courseRelated = $this->containsAny($question, [
             'course', 'courses', 'cours', 'programme', 'programmes',
             'price', 'prices', 'fee', 'fees', 'cost', 'prix', 'tarif', 'tuition', 'how much', 'combien', 'بكم', 'duration', 'durée', 'length', 'how long', 'مدة',
@@ -217,14 +219,45 @@ class AssistantKnowledgeResolver
      */
     private function tokens(string $text): array
     {
-        $parts = preg_split('/[^\pL\pN]+/u', mb_strtolower($text), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $normalized = $this->textNormalizer->normalize($text);
+        $parts = preg_split('/\\s+/u', $normalized, -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
-        $stopWords = array_fill_keys(self::STOP_WORDS, true);
+        $stopWords = [];
+
+        foreach (self::STOP_WORDS as $word) {
+            $normalizedWord = $this->textNormalizer->normalize($word);
+
+            if ($normalizedWord !== '') {
+                $stopWords[$normalizedWord] = true;
+            }
+        }
 
         return array_values(array_unique(array_filter(
             $parts,
             fn (string $part): bool => mb_strlen($part) >= 2 && ! isset($stopWords[$part])
         )));
+    }
+
+    /**
+     * Exact normalized FAQ questions outrank partial keyword matches. This is
+     * especially important for short Arabic questions whose useful terms
+     * otherwise receive a score below the conservative matching threshold.
+     *
+     * @param array<int, string> $tokens
+     */
+    private function faqScore(string $question, CenterFaq $faq, array $tokens): int
+    {
+        $normalizedQuestion = $this->textNormalizer->normalize($question);
+        $normalizedFaqQuestion = $this->textNormalizer->normalize($faq->question);
+
+        if ($normalizedQuestion !== '' && $normalizedQuestion === $normalizedFaqQuestion) {
+            return 1000;
+        }
+
+        return $this->score(
+            $tokens,
+            $faq->question.' '.($faq->category ?? '').' '.implode(' ', $faq->keywords ?? [])
+        );
     }
 
     /**

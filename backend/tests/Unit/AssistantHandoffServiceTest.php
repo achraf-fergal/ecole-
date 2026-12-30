@@ -36,6 +36,28 @@ class AssistantHandoffServiceTest extends TestCase
         self::assertFalse($this->handoff->isHandoffRequest('The course includes an agent-based simulation.'));
     }
 
+    public function test_human_as_noun_modifier_with_polite_please_is_not_a_handoff_request(): void
+    {
+        // Reported false positive: "human" modifies "resources" here; the
+        // trailing "please" must not silence the assistant.
+        self::assertFalse($this->handoff->isHandoffRequest('Do you offer a human resources course please?'));
+        self::assertFalse($this->handoff->isHandoffRequest('I am looking for a human rights course, please.'));
+        self::assertFalse($this->handoff->isHandoffRequest('Do you sell human biology courses please?'));
+        self::assertFalse($this->handoff->isHandoffRequest('Is there a travel agent course please?'));
+    }
+
+    public function test_standalone_human_requests_still_trigger_handoff(): void
+    {
+        foreach ([
+            'human please',
+            'I need a human please.',
+            'human help please',
+            'Can I get a human?',
+        ] as $message) {
+            self::assertTrue($this->handoff->isHandoffRequest($message), $message);
+        }
+    }
+
     public function test_handoff_and_closed_responses_include_only_published_center_contact_fields(): void
     {
         $center = new Center([

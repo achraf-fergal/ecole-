@@ -1,7 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { authFetch } from "@/lib/auth";
+import { apiReplyToAssistantConversation } from "@/lib/admin-assistant";
+
+type StatusFilter = "human_handoff" | "all" | "closed" | "bot";
 
 type ConversationSummary = {
   id: number;
@@ -56,6 +59,9 @@ export default function AssistantConversationInbox({ centerSlug }: { centerSlug:
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("human_handoff");
+  const [replyText, setReplyText] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -81,6 +87,7 @@ export default function AssistantConversationInbox({ centerSlug }: { centerSlug:
 
   async function openConversation(id: number) {
     setDetailLoading(true);
+    setReplyText("");
     setError("");
     setNotice("");
     try {
@@ -107,8 +114,8 @@ export default function AssistantConversationInbox({ centerSlug }: { centerSlug:
       await readApi<{ id: number; status: string }>(response, "Failed to update conversation.");
       setSelected(null);
       setNotice(status === "bot"
-        ? "Conversation returned to automatic assistant handling."
-        : "Conversation closed.");
+        ? "Conversation reopened and returned to automatic assistant handling."
+        : "Conversation closed. It stays available under the Closed filter if you need to reopen it.");
       await refresh();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Failed to update conversation.");
@@ -117,16 +124,64 @@ export default function AssistantConversationInbox({ centerSlug }: { centerSlug:
     }
   }
 
+  async function sendReply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || replyText.trim() === "" || sendingReply) return;
+    setSendingReply(true);
+    setError("");
+    setNotice("");
+    try {
+      const reply = await apiReplyToAssistantConversation(centerSlug, selected.id, replyText.trim());
+      setSelected((current) => current ? {
+        ...current,
+        status: reply.conversation_status as ConversationDetails["status"],
+        messages: [...current.messages, {
+          id: reply.id,
+          direction: reply.direction,
+          message_type: reply.message_type,
+          text: reply.text,
+          status: reply.status,
+          processing_status: reply.processing_status,
+          failure_code: reply.failure_code,
+          created_at: reply.created_at,
+        }],
+      } : current);
+      setReplyText("");
+      setNotice(selected.channel === "whatsapp"
+        ? "Reply queued for WhatsApp delivery within the 24-hour service window."
+        : "Reply saved. The website visitor receives it in the chat widget while it is open.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Failed to send reply.");
+    } finally {
+      setSendingReply(false);
+    }
+  }
+
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-5">
         <div>
           <h2 className="text-lg font-black text-[#102b4c]">Human handoff inbox</h2>
-          <p className="mt-1 text-xs text-slate-500">Conversations waiting for a member of the center team.</p>
+          <p className="mt-1 text-xs text-slate-500">Conversations waiting for a member of the center team. Closed conversations remain available under the Closed filter.</p>
         </div>
-        <button type="button" onClick={() => { setLoading(true); void refresh().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Refresh failed.")).finally(() => setLoading(false)); }} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700">
-          Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-xs font-bold text-slate-600">
+            Status{" "}
+            <select
+              value={statusFilter}
+              onChange={(event) => { setStatusFilter(event.target.value as StatusFilter); setSelected(null); }}
+              className="rounded-lg border border-slate-200 px-2 py-2 text-xs font-bold text-slate-700"
+            >
+              <option value="human_handoff">Waiting for human</option>
+              <option value="all">All conversations</option>
+              <option value="closed">Closed</option>
+              <option value="bot">Bot handling</option>
+            </select>
+          </label>
+          <button type="button" onClick={() => { setLoading(true); void refresh().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Refresh failed.")).finally(() => setLoading(false)); }} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700">
+            Refresh
+          </button>
+        </div>
       </header>
 
       {(error || notice) && (
@@ -140,7 +195,7 @@ export default function AssistantConversationInbox({ centerSlug }: { centerSlug:
           {loading ? (
             <p className="p-5 text-sm text-slate-500">Loading conversations…</p>
           ) : items.length === 0 ? (
-            <p className="p-5 text-sm text-slate-500">No conversations currently need human intervention.</p>
+            <p className="p-5 text-sm text-slate-500">{statusFilter === "closed" ? "No closed conversations." : "No conversations currently need human intervention."}</p>
           ) : items.map((item) => (
             <button key={item.id} type="button" onClick={() => void openConversation(item.id)} className={"block w-full border-b border-slate-100 p-4 text-left transition hover:bg-slate-50 " + (selected?.id === item.id ? "bg-slate-50" : "")}>
               <div className="flex items-center justify-between gap-2">
@@ -165,8 +220,16 @@ export default function AssistantConversationInbox({ centerSlug }: { centerSlug:
                   {selected.service_window_expires_at && <p className="mt-1 text-[11px] text-slate-400">WhatsApp service window ends {new Date(selected.service_window_expires_at).toLocaleString()}</p>}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" disabled={savingStatus} onClick={() => void updateStatus("bot")} className="rounded-lg border border-[#0e8988] px-3 py-2 text-xs font-bold text-[#0e8988] disabled:opacity-50">Resume bot</button>
-                  <button type="button" disabled={savingStatus} onClick={() => void updateStatus("closed")} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 disabled:opacity-50">Close</button>
+                  {selected.status === "closed" ? (
+                    <button type="button" disabled={savingStatus} onClick={() => void updateStatus("bot")} className="rounded-lg border border-[#0e8988] px-3 py-2 text-xs font-bold text-[#0e8988] disabled:opacity-50">Reopen (resume bot)</button>
+                  ) : (
+                    <>
+                      {selected.status === "human_handoff" && (
+                        <button type="button" disabled={savingStatus} onClick={() => void updateStatus("bot")} className="rounded-lg border border-[#0e8988] px-3 py-2 text-xs font-bold text-[#0e8988] disabled:opacity-50">Resume bot</button>
+                      )}
+                      <button type="button" disabled={savingStatus} onClick={() => void updateStatus("closed")} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 disabled:opacity-50">Close</button>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -182,7 +245,27 @@ export default function AssistantConversationInbox({ centerSlug }: { centerSlug:
                   </article>
                 ))}
               </div>
-              <p className="text-[11px] text-slate-500">This inbox records and routes handoff. Staff replies are sent using the center’s human communication process, not from this screen.</p>
+              {selected.status === "closed" ? (
+                <p className="text-[11px] text-slate-500">This conversation is closed and the assistant only sends the closed notice. Reopen it to resume bot handling or reply as staff.</p>
+              ) : (
+                <form onSubmit={(event) => void sendReply(event)} className="space-y-2">
+                  <label className="block text-xs font-bold text-slate-600" htmlFor="assistant-staff-reply">
+                    Reply as staff {selected.channel === "whatsapp" ? "(sent via WhatsApp within the 24-hour service window)" : "(delivered to the website chat widget)"}
+                  </label>
+                  <textarea
+                    id="assistant-staff-reply"
+                    value={replyText}
+                    onChange={(event) => setReplyText(event.target.value)}
+                    rows={3}
+                    maxLength={4096}
+                    placeholder="Write a reply for the visitor…"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-800 outline-none focus:border-[#0e8988] focus:ring-2 focus:ring-[#0e8988]/20"
+                  />
+                  <button type="submit" disabled={sendingReply || replyText.trim() === ""} className="rounded-xl bg-[#092443] px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
+                    {sendingReply ? "Sending…" : "Send reply"}
+                  </button>
+                </form>
+              )}
             </div>
           )}
         </div>

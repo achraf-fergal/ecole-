@@ -96,6 +96,7 @@ class ProcessInboundWhatsAppMessage implements ShouldQueue
                 $sources = [];
             } elseif ($handoff->isHandoffRequest($message->text)) {
                 $conversation->update(['status' => AssistantConversation::STATUS_HUMAN_HANDOFF]);
+                $handoff->notifyCenterAdmins($center, AssistantConversation::CHANNEL_WHATSAPP);
                 $answer = $handoff->answer($center, $locale);
                 $status = AssistantConversation::STATUS_HUMAN_HANDOFF;
                 $sources = [];

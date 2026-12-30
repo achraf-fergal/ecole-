@@ -11,8 +11,10 @@ class AssistantEngine
 {
     public function __construct(
         private AssistantKnowledgeResolver $knowledge,
+        private AssistantSmallTalkResolver $smallTalk,
         private AssistantModel $model,
-    ) {}
+    ) {
+    }
 
     /**
      * @param array<int, array{direction: string, text: string|null}> $history
@@ -20,6 +22,12 @@ class AssistantEngine
      */
     public function answer(Center $center, string $question, string $locale, array $history = []): array
     {
+        $conversationalAnswer = $this->smallTalk->resolve($center, $question, $locale);
+
+        if ($conversationalAnswer !== null) {
+            return $conversationalAnswer;
+        }
+
         $context = $this->knowledge->resolve($center, $question, $locale, $history);
 
         if ($context['faqs'] === [] && $context['courses'] === []) {
@@ -384,20 +392,29 @@ class AssistantEngine
 
     private function fallback(Center $center, string $locale): string
     {
-        $contact = $this->contactDetails($center);
+        $language = strtolower(substr($locale, 0, 2));
+        $contact = $this->contactDetails($center, $language);
 
-        return match (strtolower(substr($locale, 0, 2))) {
+        return match ($language) {
             'fr' => 'Je ne dispose pas d’une information vérifiée pour répondre à cette question. Veuillez contacter le centre directement. '.$contact,
             'ar' => 'لا تتوفر لدي حالياً معلومة موثوقة للإجابة عن هذا السؤال. يرجى التواصل مباشرة مع المركز. '.$contact,
             default => 'I do not have verified information to answer this question. Please contact the center directly. '.$contact,
         };
     }
 
-    private function contactDetails(Center $center): string
+    private function contactDetails(Center $center, string $language): string
     {
         return collect([
-            $center->phone ? 'Phone: '.$center->phone : null,
-            $center->email ? 'Email: '.$center->email : null,
+            $center->phone ? match ($language) {
+                'fr' => 'Téléphone : '.$center->phone,
+                'ar' => 'الهاتف: '.$center->phone,
+                default => 'Phone: '.$center->phone,
+            } : null,
+            $center->email ? match ($language) {
+                'fr' => 'E-mail : '.$center->email,
+                'ar' => 'البريد الإلكتروني: '.$center->email,
+                default => 'Email: '.$center->email,
+            } : null,
         ])->filter()->implode(' · ');
     }
 }

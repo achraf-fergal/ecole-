@@ -23,9 +23,18 @@ type ChatMessage = {
 type AssistantResponse = {
   data?: {
     conversation_id?: string;
+    message_id?: number;
     answer?: string;
     status?: string;
     sources?: AssistantSource[];
+  };
+};
+
+type AssistantHistoryResponse = {
+  data?: {
+    conversation_id?: string;
+    status?: string;
+    messages?: Array<{ id: number; text: string | null }>;
   };
 };
 
@@ -54,6 +63,10 @@ export default function AssistantChatWidget({
   const [responseLocale, setResponseLocale] = useState<AssistantLocale>(locale);
   const nextId = useRef(1);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  // Server-side id of the newest outbound message already shown, used as
+  // the `after` cursor when polling for staff replies.
+  const lastServerMessageId = useRef(0);
+  const pollInFlight = useRef(false);
 
   const copy = responseLocale === "fr"
     ? {
@@ -102,6 +115,65 @@ export default function AssistantChatWidget({
       bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
   }, [messages, open, busy]);
+
+  // While the widget is open, poll for staff replies sent from the admin
+  // handoff inbox so a human takeover on the website is actually visible
+  // to the visitor (the POST endpoint only returns bot/canned answers).
+  useEffect(() => {
+    if (!open || !conversationId || !centerSlug) {
+      return;
+    }
+
+    const activeConversationId = conversationId;
+    const activeCenterSlug = centerSlug;
+    let cancelled = false;
+
+    async function pollForStaffReplies() {
+      if (pollInFlight.current) {
+        return;
+      }
+      pollInFlight.current = true;
+      try {
+        const params = new URLSearchParams({
+          conversation_id: activeConversationId,
+          after: String(lastServerMessageId.current),
+        });
+        const response = await fetch(
+          "/api/public/centers/" + encodeURIComponent(activeCenterSlug) + "/assistant/messages?" + params.toString(),
+          { method: "GET", credentials: "same-origin", headers: { Accept: "application/json" } }
+        );
+        if (cancelled) return;
+        if (response.status === 404) {
+          setConversationId(null);
+          setMessages([]);
+          try { window.sessionStorage.removeItem(conversationStorageKey); } catch { /* Storage is optional. */ }
+          return;
+        }
+        if (!response.ok) return;
+        const payload = await response.json().catch(() => null) as AssistantHistoryResponse | null;
+        const incoming = payload?.data?.messages ?? [];
+        if (incoming.length === 0) return;
+        lastServerMessageId.current = Math.max(lastServerMessageId.current, ...incoming.map((item) => item.id));
+        setMessages((current) => [
+          ...current,
+          ...incoming
+            .filter((item) => typeof item.text === "string" && item.text.trim() !== "")
+            .map((item) => ({ id: nextId.current++, role: "assistant" as const, text: item.text as string, sources: [] })),
+        ]);
+      } catch {
+        // Polling failures are transient; the next tick retries.
+      } finally {
+        pollInFlight.current = false;
+      }
+    }
+
+    void pollForStaffReplies();
+    const timer = window.setInterval(() => { void pollForStaffReplies(); }, 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [open, conversationId, centerSlug, conversationStorageKey]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -154,6 +226,9 @@ export default function AssistantChatWidget({
         throw new Error("Assistant request failed.");
       }
 
+      if (typeof payload.data.message_id === "number") {
+        lastServerMessageId.current = Math.max(lastServerMessageId.current, payload.data.message_id);
+      }
       setConversationId(payload.data.conversation_id);
       try { window.sessionStorage.setItem(conversationStorageKey, payload.data.conversation_id); } catch { /* Storage is optional. */ }
 
