@@ -70,7 +70,7 @@ class DebugProbeTest extends TestCase
         $checkStarArray = IpUtils::checkIp('10.9.9.9', ['*']) ? 'yes' : 'no';
 
         self::fail(sprintf(
-            'PROBE2 centerId=%s resolvedCenterId=%s publishStatus=%s variants=%s trustedProxies=%s checkIp(*)=%s checkIp([*])=%s sql=%s',
+            'PROBE2 centerId=%s resolvedCenterId=%s publishStatus=%s variants=%s trustedProxies=%s checkIp(*)=%s checkIp([*])=%s checkIpCIDR=%s body=%s',
             $center->id,
             var_export($resolvedCenterId, true),
             $publish->status(),
@@ -78,7 +78,8 @@ class DebugProbeTest extends TestCase
             json_encode($trusted),
             $checkStar,
             $checkStarArray,
-            CenterFaq::query()->forCenter((int) $center->id)->whereKey((string) $faq->id)->toSql()
+            IpUtils::checkIp('10.9.9.9', ['0.0.0.0/0', '::/0']) ? 'yes' : 'no',
+            substr($publish->getContent(), 0, 1200)
         ));
     }
 }

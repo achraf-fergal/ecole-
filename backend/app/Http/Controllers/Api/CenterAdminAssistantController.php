@@ -320,10 +320,24 @@ class CenterAdminAssistantController extends Controller
         $center = $this->center($request);
         abort_unless($center->isActive(), 423, 'Inactive centers are read-only.');
 
-        $record = CenterFaq::query()
-            ->forCenter((int) $center->id)
-            ->whereKey($faq)
-            ->firstOrFail();
+        // TEMPORARY PROBE (reverted after diagnosis): report query state.
+        try {
+            $record = CenterFaq::query()
+                ->forCenter((int) $center->id)
+                ->whereKey($faq)
+                ->firstOrFail();
+        } catch (\Throwable) {
+            abort(response()->json(['probe' => [
+                'faq_param' => $faq,
+                'center_id' => $center->id,
+                'center_slug' => $center->slug,
+                'count_all' => CenterFaq::count(),
+                'count_for_center' => CenterFaq::query()->forCenter((int) $center->id)->count(),
+                'exists_fc_wherekey' => CenterFaq::query()->forCenter((int) $center->id)->whereKey($faq)->exists(),
+                'exists_wherekey' => CenterFaq::query()->whereKey($faq)->exists(),
+                'exists_where_id' => CenterFaq::query()->where('id', $faq)->exists(),
+            ]], 404));
+        }
 
         $record->update([
             'status' => CenterFaq::STATUS_PUBLISHED,

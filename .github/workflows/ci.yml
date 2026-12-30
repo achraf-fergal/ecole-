@@ -167,7 +167,8 @@ jobs:
           code=0
           out=$(${{ matrix.cmd }} 2>&1) || code=$?
           echo "EXIT_CODE=$code"
-          tail_out=$(printf '%s' "$out" | tail -c 3500 | python3 -c "import sys; d=sys.stdin.read().replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'); sys.stdout.write(d)")
+          filtered=$(printf '%s' "$out" | sed 's/\x1b\[[0-9;]*m//g' | grep -E "FAILED|⨯|TypeError|Exception|Failed asserting|Expected response|at tests/|Tests:|PROBE" | head -40)
+          tail_out=$(printf '%s' "$filtered" | python3 -c "import sys; d=sys.stdin.read().replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'); sys.stdout.write(d)")
           echo "::error title=Test output (${{ matrix.area }})::$tail_out"
           exit $code
 

@@ -1065,7 +1065,7 @@ class PublicAssistantTest extends TestCase
         // cookie name with a different token value.
         $this->withServerVariables(['REMOTE_ADDR' => '10.9.9.9']);
         $this->withHeaders(['X-Forwarded-For' => '198.51.100.10']);
-        $this->withCookies(['ecole_assistant_visitor' => 'visitor-one-token']);
+        $this->withUnencryptedCookies(['ecole_assistant_visitor' => 'visitor-one-token']);
 
         for ($i = 0; $i < 10; $i++) {
             $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
@@ -1081,7 +1081,7 @@ class PublicAssistantTest extends TestCase
 
         // A different visitor behind the same proxy keeps their own budget.
         $this->withHeaders(['X-Forwarded-For' => '198.51.100.11']);
-        $this->withCookies(['ecole_assistant_visitor' => 'visitor-two-token']);
+        $this->withUnencryptedCookies(['ecole_assistant_visitor' => 'visitor-two-token']);
         $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
             'message' => 'Hello, I need course information.',
             'locale' => 'en',

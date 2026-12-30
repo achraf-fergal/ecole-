@@ -30,7 +30,17 @@ return Application::configure(basePath: dirname(__DIR__))
             'trim',
             explode(',', (string) env('TRUSTED_PROXIES', '*'))
         )));
-        $middleware->trustProxies(at: $trustedProxies !== [] ? $trustedProxies : '*');
+
+        // Symfony's IpUtils does not treat '*' as a wildcard (verified
+        // against the installed version: IpUtils::checkIp($ip, '*') is
+        // false), so a bare '*' entry silently disables all
+        // X-Forwarded-* handling. Expand it to explicit CIDRs to keep
+        // the intended trust-all-behind-the-proxy behavior.
+        if ($trustedProxies === ['*']) {
+            $trustedProxies = ['0.0.0.0/0', '::/0'];
+        }
+
+        $middleware->trustProxies(at: $trustedProxies !== [] ? $trustedProxies : ['0.0.0.0/0', '::/0']);
 
         $middleware->priority([
             ValidateApiCsrf::class,
