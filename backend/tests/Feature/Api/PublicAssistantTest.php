@@ -19,13 +19,17 @@ class PublicAssistantTest extends TestCase
 
     public function test_public_website_conversation_requires_its_httponly_cookie(): void
     {
+        fwrite(STDERR, "DIAG:test-before-centers\\n");
         $center = Center::factory()->create(['default_locale' => 'en']);
         $otherCenter = Center::factory()->create(['default_locale' => 'en']);
+        fwrite(STDERR, "DIAG:test-after-centers\\n");
 
+        fwrite(STDERR, "DIAG:test-before-first-post\\n");
         $first = $this->postJson("/api/public/centers/{$center->slug}/assistant/messages", [
             'message' => 'Hello, I need course information.',
             'locale' => 'en',
         ])->assertOk();
+        fwrite(STDERR, "DIAG:test-after-first-post\\n");
 
         $conversationId = $first->json('data.conversation_id');
         $cookie = $this->assistantConversationCookie($first, $conversationId);

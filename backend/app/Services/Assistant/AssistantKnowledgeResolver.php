@@ -44,6 +44,7 @@ class AssistantKnowledgeResolver
      */
     public function resolve(Center $center, string $question, string $locale, array $history = []): array
     {
+        fwrite(STDERR, "DIAG:knowledge-start\\n");
         $recentUserContext = '';
 
         if ($this->shouldUseRecentContext($question)) {
@@ -57,6 +58,7 @@ class AssistantKnowledgeResolver
 
         $searchText = trim($question.' '.$recentUserContext);
         $tokens = $this->tokens($searchText);
+        fwrite(STDERR, "DIAG:knowledge-after-tokens\\n");
 
         $locales = array_values(array_unique([$locale, Str::before($locale, '-'), $center->default_locale]));
 
@@ -77,6 +79,7 @@ class AssistantKnowledgeResolver
             ->values();
 
         $courseFacts = $this->courseFacts($center, $searchText, $tokens, $locales);
+        fwrite(STDERR, "DIAG:knowledge-after-courses\\n");
 
         $faqContext = $faqs->map(fn (array $row): array => [
             'id' => (int) $row['record']->id,

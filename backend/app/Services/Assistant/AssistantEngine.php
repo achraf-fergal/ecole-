@@ -21,13 +21,16 @@ class AssistantEngine
      */
     public function answer(Center $center, string $question, string $locale, array $history = []): array
     {
+        fwrite(STDERR, "DIAG:engine-start\\n");
         $conversationalAnswer = $this->smallTalk->resolve($center, $question, $locale);
+        fwrite(STDERR, "DIAG:engine-after-smalltalk\\n");
 
         if ($conversationalAnswer !== null) {
             return $conversationalAnswer;
         }
 
         $context = $this->knowledge->resolve($center, $question, $locale, $history);
+        fwrite(STDERR, "DIAG:engine-after-knowledge\\n");
 
         if ($context['faqs'] === [] && $context['courses'] === []) {
             return [
