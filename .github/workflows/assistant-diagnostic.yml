@@ -1,0 +1,56 @@
+name: Assistant Diagnostic
+
+on:
+  push:
+    branches:
+      - feat/fix-public-assistant-intents-retrieval
+
+permissions:
+  contents: read
+
+jobs:
+  public-assistant-regression:
+    name: Isolated public assistant regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: intl, pdo_sqlite, sqlite3
+          tools: composer:v2
+          coverage: none
+
+      - name: Initialize Laravel test environment
+        working-directory: backend
+        run: cp .env.example .env
+
+      - name: Install Composer dependencies
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Generate application key
+        working-directory: backend
+        run: php artisan key:generate --force
+
+      - name: Inspect text normalization runtime
+        working-directory: backend
+        run: php -r 'require "vendor/autoload.php"; var_dump(PHP_VERSION, function_exists("mb_strtolower"), mb_strtolower("مرحبا", "UTF-8"));'
+
+      - name: Run isolated public assistant regression
+        working-directory: backend
+        run: vendor/bin/phpunit --filter=test_public_website_conversation_requires_its_httponly_cookie --debug
+
+      - name: Print Laravel log on failure
+        if: failure()
+        working-directory: backend
+        run: |
+          if [ -f storage/logs/laravel.log ]; then
+            tail -n 250 storage/logs/laravel.log
+          else
+            echo "No Laravel application log was generated."
+          fi
