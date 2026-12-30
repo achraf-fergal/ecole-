@@ -27,17 +27,17 @@ class PublicAssistantTest extends TestCase
         fwrite(STDERR, "DIAG:after-text-normalizer\\n");
         app(\App\Services\Assistant\AssistantSmallTalkResolver::class);
         fwrite(STDERR, "DIAG:after-smalltalk-resolver\\n");
-        app(\App\Services\Assistant\PublicCoursePricingResolver::class);
+        $pricing = app(\App\Services\Assistant\PublicCoursePricingResolver::class);
         fwrite(STDERR, "DIAG:after-public-course-pricing\\n");
-        app(\App\Services\Assistant\PublicCourseAvailabilityService::class);
+        $availability = app(\App\Services\Assistant\PublicCourseAvailabilityService::class);
         fwrite(STDERR, "DIAG:after-public-course-availability\\n");
-        app(\App\Services\Assistant\AssistantKnowledgeResolver::class);
-        fwrite(STDERR, "DIAG:after-knowledge-resolver\\n");
-        app(\App\Contracts\AssistantModel::class);
-        fwrite(STDERR, "DIAG:after-assistant-model\\n");
-        fwrite(STDERR, "DIAG:before-engine-resolve\\n");
-        $engine = app(\App\Services\Assistant\AssistantEngine::class);
-        fwrite(STDERR, "DIAG:after-engine-resolve\\n");
+        $normalizer = app(\App\Services\Assistant\AssistantTextNormalizer::class);
+        $knowledge = new \App\Services\Assistant\AssistantKnowledgeResolver($pricing, $availability, $normalizer);
+        fwrite(STDERR, "DIAG:after-manual-knowledge-resolver\\n");
+        $smallTalk = app(\App\Services\Assistant\AssistantSmallTalkResolver::class);
+        $model = app(\App\Contracts\AssistantModel::class);
+        $engine = new \App\Services\Assistant\AssistantEngine($knowledge, $smallTalk, $model);
+        fwrite(STDERR, "DIAG:after-manual-engine\\n");
         $engine->answer($center, 'Hello, I need course information.', 'en');
         fwrite(STDERR, "DIAG:after-direct-engine-answer\\n");
 
