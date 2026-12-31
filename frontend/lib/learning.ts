@@ -13,15 +13,33 @@ export type LessonContentType =
   | "image"
   | "file"
   | "quiz"
-  | "mixed";
+  | "mixed"
+  | "reading"
+  | "resources"
+  | "exercise"
+  | "legacy_mixed";
 
 export type LessonProgressStatus =
   | "not_started"
   | "in_progress"
   | "completed";
 
+export type ProgressionMode = "free" | "sequential";
+export type LessonStepStatus = "locked" | "not_started" | "in_progress" | "completed";
+
+export interface LearningStepState {
+  id: number;
+  lesson_block_id: number;
+  step_type: "text" | "media" | "exercise";
+  node_index: number | null;
+  sort_order: number;
+  status: LessonStepStatus;
+  completed_at: string | null;
+}
+
 export type LearningAccessMode =
   | "student"
+  | "teacher"
   | "admin_preview";
 
 export type LearningContentStatus =
@@ -78,8 +96,12 @@ export interface LearningCourseSummary {
   short_description: string | null;
   duration_hours: number | string | null;
   cover_image_url: string | null;
+  language: string | null;
+  level: string | null;
+  study_format: string;
   status: LearningContentStatus;
   published_at: string | null;
+  progression_mode: ProgressionMode;
 }
 
 export interface LearningLessonCourse {
@@ -88,6 +110,7 @@ export interface LearningLessonCourse {
   slug: string;
   status: LearningContentStatus;
   published_at: string | null;
+  progression_mode: ProgressionMode;
 }
 
 export interface LearningModuleSummary {
@@ -136,7 +159,8 @@ export interface LearningOverviewLesson {
   sort_order: number;
   status: LearningContentStatus;
   published_at: string | null;
-  progress: LessonProgress;
+  progress: LessonProgress | null;
+  progression: { status: "locked" | "not_started" | "in_progress" | "completed"; completed_steps: number; total_steps: number } | null;
 }
 
 export interface LearningOverviewModule {
@@ -147,14 +171,176 @@ export interface LearningOverviewModule {
   status: LearningContentStatus;
   published_at: string | null;
   lessons: LearningOverviewLesson[];
+  assessment: LearningModuleAssessmentSummary | null;
+}
+
+export interface LearningModuleAssessmentSummary {
+  status: "locked" | "available" | "in_progress" | "passed" | "failed";
+  title: string;
+  revision_id: number;
+  attempts_remaining: number | null;
+}
+
+export interface LearningFinalExamSummary {
+  status: "unavailable" | "locked" | "available" | "in_progress" | "passed" | "attempts_exhausted";
+  reason_code?: "not_configured" | "disabled" | "unpublished" | null;
+  title: string;
+  revision_id: number | null;
+  attempts_remaining: number | null;
+  reasons: string[];
 }
 
 export interface LearningOverview {
   access_mode: LearningAccessMode;
+  progress_available: boolean;
+  continue_target: { type: "lesson"; lesson_id: number } | { type: "assessment"; module_id: number } | { type: "final_exam" } | { type: "final_exam_locked"; reasons: string[] } | { type: "completed" } | null;
+  final_exam?: LearningFinalExamSummary | null;
   course: LearningCourseSummary;
   progress_summary: LearningProgressSummary;
   modules: LearningOverviewModule[];
 }
+
+export interface MyLearningCourse {
+  center: { id: number; name: string; slug: string };
+  course: {
+    id: number;
+    title: string;
+    slug: string;
+    short_description: string | null;
+    cover_image_url: string | null;
+    language: string | null;
+    level: string | null;
+    study_format: string;
+    progression_mode: ProgressionMode;
+  };
+  progress: {
+    percentage: number;
+    completed_lessons: number;
+    total_lessons: number;
+    last_accessed_at: string | null;
+    completed_assessments: number;
+    total_assessments: number;
+  };
+}
+
+export interface TeacherCourse {
+  id: number;
+  title: string;
+  slug: string;
+  short_description: string | null;
+  cover_image_url: string | null;
+  study_format: string;
+  enrollment_mode: string;
+  status: string;
+  language: string | null;
+  level: string | null;
+  assigned_cohort_count: number;
+}
+
+export async function getMyLearning(): Promise<MyLearningCourse[]> {
+  return requestLearningData<MyLearningCourse[]>('/api/my-learning', { method: 'GET' });
+}
+
+export async function getTeacherCourses(centerSlug: string): Promise<TeacherCourse[]> {
+  const center = encodeRouteSegment(centerSlug, 'center slug');
+  return requestLearningData<TeacherCourse[]>(`/api/centers/${center}/teacher/courses`, { method: 'GET' });
+}
+
+export interface TeacherCourseWorkspace {
+  course: TeacherCourse & { description: string | null; progression_mode: ProgressionMode };
+  cohorts: TeacherCohort[];
+}
+
+export interface TeacherCohort {
+  id: number;
+  name: string;
+  code: string | null;
+  status: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  active_student_count: number;
+  course: { id: number; title: string; slug: string };
+}
+
+export async function getTeacherCourseWorkspace(centerSlug: string, courseSlug: string): Promise<TeacherCourseWorkspace> {
+  const center = encodeRouteSegment(centerSlug, 'center slug');
+  const course = encodeRouteSegment(courseSlug, 'course slug');
+  return requestLearningData<TeacherCourseWorkspace>(`/api/centers/${center}/teacher/courses/${course}`, { method: 'GET' });
+}
+
+export async function getTeacherCohorts(centerSlug: string): Promise<TeacherCohort[]> {
+  const center = encodeRouteSegment(centerSlug, 'center slug');
+  return requestLearningData<TeacherCohort[]>(`/api/centers/${center}/teacher/cohorts`, { method: 'GET' });
+}
+
+export interface ModuleAssessmentQuestion {
+  id: number;
+  question_type: QuestionType;
+  prompt: string;
+  points: number | string;
+  options: Array<{ id: number; option_text: string }>;
+  blank_ids?: string[];
+}
+
+export interface ModuleAssessmentAttempt {
+  id: number;
+  attempt_number: number;
+  status: "in_progress" | "graded";
+  questions: Array<ModuleAssessmentQuestion & {
+    selected_option_id: number | null;
+    selected_option_ids: number[] | null;
+    text_answer: string | null;
+    blank_answers?: Record<string, string> | null;
+  }>;
+  result?: { score: string | null; max_score: string | null; percentage: string | null; passed: boolean | null; attempts_remaining: number | null };
+}
+
+export interface ModuleAssessmentData {
+  id: number;
+  status: "published";
+  revision: { id: number; version_number: number; title: string; instructions: string | null; total_points: number; passing_score: number; max_attempts: number | null; questions: ModuleAssessmentQuestion[] };
+}
+
+export interface ModuleAssessmentCurrent {
+  active_attempt: ModuleAssessmentAttempt | null;
+  attempts_remaining: number | null;
+}
+
+export interface ModuleAssessmentAnswerPayload {
+  question_id: number;
+  selected_option_id?: number | null;
+  selected_option_ids?: number[];
+  text_answer?: string | null;
+  blank_answers?: Record<string, string>;
+}
+
+export interface CourseFinalExamStatus {
+  availability: { enabled: boolean; published: boolean; published_revision_number: number | null };
+  exam: {
+    id: number; revision_id: number; version_number: number; title: string; instructions: string | null; total_points: number; passing_score: number;
+    max_attempts: number | null;
+    questions: Array<{
+      id: number; question_type: QuestionType; prompt: string; points: number;
+      options: Array<{ id: number; option_text: string; sort_order: number }>;
+    }>;
+  } | null;
+  status: "unavailable" | "locked" | "available" | "in_progress" | "passed" | "attempts_exhausted";
+  reason_code?: "not_configured" | "disabled" | "unpublished" | null;
+  eligible: boolean;
+  reasons: string[];
+  attempts_remaining: number | null;
+  published_revision_id: number | null;
+  active_attempt: ExerciseAttemptData | null;
+  latest_attempt: ExerciseAttemptData | null;
+  certificate: { status: "issued" | "revoked"; certificate_number: string; issued_at: string; verification_url: string; download_url: string } | null;
+}
+
+export interface CourseFinalExamSubmission {
+  attempt: ExerciseAttemptData;
+  certificate: CourseFinalExamStatus["certificate"];
+}
+
+export type CourseFinalExamHistoryItem = ExerciseAttemptData;
 /*
 |--------------------------------------------------------------------------
 | Lesson Content
@@ -206,6 +392,7 @@ export interface LearningLessonAsset {
   mime_type: string | null;
   size_bytes: number | null;
   duration_seconds: number | null;
+  video_thumbnail_url?: string | null;
   alt_text: string | null;
   caption: string | null;
   is_downloadable: boolean;
@@ -231,7 +418,7 @@ export interface LearningQuestion {
   question_type: QuestionType;
   prompt: string;
   explanation?: string | null;
-  points: number | string;
+  points: number | string | null;
   sort_order: number;
   options: LearningExerciseOption[];
   answer_config?: ShortAnswerConfig | null;
@@ -241,8 +428,9 @@ export interface LearningExercise {
   id: number;
   title: string;
   instructions: string | null;
+  total_points: number | string | null;
   max_attempts: number | null;
-  passing_score: number | string;
+  passing_score: number | string | null;
   sort_order: number;
   status: LearningContentStatus;
   published_at: string | null;
@@ -295,6 +483,7 @@ export interface LessonBlock {
   settings?: Record<string, unknown> | null;
   asset: LearningLessonAsset | null;
   exercise: LearningExercise | null;
+  steps?: LearningStepState[];
 }
 
 /*
@@ -305,15 +494,17 @@ export interface LessonBlock {
 
 export interface LearningLessonData {
   access_mode: LearningAccessMode;
+  progress_available: boolean;
   course: LearningLessonCourse;
   module: LearningLessonModule;
   lesson: LearningLesson;
   revision?: LessonRevisionSummary | null;
   blocks?: LessonBlock[];
-  progress: LessonProgress;
+  progress: LessonProgress | null;
   assets: LearningLessonAsset[];
   exercises: LearningExercise[];
   navigation: LearningLessonNavigation;
+  progression: { mode: ProgressionMode; lesson_status: string; steps: LearningStepState[] } | null;
 }
 
 /*
@@ -324,7 +515,6 @@ export interface LearningLessonData {
 
 export interface UpdateLessonProgressPayload {
   last_position_seconds?: number;
-  completed?: boolean;
 }
 
 export interface LessonProgressResponse {
@@ -370,6 +560,7 @@ export interface CloudflareVideoAccess {
   hls_url: string;
   dash_url: string;
   expires_at: string;
+  tracking_token?: string;
 }
 
 export interface ExternalVideoAccess {
@@ -378,6 +569,7 @@ export interface ExternalVideoAccess {
   embed_url: string;
   open_url: string;
   expires_at: null;
+  tracking_token?: string;
 }
 
 export type LessonAssetAccess =
@@ -514,7 +706,8 @@ function encodeRouteSegment(
 
 function buildLearningBasePath(
   centerSlug: string,
-  courseSlug: string
+  courseSlug: string,
+  accessMode: LearningAccessMode = "student"
 ): string {
   const center = encodeRouteSegment(
     centerSlug,
@@ -526,15 +719,19 @@ function buildLearningBasePath(
     "course slug"
   );
 
-  return `/api/centers/${center}/courses/${course}/learn`;
+  return accessMode === "teacher"
+    ? `/api/centers/${center}/teacher/courses/${course}`
+    : `/api/centers/${center}/courses/${course}/learn`;
 }
 
 function buildLessonPath(
-  params: LearningRouteParams
+  params: LearningRouteParams,
+  accessMode: LearningAccessMode = "student"
 ): string {
   const basePath = buildLearningBasePath(
     params.centerSlug,
-    params.courseSlug
+    params.courseSlug,
+    accessMode
   );
 
   const lessonId = String(params.lessonId);
@@ -671,15 +868,19 @@ async function requestLearningPaginatedData<T>(
 export async function getLearningOverview(
   centerSlug: string,
   courseSlug: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  accessMode: LearningAccessMode = "student"
 ): Promise<LearningOverview> {
   const endpoint = buildLearningBasePath(
     centerSlug,
-    courseSlug
+    courseSlug,
+    accessMode
   );
 
+  const overviewEndpoint = accessMode === "teacher" ? `${endpoint}/overview` : endpoint;
+
   return requestLearningData<LearningOverview>(
-    endpoint,
+    overviewEndpoint,
     {
       method: "GET",
       signal,
@@ -698,9 +899,10 @@ export async function getLearningOverview(
  */
 export async function getLearningLesson(
   params: LearningRouteParams,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  accessMode: LearningAccessMode = "student"
 ): Promise<LearningLessonData> {
-  const endpoint = buildLessonPath(params);
+  const endpoint = buildLessonPath(params, accessMode);
 
   return requestLearningData<LearningLessonData>(
     endpoint,
@@ -718,7 +920,7 @@ export async function getLearningLesson(
 */
 
 /**
- * Save video position or explicitly complete a lesson.
+ * Save video playback position.
  */
 export async function updateLessonProgress(
   params: LearningRouteParams,
@@ -734,17 +936,7 @@ export async function updateLessonProgress(
     throw new Error("Invalid lesson playback position.");
   }
 
-  if (
-    payload.completed !== undefined &&
-    typeof payload.completed !== "boolean"
-  ) {
-    throw new Error("Invalid lesson completion value.");
-  }
-
-  if (
-    payload.last_position_seconds === undefined &&
-    payload.completed === undefined
-  ) {
+  if (payload.last_position_seconds === undefined) {
     throw new Error("No lesson progress data provided.");
   }
 
@@ -759,6 +951,21 @@ export async function updateLessonProgress(
   );
 }
 
+export type LearningStepViewEvent = "text_viewed" | "image_viewed" | "pdf_opened" | "resource_opened" | "video_watched" | "video_self_attested";
+
+export async function completeLearningStep(
+  params: LearningRouteParams,
+  stepId: number,
+  event: LearningStepViewEvent,
+  trackingToken?: string
+): Promise<{ step_id: number; status: "completed" }> {
+  if (!Number.isSafeInteger(stepId) || stepId <= 0) throw new Error("Invalid learning step ID.");
+  return requestLearningData<{ step_id: number; status: "completed" }>(`${buildLessonPath(params)}/steps/${stepId}/complete`, {
+    method: "POST",
+    body: JSON.stringify({ event, ...(trackingToken ? { tracking_token: trackingToken } : {}) }),
+  });
+}
+
 /*
 |--------------------------------------------------------------------------
 | Lesson Asset Access API
@@ -770,14 +977,15 @@ export async function updateLessonProgress(
  */
 export async function getLessonAssetAccess(
   params: LearningRouteParams,
-  assetId: number
+  assetId: number,
+  accessMode: LearningAccessMode = "student"
 ): Promise<LessonAssetAccess> {
   if (!Number.isSafeInteger(assetId) || assetId <= 0) {
     throw new Error("Invalid asset ID.");
   }
 
   const endpoint =
-    `${buildLessonPath(params)}/assets/${assetId}/access`;
+    `${buildLessonPath(params, accessMode)}/assets/${assetId}/access`;
 
   return requestLearningData<LessonAssetAccess>(
     endpoint,
@@ -794,7 +1002,8 @@ export async function getLessonAssetAccess(
  */
 export async function downloadLessonAsset(
   params: LearningRouteParams,
-  assetId: number
+  assetId: number,
+  accessMode: LearningAccessMode = "student"
 ): Promise<{
   blob: Blob;
   filename: string;
@@ -804,7 +1013,7 @@ export async function downloadLessonAsset(
   }
 
   const endpoint =
-    `${buildLessonPath(params)}/assets/${assetId}/download`;
+    `${buildLessonPath(params, accessMode)}/assets/${assetId}/download`;
 
   let response: Response;
 
@@ -889,6 +1098,8 @@ export interface ResultVisibilityPolicy {
 export interface AttemptQuestion {
   id: number;
   question_type: QuestionType;
+  assessment_skill?: string | null;
+  placement_stimulus_id?: number | null;
   prompt: string;
   points_possible: number | null;
   selected_option_id: number | null;
@@ -909,6 +1120,9 @@ export interface AttemptQuestion {
 export interface ExerciseAttemptData {
   id: number;
   exercise_id: number;
+  course_final_exam_revision_id?: number | null;
+  max_attempts_snapshot?: number | null;
+  exam_revision?: { version_number: number; title: string; instructions: string | null } | null;
   attempt_number: number;
   status: "in_progress" | "submitted" | "graded";
   passing_score: number | null;
@@ -924,6 +1138,7 @@ export interface ExerciseAttemptData {
   graded_at: string | null;
   show_correct_answers: boolean;
   result_visibility?: ResultVisibilityPolicy;
+  stimuli?: { id: number; kind: "reading_passage" | "listening_audio"; title: string; reading_content: { blocks: ({ type: "paragraph" | "heading"; text: string } | { type: "list"; items: string[] })[] } | null; attribution: string; content_license: string; access_route?: string }[];
   questions: AttemptQuestion[];
 }
 
@@ -932,6 +1147,7 @@ export interface ExerciseCurrentAttemptState {
     id: number;
     title: string;
     instructions: string | null;
+    total_points: number | string;
     passing_score: number;
     max_attempts: number | null;
     attempts_count: number;
@@ -1037,5 +1253,62 @@ export async function getExerciseAttemptHistory(
   return requestLearningPaginatedData<ExerciseAttemptData>(endpoint, {
     method: "GET",
   });
+}
+
+function moduleAssessmentPath(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, moduleId: number): string {
+  if (!Number.isSafeInteger(moduleId) || moduleId <= 0) throw new Error("Invalid module ID.");
+  return `${buildLearningBasePath(params.centerSlug, params.courseSlug)}/modules/${moduleId}/assessment`;
+}
+
+function courseFinalExamPath(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">): string {
+  return `${buildLearningBasePath(params.centerSlug, params.courseSlug)}/final-exam`;
+}
+
+export async function getCourseFinalExamStatus(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">): Promise<CourseFinalExamStatus> {
+  return requestLearningData(courseFinalExamPath(params), { method: "GET" });
+}
+
+export async function startCourseFinalExam(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">): Promise<ExerciseAttemptData> {
+  return requestLearningData(`${courseFinalExamPath(params)}/attempts`, { method: "POST" });
+}
+
+export async function getCourseFinalExamAttemptStatus(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, attemptId: number): Promise<ExerciseAttemptData> {
+  return requestLearningData(`${courseFinalExamPath(params)}/attempts/${attemptId}/status`, { method: "GET" });
+}
+
+export async function saveCourseFinalExamAnswers(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, attemptId: number, answers: SaveAttemptAnswerPayload[]): Promise<ExerciseAttemptData> {
+  return requestLearningData(`${courseFinalExamPath(params)}/attempts/current`, { method: "PATCH", body: JSON.stringify({ attempt_id: attemptId, answers }) });
+}
+
+export async function submitCourseFinalExam(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, attemptId: number, answers: SaveAttemptAnswerPayload[]): Promise<CourseFinalExamSubmission> {
+  return requestLearningData(`${courseFinalExamPath(params)}/attempts/current/submit`, { method: "POST", body: JSON.stringify({ attempt_id: attemptId, answers }) });
+}
+
+export async function getCourseFinalExamHistory(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">): Promise<CourseFinalExamHistoryItem[]> {
+  return requestLearningData(`${courseFinalExamPath(params)}/attempts/history`, { method: "GET" });
+}
+
+export async function getModuleAssessment(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, moduleId: number): Promise<{ assessment: ModuleAssessmentData; progression: { status: string } }> {
+  return requestLearningData(moduleAssessmentPath(params, moduleId), { method: "GET" });
+}
+
+export async function getModuleAssessmentCurrent(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, moduleId: number): Promise<ModuleAssessmentCurrent> {
+  return requestLearningData(`${moduleAssessmentPath(params, moduleId)}/attempts/current`, { method: "GET" });
+}
+
+export async function startModuleAssessment(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, moduleId: number): Promise<ModuleAssessmentAttempt> {
+  return requestLearningData(`${moduleAssessmentPath(params, moduleId)}/attempts`, { method: "POST" });
+}
+
+export async function saveModuleAssessmentAnswers(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, moduleId: number, answers: ModuleAssessmentAnswerPayload[]): Promise<ModuleAssessmentAttempt> {
+  return requestLearningData(`${moduleAssessmentPath(params, moduleId)}/attempts/current`, { method: "PATCH", body: JSON.stringify({ answers }) });
+}
+
+export async function submitModuleAssessment(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, moduleId: number, answers: ModuleAssessmentAnswerPayload[]): Promise<ModuleAssessmentAttempt> {
+  return requestLearningData(`${moduleAssessmentPath(params, moduleId)}/attempts/current/submit`, { method: "POST", body: JSON.stringify({ answers }) });
+}
+
+export async function getModuleAssessmentHistory(params: Pick<LearningRouteParams, "centerSlug" | "courseSlug">, moduleId: number): Promise<ModuleAssessmentAttempt[]> {
+  return requestLearningData(`${moduleAssessmentPath(params, moduleId)}/attempts/history`, { method: "GET" });
 }
 

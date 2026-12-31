@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import Image from "next/image";
+import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 
 import { apiLogout, type AuthUser } from "@/lib/auth";
+import { resolveDashboardNavModel } from "./dashboard-navigation.mjs";
 
 interface DashboardLayoutProps {
   user: AuthUser;
@@ -21,11 +23,16 @@ export default function DashboardLayout({
   children,
 }: DashboardLayoutProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const activeCenter =
-    user.centers.find((c) => c.slug === activeCenterSlug) || user.centers[0];
+  const singleCenterMode = process.env.NEXT_PUBLIC_SINGLE_CENTER_MODE !== "false";
+  const navModel = resolveDashboardNavModel(user, activeCenterSlug, { singleCenterMode });
+  const activeCenter = navModel.activeCenter;
+  const brandTitle = activeCenter?.name || "Language Center";
+  const brandSubtitle =
+    user.is_platform_admin && !navModel.singleCenterMode ? "Platform Admin" : "Center Portal";
 
   async function handleLogout() {
     setIsLoggingOut(true);
@@ -41,48 +48,226 @@ export default function DashboardLayout({
   }
 
   const navItems = [
-    {
-      label: "Users & Roles",
-      href: "/admin/users",
-      icon: (
-        <svg
-          className="h-5 w-5"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-          <circle cx="9" cy="7" r="4" />
-          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-        </svg>
-      ),
-      active: true,
-    },
-    {
-      label: "Courses",
-      href: "/courses",
-      icon: (
-        <svg
-          className="h-5 w-5"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z" />
-          <path d="M6 6h10" />
-          <path d="M6 10h10" />
-        </svg>
-      ),
-      active: false,
-    },
-    ...(user.is_platform_admin
+    ...(navModel.showMyLearning
+      ? [{ group: "Learning", label: "My Learning", href: "/my-learning", icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: pathname?.startsWith("/my-learning") ?? false }]
+      : []),
+    ...(navModel.showTeachingCourses && navModel.teachingCoursesHref
+      ? [{ group: "Learning", label: "Teaching Courses", href: navModel.teachingCoursesHref, icon: <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z"/><path d="M8 8h8M8 12h6"/></svg>, active: pathname?.startsWith(navModel.teachingCoursesHref) ?? false }]
+      : []),
+    ...(navModel.showCenterAdminTools
       ? [
+          ...(navModel.showDashboard && navModel.dashboardHref
+            ? [{
+                group: "Operations",
+                label: "Dashboard",
+                href: navModel.dashboardHref,
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <rect x="3" y="3" width="7" height="9" rx="1" />
+                    <rect x="14" y="3" width="7" height="5" rx="1" />
+                    <rect x="14" y="12" width="7" height="9" rx="1" />
+                    <rect x="3" y="16" width="7" height="5" rx="1" />
+                  </svg>
+                ),
+                active: pathname === navModel.dashboardHref,
+              }]
+            : []),
+          ...(navModel.showAdmissions && navModel.admissionsHref
+            ? [{
+                group: "Operations",
+                label: "Admissions",
+                href: navModel.admissionsHref,
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                  </svg>
+                ),
+                active: pathname?.startsWith(navModel.admissionsHref) ?? false,
+              }]
+            : []),
+          ...(navModel.showStudents && navModel.studentsHref
+            ? [{
+                group: "Operations",
+                label: "Students",
+                href: navModel.studentsHref,
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                    <path d="M6 12v5c3 3 9 3 12 0v-5" />
+                  </svg>
+                ),
+                active: pathname?.startsWith(navModel.studentsHref) ?? false,
+              }]
+            : []),
+          ...(navModel.showTeachers && navModel.teachersHref
+            ? [{
+                group: "Operations",
+                label: "Teachers",
+                href: navModel.teachersHref,
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                    <circle cx="9" cy="7" r="4" />
+                    <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                  </svg>
+                ),
+                active: pathname?.startsWith(navModel.teachersHref) ?? false,
+              }]
+            : []),
+          ...(navModel.showManageCourses && navModel.manageCoursesHref
+            ? [{
+                group: "Academics",
+                label: "Courses",
+                href: navModel.manageCoursesHref,
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z" />
+                    <path d="M8 8h8M8 12h6M8 16h4" />
+                  </svg>
+                ),
+                active: pathname?.startsWith(navModel.manageCoursesHref) ?? false,
+              }]
+            : []),
+          ...(navModel.showEnrollments && navModel.enrollmentsHref
+            ? [{
+                group: "Academics",
+                label: "Enrollments",
+                href: navModel.enrollmentsHref,
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M9 11l3 3L22 4" />
+                    <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+                  </svg>
+                ),
+                active: pathname?.startsWith(navModel.enrollmentsHref) ?? false,
+              }]
+            : []),
+          ...(navModel.showCenterAdminTools && navModel.activeCenter
+            ? [{
+                group: "Academics",
+                label: "Placement tests",
+                href: `/admin/centers/${encodeURIComponent(navModel.activeCenter.slug)}/placement-tests`,
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M4 4h16v16H4zM8 8h8M8 12h5M8 16h3" />
+                  </svg>
+                ),
+                active: pathname?.includes("/placement-tests") ?? false,
+              }]
+            : []),
+          ...(navModel.showPayments
+            ? [{
+                group: "Operations",
+                label: "Payments",
+                href: "/admin/payments",
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <rect x="2" y="5" width="20" height="14" rx="2" />
+                    <path d="M2 10h20M7 15h3" />
+                  </svg>
+                ),
+                active: pathname?.startsWith("/admin/payments") ?? false,
+              }]
+            : []),
+          ...(navModel.showCertificates && navModel.certificatesHref
+            ? [{
+                group: "Academics",
+                label: "Certificates",
+                href: navModel.certificatesHref,
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="12" cy="8" r="6" />
+                    <path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11" />
+                  </svg>
+                ),
+                active: pathname?.startsWith(navModel.certificatesHref) ?? false,
+              }]
+            : []),
           {
-            label: "Learning Centers",
-            href: "/admin/learning",
+            group: "Academics",
+            label: "Training Assignments",
+            href: navModel.trainingAssignmentsHref,
+            icon: (
+              <svg
+                className="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z" />
+                <path d="M8 8h8M8 12h4" />
+                <circle cx="17" cy="16" r="3" />
+                <path d="M17 14.5v3M15.5 16h3" />
+              </svg>
+            ),
+            active: pathname?.startsWith("/admin/training-assignments") ?? false,
+          },
+          {
+            group: "Access",
+            label: "Users & Roles",
+            href: "/admin/users",
+            icon: (
+              <svg
+                className="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+            ),
+            active: pathname?.startsWith("/admin/users") ?? false,
+          },
+        ]
+      : navModel.showPlatformAdminNav
+        ? []
+        : [
+            {
+              group: "Catalog",
+              label: "Courses",
+              href: "/courses",
+              icon: (
+                <svg
+                  className="h-5 w-5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z" />
+                  <path d="M6 6h10" />
+                  <path d="M6 10h10" />
+                </svg>
+              ),
+              active: pathname === "/courses",
+            },
+          ]),
+    ...(navModel.showPlatformAdminNav
+      ? [
+          ...(!navModel.showCenterAdminTools && navModel.showPayments
+            ? [{
+                group: "Operations",
+                label: "Payments",
+                href: "/admin/payments",
+                icon: (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <rect x="2" y="5" width="20" height="14" rx="2" />
+                    <path d="M2 10h20M7 15h3" />
+                  </svg>
+                ),
+                active: pathname?.startsWith("/admin/payments") ?? false,
+              }]
+            : []),
+          {
+            group: "Platform",
+            label: navModel.platformAdminLabel,
+            href: navModel.platformAdminHref,
             icon: (
               <svg
                 className="h-5 w-5"
@@ -96,11 +281,57 @@ export default function DashboardLayout({
                 <path d="M7 7h2M15 7h2M7 12h2M15 12h2" />
               </svg>
             ),
-            active: false,
+            active: pathname?.startsWith(navModel.platformAdminHref) ?? false,
           },
+          ...(!navModel.showCenterAdminTools
+            ? [
+                {
+                  group: "Academics",
+                  label: "Training Assignments",
+                  href: "/admin/training-assignments",
+                  icon: (
+                    <svg
+                      className="h-5 w-5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5Z" />
+                      <path d="M8 8h8M8 12h4" />
+                      <circle cx="17" cy="16" r="3" />
+                      <path d="M17 14.5v3M15.5 16h3" />
+                    </svg>
+                  ),
+                  active: pathname?.startsWith("/admin/training-assignments") ?? false,
+                },
+                {
+                  group: "Access",
+                  label: "Users & Roles",
+                  href: "/admin/users",
+                  icon: (
+                    <svg
+                      className="h-5 w-5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                    </svg>
+                  ),
+                  active: pathname?.startsWith("/admin/users") ?? false,
+                },
+              ]
+            : []),
         ]
       : []),
   ];
+
+  const showGroupHeaders = new Set(navItems.map((item) => item.group)).size > 1;
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-800">
@@ -108,30 +339,41 @@ export default function DashboardLayout({
       <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
         {/* Brand */}
         <div className="flex h-16 items-center gap-3 border-b border-slate-100 px-6">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#092443] text-[#f6a23b]">
-            <svg
-              className="h-6 w-6"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
-              <path d="M6 12v5c3 3 9 3 12 0v-5" />
-            </svg>
-          </div>
-          <div>
-            <span className="block text-sm font-extrabold tracking-tight text-[#092443]">
-              Language SaaS
+          {activeCenter?.logo_url ? (
+            <Image
+              src={activeCenter.logo_url}
+              alt={`${brandTitle} logo`}
+              width={40}
+              height={40}
+              unoptimized
+              className="h-10 w-10 shrink-0 rounded-xl border border-slate-200 bg-white object-cover"
+            />
+          ) : (
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#092443] text-[#f6a23b]">
+              <svg
+                className="h-6 w-6"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                <path d="M6 12v5c3 3 9 3 12 0v-5" />
+              </svg>
+            </div>
+          )}
+          <div className="min-w-0">
+            <span className="block truncate text-sm font-extrabold tracking-tight text-[#092443]">
+              {brandTitle}
             </span>
             <span className="block text-xs font-semibold text-slate-600">
-              Admin Portal
+              {brandSubtitle}
             </span>
           </div>
         </div>
 
         {/* Center Switcher */}
-        {showCenterSwitcher && user.centers.length > 0 && (
+        {showCenterSwitcher && navModel.showCenterSwitcher && user.centers.length > 0 && (
           <div className="border-b border-slate-100 p-4">
             <label className="mb-1 block text-xs font-bold tracking-wider text-slate-600 uppercase">
               Current Center
@@ -151,21 +393,30 @@ export default function DashboardLayout({
         )}
 
         {/* Navigation */}
-        <nav className="flex-1 space-y-1 p-4">
-          {navItems.map((item) => (
-            <Link
-              key={item.label}
-              href={item.href}
-              className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-bold transition ${
-                item.active
-                  ? "bg-[#092443] text-white shadow-xs"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-              }`}
-            >
-              {item.icon}
-              {item.label}
-            </Link>
-          ))}
+        <nav aria-label="Dashboard navigation" className="flex-1 space-y-1 p-4">
+          {navItems.map((item, idx) => {
+            const showHeader = showGroupHeaders && (idx === 0 || navItems[idx - 1]?.group !== item.group);
+            return (
+              <div key={`${item.group}:${item.href}`}>
+                {showHeader && (
+                  <p className={`px-4 text-[10px] font-extrabold tracking-wider text-slate-400 uppercase ${idx === 0 ? "pb-1.5" : "pt-4 pb-1.5"}`}>
+                    {item.group}
+                  </p>
+                )}
+                <Link
+                  href={item.href}
+                  className={`flex items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443] ${
+                    item.active || pathname === item.href || pathname.startsWith(`${item.href}/`)
+                      ? "bg-[#092443] text-white shadow-xs"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  {item.icon}
+                  {item.label}
+                </Link>
+              </div>
+            );
+          })}
         </nav>
 
         {/* User Card & Logout */}
@@ -187,9 +438,9 @@ export default function DashboardLayout({
                     Super Admin
                   </span>
                 )}
-                {!user.is_platform_admin && activeCenter && (
+                {!user.is_platform_admin && activeCenter && activeCenter.roles[0]?.name && (
                   <span className="inline-block rounded-md bg-blue-100 px-1.5 py-0.5 text-[10px] font-black tracking-wider text-blue-800 uppercase">
-                    {activeCenter.roles[0]?.name || "Admin"}
+                    {activeCenter.roles[0].name}
                   </span>
                 )}
               </div>
@@ -222,25 +473,38 @@ export default function DashboardLayout({
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Mobile Header */}
         <header className="flex h-16 items-center justify-between border-b border-slate-200 bg-white px-5 lg:hidden">
-          <div className="flex items-center gap-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#092443] text-[#f6a23b]">
-              <svg
-                className="h-5 w-5"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
-              </svg>
-            </div>
-            <span className="text-sm font-black text-[#092443]">Dashboard</span>
+          <div className="flex min-w-0 items-center gap-2">
+            {activeCenter?.logo_url ? (
+              <Image
+                src={activeCenter.logo_url}
+                alt={`${brandTitle} logo`}
+                width={36}
+                height={36}
+                unoptimized
+                className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 bg-white object-cover"
+              />
+            ) : (
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#092443] text-[#f6a23b]">
+                <svg
+                  className="h-5 w-5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                </svg>
+              </div>
+            )}
+            <span className="truncate text-sm font-black text-[#092443]">{brandTitle}</span>
           </div>
 
           <button
             type="button"
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileMenuOpen}
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="rounded-lg border border-slate-200 p-2 text-slate-600"
+            className="rounded-lg border border-slate-200 p-2 text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#092443]"
           >
             <svg
               className="h-5 w-5"
@@ -258,12 +522,16 @@ export default function DashboardLayout({
 
         {mobileMenuOpen && (
           <div className="border-b border-slate-200 bg-white p-4 lg:hidden">
-            <nav className="space-y-1">
+            <nav aria-label="Mobile dashboard navigation" className="space-y-1">
               {navItems.map((item) => (
                 <Link
-                  key={item.label}
+                  key={`${item.group}:${item.href}`}
                   href={item.href}
-                  className="block rounded-lg px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100"
+                  className={`block rounded-lg px-3 py-2 text-sm font-bold ${
+                    item.active || pathname === item.href || pathname.startsWith(`${item.href}/`)
+                      ? "bg-[#092443] text-white"
+                      : "text-slate-700 hover:bg-slate-100"
+                  }`}
                   onClick={() => setMobileMenuOpen(false)}
                 >
                   {item.label}

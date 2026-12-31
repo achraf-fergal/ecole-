@@ -28,6 +28,12 @@ class RoleSeeder extends Seeder
                 'description' => 'Accesses enrolled courses and learning content.',
                 'is_system' => true,
             ],
+            [
+                'key' => 'assessment_reviewer',
+                'name' => 'Assessment Reviewer',
+                'description' => 'Approves placement assessment blueprints and reviews placement results.',
+                'is_system' => true,
+            ],
         ];
 
         foreach ($roles as $role) {

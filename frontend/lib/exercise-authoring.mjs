@@ -252,6 +252,26 @@ export function sumBlankPoints(blanks) {
 }
 
 /**
+ * Sum question points using hundredths so the authoring total matches backend grading.
+ * Fill-in-the-blanks questions use the sum of their individual blanks.
+ * @param {Array<any>} questions
+ * @returns {number}
+ */
+export function sumExercisePoints(questions) {
+  if (!Array.isArray(questions)) return 0;
+  let totalMinorUnits = 0;
+  for (const question of questions) {
+    const points = question?.question_type === "fill_in_the_blanks"
+      ? sumBlankPoints(question?.answer_config?.blanks)
+      : Number(question?.points);
+    if (Number.isFinite(points) && points > 0) {
+      totalMinorUnits += Math.round(points * 100);
+    }
+  }
+  return totalMinorUnits / 100;
+}
+
+/**
  * Check whether every blank ID has a non-whitespace student answer.
  * @param {string[]} blankIds
  * @param {Record<string, string>|number|string|number[]|null|undefined} studentAnswers
@@ -494,9 +514,9 @@ export function validateQuestionDraft(question, questionIndex) {
     errors[`${prefix}.options`] = "True / False must have exactly two options and one correct answer.";
   } else if (
     question?.question_type === "multiple_select"
-    && (options.length < 3 || correctCount < 2 || correctCount >= options.length)
+    && (options.length < 2 || correctCount < 1)
   ) {
-    errors[`${prefix}.options`] = "Multiple select needs at least three options, two correct answers, and one incorrect answer.";
+    errors[`${prefix}.options`] = "Multiple select needs at least two options and at least one correct answer.";
   }
 
   return errors;
@@ -531,6 +551,8 @@ export function validateExerciseDraft(draft) {
   const questions = Array.isArray(draft?.questions) ? draft.questions : [];
   if (questions.length === 0) {
     errors.questions = "Add at least one question before publishing.";
+  } else if (sumExercisePoints(questions) <= 0) {
+    errors.total_points = "Assign positive points before publishing this exercise.";
   }
 
   /** @type {number | null} */

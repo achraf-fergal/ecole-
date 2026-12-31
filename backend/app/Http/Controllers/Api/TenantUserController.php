@@ -7,12 +7,19 @@ use App\Models\Center;
 use App\Models\CenterUser;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\CenterAdminIntegrityService;
+use App\Services\Learning\TeacherMembershipLockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Facades\DB;
 
 class TenantUserController extends Controller
 {
+    public function __construct(
+        private TeacherMembershipLockService $membershipLocks,
+        private CenterAdminIntegrityService $centerAdminIntegrity,
+    ) {}
+
     /**
      * Resolve the center from request attributes or route parameter.
      */
@@ -27,8 +34,8 @@ class TenantUserController extends Controller
             return $current;
         }
 
-        return Center::where('slug', (string) $center)
-            ->orWhere('id', (int) $center)
+        return Center::query()
+            ->where('slug', (string) $center)
             ->firstOrFail();
     }
 
@@ -40,10 +47,15 @@ class TenantUserController extends Controller
         $center = $this->resolveCenter($request, $center);
         $search = trim((string) $request->query('search', ''));
         $roleFilter = trim((string) $request->query('role', ''));
+        $activeOnly = $request->boolean('active_only');
 
         $query = User::query()
-            ->whereHas('centerMemberships', function ($q) use ($center, $roleFilter) {
+            ->when($activeOnly, fn ($users) => $users->where('status', User::STATUS_ACTIVE))
+            ->whereHas('centerMemberships', function ($q) use ($center, $roleFilter, $activeOnly) {
                 $q->where('center_id', $center->id);
+                if ($activeOnly) {
+                    $q->where('status', 'active');
+                }
                 if (! empty($roleFilter)) {
                     $q->whereHas('roles', function ($rq) use ($roleFilter) {
                         $rq->where('key', $roleFilter);
@@ -51,8 +63,8 @@ class TenantUserController extends Controller
                 }
             })
             ->with([
-                'centerMemberships' => function ($q) use ($center) {
-                    $q->where('center_id', $center->id)->with('roles');
+                'centerMemberships' => function ($q) use ($center, $activeOnly) {
+                    $q->where('center_id', $center->id)->when($activeOnly, fn ($membership) => $membership->where('status', 'active'))->with('roles');
                 },
             ]);
 
@@ -89,9 +101,10 @@ class TenantUserController extends Controller
     /**
      * List available roles that can be assigned within the center.
      */
-    public function availableRoles(): JsonResponse
+    public function availableRoles(Request $request): JsonResponse
     {
         $roles = Role::query()
+            ->when(! $request->user()?->isPlatformAdmin(), fn ($query) => $query->where('key', '!=', 'assessment_reviewer'))
             ->select(['id', 'key', 'name', 'description'])
             ->orderBy('id')
             ->get();
@@ -115,34 +128,49 @@ class TenantUserController extends Controller
         ]);
 
         $normalizedEmail = strtolower(trim($validated['email']));
-
-        $user = User::where('email', $normalizedEmail)->first();
-
-        if (! $user) {
-            $user = User::create([
-                'name' => trim($validated['name'] ?? '') ?: 'New Member',
-                'email' => $normalizedEmail,
-                'password' => null,
-                'status' => User::STATUS_ACTIVE,
-                'email_verified_at' => now(),
-                'token_version' => 1,
-            ]);
+        $assigningReviewer = in_array('assessment_reviewer', $validated['roles'], true);
+        abort_unless(! $assigningReviewer || $request->user()?->isPlatformAdmin(), 403, 'Assessment reviewer access is assigned by a platform administrator.');
+        if ($assigningReviewer) {
+            $validated['roles'] = array_values(array_unique([...$validated['roles'], 'center_admin']));
         }
+        $roleIds = Role::query()->whereIn('key', $validated['roles'])->pluck('id')->all();
 
-        $centerUser = CenterUser::firstOrCreate(
-            [
-                'center_id' => $center->id,
-                'user_id' => $user->id,
-            ],
-            [
-                'status' => 'active',
-            ]
-        );
+        [$user, $centerUser] = DB::transaction(function () use ($center, $normalizedEmail, $validated, $roleIds): array {
+            $user = User::query()
+                ->where('email', $normalizedEmail)
+                ->lockForUpdate()
+                ->first();
 
-        $roleIds = Role::whereIn('key', $validated['roles'])->pluck('id')->all();
-        $centerUser->roles()->sync($roleIds);
+            if ($user === null) {
+                $user = User::create([
+                    'name' => trim($validated['name'] ?? '') ?: 'New Member',
+                    'email' => $normalizedEmail,
+                    'password' => null,
+                    'status' => User::STATUS_ACTIVE,
+                    'token_version' => 1,
+                ]);
 
-        $centerUser->load('roles');
+                $user = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+            }
+
+            $this->membershipLocks->lockUsers([(int) $user->id]);
+            $centerUser = $this->membershipLocks
+                ->lockMemberships($center, [(int) $user->id])
+                ->get($user->id);
+
+            if ($centerUser === null) {
+                $centerUser = CenterUser::create([
+                    'center_id' => $center->id,
+                    'user_id' => $user->id,
+                    'status' => 'active',
+                ]);
+            }
+
+            $centerUser->roles()->syncWithoutDetaching($roleIds);
+            $centerUser->load('roles');
+
+            return [$user, $centerUser];
+        }, 3);
 
         return response()->json([
             'message' => 'User added to center successfully.',
@@ -152,10 +180,10 @@ class TenantUserController extends Controller
                 'email' => $user->email,
                 'global_status' => $user->status,
                 'membership_status' => $centerUser->status,
-                'roles' => $centerUser->roles->map(fn (Role $r) => [
-                    'id' => $r->id,
-                    'key' => $r->key,
-                    'name' => $r->name,
+                'roles' => $centerUser->roles->map(fn (Role $role) => [
+                    'id' => $role->id,
+                    'key' => $role->key,
+                    'name' => $role->name,
                 ]),
             ],
         ], 201);
@@ -164,51 +192,75 @@ class TenantUserController extends Controller
     /**
      * Update roles for a user in this center.
      */
-    public function updateRoles(Request $request, Center|string $center, User $user): JsonResponse
-    {
+    public function updateRoles(
+        Request $request,
+        Center|string $center,
+        User $user
+    ): JsonResponse {
         $center = $this->resolveCenter($request, $center);
+
         $validated = $request->validate([
             'roles' => ['required', 'array', 'min:1'],
             'roles.*' => ['required', 'string', 'exists:roles,key'],
         ]);
+        $assigningReviewer = in_array('assessment_reviewer', $validated['roles'], true);
+        abort_unless(! $assigningReviewer || $request->user()?->isPlatformAdmin(), 403, 'Assessment reviewer access is assigned by a platform administrator.');
+        if ($assigningReviewer) {
+            $validated['roles'] = array_values(array_unique([...$validated['roles'], 'center_admin']));
+        }
 
-        $centerUser = CenterUser::where('center_id', $center->id)
-            ->where('user_id', $user->id)
-            ->first();
+        $centerUser = DB::transaction(function () use (
+            $request,
+            $center,
+            $user,
+            $validated
+        ): ?CenterUser {
+            // Serialize admin-role mutations within this Center.
+            Center::query()
+                ->whereKey($center->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        if (! $centerUser) {
+            $this->membershipLocks->lockUsers([(int) $user->id]);
+            $centerUser = $this->membershipLocks
+                ->lockMemberships($center, [(int) $user->id])
+                ->get($user->id);
+
+            if ($centerUser === null) {
+                return null;
+            }
+
+            // Verify the ORIGINAL role before changing the pivot.
+            $willRemainAdmin = in_array(
+                'center_admin',
+                $validated['roles'],
+                true
+            );
+
+            if (! $willRemainAdmin) {
+                $this->centerAdminIntegrity->assertAnotherActiveCenterAdminRemains(
+                    $center,
+                    $centerUser,
+                    'roles',
+                    (bool) ($request->user()?->isPlatformAdmin())
+                );
+            }
+
+            $roleIds = Role::query()
+                ->whereIn('key', $validated['roles'])
+                ->pluck('id')
+                ->all();
+
+            $centerUser->roles()->sync($roleIds);
+
+            return $centerUser->load('roles');
+        }, 3);
+
+        if ($centerUser === null) {
             return response()->json([
                 'message' => 'User is not a member of this center.',
             ], 404);
         }
-
-        $currentUser = $request->user();
-        $isSelf = $currentUser && $currentUser->id === $user->id;
-
-        // Safety: Prevent admin from removing the last center_admin in the center
-        $isDemotingCenterAdmin = ! in_array('center_admin', $validated['roles'], true)
-            && $centerUser->roles()->where('key', 'center_admin')->exists();
-
-        if ($isDemotingCenterAdmin) {
-            $otherAdminsCount = CenterUser::where('center_id', $center->id)
-                ->where('user_id', '!=', $user->id)
-                ->where('status', 'active')
-                ->whereHas('roles', function ($q) {
-                    $q->where('key', 'center_admin');
-                })
-                ->count();
-
-            if ($otherAdminsCount === 0 && ! ($currentUser && $currentUser->isPlatformAdmin())) {
-                throw ValidationException::withMessages([
-                    'roles' => ['Cannot remove the only remaining Center Admin for this center.'],
-                ]);
-            }
-        }
-
-        $roleIds = Role::whereIn('key', $validated['roles'])->pluck('id')->all();
-        $centerUser->roles()->sync($roleIds);
-
-        $centerUser->load('roles');
 
         return response()->json([
             'message' => 'Roles updated successfully.',
@@ -216,11 +268,13 @@ class TenantUserController extends Controller
                 'id' => $user->id,
                 'name' => $user->name,
                 'email' => $user->email,
-                'roles' => $centerUser->roles->map(fn (Role $r) => [
-                    'id' => $r->id,
-                    'key' => $r->key,
-                    'name' => $r->name,
-                ]),
+                'roles' => $centerUser->roles->map(
+                    fn (Role $role) => [
+                        'id' => $role->id,
+                        'key' => $role->key,
+                        'name' => $role->name,
+                    ]
+                ),
             ],
         ]);
     }
@@ -235,12 +289,32 @@ class TenantUserController extends Controller
             'status' => ['required', 'string', 'in:active,suspended'],
         ]);
 
-        $centerUser = CenterUser::where('center_id', $center->id)
-            ->where('user_id', $user->id)
-            ->firstOrFail();
+        $centerUser = DB::transaction(function () use ($request, $center, $user, $validated): CenterUser {
+            Center::query()->whereKey($center->id)->lockForUpdate()->firstOrFail();
+            $this->membershipLocks->lockUsers([(int) $user->id]);
 
-        $centerUser->status = $validated['status'];
-        $centerUser->save();
+            $centerUser = $this->membershipLocks
+                ->lockMemberships($center, [(int) $user->id])
+                ->get($user->id);
+
+            if ($centerUser === null) {
+                abort(404);
+            }
+
+            if ($validated['status'] !== 'active') {
+                $this->centerAdminIntegrity->assertAnotherActiveCenterAdminRemains(
+                    $center,
+                    $centerUser,
+                    'status',
+                    (bool) ($request->user()?->isPlatformAdmin())
+                );
+            }
+
+            $centerUser->status = $validated['status'];
+            $centerUser->save();
+
+            return $centerUser;
+        }, 3);
 
         return response()->json([
             'message' => 'Membership status updated successfully.',
@@ -251,35 +325,42 @@ class TenantUserController extends Controller
     /**
      * Remove a user from this center.
      */
-    public function destroy(Request $request, Center|string $center, User $user): JsonResponse
-    {
+    public function destroy(
+        Request $request,
+        Center|string $center,
+        User $user
+    ): JsonResponse {
         $center = $this->resolveCenter($request, $center);
-        $centerUser = CenterUser::where('center_id', $center->id)
-            ->where('user_id', $user->id)
-            ->firstOrFail();
 
-        // Safety check: Cannot remove yourself if you are the last center admin
-        if ($centerUser->roles()->where('key', 'center_admin')->exists()) {
-            $otherAdmins = CenterUser::where('center_id', $center->id)
-                ->where('user_id', '!=', $user->id)
-                ->where('status', 'active')
-                ->whereHas('roles', function ($q) {
-                    $q->where('key', 'center_admin');
-                })
-                ->count();
+        DB::transaction(function () use ($request, $center, $user): void {
+            Center::query()
+                ->whereKey($center->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-            if ($otherAdmins === 0 && ! ($request->user()?->isPlatformAdmin())) {
-                return response()->json([
-                    'message' => 'Cannot remove the only remaining Center Admin for this center.',
-                ], 422);
+            $this->membershipLocks->lockUsers([(int) $user->id]);
+            $membership = $this->membershipLocks
+                ->lockMemberships($center, [(int) $user->id])
+                ->get($user->id);
+
+            if ($membership === null) {
+                abort(404);
             }
-        }
 
-        $centerUser->roles()->detach();
-        $centerUser->delete();
+            $this->centerAdminIntegrity->assertAnotherActiveCenterAdminRemains(
+                $center,
+                $membership,
+                'roles',
+                (bool) ($request->user()?->isPlatformAdmin())
+            );
+
+            $membership->status = 'suspended';
+            $membership->save();
+        }, 3);
 
         return response()->json([
-            'message' => 'User removed from center successfully.',
+            'message' => 'User access to this center has been revoked.',
+            'status' => 'suspended',
         ]);
     }
 }

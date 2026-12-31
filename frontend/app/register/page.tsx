@@ -1,16 +1,25 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
 
 import AuthCard from "@/components/auth/auth-card";
 import GoogleAuthButton from "@/components/auth/google-button";
 import PasswordStrengthIndicator from "@/components/auth/password-strength";
+import { sanitizeInvitationRedirect } from "@/components/auth/student-invitation-helpers.mjs";
 import { apiRegister } from "@/lib/auth";
 
 function RegisterForm() {
+  const searchParams = useSearchParams();
+  const rawRedirect = searchParams.get("redirect");
+  const invitationRedirect = sanitizeInvitationRedirect(rawRedirect);
+  const invitedEmail = searchParams.get("email")?.trim() ?? "";
+  const loginHref = invitationRedirect
+    ? `/login?redirect=${encodeURIComponent(invitationRedirect)}`
+    : "/login";
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => invitedEmail);
   const [password, setPassword] = useState("");
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
   const [terms, setTerms] = useState(false);
@@ -103,7 +112,7 @@ function RegisterForm() {
 
           <div className="mt-8 flex flex-col gap-3">
             <Link
-              href="/login"
+              href={loginHref}
               className="flex min-h-12 w-full items-center justify-center rounded-xl bg-[#092443] px-6 py-3 text-sm font-bold text-white transition hover:bg-[#123b64]"
             >
               Proceed to Sign In
@@ -123,7 +132,7 @@ function RegisterForm() {
         <p className="text-sm text-slate-600">
           Already have an account?{" "}
           <Link
-            href="/login"
+            href={loginHref}
             className="font-bold text-[#0e8988] transition hover:text-[#092443] hover:underline"
           >
             Sign in
@@ -132,7 +141,13 @@ function RegisterForm() {
       }
     >
       <div className="mb-6 space-y-4">
-        <GoogleAuthButton mode="signup" label="Sign up with Google" />
+        {invitationRedirect && (
+          <div className="rounded-xl border border-teal-200 bg-teal-50 p-3 text-xs leading-5 text-teal-900">
+            Register with the invited email address and verify your email. You will be returned to accept your student invitation.
+          </div>
+        )}
+
+        <GoogleAuthButton mode="signup" label="Sign up with Google" redirectPath={invitationRedirect} />
 
         <div className="relative flex items-center justify-center">
           <div className="w-full border-t border-slate-200" />

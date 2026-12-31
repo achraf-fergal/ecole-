@@ -286,8 +286,6 @@ class LessonRevisionServiceTest extends TestCase
             ->map(fn ($id) => (int) $id)
             ->all();
 
-
-
         $reordered = $this->service->reorderBlocks(
             $revision,
             [
@@ -376,6 +374,104 @@ class LessonRevisionServiceTest extends TestCase
             'center',
             $updated->settings['alignment']
         );
+    }
+
+    public function test_it_preserves_font_size_nested_lists_and_image_metadata(): void
+    {
+        [
+            'lesson' => $lesson,
+            'actor' => $actor,
+        ] = $this->createContext(false);
+
+        $revision = $this->service->createDraft($lesson, $actor);
+        $document = [
+            'type' => 'doc',
+            'content' => [
+                [
+                    'type' => 'paragraph',
+                    'attrs' => ['textAlign' => 'center'],
+                    'content' => [[
+                        'type' => 'text',
+                        'text' => 'Important text',
+                        'marks' => [['type' => 'textStyle', 'attrs' => ['fontSize' => '24px']]],
+                    ]],
+                ],
+                [
+                    'type' => 'bulletList',
+                    'content' => [[
+                        'type' => 'listItem',
+                        'content' => [
+                            ['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'Parent item']]],
+                            [
+                                'type' => 'bulletList',
+                                'content' => [[
+                                    'type' => 'listItem',
+                                    'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'Nested item']]]],
+                                ]],
+                            ],
+                        ],
+                    ]],
+                ],
+                [
+                    'type' => 'image',
+                    'attrs' => [
+                        'src' => 'https://example.test/lesson-image.webp',
+                        'alt' => 'Diagram',
+                        'assetId' => 12,
+                        'alignment' => 'right',
+                        'widthPercent' => 43,
+                        'caption' => 'Course diagram',
+                    ],
+                ],
+            ],
+        ];
+
+        $block = $this->service->addTextBlock($revision, $document);
+
+        $this->assertSame('24px', $block->content_json['content'][0]['content'][0]['marks'][0]['attrs']['fontSize']);
+        $this->assertSame('Nested item', $block->content_json['content'][1]['content'][0]['content'][1]['content'][0]['content'][0]['content'][0]['text']);
+        $this->assertSame('right', $block->content_json['content'][2]['attrs']['alignment']);
+        $this->assertSame(43, $block->content_json['content'][2]['attrs']['widthPercent']);
+        $this->assertSame('Course diagram', $block->content_json['content'][2]['attrs']['caption']);
+    }
+
+    public function test_it_rejects_unsupported_font_sizes_and_image_sources(): void
+    {
+        [
+            'lesson' => $lesson,
+            'actor' => $actor,
+        ] = $this->createContext(false);
+
+        $revision = $this->service->createDraft($lesson, $actor);
+        $document = [
+            'type' => 'doc',
+            'content' => [[
+                'type' => 'paragraph',
+                'content' => [[
+                    'type' => 'text',
+                    'text' => 'Unsafe size',
+                    'marks' => [['type' => 'textStyle', 'attrs' => ['fontSize' => '999px']]],
+                ]],
+            ]],
+        ];
+
+        try {
+            $this->service->addTextBlock($revision, $document);
+            $this->fail('Unsupported font sizes must be rejected.');
+        } catch (ValidationException) {
+            $this->assertDatabaseCount('lesson_blocks', 0);
+        }
+
+        $document = [
+            'type' => 'doc',
+            'content' => [[
+                'type' => 'image',
+                'attrs' => ['src' => 'data:image/png;base64,AAAA'],
+            ]],
+        ];
+
+        $this->expectException(ValidationException::class);
+        $this->service->addTextBlock($revision, $document);
     }
 
     public function test_it_rejects_changing_block_references(): void

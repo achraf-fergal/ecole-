@@ -14,6 +14,7 @@ use App\Models\LessonBlock;
 use App\Models\LessonRevision;
 use App\Models\Role;
 use App\Models\StudentProfile;
+use App\Models\TeachingAssignment;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -160,6 +161,18 @@ class LessonAssetAccessTest extends TestCase
         $guard = auth('api');
 
         return $guard->login($user);
+    }
+
+    private function createCourseInstructorAssignment(Course $course, int $teacherUserId): TeachingAssignment
+    {
+        return TeachingAssignment::query()->create([
+            'center_id' => $course->center_id,
+            'teacher_user_id' => $teacherUserId,
+            'course_id' => $course->id,
+            'assignment_scope' => TeachingAssignment::SCOPE_COURSE,
+            'role' => TeachingAssignment::ROLE_COURSE_INSTRUCTOR,
+            'status' => TeachingAssignment::STATUS_ACTIVE,
+        ]);
     }
 
     private function assetAccessUrl(
@@ -506,6 +519,59 @@ class LessonAssetAccessTest extends TestCase
         $response->assertForbidden();
     }
 
+    public function test_assigned_teacher_without_student_profile_can_access_published_sequential_assets_read_only(): void
+    {
+        Storage::fake('private');
+        [
+            'center' => $center,
+            'course' => $course,
+            'lesson' => $lesson,
+        ] = $this->createLearningContext(false);
+
+        $course->update(['progression_mode' => Course::PROGRESSION_SEQUENTIAL]);
+        $teacher = User::factory()->create(['email_verified_at' => now()]);
+        $membership = CenterUser::query()->create([
+            'center_id' => $center->id,
+            'user_id' => $teacher->id,
+            'status' => 'active',
+        ]);
+        $membership->roles()->attach(Role::query()->where('key', 'teacher')->value('id'));
+        $this->createCourseInstructorAssignment($course, $teacher->id);
+
+        $image = LessonAsset::factory()->forLesson($lesson)->image()->create();
+        $this->linkAssetToPublishedRevision($lesson, $image);
+        Storage::disk('private')->put($image->storage_key, 'image bytes');
+
+        $file = LessonAsset::factory()->forLesson($lesson)->privateFile()->create(['is_downloadable' => true]);
+        $this->linkAssetToPublishedRevision($lesson, $file);
+        Storage::disk('private')->put($file->storage_key, 'file bytes');
+
+        $teacherToken = $this->tokenFor($teacher);
+        $imageResponse = $this->withHeader('Authorization', "Bearer {$teacherToken}")
+            ->getJson(route('api.centers.teacher.learning.lessons.assets.access', [
+                'center' => $center->slug,
+                'course' => $course->slug,
+                'lesson' => $lesson->id,
+                'asset' => $image->id,
+            ]));
+        $imageResponse->assertOk()->assertJsonPath('data.asset_id', $image->id);
+
+        $downloadUrl = route('api.centers.teacher.learning.lessons.assets.download', [
+            'center' => $center->slug,
+            'course' => $course->slug,
+            'lesson' => $lesson->id,
+            'asset' => $file->id,
+        ]);
+        $this->withHeader('Authorization', "Bearer {$teacherToken}")
+            ->get($downloadUrl)
+            ->assertOk();
+
+        $file->update(['is_downloadable' => false]);
+        $this->withHeader('Authorization', "Bearer {$teacherToken}")
+            ->get($downloadUrl)
+            ->assertForbidden();
+    }
+
     public function test_cloudflare_video_returns_signed_playback_urls(): void
     {
         [
@@ -569,6 +635,54 @@ class LessonAssetAccessTest extends TestCase
         $response->assertJsonMissing([
             'provider_asset_id' => $asset->provider_asset_id,
         ]);
+    }
+
+    public function test_center_admin_can_preview_external_video_without_student_profile_or_tracking_session(): void
+    {
+        [
+            'center' => $center,
+            'course' => $course,
+            'lesson' => $lesson,
+        ] = $this->createLearningContext();
+
+        $asset = LessonAsset::factory()
+            ->forLesson($lesson)
+            ->video()
+            ->create([
+                'video_provider' => LessonAsset::VIDEO_PROVIDER_YOUTUBE,
+                'provider_asset_id' => 'M7lc1UVf-VE',
+                'external_url' => 'https://www.youtube.com/watch?v=M7lc1UVf-VE',
+            ]);
+
+        $this->linkAssetToPublishedRevision($lesson, $asset);
+
+        $admin = User::factory()->create([
+            'email_verified_at' => now(),
+        ]);
+        $membership = CenterUser::query()->create([
+            'center_id' => $center->id,
+            'user_id' => $admin->id,
+            'status' => 'active',
+        ]);
+        $membership->roles()->attach(
+            Role::query()->where('key', 'center_admin')->firstOrFail()->id
+        );
+
+        $response = $this->withHeader(
+            'Authorization',
+            'Bearer '.$this->tokenFor($admin)
+        )->getJson(
+            $this->assetAccessUrl($center, $course, $lesson, $asset)
+        );
+
+        $response->assertOk();
+        $response->assertJsonPath('data.type', 'external_video');
+        $response->assertJsonPath('data.provider', LessonAsset::VIDEO_PROVIDER_YOUTUBE);
+        $response->assertJsonPath(
+            'data.embed_url',
+            'https://www.youtube-nocookie.com/embed/M7lc1UVf-VE?cc_load_policy=1&playsinline=1'
+        );
+        $response->assertJsonMissingPath('data.tracking_token');
     }
 
     public function test_published_external_videos_return_only_validated_provider_descriptors(): void

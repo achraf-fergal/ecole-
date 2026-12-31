@@ -18,6 +18,12 @@ class Exercise extends Model
 
     public const STATUS_ARCHIVED = 'archived';
 
+    public const TYPE_LESSON = 'lesson_exercise';
+
+    public const TYPE_COURSE_FINAL = 'course_final_exam';
+
+    public const TYPE_PLACEMENT = 'placement_test';
+
     public const RELEASE_TIMING_IMMEDIATELY = 'immediately';
 
     public const RELEASE_TIMING_AFTER_FINAL_ATTEMPT = 'after_final_attempt';
@@ -30,15 +36,22 @@ class Exercise extends Model
     protected $fillable = [
         'center_id',
         'lesson_id',
+        'assessment_type',
+        'course_final_exam_course_id',
+        'assessment_type',
+        'enabled',
         'title',
         'instructions',
         'max_attempts',
         'passing_score',
+        'total_points',
         'show_correct_answers_after_submission',
         'result_settings',
         'sort_order',
         'status',
         'published_at',
+        'draft_final_exam_revision_id',
+        'published_final_exam_revision_id',
     ];
 
     protected function casts(): array
@@ -46,10 +59,14 @@ class Exercise extends Model
         return [
             'max_attempts' => 'integer',
             'passing_score' => 'decimal:2',
+            'total_points' => 'decimal:2',
             'show_correct_answers_after_submission' => 'boolean',
             'result_settings' => 'array',
             'sort_order' => 'integer',
             'published_at' => 'datetime',
+            'enabled' => 'boolean',
+            'draft_final_exam_revision_id' => 'integer',
+            'published_final_exam_revision_id' => 'integer',
         ];
     }
 
@@ -88,14 +105,48 @@ class Exercise extends Model
         return $this->belongsTo(Lesson::class);
     }
 
+    public function course(): BelongsTo
+    {
+        return $this->belongsTo(Course::class, 'course_final_exam_course_id');
+    }
+
+    public function isCourseFinalExam(): bool
+    {
+        return $this->assessment_type === self::TYPE_COURSE_FINAL
+            && $this->lesson_id === null
+            && $this->course_final_exam_course_id !== null;
+    }
+
+    public function isPlacementTest(): bool
+    {
+        return $this->assessment_type === self::TYPE_PLACEMENT
+            && $this->lesson_id === null
+            && $this->course_final_exam_course_id === null;
+    }
+
     /**
      * Questions belonging to this exercise.
      */
     public function questions(): HasMany
     {
-        return $this->hasMany(Question::class)
-            ->orderBy('sort_order')
-            ->orderBy('id');
+        $questions = $this->hasMany(Question::class);
+        $questions->where('is_archived', false);
+        if ($this->isCourseFinalExam()) {
+            $revisionId = $this->draft_final_exam_revision_id ?? $this->published_final_exam_revision_id;
+            $questions->where('course_final_exam_revision_id', $revisionId ?? 0);
+        }
+
+        return $questions->orderBy('sort_order')->orderBy('id');
+    }
+
+    public function draftFinalExamRevision(): BelongsTo
+    {
+        return $this->belongsTo(CourseFinalExamRevision::class, 'draft_final_exam_revision_id');
+    }
+
+    public function publishedFinalExamRevision(): BelongsTo
+    {
+        return $this->belongsTo(CourseFinalExamRevision::class, 'published_final_exam_revision_id');
     }
 
     /**

@@ -10,9 +10,6 @@ use Symfony\Component\HttpFoundation\Response;
 
 class ValidateTenantAccess
 {
-    /**
-     * Handle an incoming request.
-     */
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
@@ -23,18 +20,23 @@ class ValidateTenantAccess
             ], 401);
         }
 
-        // Resolve center from route parameter or header.
         $centerParam = $request->route('center');
 
         if ($centerParam instanceof Center) {
             $center = $centerParam;
         } elseif (is_string($centerParam) || is_numeric($centerParam)) {
-            $center = Center::where('slug', (string) $centerParam)
-                ->orWhere('id', (int) $centerParam)
+            // Tenant routes use the center slug. Never cast a slug to an ID.
+            $center = Center::query()
+                ->where('slug', trim((string) $centerParam))
                 ->first();
         } else {
-            $headerSlug = $request->header('X-Center-Slug');
-            $center = $headerSlug ? Center::where('slug', $headerSlug)->first() : null;
+            $headerSlug = trim((string) $request->header('X-Center-Slug'));
+
+            $center = $headerSlug !== ''
+                ? Center::query()
+                    ->where('slug', $headerSlug)
+                    ->first()
+                : null;
         }
 
         if (! $center) {
@@ -43,27 +45,54 @@ class ValidateTenantAccess
             ], 404);
         }
 
-        // Platform Super Admins have universal tenant authorization.
-        if ($user->isPlatformAdmin()) {
-            $request->attributes->set('current_center', $center);
+        $membership = null;
+        $isPlatformAdmin = $user->isPlatformAdmin();
 
-            return $next($request);
-        }
+        if (! $isPlatformAdmin) {
+            $membership = CenterUser::query()
+                ->where('center_id', $center->id)
+                ->where('user_id', $user->id)
+                ->where('status', 'active')
+                ->first();
 
-        // Tenant users must have an active membership in this specific center.
-        $membership = CenterUser::where('center_id', $center->id)
-            ->where('user_id', $user->id)
-            ->where('status', 'active')
-            ->first();
+            if (! $membership) {
+                return response()->json([
+                    'message' => 'Unauthorized access to this center.',
+                ], 403);
+            }
 
-        if (! $membership) {
-            return response()->json([
-                'message' => 'Unauthorized access to this center.',
-            ], 403);
+            $request->attributes->set('current_membership', $membership);
         }
 
         $request->attributes->set('current_center', $center);
-        $request->attributes->set('current_membership', $membership);
+
+        if (! $center->isActive()) {
+            $method = strtoupper($request->method());
+
+            // A suspended/inactive center is strictly read-only.
+            if (! in_array($method, ['GET', 'HEAD', 'OPTIONS'], true)) {
+                return response()->json([
+                    'message' => 'This center is inactive and is available in read-only mode.',
+                    'code' => 'center_read_only',
+                ], 423);
+            }
+
+            // Historical center data is visible only to Center Admin
+            // or explicitly authorized Platform Admin users.
+            if (! $isPlatformAdmin) {
+                $isCenterAdmin = $membership !== null
+                    && $membership->roles()
+                        ->where('key', 'center_admin')
+                        ->exists();
+
+                if (! $isCenterAdmin) {
+                    return response()->json([
+                        'message' => 'Historical center access is restricted to Center Admins.',
+                        'code' => 'center_historical_access_admin_only',
+                    ], 403);
+                }
+            }
+        }
 
         return $next($request);
     }

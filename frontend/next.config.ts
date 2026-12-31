@@ -10,7 +10,11 @@ const remotePatterns: {
 
 function getLaravelApiOrigin(): string {
   const isDevelopment = process.env.NODE_ENV === "development";
-  const configuredUrl = process.env.LARAVEL_API_URL?.trim();
+
+  const allowLocalHttpApi =
+    isDevelopment ||
+    process.env.ALLOW_LOCAL_HTTP_API === "true";
+      const configuredUrl = process.env.LARAVEL_API_URL?.trim();
   if (!configuredUrl && !isDevelopment) {
     throw new Error("LARAVEL_API_URL must be configured when building or running Next.js outside development.");
   }
@@ -35,9 +39,25 @@ function getLaravelApiOrigin(): string {
   }
 
   if (apiUrl.protocol === "http:") {
-    const localHosts = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
-    if (!isDevelopment || !localHosts.has(apiUrl.hostname.toLowerCase())) {
-      throw new Error("LARAVEL_API_URL may use HTTP only for a local development host.");
+    const localHosts = new Set([
+      "localhost",
+      "127.0.0.1",
+      "::1",
+      "[::1]",
+    ]);
+  
+    const isLocalHost = localHosts.has(
+      apiUrl.hostname.toLowerCase()
+    );
+  
+    if (!isLocalHost || !allowLocalHttpApi) {
+      throw new Error(
+        [
+          "LARAVEL_API_URL may use HTTP only for localhost.",
+          "For local builds, set ALLOW_LOCAL_HTTP_API=true.",
+          "Production deployments must use HTTPS.",
+        ].join(" ")
+      );
     }
   }
 
@@ -45,6 +65,30 @@ function getLaravelApiOrigin(): string {
 }
 
 const laravelApiOrigin = getLaravelApiOrigin();
+const laravelApiUrl = new URL(laravelApiOrigin);
+
+// Course cover uploads use Laravel's public storage disk.
+remotePatterns.push({
+  protocol: laravelApiUrl.protocol.slice(0, -1) as "http" | "https",
+  hostname: laravelApiUrl.hostname,
+  port: laravelApiUrl.port,
+  pathname: "/storage/**",
+});
+
+if (
+  process.env.NODE_ENV === "development" &&
+  ["localhost", "127.0.0.1"].includes(laravelApiUrl.hostname.toLowerCase())
+) {
+  for (const hostname of ["localhost", "127.0.0.1"]) {
+    if (hostname === laravelApiUrl.hostname) continue;
+    remotePatterns.push({
+      protocol: "http",
+      hostname,
+      port: laravelApiUrl.port,
+      pathname: "/storage/**",
+    });
+  }
+}
 
 // Optional: allow images from the configured Laravel media host.
 if (process.env.MEDIA_BASE_URL) {
@@ -71,6 +115,8 @@ if (process.env.MEDIA_BASE_URL) {
 }
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: ["192.168.1.10"],
+
   async rewrites() {
     return [
       {
@@ -104,6 +150,7 @@ const nextConfig: NextConfig = {
   turbopack: {
     rules: {
       "*.css": {
+        condition: { not: { path: /\.module\.css$/ } },
         loaders: ["@tailwindcss/turbopack"],
         as: "*.css",
       },

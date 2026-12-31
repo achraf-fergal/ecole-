@@ -17,6 +17,7 @@ class QuestionOption extends Model
         'option_text',
         'is_correct',
         'sort_order',
+        'is_archived',
     ];
 
     /**
@@ -24,6 +25,7 @@ class QuestionOption extends Model
      */
     protected $hidden = [
         'is_correct',
+        'is_archived',
     ];
 
     protected function casts(): array
@@ -31,6 +33,7 @@ class QuestionOption extends Model
         return [
             'is_correct' => 'boolean',
             'sort_order' => 'integer',
+            'is_archived' => 'boolean',
         ];
     }
 

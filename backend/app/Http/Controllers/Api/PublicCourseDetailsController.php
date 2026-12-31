@@ -9,6 +9,8 @@ use App\Models\CohortSchedule;
 use App\Models\Course;
 use App\Models\CourseModule;
 use App\Models\Lesson;
+use App\Models\TeachingAssignment;
+use App\Services\Learning\EffectiveCohortScheduleResolver;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -180,6 +182,10 @@ class PublicCourseDetailsController extends Controller
 
                 'description' => $content->description,
 
+                'description_content_json' => $translation === null
+                    ? $course->description_content_json
+                    : null,
+
                 'prerequisites' => $content->prerequisites,
 
                 'target_audience' => $content->target_audience,
@@ -343,48 +349,39 @@ class PublicCourseDetailsController extends Controller
         Center $center,
         Course $course
     ): array {
-        $validSchedules = static function (
-            $query
-        ): void {
-            $query
-                ->whereBetween('day_of_week', [1, 7])
-                ->whereColumn('end_time', '>', 'start_time')
-                ->orderBy('day_of_week')
-                ->orderBy('start_time')
-                ->orderBy('id');
-        };
+        $centerDate = now($center->timezone ?: config('app.timezone', 'UTC'))->toDateString();
+
+        $resolver = app(EffectiveCohortScheduleResolver::class);
+        $nowUtc = now('UTC');
 
         $groups = $course->cohorts()
             ->where('center_id', $center->id)
             ->where('status', Cohort::STATUS_OPEN)
-            ->whereNotNull('teacher_user_id')
             ->whereNotNull('starts_at')
             ->whereNotNull('ends_at')
             ->whereColumn('ends_at', '>=', 'starts_at')
             ->where('ends_at', '>=', now())
             ->where('capacity', '>', 0)
-            ->whereHas('teacher', function (Builder $teacherQuery) use (
-                $center
-            ): void {
-                $teacherQuery->whereHas(
-                    'centerMemberships',
-                    function (Builder $membershipQuery) use (
-                        $center
-                    ): void {
-                        $membershipQuery
-                            ->where('center_id', $center->id)
-                            ->where('status', 'active')
-                            ->whereHas(
-                                'roles',
-                                static fn (Builder $roleQuery): Builder => $roleQuery->where('key', 'teacher')
-                            );
-                    }
-                );
+            ->whereHas('teachingAssignments', function (Builder $assignmentQuery) use ($center, $centerDate): void {
+                $assignmentQuery
+                    ->where('center_id', $center->id)
+                    ->where('assignment_scope', TeachingAssignment::SCOPE_COHORT)
+                    ->effectiveOn($centerDate)
+                    ->whereHas('teacher', function (Builder $teacherQuery) use ($center): void {
+                        $teacherQuery->whereHas(
+                            'centerMemberships',
+                            function (Builder $membershipQuery) use ($center): void {
+                                $membershipQuery
+                                    ->where('center_id', $center->id)
+                                    ->where('status', 'active')
+                                    ->whereHas(
+                                        'roles',
+                                        static fn (Builder $roleQuery): Builder => $roleQuery->where('key', 'teacher')
+                                    );
+                            }
+                        );
+                    });
             })
-            ->whereHas('schedules', $validSchedules)
-            ->with([
-                'schedules' => $validSchedules,
-            ])
             ->orderBy('starts_at')
             ->orderBy('id')
             ->get([
@@ -400,7 +397,19 @@ class PublicCourseDetailsController extends Controller
             ]);
 
         return $groups->map(
-            static function (Cohort $cohort): array {
+            static function (Cohort $cohort) use ($resolver, $center, $nowUtc): ?array {
+                $resolvedSlots = $resolver->resolvePublicSlots($center, $cohort, $nowUtc)
+                    ->filter(static fn (CohortSchedule $schedule): bool => $schedule->day_of_week >= 1
+                        && $schedule->day_of_week <= 7
+                        && $schedule->start_time !== null
+                        && $schedule->end_time !== null
+                        && $schedule->end_time > $schedule->start_time)
+                    ->values();
+
+                if ($resolvedSlots->isEmpty()) {
+                    return null;
+                }
+
                 return [
                     'id' => (string) $cohort->id,
                     'name' => $cohort->name,
@@ -409,7 +418,7 @@ class PublicCourseDetailsController extends Controller
                     'location_label' => $cohort->location_label,
                     'room_label' => null,
                     'enrollment_status' => 'open',
-                    'schedules' => $cohort->schedules
+                    'schedules' => $resolvedSlots
                         ->map(
                             static function (
                                 CohortSchedule $schedule
@@ -437,6 +446,7 @@ class PublicCourseDetailsController extends Controller
                 ];
             }
         )
+            ->filter()
             ->values()
             ->all();
     }

@@ -1,13 +1,16 @@
 <?php
 
 namespace App\Models;
+
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Language extends Model
-{use HasFactory;
+{
+    use HasFactory;
+
     protected $fillable = [
         'center_id',
         'code',
@@ -33,5 +36,10 @@ class Language extends Model
     public function courses(): HasMany
     {
         return $this->hasMany(Course::class);
+    }
+
+    public function placementTests(): HasMany
+    {
+        return $this->hasMany(PlacementTest::class);
     }
 }

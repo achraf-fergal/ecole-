@@ -129,4 +129,68 @@ class GoogleAuthTest extends TestCase
 
         $response->assertRedirect('http://localhost:3000/login?error=google_auth_cancelled');
     }
+
+    public function test_google_oauth_preserves_valid_invitation_redirect_through_encrypted_state(): void
+    {
+        $invitationPath = '/student-invitations/abcdef1234567890abcdef1234567890';
+        $capturedState = null;
+
+        $provider = Mockery::mock(GoogleProvider::class);
+        $provider->shouldReceive('stateless')->andReturnSelf();
+        $provider->shouldReceive('with')->withArgs(function (array $params) use (&$capturedState): bool {
+            $capturedState = $params['state'] ?? null;
+
+            return is_string($capturedState) && $capturedState !== '';
+        })->andReturnSelf();
+        $provider->shouldReceive('redirect->getTargetUrl')
+            ->andReturn('https://accounts.google.com/o/oauth2/v2/auth?mock=state');
+
+        $socialiteUser = new SocialiteUser;
+        $socialiteUser->id = 'google-inv-123';
+        $socialiteUser->name = 'Invited Student';
+        $socialiteUser->email = 'invited.google@example.com';
+
+        $callbackProvider = Mockery::mock(GoogleProvider::class);
+        $callbackProvider->shouldReceive('stateless')->andReturnSelf();
+        $callbackProvider->shouldReceive('user')->andReturn($socialiteUser);
+
+        Socialite::shouldReceive('driver')->with('google')->andReturn($provider, $callbackProvider);
+
+        $redirectResponse = $this->getJson('/api/auth/google/redirect?redirect=' . urlencode($invitationPath));
+        $redirectResponse->assertOk();
+        $this->assertNotNull($capturedState);
+
+        $callbackResponse = $this->get('/api/auth/google/callback?state=' . urlencode((string) $capturedState));
+        $callbackResponse->assertRedirect("http://localhost:3000{$invitationPath}");
+        $callbackResponse->assertCookie('jwt_token');
+
+        $user = User::where('email', 'invited.google@example.com')->firstOrFail();
+        $this->assertCount(0, $user->centers);
+    }
+
+    public function test_google_oauth_rejects_external_redirect_and_tampered_state(): void
+    {
+        $provider = Mockery::mock(GoogleProvider::class);
+        $provider->shouldReceive('stateless')->andReturnSelf();
+        $provider->shouldNotReceive('with');
+        $provider->shouldReceive('redirect->getTargetUrl')
+            ->andReturn('https://accounts.google.com/o/oauth2/v2/auth?mock=clean');
+
+        $socialiteUser = new SocialiteUser;
+        $socialiteUser->id = 'google-tamper-123';
+        $socialiteUser->name = 'Tamper Test';
+        $socialiteUser->email = 'tamper@example.com';
+
+        $callbackProvider = Mockery::mock(GoogleProvider::class);
+        $callbackProvider->shouldReceive('stateless')->andReturnSelf();
+        $callbackProvider->shouldReceive('user')->andReturn($socialiteUser);
+
+        Socialite::shouldReceive('driver')->with('google')->andReturn($provider, $callbackProvider);
+
+        $this->getJson('/api/auth/google/redirect?redirect=' . urlencode('https://evil.example/phish'))
+            ->assertOk();
+
+        $this->get('/api/auth/google/callback?state=tampered-invalid-state')
+            ->assertRedirect('http://localhost:3000/courses');
+    }
 }

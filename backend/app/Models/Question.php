@@ -22,6 +22,8 @@ class Question extends Model
 
     public const TYPE_FILL_IN_THE_BLANKS = 'fill_in_the_blanks';
 
+    public const ASSESSMENT_SKILLS = ['grammar', 'vocabulary', 'reading', 'listening'];
+
     public const TYPES = [
         self::TYPE_SINGLE_CHOICE,
         self::TYPE_TRUE_FALSE,
@@ -33,7 +35,12 @@ class Question extends Model
     protected $fillable = [
         'center_id',
         'exercise_id',
+        'course_final_exam_revision_id',
         'question_type',
+        'assessment_skill',
+        'target_cefr_level_template_id',
+        'placement_stimulus_id',
+        'is_archived',
         'prompt',
         'explanation',
         'answer_config',
@@ -47,6 +54,8 @@ class Question extends Model
     protected $hidden = [
         'explanation',
         'answer_config',
+        'target_cefr_level_template_id',
+        'is_archived',
     ];
 
     protected function casts(): array
@@ -55,6 +64,7 @@ class Question extends Model
             'points' => 'decimal:2',
             'sort_order' => 'integer',
             'answer_config' => 'array',
+            'is_archived' => 'boolean',
         ];
     }
 
@@ -74,12 +84,28 @@ class Question extends Model
         return $this->belongsTo(Exercise::class);
     }
 
+    public function courseFinalExamRevision(): BelongsTo
+    {
+        return $this->belongsTo(CourseFinalExamRevision::class, 'course_final_exam_revision_id');
+    }
+
+    public function targetCefrLevelTemplate(): BelongsTo
+    {
+        return $this->belongsTo(LevelTemplate::class, 'target_cefr_level_template_id');
+    }
+
+    public function placementStimulus(): BelongsTo
+    {
+        return $this->belongsTo(PlacementStimulus::class, 'placement_stimulus_id');
+    }
+
     /**
      * Options belonging to this question.
      */
     public function options(): HasMany
     {
         return $this->hasMany(QuestionOption::class)
+            ->where('is_archived', false)
             ->orderBy('sort_order')
             ->orderBy('id');
     }
@@ -102,8 +128,9 @@ class Question extends Model
      */
     public function optionConfigurationErrors(): array
     {
-        $options = $this->options()
-            ->get(['id', 'is_correct', 'option_text']);
+        $options = $this->relationLoaded('options')
+            ? $this->options
+            : $this->options()->get(['id', 'is_correct', 'option_text']);
 
         $optionCount = $options->count();
 
@@ -151,16 +178,12 @@ class Question extends Model
         }
 
         if ($this->question_type === self::TYPE_MULTIPLE_SELECT) {
-            if ($optionCount < 3) {
-                $errors[] = 'A multiple-select question requires at least three options.';
+            if ($optionCount < 2) {
+                $errors[] = 'A multiple-select question requires at least two options.';
             }
 
-            if ($correctCount < 2) {
-                $errors[] = 'A multiple-select question requires at least two correct options.';
-            }
-
-            if ($correctCount >= $optionCount) {
-                $errors[] = 'A multiple-select question requires at least one incorrect option.';
+            if ($correctCount < 1) {
+                $errors[] = 'A multiple-select question requires at least one correct option.';
             }
 
             return $errors;

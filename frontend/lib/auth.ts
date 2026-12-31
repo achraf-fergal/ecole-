@@ -7,7 +7,9 @@ export interface UserCenterMembership {
   id: number;
   name: string;
   slug: string;
+  logo_url?: string | null;
   status: string;
+  center_status?: string;
   roles: UserCenterRole[];
 }
 
@@ -71,8 +73,12 @@ function getApiBaseUrl(): string {
   throw new Error("LARAVEL_API_URL must be configured for server-side API requests.");
 }
 
-export function getGoogleAuthUrl(): string {
-  return `${getApiBaseUrl()}/api/auth/google/redirect`;
+export function getGoogleAuthUrl(redirectPath?: string | null): string {
+  const base = `${getApiBaseUrl()}/api/auth/google/redirect`;
+  if (typeof redirectPath === "string" && /^\/student-invitations\/[A-Za-z0-9_-]{16,128}$/.test(redirectPath)) {
+    return `${base}?redirect=${encodeURIComponent(redirectPath)}`;
+  }
+  return base;
 }
 
 /**
@@ -119,6 +125,58 @@ export async function getCsrfCookie(): Promise<string | null> {
   return getClientCookie("XSRF-TOKEN");
 }
 
+let pendingTokenRefresh: Promise<boolean> | null = null;
+let refreshRejectedUntil = 0;
+let sessionRedirectStarted = false;
+
+function isPublicAuthEndpoint(endpoint: string): boolean {
+  return [
+    "/api/auth/login",
+    "/api/auth/register",
+    "/api/auth/forgot-password",
+    "/api/auth/reset-password",
+    "/api/auth/google/redirect",
+  ].some((path) => endpoint === path || endpoint.startsWith(`${path}?`));
+}
+
+function redirectToLoginAfterRefreshFailure(): void {
+  if (typeof window === "undefined" || sessionRedirectStarted || window.location.pathname === "/login") return;
+  sessionRedirectStarted = true;
+  const loginUrl = new URL("/login", window.location.origin);
+  loginUrl.searchParams.set("redirect", `${window.location.pathname}${window.location.search}`);
+  window.location.replace(loginUrl.toString());
+}
+
+async function refreshExpiredAuthCookie(): Promise<boolean> {
+  if (Date.now() < refreshRejectedUntil) return false;
+  if (!pendingTokenRefresh) {
+    pendingTokenRefresh = (async () => {
+      try {
+        let csrfToken = getClientCookie("XSRF-TOKEN");
+        if (!csrfToken) csrfToken = await getCsrfCookie();
+        const headers = new Headers({ Accept: "application/json" });
+        if (csrfToken) headers.set("X-XSRF-TOKEN", csrfToken);
+        const response = await fetch(`${getApiBaseUrl()}/api/auth/refresh`, {
+          method: "POST",
+          headers,
+          credentials: "include",
+        });
+        return response.ok;
+      } catch {
+        return false;
+      }
+    })()
+      .then((refreshed) => {
+        refreshRejectedUntil = refreshed ? 0 : Date.now() + 30_000;
+        return refreshed;
+      })
+      .finally(() => {
+        pendingTokenRefresh = null;
+      });
+  }
+  return pendingTokenRefresh;
+}
+
 /**
  * Fetch wrapper with credentials and automatic CSRF header attachment for state-changing requests.
  */
@@ -151,11 +209,27 @@ export async function authFetch(
     }
   }
 
-  return fetch(url, {
+  const response = await fetch(url, {
     ...init,
     headers,
     credentials: "include",
   });
+
+  const isRefreshRequest = endpoint === "/api/auth/refresh" || endpoint.endsWith("/api/auth/refresh");
+  if (response.status === 401 && !isRefreshRequest && !isPublicAuthEndpoint(endpoint) && typeof window !== "undefined") {
+    if (await refreshExpiredAuthCookie()) {
+      return fetch(url, {
+        ...init,
+        headers,
+        credentials: "include",
+      });
+    }
+    if (endpoint !== "/api/auth/me" && !endpoint.endsWith("/api/auth/me")) {
+      redirectToLoginAfterRefreshFailure();
+    }
+  }
+
+  return response;
 }
 
 /**
@@ -170,14 +244,25 @@ export async function apiLogin(credentials: {
     body: JSON.stringify(credentials),
   });
 
-  const data = await response.json();
+  const data = await response.json().catch(() => null) as {
+    errors?: { email?: string[] };
+    message?: string;
+    user?: AuthUser;
+    email_verified?: boolean;
+  } | null;
 
   if (!response.ok) {
     const errorMsg =
       data?.errors?.email?.[0] ||
       data?.message ||
-      "Invalid login credentials.";
+      (response.status >= 500
+        ? `The server couldn't complete sign-in (HTTP ${response.status}). Please try again.`
+        : "Invalid login credentials.");
     throw new Error(errorMsg);
+  }
+
+  if (!data) {
+    throw new Error("The server returned an unexpected response. Please try again.");
   }
 
   return data as AuthResponse;

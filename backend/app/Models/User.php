@@ -182,6 +182,18 @@ class User extends Authenticatable implements JWTSubject, MustVerifyEmail
         );
     }
 
+    public function instructedCourses(): BelongsToMany
+    {
+        return $this->belongsToMany(Course::class, 'course_teachers', 'teacher_user_id', 'course_id')
+            ->withPivot(['center_id', 'assigned_by_user_id'])
+            ->withTimestamps();
+    }
+
+    public function teachingAssignments(): HasMany
+    {
+        return $this->hasMany(TeachingAssignment::class, 'teacher_user_id');
+    }
+
     public function platformAdmin(): HasOne
     {
         return $this->hasOne(PlatformAdmin::class);

@@ -36,6 +36,7 @@ class CourseFactory extends Factory
             'target_audience' => null,
 
             'study_format' => 'in_person',
+            'enrollment_mode' => 'cohort_based',
             'duration_hours' => null,
 
             'cover_image_url' => null,

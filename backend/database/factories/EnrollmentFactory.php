@@ -4,6 +4,7 @@ namespace Database\Factories;
 
 use App\Models\CenterUser;
 use App\Models\Cohort;
+use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\StudentProfile;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -21,6 +22,8 @@ class EnrollmentFactory extends Factory
             'center_id' => null,
 
             'student_profile_id' => null,
+
+            'course_id' => null,
 
             'cohort_id' => null,
 
@@ -46,6 +49,14 @@ class EnrollmentFactory extends Factory
         ]);
     }
 
+    public function forCourse(Course $course): static
+    {
+        return $this->state([
+            'center_id' => $course->center_id,
+            'course_id' => $course->id,
+        ]);
+    }
+
     /**
      * Associate an enrollment with a cohort.
      */
@@ -54,6 +65,7 @@ class EnrollmentFactory extends Factory
     ): static {
         return $this->state([
             'center_id' => $cohort->center_id,
+            'course_id' => $cohort->course_id,
             'cohort_id' => $cohort->id,
         ]);
     }

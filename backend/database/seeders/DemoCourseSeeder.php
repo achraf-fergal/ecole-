@@ -6,6 +6,7 @@ use App\Models\Center;
 use App\Models\Course;
 use App\Models\Language;
 use App\Models\Level;
+use App\Models\LevelTemplate;
 use Illuminate\Database\Seeder;
 use RuntimeException;
 
@@ -65,6 +66,12 @@ class DemoCourseSeeder extends Seeder
             ['code' => 'B2', 'name' => 'Upper Intermediate', 'sort_order' => 4],
         ];
 
+        foreach (['Pre-A1', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as $index => $code) {
+            LevelTemplate::updateOrCreate(['code' => $code], [
+                'name' => $code, 'description' => null, 'sort_order' => $index + 1, 'is_active' => true,
+            ]);
+        }
+
         $levels = [];
 
         foreach ($levelDefinitions as $definition) {
@@ -74,7 +81,7 @@ class DemoCourseSeeder extends Seeder
                     'code' => $definition['code'],
                 ],
                 [
-                    'level_template_id' => null,
+                    'level_template_id' => LevelTemplate::query()->where('code', $definition['code'])->value('id'),
                     'name' => $definition['name'],
                     'description' => null,
                     'sort_order' => $definition['sort_order'],

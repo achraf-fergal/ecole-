@@ -12,8 +12,10 @@ use App\Models\Lesson;
 use App\Models\LessonAsset;
 use App\Models\LessonBlock;
 use App\Models\LessonProgress;
+use App\Models\LessonRevisionStep;
 use App\Models\StudentProfile;
 use App\Services\Learning\LearningAccessService;
+use App\Services\Learning\LearningProgressionService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\JsonResponse;
@@ -25,11 +27,12 @@ use Illuminate\Support\Facades\Log;
 class LearningLessonController extends Controller
 {
     public function __construct(
-        protected LearningAccessService $learningAccess
+        protected LearningAccessService $learningAccess,
+        protected LearningProgressionService $progression
     ) {}
 
     /**
-     * Retrieve a lesson for a student or an administrative preview.
+     * Retrieve a lesson for a student, assigned teacher, or administrative preview.
      */
     public function show(Request $request): LearningLessonResource
     {
@@ -40,6 +43,10 @@ class LearningLessonController extends Controller
             $studentProfile,
             $isAdminPreview,
         ] = $this->resolveLearningContext($request);
+
+        if (! $isAdminPreview && $studentProfile instanceof StudentProfile) {
+            $this->progression->assertLessonUnlocked($course, $lesson, $studentProfile);
+        }
 
         $modules = $this->courseModulesForViewer(
             $center,
@@ -183,6 +190,33 @@ class LearningLessonController extends Controller
                 ->values();
         }
 
+        $stepStates = collect();
+        if (! $isAdminPreview && $studentProfile instanceof StudentProfile) {
+            $stepStates = $this->progression->stepStates($course, $lesson, $studentProfile);
+            if ($this->progression->isSequential($course)) {
+                abort_if($stepStates->isEmpty(), 409, 'Published lesson steps are unavailable.');
+                $visibleByBlock = $this->progression->visibleSteps($course, $lesson, $studentProfile)
+                    ->groupBy('lesson_block_id');
+
+                $blocks = $blocks->filter(function (LessonBlock $block) use ($visibleByBlock): bool {
+                    return $visibleByBlock->has($block->id);
+                })->map(function (LessonBlock $block) use ($visibleByBlock): LessonBlock {
+                    $steps = $visibleByBlock->get($block->id, collect());
+                    if ($block->isText()) {
+                        $document = $block->content_json;
+                        $nodes = is_array($document) && is_array($document['content'] ?? null) ? $document['content'] : [];
+                        $allowedIndexes = $steps->pluck('node_index')->filter(fn ($index) => $index !== null)->all();
+                        $document['content'] = array_values(array_intersect_key($nodes, array_flip($allowedIndexes)));
+                        $block->setAttribute('content_json', $document);
+                    }
+
+                    return $block;
+                })->values();
+                $this->progression->touchAvailableSteps($course, $lesson, $studentProfile);
+                $stepStates = $this->progression->stepStates($course, $lesson, $studentProfile);
+            }
+        }
+
         // Administrative previews remain compatible with legacy lessons.
         if ($revision === null && $isAdminPreview) {
             $assets = $lesson->assets()
@@ -249,7 +283,16 @@ class LearningLessonController extends Controller
             'next_lesson' => $nextLesson,
             'access_mode' => $isAdminPreview
                 ? 'admin_preview'
-                : 'student',
+                : ($request->routeIs('api.centers.teacher.learning.*') ? 'teacher' : 'student'),
+            'progression' => [
+                'mode' => $course->progression_mode ?? 'free',
+                'lesson_status' => $studentProfile
+                    ? ($this->progression->isSequential($course)
+                        ? ($this->progression->lessonCompleted($lesson, $studentProfile) ? 'completed' : 'in_progress')
+                        : ($progress?->status ?? 'not_started'))
+                    : 'not_started',
+                'steps' => $stepStates,
+            ],
         ]);
     }
 
@@ -273,6 +316,8 @@ class LearningLessonController extends Controller
             'Student progress updates are not available in administrative preview mode.'
         );
 
+        $this->progression->assertLessonUnlocked($course, $lesson, $studentProfile);
+
         $validated = $request->validate([
             'last_position_seconds' => [
                 'sometimes',
@@ -280,15 +325,10 @@ class LearningLessonController extends Controller
                 'min:0',
                 'max:4294967295',
             ],
-            'completed' => [
-                'sometimes',
-                'boolean',
-            ],
+            'completed' => ['prohibited'],
         ]);
 
         $now = now();
-
-        $completedRequested = (bool) ($validated['completed'] ?? false);
 
         $progressValues = [
             'center_id' => $center->id,
@@ -313,15 +353,7 @@ class LearningLessonController extends Controller
             $updateColumns[] = 'last_position_seconds';
         }
 
-        DB::transaction(function () use (
-            $progressValues,
-            $updateColumns,
-            $center,
-            $studentProfile,
-            $lesson,
-            $completedRequested,
-            $now
-        ): void {
+        DB::transaction(function () use ($progressValues, $updateColumns): void {
             // The unique database constraint protects simultaneous first writes.
             DB::table('lesson_progresses')->upsert(
                 [$progressValues],
@@ -333,19 +365,6 @@ class LearningLessonController extends Controller
                 $updateColumns
             );
 
-            // Preserve the original completion timestamp.
-            if ($completedRequested) {
-                DB::table('lesson_progresses')
-                    ->where('center_id', $center->id)
-                    ->where('student_profile_id', $studentProfile->id)
-                    ->where('lesson_id', $lesson->id)
-                    ->whereNull('completed_at')
-                    ->update([
-                        'status' => LessonProgress::STATUS_COMPLETED,
-                        'completed_at' => $now,
-                        'updated_at' => $now,
-                    ]);
-            }
         });
 
         $progress = LessonProgress::query()
@@ -364,6 +383,34 @@ class LearningLessonController extends Controller
                 'last_accessed_at' => $progress->last_accessed_at?->toIso8601String(),
             ],
         ]);
+    }
+
+    public function completeStep(Request $request): JsonResponse
+    {
+        [$center, $course, $lesson, $studentProfile, $isAdminPreview] = $this->resolveLearningContext($request);
+        abort_unless(! $isAdminPreview && $studentProfile instanceof StudentProfile, 403, 'Step completion is only available to students.');
+        $stepParam = (string) $request->route('step');
+        abort_unless(ctype_digit($stepParam), 404, 'Learning step not found.');
+        $step = LessonRevisionStep::query()
+            ->where('center_id', $center->id)
+            ->where('lesson_id', $lesson->id)
+            ->where('lesson_revision_id', $lesson->published_revision_id)
+            ->whereKey((int) $stepParam)
+            ->firstOrFail();
+        $validated = $request->validate([
+            'event' => ['required', 'string', 'in:text_viewed,image_viewed,pdf_opened,resource_opened,video_watched,video_self_attested'],
+            'tracking_token' => ['sometimes', 'string', 'max:4096'],
+        ]);
+        $this->progression->completeViewedStep(
+            $course,
+            $lesson,
+            $step,
+            $studentProfile,
+            $validated['event'],
+            $validated['tracking_token'] ?? null
+        );
+
+        return response()->json(['data' => ['step_id' => $step->id, 'status' => 'completed']]);
     }
 
     /**
@@ -400,9 +447,16 @@ class LearningLessonController extends Controller
 
         $course = $courseQuery->firstOrFail();
 
-        Gate::authorize('viewLearning', [$course, $center]);
+        $isTeacher = $request->routeIs('api.centers.teacher.learning.*');
+        if ($isTeacher) {
+            abort_unless($this->learningAccess->canTeachCourse($request->user(), $course, $center), 403, 'Teacher assignment required.');
+        }
 
-        $isAdminPreview = $this->learningAccess
+        if (! $isTeacher) {
+            Gate::authorize('viewLearning', [$course, $center]);
+        }
+
+        $isAdminPreview = ! $isTeacher && $this->learningAccess
             ->isAdministrativeViewer(
                 $request->user(),
                 $center
@@ -456,25 +510,20 @@ class LearningLessonController extends Controller
             ])
             ->firstOrFail();
 
-        Gate::authorize(
-            'viewLearning',
-            [$lesson, $course, $center]
-        );
+        if (! $isTeacher) {
+            Gate::authorize('viewLearning', [$lesson, $course, $center]);
+        }
 
         $studentProfile = null;
 
-        if (! $isAdminPreview) {
+        if (! $isAdminPreview && ! $isTeacher) {
             $studentProfile = $this->learningAccess
                 ->findActiveStudentProfile(
                     $request->user(),
                     $center
                 );
 
-            abort_unless(
-                $studentProfile instanceof StudentProfile,
-                403,
-                'Active student profile required.'
-            );
+            abort_unless($studentProfile instanceof StudentProfile, 403, 'Active student profile required.');
         }
 
         return [

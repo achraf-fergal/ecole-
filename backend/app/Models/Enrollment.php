@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Enrollment extends Model
 {
@@ -43,12 +44,23 @@ class Enrollment extends Model
 
     protected $fillable = [
         'center_id',
+        'course_id',
         'student_profile_id',
         'cohort_id',
         'granted_by_user_id',
         'status',
         'start_at',
         'end_at',
+        'financial_confirmed_at',
+        'financial_confirmed_by_user_id',
+        'financial_authorization_note',
+        'monthly_billing_enabled_snapshot',
+        'monthly_fee_amount_snapshot',
+        'monthly_fee_currency_snapshot',
+        'billing_anchor_date',
+        'monthly_billing_activated_at',
+        'monthly_billing_activated_by_user_id',
+        'billing_origin_enrollment_id',
     ];
 
     /*
@@ -62,6 +74,11 @@ class Enrollment extends Model
         return [
             'start_at' => 'datetime',
             'end_at' => 'datetime',
+            'financial_confirmed_at' => 'datetime',
+            'monthly_billing_enabled_snapshot' => 'boolean',
+            'monthly_fee_amount_snapshot' => 'decimal:2',
+            'billing_anchor_date' => 'date',
+            'monthly_billing_activated_at' => 'datetime',
         ];
     }
 
@@ -77,6 +94,11 @@ class Enrollment extends Model
     public function center(): BelongsTo
     {
         return $this->belongsTo(Center::class);
+    }
+
+    public function course(): BelongsTo
+    {
+        return $this->belongsTo(Course::class);
     }
 
     /**
@@ -106,6 +128,11 @@ class Enrollment extends Model
             User::class,
             'granted_by_user_id'
         );
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(EnrollmentPayment::class)->orderBy('coverage_from')->orderBy('id');
     }
 
     /*
@@ -138,6 +165,21 @@ class Enrollment extends Model
             'student_profile_id',
             $studentProfileId
         );
+    }
+
+    public function scopeForCourseAccess(Builder $query, Course $course, int $centerId): Builder
+    {
+        $query->where('center_id', $centerId)->where('course_id', $course->id);
+
+        if ($course->enrollment_mode === 'cohort_based') {
+            return $query->whereHas('cohort', static function (Builder $cohorts) use ($course, $centerId): void {
+                $cohorts->where('center_id', $centerId)
+                    ->where('course_id', $course->id)
+                    ->whereIn('status', [Cohort::STATUS_OPEN, Cohort::STATUS_IN_PROGRESS, Cohort::STATUS_COMPLETED]);
+            });
+        }
+
+        return $query->whereNull('cohort_id');
     }
 
     /**

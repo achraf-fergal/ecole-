@@ -186,6 +186,7 @@ class EnrollmentDatabaseTest extends TestCase
 
         Enrollment::query()->create([
             'center_id' => $centerA->id,
+            'course_id' => $courseA->id,
             'student_profile_id' => $studentB->id,
             'cohort_id' => $cohortA->id,
             'granted_by_user_id' => $grantorA->user_id,
@@ -224,6 +225,7 @@ class EnrollmentDatabaseTest extends TestCase
 
         Enrollment::query()->create([
             'center_id' => $centerA->id,
+            'course_id' => $courseB->id,
             'student_profile_id' => $studentA->id,
             'cohort_id' => $cohortB->id,
             'granted_by_user_id' => $grantorA->user_id,
@@ -262,6 +264,7 @@ class EnrollmentDatabaseTest extends TestCase
 
         Enrollment::query()->create([
             'center_id' => $centerA->id,
+            'course_id' => $courseA->id,
             'student_profile_id' => $studentA->id,
             'cohort_id' => $cohortA->id,
             'granted_by_user_id' => $grantorB->user_id,
@@ -285,6 +288,19 @@ class EnrollmentDatabaseTest extends TestCase
             ->forCohort($cohort)
             ->grantedBy($grantor)
             ->create();
+    }
+
+    public function test_duplicate_individual_enrollment_is_rejected_for_nullable_cohort(): void
+    {
+        [
+            'student' => $student,
+            'course' => $course,
+        ] = $this->createEnrollmentContext();
+        $course->update(['study_format' => 'online', 'enrollment_mode' => 'individual']);
+        Enrollment::factory()->forStudentProfile($student)->forCourse($course)->create(['cohort_id' => null]);
+
+        $this->expectException(QueryException::class);
+        Enrollment::factory()->forStudentProfile($student)->forCourse($course)->create(['cohort_id' => null]);
     }
 
     public function test_active_scope_returns_only_valid_enrollments(): void

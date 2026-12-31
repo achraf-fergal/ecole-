@@ -1,0 +1,283 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import DashboardLayout from "@/components/dashboard/dashboard-layout";
+import { apiGetMe, type AuthUser } from "@/lib/auth";
+import { hasCenterRole, resolveActiveCenter } from "@/components/dashboard/dashboard-navigation.mjs";
+import { apiGetCenterAdminCourses } from "@/lib/admin";
+import {
+  listPlacementTests, createPlacementTest, updatePlacementTest, publishPlacementTest,
+  getPlacementResults, reviewPlacementResult, assignPlacementTest, getPlacementTest,
+  getPlacementLevelTemplates, approvePlacementRevision,
+  listPlacementStimuli,
+  type PlacementTest, type PlacementResult, type PlacementSkill, type PlacementStimulus,
+} from "@/lib/placement-tests";
+import { ExerciseQuestionAuthoring } from "@/components/admin/module-assessment/exercise-question-authoring";
+import type { DraftQuestion } from "@/components/admin/lesson-editor/exercise-builder-types";
+import { toDraftQuestion } from "@/components/admin/lesson-editor/exercise-builder-types";
+import type { AdminFullExercise } from "@/lib/admin-learning";
+import PlacementTestPreviewButton from "./placement-test-preview";
+import PlacementStimulusAuthoring from "./placement-stimulus-authoring";
+import PlacementPilotWorkspace from "./placement-pilot-workspace";
+
+const skills: PlacementSkill[] = ["grammar", "vocabulary", "reading", "listening"];
+const skillNames: Record<PlacementSkill, string> = { grammar: "Grammar", vocabulary: "Vocabulary", reading: "Reading", listening: "Listening" };
+type ScoreBandDraft = { min_score: string; max_score: string; level_template_id: string };
+type SkillRequirement = { required: boolean; min_questions: number };
+type SkillQuestion = DraftQuestion & { assessment_skill?: PlacementSkill; target_cefr_level_template_id?: number | null; placement_stimulus_id?: number | null };
+
+function errorLines(error: unknown): string[] {
+  if (!(error instanceof Error)) return ["The request failed. Please try again."];
+  return error.message.split("\n").map(line => line.trim()).filter(Boolean);
+}
+
+export default function PlacementTestDirectory({ centerSlug, studentId }: { centerSlug: string; studentId?: number }) {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [tests, setTests] = useState<PlacementTest[]>([]);
+  const [selected, setSelected] = useState<PlacementTest | null>(null);
+  const [courses, setCourses] = useState<{ language_options: { id: number; name: string; code: string }[]; level_options: { id: number; name: string; code: string }[] }>({ language_options: [], level_options: [] });
+  const [levelTemplates, setLevelTemplates] = useState<{ id: number; name: string; code: string }[]>([]);
+  const [questions, setQuestions] = useState<DraftQuestion[]>([]);
+  const [stimuli, setStimuli] = useState<PlacementStimulus[]>([]);
+  const [results, setResults] = useState<PlacementResult[]>([]);
+  const [title, setTitle] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const [languageId, setLanguageId] = useState("");
+  const [bands, setBands] = useState<ScoreBandDraft[]>([{ min_score: "", max_score: "", level_template_id: "" }]);
+  const [serverApprovalAccepted, setServerApprovalAccepted] = useState(false);
+  const [maxAttempts, setMaxAttempts] = useState("1");
+  const [requirements, setRequirements] = useState<Record<string, SkillRequirement>>(() => Object.fromEntries(skills.map(skill => [skill, { required: true, min_questions: 1 }])));
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [notice, setNotice] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const [list, options, templates] = await Promise.all([listPlacementTests(centerSlug), apiGetCenterAdminCourses(centerSlug, { perPage: 100 }), getPlacementLevelTemplates(centerSlug)]);
+      setTests(list);
+      setCourses(options);
+      setLevelTemplates(templates);
+    } catch (error) { setErrors(errorLines(error)); }
+  }, [centerSlug]);
+
+  useEffect(() => {
+    apiGetMe().then(setUser).catch(error => setErrors(errorLines(error)));
+    Promise.all([apiGetCenterAdminCourses(centerSlug, { perPage: 100 }), getPlacementLevelTemplates(centerSlug)]).then(([options, templates]) => { setCourses(options); setLevelTemplates(templates); }).catch(error => setErrors(errorLines(error)));
+  }, [centerSlug]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { if (user) void load(); }, [user, load]);
+
+  const center = user ? resolveActiveCenter(user, centerSlug) : null;
+  const allowed = Boolean(user && center && hasCenterRole(center, "center_admin"));
+  const canReviewBlueprint = Boolean(center && hasCenterRole(center, "assessment_reviewer"));
+  const skillCounts = useMemo(() => Object.fromEntries(skills.map(skill => [skill, questions.filter(question => (question as SkillQuestion).assessment_skill === skill).length])), [questions]);
+  const blueprintCoverageErrors = skills.flatMap(skill => {
+    const requirement = requirements[skill] ?? { required: true, min_questions: 1 };
+    const count = skillCounts[skill] ?? 0;
+    const messages: string[] = [];
+    if (!requirement.required) messages.push(`${skillNames[skill]} must remain a required domain.`);
+    if (requirement.min_questions < 1) messages.push(`${skillNames[skill]} needs a positive minimum question count.`);
+    if (count < requirement.min_questions) messages.push(`${skillNames[skill]} needs ${requirement.min_questions - count} more question(s) to meet its configured minimum.`);
+    return messages;
+  });
+  const stimulusReadinessErrors = questions.flatMap((question, index) => {
+    const classified = question as SkillQuestion;
+    const stimulus = stimuli.find(item => item.id === classified.placement_stimulus_id);
+    if (classified.assessment_skill === "reading") {
+      const blocks = stimulus?.reading_content?.blocks ?? [];
+      const hasValidPassage = stimulus?.kind === "reading_passage" && blocks.length > 0 && blocks.every(block =>
+        block.type === "list" ? block.items.length > 0 && block.items.every(item => item.trim().length > 0) : block.text.trim().length > 0
+      );
+      return hasValidPassage ? [] : [`Reading question ${index + 1} needs a valid shared Reading passage with content.`];
+    }
+    if (classified.assessment_skill === "listening") {
+      const hasActiveAudio = stimulus?.kind === "listening_audio" && stimulus.media_asset?.status === "active";
+      return hasActiveAudio ? [] : [`Listening question ${index + 1} needs a shared Listening stimulus with active audio uploaded.`];
+    }
+    if ((classified.assessment_skill === "grammar" || classified.assessment_skill === "vocabulary") && classified.placement_stimulus_id) {
+      return [`${skillNames[classified.assessment_skill]} question ${index + 1} cannot reference a Reading or Listening stimulus.`];
+    }
+    return [];
+  });
+  const bandErrors = useMemo(() => {
+    const complete = bands.map((band, index) => ({ band, index })).filter(({ band }) => band.min_score !== "" || band.max_score !== "" || band.level_template_id !== "");
+    const issues: string[] = [];
+    complete.forEach(({ band, index }) => {
+      const min = Number(band.min_score); const max = Number(band.max_score);
+      if (band.min_score === "" || band.max_score === "" || band.level_template_id === "") issues.push(`Score band ${index + 1} is incomplete.`);
+      else if (!Number.isFinite(min) || !Number.isFinite(max) || min < 0 || max > 100 || min > max) issues.push(`Score band ${index + 1} needs a valid range from 0 to 100 with minimum no greater than maximum.`);
+    });
+    const sorted = complete.filter(({ band }) => band.min_score !== "" && band.max_score !== "").map(({ band }) => ({ min: Number(band.min_score), max: Number(band.max_score), bandIndex: bands.indexOf(band) + 1 })).sort((a, b) => a.min - b.min);
+    for (let i = 1; i < sorted.length; i += 1) if (sorted[i].min <= sorted[i - 1].max) issues.push(`Score bands ${sorted[i - 1].bandIndex} and ${sorted[i].bandIndex} overlap.`);
+    return issues;
+  }, [bands]);
+  const readinessIssues = [
+    ...(!title.trim() ? ["Add a test title."] : []),
+    ...(!languageId ? ["Choose a language."] : []),
+    ...(!questions.length ? ["Add at least one question."] : []),
+    ...skills.filter(skill => (skillCounts[skill] ?? 0) < 1).map(skill => `Add at least one ${skillNames[skill]} question to cover the required domain.`),
+    ...blueprintCoverageErrors,
+    ...stimulusReadinessErrors,
+    ...(bands.every(band => !band.min_score && !band.max_score && !band.level_template_id) ? ["Add the approved score bands."] : []),
+    ...bandErrors,
+  ];
+  const publishReady = readinessIssues.length === 0 && serverApprovalAccepted;
+
+  const clearEditor = () => {
+    setSelected(null); setTitle(""); setInstructions(""); setLanguageId(""); setMaxAttempts("1");
+    setServerApprovalAccepted(false); setRequirements({});
+    setBands([{ min_score: "", max_score: "", level_template_id: "" }]); setQuestions([]); setStimuli([]); setResults([]); setErrors([]); setNotice("");
+  };
+
+  const begin = async (test: PlacementTest) => {
+    setSelected(test); setTitle(test.title); setErrors([]); setNotice("Loading test details…");
+    try {
+      const [full, resultList, stimulusList] = await Promise.all([getPlacementTest(centerSlug, test.id), getPlacementResults(centerSlug, test.id), listPlacementStimuli(centerSlug, test.id)]);
+      setSelected(full); setTitle(full.title); setInstructions(full.instructions ?? ""); setLanguageId(String(full.language_id));
+      setServerApprovalAccepted(Boolean(full.draft_revision?.approved_at));
+      setMaxAttempts(String(full.max_attempts)); setRequirements(Object.fromEntries(skills.map(skill => [skill, { required: true, min_questions: Math.max(1, Number(full.blueprint?.skills?.[skill]?.min_questions) || 1) }])));
+      setBands((full.scoring_rules?.bands ?? []).map(band => ({ min_score: String(band.min_score), max_score: String(band.max_score), level_template_id: String(band.level_template_id) })));
+      setQuestions((full.questions ?? []).map((question, index) => Object.assign(toDraftQuestion({
+        id: question.id, prompt: question.prompt, question_type: question.question_type,
+        answer_config: question.answer_config ?? null, explanation: question.explanation ?? null,
+        points: question.points ?? 1, sort_order: question.sort_order ?? index,
+        options: question.options.map((option, optionIndex) => ({ id: option.id, option_text: option.option_text, is_correct: option.is_correct ?? false, sort_order: option.sort_order ?? optionIndex })),
+      } as AdminFullExercise["questions"][number]), { assessment_skill: question.assessment_skill, target_cefr_level_template_id: question.target_cefr_level_template_id ?? null, placement_stimulus_id: question.placement_stimulus_id ?? null })));
+      setStimuli(stimulusList); setResults(resultList); setNotice("");
+    } catch (error) { setErrors(errorLines(error)); setNotice(""); }
+  };
+
+  const payload = () => ({
+    title: title.trim(), language_id: Number(languageId), instructions,
+    max_attempts: Number(maxAttempts),
+    scoring_rules: { bands: bands.filter(band => band.min_score !== "" && band.max_score !== "" && band.level_template_id !== "").map(band => ({ min_score: Number(band.min_score), max_score: Number(band.max_score), level_template_id: Number(band.level_template_id) })) },
+    blueprint: { skills: Object.fromEntries(skills.map(skill => [skill, { required: true, min_questions: requirements[skill]?.min_questions ?? 1 }])) },
+    questions: questions.map((question, index) => {
+      const skillQuestion = question as SkillQuestion;
+      return {
+        ...(question.id ? { id: question.id } : {}), prompt: question.prompt, question_type: question.question_type,
+        assessment_skill: skillQuestion.assessment_skill ?? "grammar", answer_config: question.answer_config,
+        placement_stimulus_id: skillQuestion.placement_stimulus_id ?? null,
+        target_cefr_level_template_id: skillQuestion.target_cefr_level_template_id ?? null,
+        explanation: question.explanation, points: question.points ?? 1, sort_order: index,
+        options: question.options.map((option, order) => ({ ...(option.id ? { id: option.id } : {}), option_text: option.option_text, is_correct: option.is_correct, sort_order: order })),
+      };
+    }),
+  });
+
+  const save = async () => {
+    setBusy(true); setErrors([]); setNotice("");
+    try {
+      const saved = selected ? await updatePlacementTest(centerSlug, selected.id, payload()) : await createPlacementTest(centerSlug, payload());
+      setSelected(saved); setServerApprovalAccepted(Boolean(saved.draft_revision?.approved_at));
+      setNotice("Draft saved. Publication readiness is confirmed by the server after validating the blueprint and questions.");
+      await load();
+    } catch (error) { setErrors(errorLines(error)); }
+    finally { setBusy(false); }
+  };
+
+  const publish = async () => {
+    if (!selected) return;
+    setBusy(true); setErrors([]); setNotice("");
+    try {
+      const updated = await publishPlacementTest(centerSlug, selected.id);
+      setSelected(updated); setServerApprovalAccepted(Boolean(updated.draft_revision?.approved_at));
+      setNotice("Placement test published successfully."); await load();
+    } catch (error) { setErrors(errorLines(error)); }
+    finally { setBusy(false); }
+  };
+
+  const approveDraft = async () => {
+    if (!selected?.draft_revision) return;
+    setBusy(true); setErrors([]);
+    try {
+      await approvePlacementRevision(centerSlug, selected.id, selected.draft_revision.id);
+      const refreshed = await getPlacementTest(centerSlug, selected.id);
+      setSelected(refreshed); setServerApprovalAccepted(Boolean(refreshed.draft_revision?.approved_at));
+      setNotice("This exact draft revision was approved by the assessment reviewer.");
+    } catch (error) { setErrors(errorLines(error)); }
+    finally { setBusy(false); }
+  };
+
+  if (!user) return <div className="p-8" aria-live="polite">Loading…</div>;
+  if (!allowed) return <main className="p-8">Center administrator access required.</main>;
+
+  return <DashboardLayout user={user} activeCenterSlug={centerSlug}><main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-8">
+    <header className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-extrabold uppercase tracking-widest text-teal-800">Assessment</p><h1 className="mt-1 text-3xl font-black text-[#102b4c]">Placement tests</h1><p className="mt-2 text-sm text-slate-600">Create diagnostic assessments for existing students.</p></div>{!studentId && <button onClick={clearEditor} className="min-h-11 rounded-lg bg-[#092443] px-4 font-bold text-white">Create test</button>}</header>
+    {errors.length > 0 && <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-900"><h2 className="font-black">Please review these issues</h2><ul className="mt-2 list-inside list-disc space-y-1 text-sm">{errors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}</ul></section>}
+    {notice && <p role="status" className="rounded-xl bg-teal-50 p-4 text-sm text-teal-900">{notice}</p>}
+
+    {studentId && <section className="rounded-2xl border bg-white p-5"><h2 className="text-lg font-black">Assign a published test to student #{studentId}</h2><div className="mt-3 flex flex-wrap gap-2">{tests.filter(test => test.status === "published").map(test => <button key={test.id} disabled={busy} onClick={async () => { try { await assignPlacementTest(centerSlug, test.id, studentId); setNotice(`${test.title} assigned.`); } catch (error) { setErrors(errorLines(error)); } }} className="rounded-lg border px-4 py-2 text-sm font-bold">Assign {test.title}</button>)}</div>{tests.every(test => test.status !== "published") && <p className="mt-2 text-sm text-slate-500">Publish a test before it can be assigned.</p>}</section>}
+
+    {!studentId && !selected && <div className="grid gap-3 md:grid-cols-2">{tests.map(test => <button key={test.id} onClick={() => void begin(test)} className="rounded-2xl border bg-white p-5 text-start"><div className="flex justify-between gap-3"><span className="font-black text-[#102b4c]">{test.title}</span><span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-bold">{test.status}</span></div><p className="mt-2 text-sm text-slate-600">{test.language?.name ?? `Language ${test.language_id}`} · Blueprint v{test.blueprint_version} · {test.blueprint_approved ? "Approval attested" : "Approval not recorded"}</p></button>)}</div>}
+
+    {!studentId && <>{selected && <button onClick={clearEditor} className="text-sm font-bold text-teal-800 underline">← Test directory</button>}<div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <section className="space-y-6 rounded-2xl border bg-white p-5 sm:p-7"><div><p className="text-xs font-bold uppercase tracking-widest text-teal-800">Definition</p><h2 className="mt-1 text-xl font-black">{selected ? "Test builder" : "New placement test"}</h2></div>
+        <div className="grid gap-4 md:grid-cols-2"><label className="block text-sm font-bold">Title<input value={title} onChange={event => setTitle(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border p-3" /></label><label className="block text-sm font-bold">Language<select value={languageId} onChange={event => setLanguageId(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border p-3"><option value="">Select language</option>{courses.language_options.map(language => <option key={language.id} value={language.id}>{language.name} ({language.code})</option>)}</select></label></div>
+        <label className="block text-sm font-bold">Student instructions<textarea rows={4} value={instructions} onChange={event => setInstructions(event.target.value)} placeholder="Write clear instructions for students…" className="mt-1 w-full rounded-lg border p-3 font-normal leading-6" /><span className="mt-1 block text-xs font-normal text-slate-500">These instructions are shown before the student starts and in the preview.</span></label>
+        <label className="block max-w-sm text-sm font-bold">Maximum attempts<input type="number" min="1" max="20" value={maxAttempts} onChange={event => setMaxAttempts(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border p-3" /></label>
+
+        <section aria-labelledby="score-band-heading" className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4"><div><p className="text-xs font-bold uppercase tracking-widest text-indigo-800">Placement outcome</p><h3 id="score-band-heading" className="mt-1 font-black text-[#102b4c]">Score bands</h3><p className="mt-1 text-sm leading-5 text-slate-600">Assessment specialist supplied score ranges mapped to global CEFR templates. These bands determine the recommended placement from the overall score.</p></div>{bands.map((band, index) => <div key={index} className="grid gap-2 rounded-lg bg-white p-3 sm:grid-cols-[1fr_1fr_2fr_auto]"><label className="text-xs font-bold">Minimum %<input type="number" min="0" max="100" value={band.min_score} onChange={event => setBands(previous => previous.map((item, i) => i === index ? { ...item, min_score: event.target.value } : item))} className="mt-1 min-h-10 w-full rounded border p-2" /></label><label className="text-xs font-bold">Maximum %<input type="number" min="0" max="100" value={band.max_score} onChange={event => setBands(previous => previous.map((item, i) => i === index ? { ...item, max_score: event.target.value } : item))} className="mt-1 min-h-10 w-full rounded border p-2" /></label><label className="text-xs font-bold">Recommended level<select value={band.level_template_id} onChange={event => setBands(previous => previous.map((item, i) => i === index ? { ...item, level_template_id: event.target.value } : item))} className="mt-1 min-h-10 w-full rounded border p-2"><option value="">Choose CEFR level</option>{levelTemplates.map(level => <option key={level.id} value={level.id}>{level.name} ({level.code})</option>)}</select></label><button type="button" onClick={() => setBands(previous => previous.filter((_, i) => i !== index))} disabled={bands.length === 1} aria-label={`Remove score band ${index + 1}`} className="min-h-10 self-end rounded border px-3 py-2 disabled:opacity-40">Remove</button></div>)}<button type="button" onClick={() => setBands(previous => [...previous, { min_score: "", max_score: "", level_template_id: "" }])} className="rounded-lg border border-indigo-300 bg-white px-3 py-2 text-sm font-bold">Add score band</button>{bandErrors.length > 0 && <ul className="list-inside list-disc text-sm text-rose-800">{bandErrors.map(error => <li key={error}>{error}</li>)}</ul>}</section>
+
+        <section aria-labelledby="blueprint-heading" className="space-y-4 rounded-xl border border-teal-200 bg-teal-50/40 p-4"><div><p className="text-xs font-bold uppercase tracking-widest text-teal-800">Question distribution</p><h3 id="blueprint-heading" className="mt-1 font-black text-[#102b4c]">Skill coverage requirements</h3><p className="mt-1 text-sm leading-5 text-slate-600">All four domains are mandatory. Set each positive minimum from the approved assessment blueprint; minimum counts describe coverage and do not define score bands.</p></div><label className="flex items-start gap-3 rounded-lg border bg-white p-3 text-sm"><input type="checkbox" checked={serverApprovalAccepted} disabled className="mt-1 h-4 w-4 accent-teal-700" /><span><b>Reviewer approval status</b><span className="mt-1 block text-xs font-normal text-slate-600">Approval is server-authorized and tied to the saved draft revision. Server confirmation: <strong>{serverApprovalAccepted ? "accepted" : "not yet accepted"}</strong>.</span></span></label><div className="grid gap-3 sm:grid-cols-2">{skills.map(skill => <div key={skill} className="rounded-xl border bg-white p-3"><div className="flex items-start justify-between gap-2"><span className="text-sm font-bold">{skillNames[skill]} <span className="text-rose-700">· required</span></span><span className={`rounded-full px-2 py-1 text-xs font-bold ${(skillCounts[skill] ?? 0) >= (requirements[skill]?.min_questions ?? 1) ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{skillCounts[skill] ?? 0} / {requirements[skill]?.min_questions ?? 1}</span></div><label className="mt-3 flex items-center justify-between gap-3 text-xs font-semibold text-slate-700">Minimum questions<input aria-label={`${skillNames[skill]} minimum questions`} type="number" min="1" max="100" value={requirements[skill]?.min_questions ?? 1} onChange={event => { setRequirements(previous => ({ ...previous, [skill]: { required: true, min_questions: Math.max(1, Number(event.target.value) || 1) } })); setServerApprovalAccepted(false); }} className="min-h-9 w-24 rounded border px-2" /></label></div>)}</div></section>
+
+        {selected && <PlacementStimulusAuthoring centerSlug={centerSlug} testId={selected.id} disabled={busy} onChanged={() => { setServerApprovalAccepted(false); setNotice("Stimulus updated. Review and approve the new draft revision before publishing."); void Promise.all([getPlacementTest(centerSlug, selected.id), listPlacementStimuli(centerSlug, selected.id)]).then(([fresh, items]) => { setSelected(fresh); setStimuli(items); }).catch(error => setErrors(errorLines(error))); }} />}
+        <ExerciseQuestionAuthoring questions={questions} onChange={next => { setQuestions(next); setServerApprovalAccepted(false); }} previewTitle={title || "Placement test"} previewInstructions={instructions || "Student preview."} passingScore={0} showPreview={false} />
+        <section className="space-y-3" aria-labelledby="questions-by-skill-heading"><div><h3 id="questions-by-skill-heading" className="font-black text-[#102b4c]">Questions grouped by skill</h3><p className="text-xs text-slate-500">This view groups your authored questions for coverage review; it does not change their order in the exercise.</p></div><div className="grid gap-3 md:grid-cols-2">{skills.map(skill => {
+          const group = questions.map((question, index) => ({ question: question as SkillQuestion, index })).filter(item => (item.question.assessment_skill ?? "grammar") === skill);
+          const requirement = requirements[skill] ?? { required: true, min_questions: 1 };
+          const sufficient = group.length >= requirement.min_questions;
+          return <section key={skill} className="rounded-xl border bg-slate-50 p-3"><div className="flex items-center justify-between gap-2"><h4 className="font-bold">{skillNames[skill]}</h4><span className={`text-xs font-bold ${sufficient ? "text-emerald-800" : "text-amber-800"}`}>{group.length} question{group.length === 1 ? "" : "s"} · minimum {requirement.min_questions}</span></div>{group.length ? <ul className="mt-2 space-y-2">{group.map(({ question, index }) => { const qSkill = question.assessment_skill ?? "grammar"; const allowedStimuli = stimuli.filter(item => item.kind === (qSkill === "reading" ? "reading_passage" : qSkill === "listening" ? "listening_audio" : "")); return <li key={question.clientId} className="rounded-lg border bg-white p-2"><p className="line-clamp-2 text-xs text-slate-700">Q{index + 1}: {question.prompt || "Prompt not written"}</p><label className="mt-2 flex items-center gap-2 text-xs font-semibold">Classify as<select value={qSkill} onChange={event => { setQuestions(previous => previous.map((item, i) => i === index ? Object.assign({}, item, { assessment_skill: event.target.value as PlacementSkill, placement_stimulus_id: null }) : item)); setServerApprovalAccepted(false); }} className="min-h-9 rounded border bg-white px-2">{skills.map(option => <option key={option} value={option}>{skillNames[option]}</option>)}</select></label>{(qSkill === "reading" || qSkill === "listening") && <label className="mt-2 flex items-center gap-2 text-xs font-semibold">Shared stimulus<select value={question.placement_stimulus_id ?? ""} onChange={event => { setQuestions(previous => previous.map((item, i) => i === index ? Object.assign({}, item, { placement_stimulus_id: event.target.value ? Number(event.target.value) : null }) : item)); setServerApprovalAccepted(false); }} className="min-h-9 rounded border bg-white px-2"><option value="">No shared stimulus</option>{allowedStimuli.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>}<label className="mt-2 flex items-center gap-2 text-xs font-semibold">Target CEFR reference<select value={question.target_cefr_level_template_id ?? ""} onChange={event => { setQuestions(previous => previous.map((item, i) => i === index ? Object.assign({}, item, { target_cefr_level_template_id: event.target.value ? Number(event.target.value) : null }) : item)); setServerApprovalAccepted(false); }} className="min-h-9 rounded border bg-white px-2"><option value="">Not classified</option>{levelTemplates.map(level => <option key={level.id} value={level.id}>{level.code}</option>)}</select></label></li>; })}</ul> : <p className="mt-2 text-xs text-slate-500">No questions classified under this skill.</p>}</section>;
+        })}</div></section>
+
+        <PlacementTestPreviewButton questions={questions} title={title} instructions={instructions} stimuli={stimuli} centerSlug={centerSlug} testId={selected?.id} />
+        <div className="flex flex-wrap gap-3"><button disabled={busy || !title.trim() || !languageId} onClick={() => void save()} className="min-h-11 rounded-lg bg-[#092443] px-5 font-bold text-white disabled:opacity-50">{busy ? "Saving…" : "Save draft"}</button>{selected && canReviewBlueprint && selected.draft_revision && !selected.draft_revision.approved_at && <button disabled={busy || readinessIssues.length > 0} onClick={() => void approveDraft()} className="min-h-11 rounded-lg border border-indigo-700 px-5 font-bold text-indigo-800 disabled:opacity-50">Approve this draft revision</button>}{selected && <button disabled={busy || !publishReady} onClick={() => void publish()} className="min-h-11 rounded-lg bg-teal-700 px-5 font-bold text-white disabled:opacity-50">Publish test</button>}</div>
+      </section>
+
+      <aside className="space-y-4"><section className="rounded-2xl border bg-white p-5"><p className="text-xs font-bold uppercase tracking-widest text-teal-800">Server-validated state</p><h2 className="mt-1 font-black">Publication readiness</h2><p className="mt-2 text-sm">Status: <b>{selected?.status ?? "New draft"}</b></p><p className="mt-1 text-sm">Blueprint approval: <b>{serverApprovalAccepted ? "Approved by authorized reviewer" : "Not approved by authorized reviewer"}</b></p><p className="mt-1 text-sm">Questions: <b>{questions.length}</b></p>{readinessIssues.length ? <><h3 className="mt-4 text-sm font-bold">Items to resolve</h3><ul className="mt-2 list-inside list-disc space-y-1 text-xs text-amber-900">{readinessIssues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}</ul></> : <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm font-semibold text-emerald-900">Local checks are complete. The server must still validate readiness before publication.</p>}<p className="mt-3 text-xs leading-5 text-slate-500">Only a successful server publish response marks this test published. Skill coverage requirements and score bands are validated independently.</p></section>
+        {selected && <section className="rounded-2xl border bg-white p-5"><h2 className="font-black">Results inbox ({results.length})</h2>{results.length ? results.map(result => <ReviewCard key={result.id} result={result} levels={levelTemplates} onReview={async (level, note) => { try { const updated = await reviewPlacementResult(centerSlug, selected.id, result.id, { confirmed_cefr_level_template_id: level, review_note: note || undefined }); setResults(previous => previous.map(item => item.id === updated.id ? updated : item)); setErrors([]); setNotice("Result review saved. Student enrollment and cohort were not changed."); } catch (error) { setErrors(errorLines(error)); } }} />) : <p className="mt-2 text-sm text-slate-500">No submitted results to review.</p>}</section>}
+      </aside>
+    </div></>}
+    {!studentId && tests.length > 0 && <PlacementPilotWorkspace centerSlug={centerSlug} tests={tests} />}
+    <p><Link href={`/admin/centers/${encodeURIComponent(centerSlug)}/students`} className="text-sm font-bold text-teal-800 underline">Student directory</Link></p>
+  </main></DashboardLayout>;
+}
+
+function ReviewCard({ result, levels, onReview }: { result: PlacementResult; levels: { id: number; name: string; code: string }[]; onReview: (level: number, note: string) => Promise<void> }) {
+  const [level, setLevel] = useState(String(result.recommended_level?.id ?? ""));
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const questionsBySkill = new Map<string, number>();
+  result.exercise_attempt?.questions.forEach(question => { if (question.assessment_skill) questionsBySkill.set(question.assessment_skill, (questionsBySkill.get(question.assessment_skill) ?? 0) + 1); });
+  const skillEntries = skills.map(skill => {
+    const score = result.skill_scores[skill];
+    const requirement = result.blueprint_snapshot?.skills?.[skill];
+    const questionCount = questionsBySkill.get(skill) ?? 0;
+    const minimum = requirement?.min_questions ?? 0;
+    const requiredForCoverage = Boolean(requirement?.required || minimum > 0);
+    const adequate = requiredForCoverage && questionCount >= minimum;
+    const percent = Math.max(0, Math.min(100, Number(score?.percentage ?? 0)));
+    return { skill, score, requirement, questionCount, minimum, adequate, requiredForCoverage, percent };
+  });
+
+  const answerText = (question: NonNullable<PlacementResult["exercise_attempt"]>["questions"][number]) => {
+    if (question.selected_option_ids?.length) return question.selected_option_ids.map(id => question.options.find(option => option.id === id)?.option_text ?? String(id)).join(", ");
+    if (question.selected_option_id) return question.options.find(option => option.id === question.selected_option_id)?.option_text ?? String(question.selected_option_id);
+    if (question.text_answer) return question.text_answer;
+    if (question.blank_answers) return Object.entries(question.blank_answers).map(([blank, value]) => `${blank}: ${value}`).join("; ");
+    return "No answer";
+  };
+
+  return <article className="mt-3 rounded-xl border p-4 text-sm"><div className="flex flex-wrap items-center justify-between gap-2"><p className="font-bold">{result.student_name}</p><span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-bold">{result.review_status.replaceAll("_", " ")}</span></div>
+    <div className="mt-3 grid gap-3 sm:grid-cols-2"><LevelBadge label="Recommended level · provisional" level={result.recommended_level} emptyText={result.manual_review_required ? "Manual review required" : "Not set"} tone="amber" /><LevelBadge label="Confirmed level" level={result.confirmed_level} emptyText="Not confirmed" tone="teal" /></div>
+    <section className="mt-4"><h3 className="font-black text-[#102b4c]">Skill results</h3><div className="mt-2 grid gap-2 sm:grid-cols-2">{skillEntries.map(({ skill, score, questionCount, minimum, adequate, requiredForCoverage, percent }) => <article key={skill} className="rounded-xl border bg-white p-3"><div className="flex items-start justify-between gap-2"><h4 className="font-bold">{skillNames[skill]}</h4><span className={`rounded-full px-2 py-1 text-[11px] font-bold ${!requiredForCoverage ? "bg-slate-100 text-slate-700" : adequate ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>{!requiredForCoverage ? "Not required" : adequate ? "Adequate coverage" : "Insufficient coverage"}</span></div><p className="mt-1 text-xs text-slate-600">{questionCount} question{questionCount === 1 ? "" : "s"} · {minimum} required</p>{score ? <><div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={`${skillNames[skill]} score`} aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100}><div className="h-full rounded-full bg-teal-600" style={{ width: `${percent}%` }} /></div><p className="mt-1 text-xs font-semibold text-slate-700">{percent.toFixed(1)}% · {score.score} / {score.max_score}</p></> : <p className="mt-3 text-xs text-slate-500">No scored responses for this skill.</p>}</article>)}</div></section>
+    {result.exercise_attempt && <details className="mt-4 rounded-lg border p-3"><summary className="cursor-pointer font-bold">Attempt answers and item results</summary><ol className="mt-3 space-y-2">{result.exercise_attempt.questions.map((question, index) => <li key={question.id} className="rounded-lg bg-slate-50 p-3"><p className="font-semibold">{index + 1}. {question.prompt}</p><p className="mt-1 text-xs text-slate-600">Skill: {question.assessment_skill ? skillNames[question.assessment_skill as PlacementSkill] ?? question.assessment_skill : "Unclassified"}</p><p className="mt-1">Student response: {answerText(question)}</p>{question.result_status && <p className="text-xs">Item status: {question.result_status}{question.points_awarded !== undefined ? ` · ${question.points_awarded} points` : ""}</p>}</li>)}</ol></details>}
+    {!result.confirmed_level && <><label className="mt-4 block text-xs font-bold">Confirm level<select value={level} onChange={event => setLevel(event.target.value)} className="mt-1 min-h-10 w-full rounded border p-2"><option value="">Select level</option>{levels.map(item => <option key={item.id} value={item.id}>{item.name} ({item.code})</option>)}</select></label><label className="mt-3 block text-xs font-bold">Review note / override reason<textarea value={note} onChange={event => setNote(event.target.value)} className="mt-1 w-full rounded border p-2" /></label><p className="mt-1 text-xs text-slate-500">A reason is required when changing the provisional recommendation.</p><button disabled={busy || !level || (Number(level) !== result.recommended_level?.id && !note.trim())} onClick={async () => { setBusy(true); try { await onReview(Number(level), note); } finally { setBusy(false); } }} className="mt-3 min-h-10 rounded bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{busy ? "Saving…" : "Save review"}</button></>}
+  </article>;
+}
+
+function LevelBadge({ label, level, emptyText, tone }: { label: string; level: { name: string; code: string } | null; emptyText: string; tone: "amber" | "teal" }) {
+  const style = tone === "teal" ? "border-teal-200 bg-teal-50 text-teal-950" : "border-amber-200 bg-amber-50 text-amber-950";
+  return <div className={`rounded-xl border p-3 ${style}`}><p className="text-[11px] font-bold uppercase tracking-wide">{label}</p><p className="mt-1 font-black">{level ? `${level.name} (${level.code})` : emptyText}</p></div>;
+}

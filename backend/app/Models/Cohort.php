@@ -134,6 +134,21 @@ class Cohort extends Model
             ->orderBy('id');
     }
 
+    public function scheduleVersions(): HasMany
+    {
+        return $this->hasMany(CohortScheduleVersion::class)
+            ->orderBy('version_number')
+            ->orderBy('id');
+    }
+
+    public function publishedScheduleVersions(): HasMany
+    {
+        return $this->hasMany(CohortScheduleVersion::class)
+            ->where('status', CohortScheduleVersion::STATUS_PUBLISHED)
+            ->orderBy('version_number')
+            ->orderBy('id');
+    }
+
     /**
      * Students enrolled in this cohort.
      */
@@ -142,6 +157,16 @@ class Cohort extends Model
         return $this->hasMany(Enrollment::class)
             ->orderBy('created_at')
             ->orderBy('id');
+    }
+
+    public function activeEnrollments(): HasMany
+    {
+        return $this->hasMany(Enrollment::class)->activeAt();
+    }
+
+    public function teachingAssignments(): HasMany
+    {
+        return $this->hasMany(TeachingAssignment::class);
     }
 
     public function isCancelled(): bool

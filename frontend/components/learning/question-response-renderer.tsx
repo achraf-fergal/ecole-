@@ -27,6 +27,16 @@ interface QuestionResponseRendererProps {
   idPrefix: string;
   disabled?: boolean;
   incomplete?: boolean;
+  labels?: Partial<{
+    selectAll: string;
+    yourAnswer: string;
+    shortAnswerHelp: string;
+    blankHelp: string;
+    blankIncomplete: string;
+    questionLabel: string;
+    blankLabel: string;
+    optionLabel: string;
+  }>;
 }
 
 function isBlankAnswer(value: QuestionResponseValue): value is Record<string, string> {
@@ -43,6 +53,7 @@ export default function QuestionResponseRenderer({
   idPrefix,
   disabled = false,
   incomplete = false,
+  labels = {},
 }: QuestionResponseRendererProps) {
   if (questionType === "fill_in_the_blanks") {
     const answerByBlank = isBlankAnswer(value) ? value : {};
@@ -57,7 +68,7 @@ export default function QuestionResponseRenderer({
               id={`${idPrefix}-blank-${blankId}`}
               type="text"
               data-blank-id={blankId}
-              aria-label={`Question ${questionNumber}, blank ${blankCounter}`}
+              aria-label={`${labels.questionLabel ?? "Question"} ${questionNumber}, ${labels.blankLabel ?? "blank"} ${blankCounter}`}
               aria-describedby={`${idPrefix}-blank-guide`}
               aria-invalid={incomplete && !(answerByBlank[blankId] ?? "").trim() || undefined}
               value={answerByBlank[blankId] ?? ""}
@@ -69,7 +80,7 @@ export default function QuestionResponseRenderer({
           )}
         />
         <p id={`${idPrefix}-blank-guide`} className="mt-2 text-[11px] font-normal text-slate-500">
-          {incomplete ? "Some blanks are still empty. Fill in all blanks to complete this question." : "Fill in each blank field."}
+          {incomplete ? (labels.blankIncomplete ?? "Some blanks are still empty. Fill in all blanks to complete this question.") : (labels.blankHelp ?? "Fill in each blank field.")}
         </p>
       </div>
     );
@@ -83,7 +94,7 @@ export default function QuestionResponseRenderer({
           {prompt || "Question prompt"}
         </p>
         <label className="mt-4 block text-xs font-semibold text-slate-700">
-          Your answer
+          {labels.yourAnswer ?? "Your answer"}
           <input
             type="text"
             maxLength={5000}
@@ -93,7 +104,7 @@ export default function QuestionResponseRenderer({
             className="mt-1 w-full rounded-xl border border-slate-300 bg-white p-3 text-sm font-normal"
           />
           <span className="mt-1 block text-[11px] font-normal text-slate-500">
-            Enter a short answer. Matching follows the teacher&apos;s configured rules.
+            {labels.shortAnswerHelp ?? "Enter a short answer. Matching follows the teacher's configured rules."}
           </span>
         </label>
       </div>
@@ -113,7 +124,7 @@ export default function QuestionResponseRenderer({
         role={isMultiple ? "group" : "radiogroup"}
         aria-labelledby={promptId}
       >
-        {isMultiple && <legend className="mb-2 text-xs font-semibold text-slate-600">Select all that apply.</legend>}
+        {isMultiple && <legend className="mb-2 text-xs font-semibold text-slate-600">{labels.selectAll ?? "Select all that apply."}</legend>}
         {options.map((option, optionIndex) => {
           const checked = isMultiple
             ? selectedIds.includes(option.id)
@@ -132,7 +143,7 @@ export default function QuestionResponseRenderer({
                 name={`${idPrefix}-option`}
                 value={String(option.id)}
                 data-option-id={option.id}
-                aria-label={`Question ${questionNumber}, option ${optionIndex + 1}: ${option.option_text}`}
+                aria-label={`${labels.questionLabel ?? "Question"} ${questionNumber}, ${labels.optionLabel ?? "option"} ${optionIndex + 1}: ${option.option_text}`}
                 checked={checked}
                 disabled={disabled}
                 onChange={() => {

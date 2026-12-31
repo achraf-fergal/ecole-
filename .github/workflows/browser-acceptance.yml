@@ -1,0 +1,228 @@
+name: Playwright Browser Acceptance
+
+on:
+  push:
+    branches:
+      - feat/ops-integration-ci-stabilization
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playwright-browser-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-acceptance:
+    name: Full-stack Browser Acceptance (Laravel + Next.js + Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    env:
+      APP_NAME: Ecole E2E
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      APP_URL: http://127.0.0.1:8000
+      FRONTEND_URL: http://127.0.0.1:3000
+      CORS_ALLOWED_ORIGINS: http://127.0.0.1:3000
+
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_DATABASE: school_saas_g5_browser_e2e
+      DB_USERNAME: root
+      DB_PASSWORD: ci-root-password
+
+      CACHE_STORE: database
+      SESSION_DRIVER: database
+      SESSION_SECURE_COOKIE: 'false'
+      SESSION_SAME_SITE: lax
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: log
+
+      JWT_SECRET: ecole-browser-e2e-only-signing-secret-never-use-in-production
+      JWT_ALGO: HS256
+      JWT_TTL: '15'
+      JWT_REFRESH_TTL: '10080'
+      JWT_COOKIE_NAME: jwt_token
+      JWT_COOKIE_SECURE: 'false'
+      JWT_COOKIE_SAMESITE: lax
+
+      SANCTUM_STATEFUL_DOMAINS: 127.0.0.1,127.0.0.1:3000,127.0.0.1:8000
+      BASE_URL: http://127.0.0.1:3000
+      API_URL: http://127.0.0.1:8000
+      NEXT_TELEMETRY_DISABLED: '1'
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: school_saas_g5_browser_e2e
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: intl, pdo_sqlite, sqlite3, pdo_mysql
+          tools: composer:v2
+          coverage: none
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Prepare Laravel environment
+        working-directory: backend
+        run: |
+          cp .env.example .env
+          composer install --no-interaction --prefer-dist --optimize-autoloader
+          php artisan key:generate --force
+          php artisan config:clear
+
+      - name: Migrate isolated MySQL database
+        working-directory: backend
+        run: php artisan migrate --force
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install Chromium and operating-system dependencies
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Build Next.js for the local Laravel API
+        working-directory: frontend
+        env:
+          LARAVEL_API_URL: http://127.0.0.1:8000
+          ALLOW_LOCAL_HTTP_API: 'true'
+        run: npm run build
+
+      - name: Start Laravel API
+        working-directory: backend
+        run: |
+          mkdir -p storage/logs
+          nohup php artisan serve --host=127.0.0.1 --port=8000 > storage/logs/e2e-server.log 2>&1 &
+          echo $! > storage/logs/e2e-server.pid
+
+      - name: Wait for Laravel API
+        run: |
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:8000/api/auth/csrf-cookie > /dev/null; then
+              echo "Laravel API is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Laravel API did not become ready."
+          cat backend/storage/logs/e2e-server.log || true
+          exit 1
+
+      - name: Start Next.js frontend
+        working-directory: frontend
+        env:
+          LARAVEL_API_URL: http://127.0.0.1:8000
+          ALLOW_LOCAL_HTTP_API: 'true'
+        run: |
+          nohup npm run start -- --hostname 127.0.0.1 --port 3000 > e2e-server.log 2>&1 &
+          echo $! > e2e-server.pid
+
+      - name: Wait for Next.js frontend
+        run: |
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:3000/login > /dev/null; then
+              echo "Next.js frontend is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Next.js frontend did not become ready."
+          cat frontend/e2e-server.log || true
+          exit 1
+
+      - name: Capture desktop and mobile browser smoke screenshots
+        working-directory: frontend
+        run: |
+          node --input-type=module <<'NODE'
+          import { chromium } from 'playwright';
+
+          const browser = await chromium.launch({ headless: true });
+          const viewports = [
+            { name: 'desktop', viewport: { width: 1440, height: 1000 } },
+            { name: 'mobile', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+          ];
+
+          try {
+            for (const config of viewports) {
+              const context = await browser.newContext({
+                viewport: config.viewport,
+                isMobile: config.isMobile ?? false,
+                hasTouch: config.hasTouch ?? false,
+              });
+
+              try {
+                const page = await context.newPage();
+                await page.goto(process.env.BASE_URL + '/login', { waitUntil: 'domcontentloaded' });
+                await page.screenshot({
+                  path: `playwright-login-${config.name}.png`,
+                  fullPage: true,
+                });
+
+                const diagnostics = await page.evaluate(() => ({
+                  title: document.title,
+                  url: location.href,
+                  viewportWidth: document.documentElement.clientWidth,
+                  documentWidth: document.documentElement.scrollWidth,
+                  horizontalOverflow:
+                    document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+                }));
+
+                console.log(JSON.stringify({ viewport: config.name, ...diagnostics }));
+              } finally {
+                await context.close();
+              }
+            }
+          } finally {
+            await browser.close();
+          }
+          NODE
+
+      - name: Run the existing 17-workflow browser acceptance suite
+        working-directory: frontend
+        run: |
+          set -o pipefail
+          node tests/browser-acceptance.mjs 2>&1 | tee browser-acceptance.log
+
+      - name: Upload browser and server evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ecole-playwright-browser-acceptance
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            frontend/browser-acceptance.log
+            frontend/playwright-login-desktop.png
+            frontend/playwright-login-mobile.png
+            frontend/e2e-server.log
+            backend/storage/logs/e2e-server.log
+            backend/storage/logs/laravel.log

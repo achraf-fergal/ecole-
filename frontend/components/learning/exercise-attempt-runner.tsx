@@ -21,6 +21,8 @@ type PreviewProps = {
 
 type AttemptProps = {
   mode: "attempt";
+  isSimulation?: boolean;
+  onResetSimulation?: () => void;
   exercise: LearningExercise;
   activeAttempt: ExerciseAttemptData;
   currentQuestionIndex: number;
@@ -30,6 +32,7 @@ type AttemptProps = {
   isSubmitting: boolean;
   actionError: string | null;
   saveSuccessMessage: string | null;
+  saveError?: string | null;
   navigateToQuestion: (index: number) => void;
   handleStudentResponseChange: (question: AttemptQuestion, value: QuestionResponseValue) => void;
   handleSaveAnswers: () => void | Promise<void>;
@@ -63,6 +66,7 @@ export function ExerciseAttemptRunner(props: ExerciseAttemptRunnerProps) {
             <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
               <span>{exercise.questions.length} questions</span>
               <span>·</span>
+              <span>Total: {exercise.total_points} points</span>
               <span>Passing score: {exercise.passing_score}%</span>
               {exercise.max_attempts && (
                 <>
@@ -73,8 +77,8 @@ export function ExerciseAttemptRunner(props: ExerciseAttemptRunnerProps) {
             </div>
           </div>
 
-          <span className="rounded-md bg-amber-50 px-2.5 py-1 text-[10px] font-extrabold uppercase text-amber-700">
-            {exercise.status} (Preview)
+          <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] font-extrabold uppercase text-amber-800">
+            Author Preview (Instructor Only) · {exercise.status}
           </span>
         </div>
 
@@ -170,6 +174,8 @@ export function ExerciseAttemptRunner(props: ExerciseAttemptRunnerProps) {
   }
 
   const {
+    isSimulation = false,
+    onResetSimulation,
     exercise,
     activeAttempt,
     currentQuestionIndex,
@@ -179,11 +185,13 @@ export function ExerciseAttemptRunner(props: ExerciseAttemptRunnerProps) {
     isSubmitting,
     actionError,
     saveSuccessMessage,
+    saveError = null,
     navigateToQuestion,
     handleStudentResponseChange,
     handleSaveAnswers,
     handleSubmitAttempt,
   } = props;
+  const isLastQuestion = currentQuestionIndex >= activeAttempt.questions.length - 1;
     return (
       <article className="rounded-2xl border border-[#0e8988]/30 bg-white p-5 sm:p-7 shadow-xs">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
@@ -193,7 +201,9 @@ export function ExerciseAttemptRunner(props: ExerciseAttemptRunnerProps) {
                 📝
               </span>
               <h4 className="text-lg font-black text-[#102b4c]">
-                {exercise.title} — Attempt #{activeAttempt.attempt_number}
+                {isSimulation
+                  ? `${exercise.title} — Student Simulation`
+                  : `${exercise.title} — Attempt #${activeAttempt.attempt_number}`}
               </h4>
             </div>
 
@@ -206,14 +216,17 @@ export function ExerciseAttemptRunner(props: ExerciseAttemptRunnerProps) {
             <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
               <span>{activeAttempt.questions.length} questions</span>
               <span>·</span>
+              <span>Total: {exercise.total_points} points</span>
               <span>Passing score: {exercise.passing_score}%</span>
               <span>·</span>
-              <span className="font-semibold text-teal-700">In Progress</span>
+              <span className="font-semibold text-teal-700">
+                {isSimulation ? "Simulated Attempt (No Data Saved)" : "In Progress"}
+              </span>
             </div>
           </div>
 
           <span className="rounded-full bg-teal-50 px-3 py-1 text-[10px] font-extrabold uppercase text-[#0e8988]">
-            Assessment in Progress
+            {isSimulation ? "Student Simulation" : "Assessment in Progress"}
           </span>
         </div>
 
@@ -244,29 +257,31 @@ export function ExerciseAttemptRunner(props: ExerciseAttemptRunnerProps) {
           >
             <div className="h-full rounded-full bg-[#0e8988] transition-[width]" style={{ width: `${activeAttempt.questions.length ? (answeredCount / activeAttempt.questions.length) * 100 : 0}%` }} />
           </div>
-          <nav aria-label="Question navigation" className="mt-3 flex flex-wrap gap-2">
+          <nav aria-label="Question navigation" className="mt-3 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
             {activeAttempt.questions.map((question, index) => {
               const status = getQuestionCompletionStatus(question, selectedAnswers[question.id]);
               const statusLabel = status === "answered" ? "answered" : status === "partial" ? "incomplete" : "unanswered";
-              const shortLabel = status === "answered" ? "Answered" : status === "partial" ? "Incomplete" : "Open";
               return (
                 <button
                   key={question.id}
                   type="button"
                   aria-label={`Question ${index + 1}, ${statusLabel}`}
                   aria-current={index === currentQuestionIndex ? "step" : undefined}
+                  disabled={isSubmitting}
                   onClick={() => navigateToQuestion(index)}
-                  className={`min-w-10 rounded-lg border px-3 py-2 text-xs font-bold ${index === currentQuestionIndex ? "border-[#0e8988] bg-teal-50 text-teal-900" : status === "partial" ? "border-amber-300 bg-amber-50 text-amber-900" : "border-slate-300 bg-white text-slate-700"}`}
+                  className={`inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${index === currentQuestionIndex ? "border-[#0e8988] bg-teal-50 text-teal-900 ring-2 ring-[#0e8988]/15" : status === "partial" ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100" : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"}`}
                 >
-                  {index + 1} · {shortLabel}
+                  {index + 1}
+                  <span
+                    aria-hidden="true"
+                    className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-black text-white ${status === "answered" ? "bg-emerald-600" : status === "partial" ? "bg-amber-600" : "bg-slate-500"}`}
+                  >
+                    {status === "answered" ? "✓" : status === "partial" ? "!" : "–"}
+                  </span>
                 </button>
               );
             })}
           </nav>
-          <div className="mt-3 flex justify-between gap-2">
-            <button type="button" disabled={currentQuestionIndex <= 0} onClick={() => navigateToQuestion(currentQuestionIndex - 1)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold disabled:opacity-40">Previous question</button>
-            <button type="button" disabled={currentQuestionIndex >= activeAttempt.questions.length - 1} onClick={() => navigateToQuestion(currentQuestionIndex + 1)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold disabled:opacity-40">Next question</button>
-          </div>
         </div>
 
         <div className="mt-5 space-y-5">
@@ -308,7 +323,7 @@ export function ExerciseAttemptRunner(props: ExerciseAttemptRunnerProps) {
                 onChange={(value) => handleStudentResponseChange(question, value)}
                 questionNumber={questionIndex + 1}
                 idPrefix={`exercise-${exercise.id}-q-${question.id}`}
-                disabled={isSaving || isSubmitting}
+                disabled={isSubmitting}
                 incomplete={completionStatus === "partial"}
               />
             </div>
@@ -316,24 +331,56 @@ export function ExerciseAttemptRunner(props: ExerciseAttemptRunnerProps) {
           })}
         </div>
 
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-5">
+        <div className="mt-4 flex items-center justify-between gap-3">
           <button
             type="button"
-            disabled={isSaving || isSubmitting}
-            onClick={() => void handleSaveAnswers()}
-            className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+            disabled={currentQuestionIndex <= 0 || isSubmitting}
+            onClick={() => navigateToQuestion(currentQuestionIndex - 1)}
+            className="inline-flex min-h-11 flex-1 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
           >
-            {isSaving ? "Saving..." : "Save Progress"}
+            Previous question
           </button>
+          {isLastQuestion ? (
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={handleSubmitAttempt}
+              className="inline-flex min-h-11 flex-1 items-center justify-center rounded-xl bg-[#0e8988] px-4 py-2.5 text-sm font-extrabold text-white transition hover:bg-[#0c7776] disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none"
+            >
+              {isSubmitting ? "Submitting..." : isSimulation ? "Submit Simulation" : "Submit Assessment"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => navigateToQuestion(currentQuestionIndex + 1)}
+              className="inline-flex min-h-11 flex-1 items-center justify-center rounded-xl bg-[#102b4c] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#183b64] disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+            >
+              Next question
+            </button>
+          )}
+        </div>
 
-          <button
-            type="button"
-            disabled={isSaving || isSubmitting}
-            onClick={handleSubmitAttempt}
-            className="rounded-xl bg-[#0e8988] px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#0c7776] disabled:opacity-50"
-          >
-            {isSubmitting ? "Submitting..." : "Submit Assessment"}
-          </button>
+        <div className="mt-6 flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          {isSimulation ? (
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={onResetSimulation}
+              className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+            >
+              Reset Simulation
+            </button>
+          ) : (
+            <div className="min-h-11 text-xs text-slate-500" role="status" aria-live="polite">
+              {isSaving ? "Saving answers…" : saveSuccessMessage ? "Saved." : saveError ? (
+                <button type="button" onClick={() => void handleSaveAnswers()} className="font-semibold text-rose-700 underline">
+                  Unable to save — Retry
+                </button>
+              ) : "Answers save automatically."}
+            </div>
+          )}
+
         </div>
       </article>
     );

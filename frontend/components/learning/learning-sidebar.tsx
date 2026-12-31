@@ -4,13 +4,17 @@ import Link from "next/link";
 import type {
   LearningOverview,
   LearningContentStatus,
+  LessonStepStatus,
   LessonProgressStatus,
 } from "@/lib/learning";
 
 interface LearningSidebarProps {
   overview: LearningOverview;
   lessonHrefPrefix: string;
+  lessonHrefSuffix?: string;
+  assessmentHrefPrefix: string;
   courseOverviewHref: string;
+  finalExamHref?: string;
   currentLessonId: number;
   isMobileOpen: boolean;
   onClose: () => void;
@@ -19,7 +23,7 @@ interface LearningSidebarProps {
 function StatusIcon({
   status,
 }: {
-  status: LessonProgressStatus;
+  status: LessonProgressStatus | LessonStepStatus;
 }) {
   if (status === "completed") {
     return (
@@ -86,13 +90,19 @@ function formatDuration(minutes: number | null): string {
 export default function LearningSidebar({
   overview,
   lessonHrefPrefix,
+  lessonHrefSuffix = "",
+  assessmentHrefPrefix,
   courseOverviewHref,
+  finalExamHref,
   currentLessonId,
   isMobileOpen,
   onClose,
 }: LearningSidebarProps) {
   const isAdminPreview =
     overview.access_mode === "admin_preview";
+  const isStudent = overview.access_mode === "student";
+  const isTeacher = overview.access_mode === "teacher";
+  const finalExam = overview.final_exam ?? null;
 
   const summary = overview.progress_summary;
 
@@ -161,7 +171,7 @@ export default function LearningSidebar({
           </div>
 
           {/* Student progress is hidden during administrative previews. */}
-          {!isAdminPreview && (
+          {isStudent && (
             <div className="mt-5">
               <div className="flex items-center justify-between gap-3 text-xs">
                 <span className="font-bold text-slate-600">
@@ -215,7 +225,7 @@ export default function LearningSidebar({
             <div className="space-y-5">
               {overview.modules.map((module, moduleIndex) => {
                 const completedCount = module.lessons.filter(
-                  (lesson) => lesson.progress.status === "completed"
+                  (lesson) => (overview.course.progression_mode === "sequential" ? lesson.progression?.status : lesson.progress?.status) === "completed"
                 ).length;
 
                 return (
@@ -242,11 +252,15 @@ export default function LearningSidebar({
                         <ContentStatusBadge
                           status={module.status}
                         />
-                      ) : (
+                      ) : isStudent && overview.progress_available ? (
                         <span className="shrink-0 rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-500">
                           {completedCount}/{module.lessons.length}
                         </span>
-                      )}
+                      ) : isTeacher ? (
+                        <span className="shrink-0 rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-500">
+                          {module.lessons.length} lessons
+                        </span>
+                      ) : null}
                     </div>
 
                     <div className="space-y-1">
@@ -254,26 +268,34 @@ export default function LearningSidebar({
                         const isActive =
                           lesson.id === currentLessonId;
 
-                        const href = `${lessonHrefPrefix}/${lesson.id}`;
+                        const href = `${lessonHrefPrefix}/${lesson.id}${lessonHrefSuffix}`;
+                        const isLocked = isStudent && overview.course.progression_mode === "sequential" && lesson.progression?.status === "locked";
 
                         return (
-                          <Link
+                          isLocked ? (
+                          <div
+                            key={lesson.id}
+                            aria-disabled="true"
+                            className="group flex items-start gap-3 rounded-xl p-3 opacity-55"
+                          >
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center text-slate-400" aria-label="Locked lesson">
+                              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-4 w-4" aria-hidden="true"><rect x="4" y="8" width="12" height="9" rx="2" /><path d="M6.5 8V6a3.5 3.5 0 0 1 7 0v2" /></svg>
+                            </span>
+                            <div className="min-w-0 flex-1"><p className="text-xs font-bold leading-5 text-slate-500">{lessonIndex + 1}. {lesson.title}</p><p className="mt-1 text-[10px] text-slate-400">Complete earlier lessons to unlock</p></div>
+                          </div>
+                          ) : <Link
                             key={lesson.id}
                             href={href}
                             onClick={onClose}
                             aria-current={isActive ? "page" : undefined}
-                            className={`group flex items-start gap-3 rounded-xl p-3 transition ${
-                              isActive
-                                ? "bg-[#e8f5f3] ring-1 ring-[#bce5df]"
-                                : "hover:bg-slate-50"
-                            }`}
+                            className={`group flex items-start gap-3 rounded-xl p-3 transition ${isActive ? "bg-[#e8f5f3] ring-1 ring-[#bce5df]" : "hover:bg-slate-50"}`}
                           >
                             {isAdminPreview ? (
                               <span className="w-5 shrink-0" aria-hidden="true" />
+                            ) : isTeacher ? (
+                              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[10px] font-black text-indigo-700" aria-hidden="true">L</span>
                             ) : (
-                              <StatusIcon
-                                status={lesson.progress.status}
-                              />
+                              <StatusIcon status={(overview.course.progression_mode === "sequential" ? lesson.progression?.status : lesson.progress?.status) ?? "not_started"} />
                             )}
 
                             <div className="min-w-0 flex-1">
@@ -320,6 +342,21 @@ export default function LearningSidebar({
                           </Link>
                         );
                       })}
+                      {module.assessment && !isAdminPreview && (() => {
+                        const locked = module.assessment.status === "locked";
+                        const label = module.assessment.status === "passed" ? "Final assessment · Passed" : module.assessment.status === "failed" ? "Final assessment · Attempts exhausted" : module.assessment.status === "in_progress" ? "Final assessment · In progress" : module.assessment.status === "locked" ? "Final assessment · Locked" : "Final assessment";
+                        return locked ? (
+                          <div key={`assessment-${module.id}`} aria-disabled="true" className="flex items-start gap-3 rounded-xl p-3 opacity-55">
+                            <span className="flex h-5 w-5 items-center justify-center text-slate-400" aria-label="Locked assessment"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-4 w-4" aria-hidden="true"><rect x="4" y="8" width="12" height="9" rx="2"/><path d="M6.5 8V6a3.5 3.5 0 0 1 7 0v2"/></svg></span>
+                            <div className="min-w-0"><p className="text-xs font-bold text-slate-500">Final assessment</p><p className="mt-1 text-[10px] text-slate-400">Complete the module lessons to unlock</p></div>
+                          </div>
+                        ) : (
+                          <Link key={`assessment-${module.id}`} href={`${assessmentHrefPrefix}/${module.id}/assessment`} onClick={onClose} className="flex items-start gap-3 rounded-xl p-3 transition hover:bg-slate-50">
+                            <StatusIcon status={module.assessment.status === "passed" ? "completed" : module.assessment.status === "in_progress" ? "in_progress" : "not_started"} />
+                            <div className="min-w-0 flex-1"><p className="text-xs font-bold text-slate-700">{label}</p><p className="mt-1 text-[10px] text-slate-500">{module.assessment.title}{module.assessment.attempts_remaining !== null ? ` · ${module.assessment.attempts_remaining} attempts left` : ""}</p></div>
+                          </Link>
+                        );
+                      })()}
                     </div>
                   </section>
                 );
@@ -329,16 +366,103 @@ export default function LearningSidebar({
         </div>
 
         {/* Sidebar Footer */}
-        <div className="border-t border-slate-100 p-4">
+        <div className="space-y-3 border-t border-slate-100 p-4">
+          {isTeacher && finalExamHref && (
+            <section aria-labelledby="course-final-exam-nav">
+              <div className="mb-1.5">
+                <span className="text-[9px] font-extrabold uppercase tracking-[0.13em] text-[#0e8988]">
+                  COURSE FINAL EXAM
+                </span>
+              </div>
+              <Link
+                href={finalExamHref}
+                onClick={onClose}
+                className="flex items-center justify-between gap-2 rounded-xl border border-[#bce5df] bg-[#f0faf8] p-2.5 text-xs font-bold text-[#102b4c] transition hover:border-[#0e8988] hover:bg-[#e5f5f2]"
+              >
+                <span>Manage course final exam</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+            </section>
+          )}
+
+          {isStudent && finalExam && finalExamHref && (
+            <section aria-labelledby="course-final-exam-nav">
+              <div className="mb-1.5">
+                <span className="text-[9px] font-extrabold uppercase tracking-[0.13em] text-[#0e8988]">
+                  COURSE FINAL EXAM
+                </span>
+                <h3 id="course-final-exam-nav" className="mt-0.5 truncate text-xs font-black text-[#102b4c]">
+                  {finalExam.title}
+                </h3>
+              </div>
+
+              {finalExam.status === "locked" ? (
+                <div aria-disabled="true" className="flex items-start gap-2.5 rounded-xl bg-slate-50 p-2.5 opacity-65">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center text-slate-400" aria-label="Locked final exam">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-4 w-4" aria-hidden="true">
+                      <rect x="4" y="8" width="12" height="9" rx="2" />
+                      <path d="M6.5 8V6a3.5 3.5 0 0 1 7 0v2" />
+                    </svg>
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-500">Final exam · Locked</p>
+                    <p className="mt-0.5 line-clamp-2 text-[10px] text-slate-400">
+                      {finalExam.reasons[0] ?? "Complete all modules and assessments to unlock"}
+                    </p>
+                  </div>
+                </div>
+              ) : finalExam.status === "unavailable" ? (
+                <div aria-disabled="true" className="flex items-start gap-2.5 rounded-xl bg-slate-50 p-2.5 opacity-75">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-500">Final exam · Unavailable</p>
+                    <p className="mt-0.5 line-clamp-2 text-[10px] text-slate-400">
+                      {finalExam.reasons[0] ?? "No final exam is currently available."}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <Link
+                  href={finalExamHref}
+                  onClick={onClose}
+                  className="flex items-start gap-2.5 rounded-xl border border-[#bce5df] bg-[#f0faf8] p-2.5 transition hover:border-[#0e8988] hover:bg-[#e5f5f2]"
+                >
+                  <StatusIcon
+                    status={
+                      finalExam.status === "passed"
+                        ? "completed"
+                        : finalExam.status === "in_progress"
+                          ? "in_progress"
+                          : "not_started"
+                    }
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-[#102b4c]">
+                      {finalExam.status === "passed"
+                        ? "Final exam · Passed"
+                        : finalExam.status === "in_progress"
+                          ? "Final exam · In progress"
+                          : finalExam.status === "attempts_exhausted"
+                            ? "Final exam · Attempts exhausted"
+                            : "Take Final Exam →"}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-slate-500">
+                      {finalExam.attempts_remaining === null
+                        ? "Unlimited attempts"
+                        : `${finalExam.attempts_remaining} attempts left`}
+                    </p>
+                  </div>
+                </Link>
+              )}
+            </section>
+          )}
+
           <Link
             href={courseOverviewHref}
             onClick={onClose}
             className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 transition hover:border-[#0e8988] hover:text-[#0e8988]"
           >
             <span aria-hidden="true">←</span>
-            {isAdminPreview
-              ? "Back to curriculum"
-              : "Back to course details"}
+            {isAdminPreview ? "Back to curriculum" : isTeacher ? "Back to workspace" : "Back to course"}
           </Link>
         </div>
       </aside>
